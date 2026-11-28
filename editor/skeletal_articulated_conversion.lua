@@ -373,9 +373,18 @@ function M.apply(meshDebug, report, plan)
             return false, 'add_track_failed', trackError
         end
         for _, key in ipairs(plan.keys[entry.part.id] or {}) do
-            local okKey, keyIndex, keyError = call(meshDebug, 'addSkeletalKey', clipIndex, trackIndex, key.time)
-            if not okKey or not tonumber(keyIndex) then
-                return false, 'add_key_failed', keyError
+            -- addSkeletalTrack() already creates the required bind key at time zero.
+            -- Replace that key with the sampled pose instead of inserting a duplicate.
+            local keyIndex
+            if math.abs(key.time) <= EPSILON then
+                keyIndex = 1
+            else
+                local okKey, createdKeyIndex, keyError = call(meshDebug, 'addSkeletalKey',
+                    clipIndex, trackIndex, key.time)
+                if not okKey or not tonumber(createdKeyIndex) then
+                    return false, 'add_key_failed', keyError
+                end
+                keyIndex = createdKeyIndex
             end
             local t, q, s, b = key.translation, key.rotation, key.scale, key.bezier
             local okUpdate, updateError = call(meshDebug, 'updateSkeletalKey', clipIndex, trackIndex,
