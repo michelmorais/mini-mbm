@@ -288,10 +288,15 @@ function M.buildPlan(report, preview, clipIndex, generatedName)
                 call(preview, 'disableArticulatedAnimation', clip.name)
                 return nil, 'pose_read_failed'
             end
-            local position = vector(pose.position, 0, 0, 0)
+            -- The bind bone is placed at the articulated pivot. Its animated root
+            -- transform therefore needs the evaluated pivot position, not the
+            -- transformed mesh-origin position plus the raw local pivot. The
+            -- latter composes the translation in the wrong order for rotations.
+            local pivotPosition = vector(pose.pivotPosition, part.pivot.x, part.pivot.y, part.pivot.z)
             local rotation = quaternion(pose.rotation)
             local scale = vector(pose.scale, 1, 1, 1)
-            if not rotation or not finite(position.x) or not finite(position.y) or not finite(position.z) or
+            if not rotation or not finite(pivotPosition.x) or not finite(pivotPosition.y) or
+                    not finite(pivotPosition.z) or
                     not finite(scale.x) or not finite(scale.y) or not finite(scale.z) or
                     scale.x <= EPSILON or scale.y <= EPSILON or scale.z <= EPSILON then
                 call(preview, 'disableArticulatedAnimation', clip.name)
@@ -299,8 +304,7 @@ function M.buildPlan(report, preview, clipIndex, generatedName)
             end
             local easing, x1, y1, x2, y2 = sourceKeyParameters(part, clip, time)
             plan.keys[part.id][#plan.keys[part.id] + 1] = {time=time,
-                translation={x=position.x+part.pivot.x, y=position.y+part.pivot.y,
-                    z=position.z+part.pivot.z}, rotation=rotation, scale=scale,
+                translation=pivotPosition, rotation=rotation, scale=scale,
                 easing=easing, bezier={x1=x1,y1=y1,x2=x2,y2=y2}}
         end
     end
