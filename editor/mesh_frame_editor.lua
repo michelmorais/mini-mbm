@@ -163,6 +163,9 @@ local function destroyPreview()
     State.asset = nil
     State.bounds = nil
     State.assetBounds = nil
+    State.frameBoundsCache = {}
+    State.hoveredSubset = nil
+    State.markerDirty = true
     FrameGizmo.destroy(State.gizmoEntry)
     State.gizmoDirty = false
     if State.previewPath then os.remove(State.previewPath) end
@@ -210,6 +213,59 @@ local function boundsOfAsset(asset, selectedFrame, selectedSubset)
     }
 end
 
+local function mergeBounds(target, source)
+    if not source then return target end
+    if not target then
+        return {
+            minX = source.minX, minY = source.minY, minZ = source.minZ,
+            maxX = source.maxX, maxY = source.maxY, maxZ = source.maxZ,
+        }
+    end
+    target.minX = math.min(target.minX, source.minX)
+    target.minY = math.min(target.minY, source.minY)
+    target.minZ = math.min(target.minZ, source.minZ)
+    target.maxX = math.max(target.maxX, source.maxX)
+    target.maxY = math.max(target.maxY, source.maxY)
+    target.maxZ = math.max(target.maxZ, source.maxZ)
+    return target
+end
+
+local function finalizeBounds(bounds)
+    if not bounds then return nil end
+    bounds.centerX = (bounds.minX + bounds.maxX) * 0.5
+    bounds.centerY = (bounds.minY + bounds.maxY) * 0.5
+    bounds.centerZ = (bounds.minZ + bounds.maxZ) * 0.5
+    bounds.diagonal = math.sqrt((bounds.maxX - bounds.minX)^2 +
+        (bounds.maxY - bounds.minY)^2 + (bounds.maxZ - bounds.minZ)^2)
+    return bounds
+end
+
+local function frameBounds(frame)
+    if not State.asset then return nil end
+    State.frameBoundsCache = State.frameBoundsCache or {}
+    if State.frameBoundsCache[frame] then return State.frameBoundsCache[frame] end
+    local totalSubsets = State.asset:getTotalSubset(frame) or 0
+    local result = {subsets = {}, all = nil}
+    for subset = 1, totalSubsets do
+        local bounds = boundsOfAsset(State.asset, frame, subset)
+        result.subsets[subset] = finalizeBounds(bounds)
+        result.all = mergeBounds(result.all, bounds)
+    end
+    result.all = finalizeBounds(result.all)
+    State.frameBoundsCache[frame] = result
+    return result
+end
+
+local function cacheAllFrameBounds()
+    local frameCount = State.asset and State.asset:getTotalFrame() or 0
+    local allBounds = nil
+    for frame = 1, frameCount do
+        local cached = frameBounds(frame)
+        allBounds = mergeBounds(allBounds, cached and cached.all)
+    end
+    return finalizeBounds(allBounds)
+end
+
 local function normalizeSelection()
     Model.ensureSelection(State.project)
     if not State.asset then
@@ -233,8 +289,13 @@ local function normalizeSelection()
     end
     State.project.selectedSubset = math.max(1, math.min(subsetCount,
         math.floor(State.project.selectedSubset or 1)))
-    local selectedSubset = State.project.subsetScope == 'current' and State.project.selectedSubset or nil
-    State.bounds = boundsOfAsset(State.asset, State.project.selectedFrame, selectedSubset)
+    local cached = frameBounds(State.project.selectedFrame)
+    if State.hoveredSubset and not cached.subsets[State.hoveredSubset] then
+        State.hoveredSubset = nil
+    end
+    State.bounds = State.project.subsetScope == 'current' and
+        cached and cached.subsets[State.project.selectedSubset] or cached and cached.all
+    State.markerDirty = true
 end
 
 local function operationTarget()
@@ -248,10 +309,195 @@ local function isWholeMeshTarget()
     return State.project.frameScope == 'all' and State.project.subsetScope == 'all'
 end
 
+local function hasPendingTransform()
+    return State.asset and not Operations.isIdentity(State.transform)
+end
+
+local function hasPendingSubsetTransform()
+    return hasPendingTransform() and not isWholeMeshTarget()
+end
+
 local function selectionTargetLabel()
     if State.project.frameScope == 'all' then return L('mfe_target_all_frames') end
     if State.project.subsetScope == 'all' then return L('mfe_target_current_frame') end
     return L('mfe_target_current_subset')
+end
+
+local function createSelectionMarkers()
+    local corners = {
+        {-0.5, -0.5, 0.5}, {-0.5, 0.5, 0.5}, {0.5, 0.5, 0.5}, {0.5, -0.5, 0.5},
+        {-0.5, -0.5, -0.5}, {-0.5, 0.5, -0.5}, {0.5, 0.5, -0.5}, {0.5, -0.5, -0.5},
+    }
+    local faces = {
+        {1, 2, 3}, {1, 3, 4}, {8, 7, 6}, {8, 6, 5},
+        {5, 6, 2}, {5, 2, 1}, {4, 3, 7}, {4, 7, 8},
+        {2, 6, 7}, {2, 7, 3}, {5, 1, 4}, {5, 4, 8},
+    }
+    local vertices = {}
+    for _, face in ipairs(faces) do
+        for _, index in ipairs(face) do
+            local corner = corners[index]
+            vertices[#vertices + 1] = corner[1]
+            vertices[#vertices + 1] = corner[2]
+            vertices[#vertices + 1] = corner[3]
+        end
+    end
+    local function createMarker(name, color, priority)
+        local marker = shape:new('3d', 0, 0, 0)
+        if not marker:create(vertices, nil, name) then
+            marker:destroy()
+            return nil
+        end
+        marker:setColor(table.unpack(color))
+        marker.alwaysOnTop = true
+        marker.alwaysOnTopPriority = priority
+        marker.alwaysRender = true
+        marker.visible = false
+        return marker
+    end
+    State.selectedMarker = createMarker('mesh_frame_selected_subset', {0.1, 0.9, 1, 0.14}, 5)
+    State.hoverMarker = createMarker('mesh_frame_hover_subset', {1, 0.75, 0.1, 0.2}, 6)
+end
+
+local function transformMarkerPoint(x, y, z)
+    local transform = State.transform
+    if State.project.frameScope ~= 'all' or State.project.subsetScope ~= 'all' then
+        return x, y, z
+    end
+    local rotatedX, rotatedY, rotatedZ = rotatePoint(x, y, z,
+        math.rad(transform.rx), math.rad(transform.ry), math.rad(transform.rz))
+    local sourceCenter = State.bounds
+    local pivotX = sourceCenter and sourceCenter.centerX or 0
+    local pivotY = sourceCenter and sourceCenter.centerY or 0
+    local pivotZ = sourceCenter and sourceCenter.centerZ or 0
+    local pivotRotatedX, pivotRotatedY, pivotRotatedZ = rotatePoint(pivotX, pivotY, pivotZ,
+        math.rad(transform.rx), math.rad(transform.ry), math.rad(transform.rz))
+    return rotatedX * transform.sx + pivotX * transform.sx - pivotRotatedX * transform.sx + transform.dx,
+        rotatedY * transform.sy + pivotY * transform.sy - pivotRotatedY * transform.sy + transform.dy,
+        rotatedZ * transform.sz + pivotZ * transform.sz - pivotRotatedZ * transform.sz + transform.dz
+end
+
+local function markerBounds(bounds)
+    if State.project.frameScope ~= 'all' or State.project.subsetScope ~= 'all' then
+        return bounds
+    end
+    local points = {
+        {bounds.minX, bounds.minY, bounds.minZ}, {bounds.maxX, bounds.minY, bounds.minZ},
+        {bounds.maxX, bounds.maxY, bounds.minZ}, {bounds.minX, bounds.maxY, bounds.minZ},
+        {bounds.minX, bounds.minY, bounds.maxZ}, {bounds.maxX, bounds.minY, bounds.maxZ},
+        {bounds.maxX, bounds.maxY, bounds.maxZ}, {bounds.minX, bounds.maxY, bounds.maxZ},
+    }
+    local transformed = {}
+    for _, point in ipairs(points) do
+        local x, y, z = transformMarkerPoint(point[1], point[2], point[3])
+        transformed[#transformed + 1] = {x, y, z}
+    end
+    local result = {
+        minX = math.huge, minY = math.huge, minZ = math.huge,
+        maxX = -math.huge, maxY = -math.huge, maxZ = -math.huge,
+    }
+    for _, point in ipairs(transformed) do
+        result.minX = math.min(result.minX, point[1])
+        result.minY = math.min(result.minY, point[2])
+        result.minZ = math.min(result.minZ, point[3])
+        result.maxX = math.max(result.maxX, point[1])
+        result.maxY = math.max(result.maxY, point[2])
+        result.maxZ = math.max(result.maxZ, point[3])
+    end
+    return result
+end
+
+local function applyMarkerTransform(marker, bounds)
+    if not marker or not bounds then return end
+    local displayBounds = markerBounds(bounds)
+    local width = math.max(displayBounds.maxX - displayBounds.minX, 0.001) * 1.04
+    local height = math.max(displayBounds.maxY - displayBounds.minY, 0.001) * 1.04
+    local depth = math.max(displayBounds.maxZ - displayBounds.minZ, 0.001) * 1.04
+    local centerX = (displayBounds.minX + displayBounds.maxX) * 0.5
+    local centerY = (displayBounds.minY + displayBounds.maxY) * 0.5
+    local centerZ = (displayBounds.minZ + displayBounds.maxZ) * 0.5
+    marker:setPos(centerX, centerY, centerZ)
+    marker:setScale(width, height, depth)
+    marker:setAngle(0, 0, 0)
+end
+
+local function updateSelectionMarkers()
+    if not State.markerDirty then return end
+    State.markerDirty = false
+    local cache = State.project.selectedFrame > 0 and frameBounds(State.project.selectedFrame) or nil
+    local selectedBounds = cache and cache.subsets[State.project.selectedSubset] or nil
+    local hoveredBounds = cache and cache.subsets[State.hoveredSubset] or nil
+    local function updateMarker(marker, bounds, visible)
+        if not marker then return end
+        marker.visible = visible and bounds ~= nil
+        if marker.visible then applyMarkerTransform(marker, bounds) end
+    end
+    updateMarker(State.selectedMarker, selectedBounds, true)
+    updateMarker(State.hoverMarker, hoveredBounds,
+        State.hoveredSubset ~= nil and State.hoveredSubset ~= State.project.selectedSubset)
+end
+
+local function rayBoundsDistance(ox, oy, oz, dx, dy, dz, bounds)
+    local minimum, maximum = 0, math.huge
+    local origins = {ox, oy, oz}
+    local directions = {dx, dy, dz}
+    local lower = {bounds.minX, bounds.minY, bounds.minZ}
+    local upper = {bounds.maxX, bounds.maxY, bounds.maxZ}
+    for axis = 1, 3 do
+        if math.abs(directions[axis]) < 1e-8 then
+            if origins[axis] < lower[axis] or origins[axis] > upper[axis] then return nil end
+        else
+            local near = (lower[axis] - origins[axis]) / directions[axis]
+            local far = (upper[axis] - origins[axis]) / directions[axis]
+            if near > far then near, far = far, near end
+            minimum, maximum = math.max(minimum, near), math.min(maximum, far)
+            if minimum > maximum then return nil end
+        end
+    end
+    return minimum
+end
+
+local function pickSubsetAt(x, y)
+    if not State.asset or not State.project.selectedFrame then return nil end
+    local ok, ox, oy, oz, dx, dy, dz = dpCall(mbm.getPickRay, x, y)
+    if not ok then return nil end
+    local cache = frameBounds(State.project.selectedFrame)
+    if not cache then return nil end
+    local picked, bestDistance = nil, math.huge
+    for subset, bounds in ipairs(cache.subsets) do
+        local pickBounds = bounds
+        if State.project.frameScope == 'all' and State.project.subsetScope == 'all' and
+                not Operations.isIdentity(State.transform) then
+            pickBounds = bounds and markerBounds(bounds)
+        end
+        local distance = pickBounds and rayBoundsDistance(ox, oy, oz, dx, dy, dz, pickBounds)
+        if distance then
+            if distance < bestDistance then picked, bestDistance = subset, distance end
+        end
+    end
+    return picked
+end
+
+local function updateHoveredSubset(x, y)
+    if hasPendingSubsetTransform() then
+        if State.hoveredSubset ~= State.project.selectedSubset then
+            State.hoveredSubset = State.project.selectedSubset
+            State.markerDirty = true
+        end
+        return
+    end
+    if tImGui.IsAnyWindowHovered() then
+        if State.hoveredSubset ~= nil then
+            State.hoveredSubset = nil
+            State.markerDirty = true
+        end
+        return
+    end
+    local hovered = pickSubsetAt(x, y)
+    if hovered ~= State.hoveredSubset then
+        State.hoveredSubset = hovered
+        State.markerDirty = true
+    end
 end
 
 local function fitCameraToAsset(asset)
@@ -287,7 +533,8 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
     State.preview = preview
     State.asset = asset
     State.previewPath = temporaryPath
-    State.assetBounds = boundsOfAsset(asset)
+    State.frameBoundsCache = {}
+    State.assetBounds = cacheAllFrameBounds()
     normalizeSelection()
     State.gizmoDirty = true
     if fitCamera then fitCameraToAsset(asset) end
@@ -595,6 +842,7 @@ local function selectionChanged()
     resetTransformDraft()
     applyDraftToPreview()
     State.gizmoDirty = true
+    State.markerDirty = true
     State.modified = true
 end
 
@@ -608,6 +856,8 @@ local function showSelectionContext()
     local frameCount = State.asset:getTotalFrame() or 0
     local frameItems = selectionItems(frameCount)
     tImGui.PushItemWidth(180)
+    local selectionLocked = hasPendingTransform()
+    tImGui.BeginDisabled(selectionLocked)
     local changed, value = tImGui.Combo(L('mfe_frame_view') .. '##mfeFrameView',
         State.project.selectedFrame, frameItems)
     if changed then
@@ -642,9 +892,15 @@ local function showSelectionContext()
         State.project.subsetScope = value == 2 and 'all' or 'current'
         selectionChanged()
     end
+    tImGui.EndDisabled()
 
     if State.project.frameScope == 'all' then
         tImGui.TextDisabled(L('mfe_all_frames_pivot_hint'))
+    end
+    if selectionLocked then
+        tImGui.TextDisabled(L('mfe_selection_locked_hint'))
+    elseif State.project.frameScope == 'current' and State.project.subsetScope == 'all' then
+        tImGui.TextDisabled(L('mfe_current_frame_all_subsets_hint'))
     end
     tImGui.PopItemWidth()
 end
@@ -737,6 +993,7 @@ end
 local function updateTransformGizmo()
     if not State.gizmoDirty then return end
     State.gizmoDirty = false
+    State.markerDirty = true
     if State.asset and State.bounds then
         FrameGizmo.rebuild(State.gizmoEntry, State.bounds, State.transform,
             State.transformMode, State.openWorktree == 'transform')
@@ -892,8 +1149,14 @@ function onInitScene()
         drag = nil,
         mouseX = 0,
         mouseY = 0,
+        frameBoundsCache = {},
+        hoveredSubset = nil,
+        selectedMarker = nil,
+        hoverMarker = nil,
+        markerDirty = true,
     }
     createAxisLines()
+    createSelectionMarkers()
     applyCamera()
     applyLighting()
     applyBackground()
@@ -908,6 +1171,7 @@ function onLoop(delta)
     showCameraPanel()
     showLightPanel()
     updateTransformGizmo()
+    updateSelectionMarkers()
     tUtil.showOverlayMessage()
 end
 
@@ -926,11 +1190,25 @@ function onTouchDown(key, x, y)
             return
         end
     end
-    State.drag = {kind = 'camera', button = key, x = x, y = y}
+    updateHoveredSubset(x, y)
+    if hasPendingSubsetTransform() then
+        State.drag = {
+            kind = 'camera', button = key, x = x, y = y, moved = false,
+            pickSubset = nil,
+        }
+        return
+    end
+    State.drag = {
+        kind = 'camera', button = key, x = x, y = y, moved = false,
+        pickSubset = key == 0 and State.hoveredSubset or nil,
+    }
 end
 
 function onTouchMove(key, x, y)
     State.mouseX, State.mouseY = x, y
+    if not State.drag or State.drag.kind ~= 'transform_gizmo' then
+        updateHoveredSubset(x, y)
+    end
     if not State.drag or tImGui.IsAnyWindowHovered() then return end
     if State.drag.kind == 'transform_gizmo' then
         local firstValue, secondValue, thirdValue = FrameGizmo.updateDrag(State.gizmoEntry,
@@ -963,6 +1241,7 @@ function onTouchMove(key, x, y)
     end
     local camera = State.project.viewport
     local dx, dy = x - State.drag.x, y - State.drag.y
+    if dx * dx + dy * dy > 16 then State.drag.moved = true end
     if State.drag.button == 0 then
         camera.azimuth = camera.azimuth + dx * 0.005
         camera.elevation = math.max(-1.5, math.min(1.5, camera.elevation + dy * 0.005))
@@ -990,6 +1269,13 @@ function onTouchUp(key, x, y)
         State.drag = nil
         State.gizmoDirty = true
         return
+    end
+    if State.drag and State.drag.kind == 'camera' and key == 0 and
+            not State.drag.moved and State.drag.pickSubset then
+        if State.project.selectedSubset ~= State.drag.pickSubset then
+            State.project.selectedSubset = State.drag.pickSubset
+            selectionChanged()
+        end
     end
     State.drag = nil
 end

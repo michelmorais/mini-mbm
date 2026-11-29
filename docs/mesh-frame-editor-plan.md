@@ -108,6 +108,33 @@ O editor deve distinguir claramente:
 - seleção de uma primitiva ou perfil em edição;
 - seleção de vértices, quando o modo de normais ou edição de geometria exigir.
 
+### Picking e feedback visual do subset
+
+O picking inicial deve usar o AABB real de cada subset. Os limites `min/max` são
+calculados percorrendo os vértices de cada frame/subset durante o carregamento da
+mesh ou depois de uma alteração que reconstrua a prévia. O resultado fica em
+cache; o loop de renderização não deve recalcular vértices, índices ou triângulos.
+
+Quando mais de um AABB for atingido, o subset com menor distância no raio da
+câmera vence. O feedback visual não deve transformar a mesh em wireframe:
+
+- subset sob o cursor: cubo amarelo com faces translúcidas;
+- subset selecionado: cubo ciano com faces translúcidas;
+- sem subset sob o cursor: o cubo amarelo fica oculto;
+- a mesh original continua sendo renderizada com seus materiais e texturas.
+
+Quando uma transformação em prévia alterar o volume aparente, o cubo de feedback
+deve recalcular o AABB a partir das oito pontas do volume original transformado.
+Esse recálculo ocorre somente quando a seleção ou a transformação muda, nunca a
+cada frame ocioso.
+
+Enquanto houver uma transformação pendente e ainda não houver uma prévia
+texturizada por subset, os combos de seleção ficam travados. No caso de subset,
+o alvo permanece no subset atual; o gizmo e a câmera continuam operáveis, mas o
+clique em outro local não pode trocar o subset até que a operação seja aplicada
+ou cancelada. Isso evita que o picking use uma posição diferente da geometria
+efetivamente renderizada.
+
 ### Contexto de seleção e escopo da operação
 
 A seleção deve ficar no topo do painel esquerdo, antes dos worktrees, e deve
