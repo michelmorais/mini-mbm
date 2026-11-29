@@ -86,6 +86,83 @@ local function scalePoints(axis, length, handle)
     return points
 end
 
+local function pickRay(x, y)
+    local ok, ox, oy, oz, dx, dy, dz = pcall(mbm.getPickRay, x, y)
+    if not ok then return nil end
+    return ox, oy, oz, dx, dy, dz
+end
+
+local function raySegmentDistance(ox, oy, oz, dx, dy, dz, a, b, radius)
+    local sx, sy, sz = b.x - a.x, b.y - a.y, b.z - a.z
+    local lengthSquared = sx * sx + sy * sy + sz * sz
+    if lengthSquared < 1e-12 then return nil end
+    local wx, wy, wz = ox - a.x, oy - a.y, oz - a.z
+    local uv = dx * sx + dy * sy + dz * sz
+    local uw = dx * wx + dy * wy + dz * wz
+    local vw = sx * wx + sy * wy + sz * wz
+    local denominator = lengthSquared - uv * uv
+    local segmentT = math.abs(denominator) < 1e-12 and -vw / lengthSquared or
+        (vw - uv * uw) / denominator
+    segmentT = math.max(0, math.min(1, segmentT))
+    local px = a.x + sx * segmentT
+    local py = a.y + sy * segmentT
+    local pz = a.z + sz * segmentT
+    local rayT = (px - ox) * dx + (py - oy) * dy + (pz - oz) * dz
+    if rayT < 0 then return nil end
+    local qx, qy, qz = ox + dx * rayT, oy + dy * rayT, oz + dz * rayT
+    local ex, ey, ez = px - qx, py - qy, pz - qz
+    if ex * ex + ey * ey + ez * ez > radius * radius then return nil end
+    return rayT
+end
+
+local function rayAxisParameter(x, y, origin, axis)
+    local ox, oy, oz, dx, dy, dz = pickRay(x, y)
+    if not ox then return nil end
+    local wx, wy, wz = ox - origin.x, oy - origin.y, oz - origin.z
+    local dot = dx * axis.x + dy * axis.y + dz * axis.z
+    local denominator = 1 - dot * dot
+    if math.abs(denominator) < 0.05 then return nil end
+    return ((axis.x * wx + axis.y * wy + axis.z * wz) -
+        dot * (dx * wx + dy * wy + dz * wz)) / denominator
+end
+
+local function rayPlanePoint(x, y, origin, normal)
+    local ox, oy, oz, dx, dy, dz = pickRay(x, y)
+    if not ox then return nil end
+    local denominator = dx * normal.x + dy * normal.y + dz * normal.z
+    if math.abs(denominator) < 1e-6 then return nil end
+    local distance = ((origin.x - ox) * normal.x + (origin.y - oy) * normal.y +
+        (origin.z - oz) * normal.z) / denominator
+    if distance < 0 then return nil end
+    return ox + dx * distance, oy + dy * distance, oz + dz * distance
+end
+
+local function angleOnPlane(axisName, origin, x, y, z)
+    local px, py, pz = x - origin.x, y - origin.y, z - origin.z
+    if axisName == 'x' then return math.atan(pz, py) end
+    if axisName == 'y' then return math.atan(pz, px) end
+    return math.atan(py, px)
+end
+
+local function angleDelta(current, start)
+    local delta = current - start
+    while delta > math.pi do delta = delta - math.pi * 2 end
+    while delta < -math.pi do delta = delta + math.pi * 2 end
+    return delta
+end
+
+local function ringSegment(axisName, origin, radius, index)
+    local a = index / 32 * math.pi * 2
+    local b = (index + 1) / 32 * math.pi * 2
+    local function point(angle)
+        local c, s = math.cos(angle) * radius, math.sin(angle) * radius
+        if axisName == 'x' then return {x = origin.x, y = origin.y + c, z = origin.z + s} end
+        if axisName == 'y' then return {x = origin.x + c, y = origin.y, z = origin.z + s} end
+        return {x = origin.x + c, y = origin.y + s, z = origin.z}
+    end
+    return point(a), point(b)
+end
+
 function M.destroy(entry)
     if not entry then return end
     TransformGizmo.destroy(entry)
@@ -126,18 +203,79 @@ function M.rebuild(entry, bounds, transform, mode, visible)
 end
 
 function M.hitTest(entry, mode, x, y)
-    if mode ~= 'position' then return nil end
-    return TransformGizmo.hitTest(entry, x, y)
+    if mode == 'position' then return TransformGizmo.hitTest(entry, x, y) end
+    if not entry or not entry.origin or not entry.length then return nil end
+    local ox, oy, oz, dx, dy, dz = pickRay(x, y)
+    if not ox then return nil end
+    local radius = math.max(entry.length * 0.11, 0.01)
+    local best, bestDistance = nil, math.huge
+    for name, axis in pairs(AXES) do
+        if mode == 'scale' then
+            local a = {
+                x = entry.origin.x + axis.x * entry.length * 0.2,
+                y = entry.origin.y + axis.y * entry.length * 0.2,
+                z = entry.origin.z + axis.z * entry.length * 0.2,
+            }
+            local b = {
+                x = entry.origin.x + axis.x * entry.length,
+                y = entry.origin.y + axis.y * entry.length,
+                z = entry.origin.z + axis.z * entry.length,
+            }
+            local distance = raySegmentDistance(ox, oy, oz, dx, dy, dz, a, b, radius)
+            if distance and distance < bestDistance then best, bestDistance = name, distance end
+        elseif mode == 'rotation' then
+            for index = 0, 31 do
+                local a, b = ringSegment(name, entry.origin, entry.length, index)
+                local distance = raySegmentDistance(ox, oy, oz, dx, dy, dz, a, b, radius)
+                if distance and distance < bestDistance then best, bestDistance = name, distance end
+            end
+        end
+    end
+    return best
 end
 
 function M.beginDrag(entry, mode, axis, x, y, transform)
-    if mode ~= 'position' then return false end
-    return TransformGizmo.beginDrag(entry, axis, x, y, transform)
+    if mode == 'position' then return TransformGizmo.beginDrag(entry, axis, x, y, transform) end
+    if not entry or not entry.origin or not AXES[axis] then return false end
+    if mode == 'scale' then
+        local parameter = rayAxisParameter(x, y, entry.origin, AXES[axis])
+        if not parameter then return false end
+        entry.tXformSubsetDrag = {
+            mode = 'gizmo_scale', axisName = axis, axis = AXES[axis], origin = entry.origin,
+            startParameter = parameter, reference = math.max(entry.length, 0.05),
+            initialSx = transform.sx, initialSy = transform.sy, initialSz = transform.sz,
+        }
+        return true
+    end
+    if mode == 'rotation' then
+        local px, py, pz = rayPlanePoint(x, y, entry.origin, AXES[axis])
+        if not px then return false end
+        entry.tXformSubsetDrag = {
+            mode = 'gizmo_rotate', axisName = axis, axis = AXES[axis], origin = entry.origin,
+            startAngle = angleOnPlane(axis, entry.origin, px, py, pz),
+            initialRx = transform.rx, initialRy = transform.ry, initialRz = transform.rz,
+        }
+        return true
+    end
+    return false
 end
 
 function M.updateDrag(entry, mode, drag, x, y, snapStep)
-    if mode ~= 'position' then return nil end
-    return TransformGizmo.updateDrag(drag, x, y, snapStep)
+    if mode == 'position' then return TransformGizmo.updateDrag(drag, x, y, snapStep) end
+    if not drag then return nil end
+    if mode == 'scale' then
+        local parameter = rayAxisParameter(x, y, drag.origin, drag.axis)
+        if not parameter then return nil end
+        local delta = (parameter - drag.startParameter) / drag.reference
+        return drag.axisName, delta
+    end
+    if mode == 'rotation' then
+        local px, py, pz = rayPlanePoint(x, y, drag.origin, drag.axis)
+        if not px then return nil end
+        return drag.axisName, math.deg(angleDelta(
+            angleOnPlane(drag.axisName, drag.origin, px, py, pz), drag.startAngle))
+    end
+    return nil
 end
 
 function M.setDragOffset(entry, mode, dx, dy, dz)

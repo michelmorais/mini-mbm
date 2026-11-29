@@ -64,6 +64,14 @@ local function resetTransformDraft()
     State.transform = Operations.newTransform()
 end
 
+local function applyDraftToPreview()
+    if not State.preview then return end
+    local transform = State.transform
+    State.preview:setAngle(math.rad(transform.rx), math.rad(transform.ry), math.rad(transform.rz))
+    State.preview:setScale(transform.sx, transform.sy, transform.sz)
+    State.preview:setPos(transform.dx, transform.dy, transform.dz)
+end
+
 local function ensureLightOrbit()
     local light = State.project.light
     if not light.orbit then light.orbit = tUtil.orbitFromDir(light.direction) end
@@ -549,7 +557,10 @@ local function showTransformWorktree()
         if changed then transform.dz = value; draftChanged = true end
     end
     tImGui.PopItemWidth()
-    if draftChanged then State.gizmoDirty = true end
+    if draftChanged then
+        applyDraftToPreview()
+        State.gizmoDirty = true
+    end
 
     tImGui.BeginDisabled(not State.asset or Operations.isIdentity(transform))
     if tImGui.Button(L('apply_transform') .. '##mfeApplyTransform') then applyTransform() end
@@ -557,7 +568,7 @@ local function showTransformWorktree()
     tImGui.SameLine()
     if tImGui.Button(L('mfe_reset_transform') .. '##mfeResetTransform') then
         resetTransformDraft()
-        if State.preview then State.preview:setPos(0, 0, 0) end
+        applyDraftToPreview()
         State.gizmoDirty = true
     end
     tImGui.TreePop()
@@ -716,6 +727,8 @@ function onInitScene()
         gizmoEntry = {},
         gizmoDirty = false,
         drag = nil,
+        mouseX = 0,
+        mouseY = 0,
     }
     createAxisLines()
     applyCamera()
@@ -736,6 +749,7 @@ function onLoop(delta)
 end
 
 function onTouchDown(key, x, y)
+    State.mouseX, State.mouseY = x, y
     if tImGui.IsAnyWindowHovered() then return end
     if key ~= 0 and key ~= 1 then return end
     if key == 0 and State.asset and State.openWorktree == 'transform' then
@@ -753,17 +767,33 @@ function onTouchDown(key, x, y)
 end
 
 function onTouchMove(key, x, y)
+    State.mouseX, State.mouseY = x, y
     if not State.drag or tImGui.IsAnyWindowHovered() then return end
     if State.drag.kind == 'transform_gizmo' then
-        local deltaX, deltaY, deltaZ = FrameGizmo.updateDrag(State.gizmoEntry,
+        local firstValue, secondValue, thirdValue = FrameGizmo.updateDrag(State.gizmoEntry,
             State.transformMode, State.gizmoEntry.tXformSubsetDrag, x, y, 0)
-        if deltaX then
+        if firstValue then
             local initial = State.drag.initialTransform
-            State.transform.dx = initial.dx + deltaX
-            State.transform.dy = initial.dy + deltaY
-            State.transform.dz = initial.dz + deltaZ
-            if State.preview then State.preview:setPos(deltaX, deltaY, deltaZ) end
-            FrameGizmo.setDragOffset(State.gizmoEntry, State.transformMode, deltaX, deltaY, deltaZ)
+            if State.transformMode == 'position' then
+                State.transform.dx = initial.dx + firstValue
+                State.transform.dy = initial.dy + secondValue
+                State.transform.dz = initial.dz + thirdValue
+                FrameGizmo.setDragOffset(State.gizmoEntry, State.transformMode,
+                    firstValue, secondValue, thirdValue)
+            elseif State.transformMode == 'rotation' then
+                local field = firstValue == 'x' and 'rx' or firstValue == 'y' and 'ry' or 'rz'
+                State.transform.rx = initial.rx
+                State.transform.ry = initial.ry
+                State.transform.rz = initial.rz
+                State.transform[field] = initial[field] + secondValue
+            elseif State.transformMode == 'scale' then
+                local field = firstValue == 'x' and 'sx' or firstValue == 'y' and 'sy' or 'sz'
+                State.transform.sx = initial.sx
+                State.transform.sy = initial.sy
+                State.transform.sz = initial.sz
+                State.transform[field] = math.max(0.001, initial[field] + secondValue)
+            end
+            applyDraftToPreview()
             State.gizmoDirty = true
         end
         return
@@ -792,6 +822,7 @@ function onTouchMove(key, x, y)
 end
 
 function onTouchUp(key, x, y)
+    State.mouseX, State.mouseY = x, y
     if State.drag and State.drag.kind == 'transform_gizmo' then
         State.drag = nil
         State.gizmoDirty = true
@@ -803,7 +834,24 @@ end
 function onTouchZoom(zoom)
     if tImGui.IsAnyWindowHovered() then return end
     local camera = State.project.viewport
-    camera.distance = math.max(1, camera.distance * (1 - zoom * 0.15))
+    local oldDistance = camera.distance
+    local newDistance = math.max(1, oldDistance * (1 - zoom * 0.15))
+    local deltaDistance = oldDistance - newDistance
+    local caz, saz = math.cos(camera.azimuth), math.sin(camera.azimuth)
+    local cel, sel = math.cos(camera.elevation), math.sin(camera.elevation)
+    local dirX, dirY, dirZ = cel * saz, sel, cel * caz
+    local cursorX, cursorY = State.mouseX or 0, State.mouseY or 0
+    local x1, y1, z1 = mbm.to3d(cursorX, cursorY, 100)
+    local x2, y2, z2 = mbm.to3d(cursorX, cursorY, 1000)
+    local rayX, rayY, rayZ = x2 - x1, y2 - y1, z2 - z1
+    local rayLength = math.sqrt(rayX * rayX + rayY * rayY + rayZ * rayZ)
+    if rayLength > 1e-6 then
+        rayX, rayY, rayZ = rayX / rayLength, rayY / rayLength, rayZ / rayLength
+        camera.focusX = camera.focusX + deltaDistance * (dirX + rayX)
+        camera.focusY = camera.focusY + deltaDistance * (dirY + rayY)
+        camera.focusZ = camera.focusZ + deltaDistance * (dirZ + rayZ)
+    end
+    camera.distance = newDistance
     applyCamera()
 end
 
@@ -811,7 +859,7 @@ function onKeyDown(key)
     if key == mbm.getKeyCode('ESC') and State.drag and State.drag.kind == 'transform_gizmo' then
         State.transform = State.drag.initialTransform
         State.drag = nil
-        if State.preview then State.preview:setPos(0, 0, 0) end
+        applyDraftToPreview()
         State.gizmoDirty = true
         return
     end
