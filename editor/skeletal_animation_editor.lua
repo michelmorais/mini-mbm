@@ -11245,7 +11245,8 @@ function onInitScene()
         setWorkspace('animation')
         setStatus(string.format(tLang.L('swl_articulated_convert_success_fmt'),
             applyResult and applyResult.boneCount or #plan.bones,
-            applyResult and applyResult.vertexCount or #plan.edits),false,true)
+            applyResult and applyResult.vertexCount or #plan.edits,
+            applyResult and applyResult.prunedInfluences or 0),false,true)
         return true
     end
     state.facialDqsSupported=mbm.get("USE_OPENGL_ES") or mbm.get("USE_DIRECTX9") or

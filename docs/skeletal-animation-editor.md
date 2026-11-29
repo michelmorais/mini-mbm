@@ -32,12 +32,15 @@ diagnostic overlays hidden until the user explicitly opens a worktree.
 inside the currently loaded MSH. The editor samples the already implemented runtime articulated
 evaluator, so pivot transforms, parent-part hierarchy, channel masks, and articulated easing are
 not reimplemented in the editor. The original articulated sections remain in the asset. When the
-mesh already has canonical skeletal weights, one proxy child bone is generated for each original
-bone influence used by each mapped Part; the existing influence names and weights are remapped to
-those proxies without rigidifying the vertices. The converted clip animates each proxy in the
-original bone's local bind space, so old skeletal clips keep targeting the original bones while
-the new clip reproduces the articulated motion through the proxies. For meshes without existing
-weights, the fallback is one auxiliary root bone per Part with a rigid subset weight.
+mesh already has canonical skeletal weights, only Parts whose sampled model transform changes in
+the selected clip receive proxy child bones. Each original influence used by those moving Parts is
+remapped to its corresponding proxy without rigidifying the vertices. Weak moving-Part
+influences below 5% are dropped and the remaining weights are normalized to avoid creating
+proxies for cross-part residue; static Parts keep their original palette entries and weights. The
+converted clip animates each proxy in the original bone's local bind space, so old skeletal clips
+keep targeting the original bones while the new clip reproduces the articulated motion through the
+proxies. For meshes without existing weights, the fallback is one auxiliary root bone per Part
+with a rigid subset weight.
 
 The first slice requires unique Part names, one Part per subset, and Parts on frame 1. It rejects
 zero or negative sampled scales instead of creating an ambiguous asset. If the mesh already has

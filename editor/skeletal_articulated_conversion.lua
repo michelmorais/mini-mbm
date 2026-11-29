@@ -28,6 +28,7 @@
 local M = {}
 local EPSILON = 0.000001
 local MATRIX_TOLERANCE = 0.00001
+local PROXY_MIN_WEIGHT = 0.05
 
 local function call(object, method, ...)
     if not object or type(object[method]) ~= 'function' then
@@ -83,6 +84,14 @@ local function multiplyMatrix(left, right)
         end
     end
     return result
+end
+
+local function matricesDiffer(left, right)
+    if not left or not right then return true end
+    for index = 1, 16 do
+        if math.abs(left[index] - right[index]) > MATRIX_TOLERANCE then return true end
+    end
+    return false
 end
 
 local function determinant3(matrixValue)
@@ -224,6 +233,40 @@ local function readPartWeights(meshDebug, part, bonesByName)
     for name in pairs(sourceNames) do sourceBones[#sourceBones + 1] = bonesByName[name] end
     table.sort(sourceBones, function(left, right) return left.name < right.name end)
     return sourceBones, vertexWeights
+end
+
+local function prepareProxyWeights(part)
+    local sourceByName = {}
+    for _, sourceBone in ipairs(part.sourceBones or {}) do sourceByName[sourceBone.name] = sourceBone end
+    local proxyWeights, proxyNames, dropped = {}, {}, 0
+    for vertexIndex, slots in ipairs(part.vertexWeights or {}) do
+        local strongest, kept, total = nil, {}, 0
+        for _, source in ipairs(slots) do
+            if not strongest or source.weight > strongest.weight then strongest = source end
+            if source.weight >= PROXY_MIN_WEIGHT then
+                kept[#kept + 1] = {name=source.name, weight=source.weight}
+                total = total + source.weight
+            else
+                dropped = dropped + 1
+            end
+        end
+        if #kept == 0 and strongest then
+            kept[1] = {name=strongest.name, weight=1}
+            total = 1
+        elseif total > EPSILON then
+            for _, source in ipairs(kept) do source.weight = source.weight / total end
+        end
+        proxyWeights[vertexIndex] = kept
+        for _, source in ipairs(kept) do
+            proxyNames[source.name] = true
+        end
+    end
+    local proxyBones = {}
+    for name in pairs(proxyNames) do
+        if sourceByName[name] then proxyBones[#proxyBones + 1] = sourceByName[name] end
+    end
+    table.sort(proxyBones, function(left, right) return left.name < right.name end)
+    return proxyBones, proxyWeights, dropped
 end
 
 local function invalid(result, code)
@@ -416,31 +459,8 @@ function M.buildPlan(report, preview, clipIndex, generatedName)
     local okPlay, playing = call(preview, 'playArticulatedAnimation', clip.name, 0, 0, 1)
     if not okPlay or playing ~= true then return nil, 'preview_play_failed' end
     local plan = {version=1, sourceClip=clip, generatedName=generatedName, bones={},
-        keys={}, edits={}, duration=math.max(0, clip.duration), loop=clip.loop}
-    for _, part in ipairs(report.parts) do
-        part.generatedEntries = {}
-        local sourceBones = report.hasWeights and part.sourceBones or {false}
-        for _, sourceBone in ipairs(sourceBones or {}) do
-            local entry = {part=part, sourceBone=sourceBone,
-                sourceName=sourceBone and sourceBone.name or nil,
-                parent=sourceBone and sourceBone.index or 0,
-                translation=sourceBone and {x=0,y=0,z=0} or part.pivot,
-                radius=part.radius, length=part.length}
-            entry.keyId = #plan.bones + 1
-            plan.bones[#plan.bones + 1] = entry
-            part.generatedEntries[#part.generatedEntries + 1] = entry
-            plan.keys[entry.keyId] = {}
-        end
-        for vertexIndex = 1, part.vertexCount do
-            local edit = {vertexIndex, subset=part.subset, part=part}
-            if report.hasWeights then
-                edit.sourceWeights = part.vertexWeights[vertexIndex]
-            else
-                edit.rigidEntry = part.generatedEntries[1]
-            end
-            plan.edits[#plan.edits + 1] = edit
-        end
-    end
+        keys={}, edits={}, samples={}, proxyDroppedInfluences=0,
+        duration=math.max(0, clip.duration), loop=clip.loop}
     for _, time in ipairs(clip.times) do
         local okSeek, seeked = call(preview, 'seekArticulatedAnimation', clip.name, time)
         if not okSeek or seeked ~= true then
@@ -469,32 +489,81 @@ function M.buildPlan(report, preview, clipIndex, generatedName)
                 call(preview, 'disableArticulatedAnimation', clip.name)
                 return nil, 'unsupported_transform'
             end
-            for _, entry in ipairs(part.generatedEntries) do
-                local transform
-                if entry.sourceBone then
-                    if not poseMatrix then
-                        call(preview, 'disableArticulatedAnimation', clip.name)
-                        return nil, 'unsupported_transform'
-                    end
-                    local relative = multiplyMatrix(multiplyMatrix(entry.sourceBone.globalBindMatrix,
-                        poseMatrix), entry.sourceBone.inverseGlobalBindMatrix)
-                    transform = decomposeMatrix(relative)
-                    if not transform or transform.scale.x <= EPSILON or transform.scale.y <= EPSILON or
-                            transform.scale.z <= EPSILON then
-                        call(preview, 'disableArticulatedAnimation', clip.name)
-                        return nil, 'unsupported_transform'
-                    end
-                else
-                    transform = {translation=pivotPosition, rotation=rotation, scale=scale}
-                end
-                local keys = plan.keys[entry.keyId]
-                keys[#keys + 1] = {time=time, translation=transform.translation,
-                    rotation=transform.rotation, scale=transform.scale,
-                    easing=easing, bezier={x1=x1,y1=y1,x2=x2,y2=y2}}
-            end
+            plan.samples[part.id] = plan.samples[part.id] or {}
+            plan.samples[part.id][#plan.samples[part.id] + 1] = {time=time,
+                poseMatrix=poseMatrix, pivotPosition=pivotPosition, rotation=rotation, scale=scale,
+                easing=easing, bezier={x1=x1,y1=y1,x2=x2,y2=y2}}
         end
     end
     call(preview, 'disableArticulatedAnimation', clip.name)
+
+    for _, part in ipairs(report.parts) do
+        local samples = plan.samples[part.id] or {}
+        local animated = not report.hasWeights
+        if report.hasWeights then
+            local firstMatrix = samples[1] and samples[1].poseMatrix
+            for sampleIndex = 2, #samples do
+                if matricesDiffer(firstMatrix, samples[sampleIndex].poseMatrix) then
+                    animated = true
+                    break
+                end
+            end
+        end
+        part.generatedEntries = {}
+        part.articulatedAnimated = animated
+        local proxyBones, proxyWeights, dropped = {}, nil, 0
+        if report.hasWeights and animated then
+            proxyBones, proxyWeights, dropped = prepareProxyWeights(part)
+            plan.proxyDroppedInfluences = plan.proxyDroppedInfluences + dropped
+        end
+        local sourceBones = report.hasWeights and (animated and proxyBones or {}) or {false}
+        for _, sourceBone in ipairs(sourceBones or {}) do
+            local entry = {part=part, sourceBone=sourceBone,
+                sourceName=sourceBone and sourceBone.name or nil,
+                parent=sourceBone and sourceBone.index or 0,
+                translation=sourceBone and {x=0,y=0,z=0} or part.pivot,
+                radius=part.radius, length=part.length}
+            entry.keyId = #plan.bones + 1
+            plan.bones[#plan.bones + 1] = entry
+            part.generatedEntries[#part.generatedEntries + 1] = entry
+            plan.keys[entry.keyId] = {}
+        end
+        if report.hasWeights then
+            if animated then
+                for vertexIndex = 1, part.vertexCount do
+                    local edit = {vertexIndex, subset=part.subset, part=part,
+                        sourceWeights=proxyWeights[vertexIndex]}
+                    plan.edits[#plan.edits + 1] = edit
+                end
+            end
+        else
+            for vertexIndex = 1, part.vertexCount do
+                plan.edits[#plan.edits + 1] = {vertexIndex, subset=part.subset, part=part,
+                    rigidEntry=part.generatedEntries[1]}
+            end
+        end
+        for _, entry in ipairs(part.generatedEntries) do
+            for _, sample in ipairs(samples) do
+                local transform
+                if entry.sourceBone then
+                    if not sample.poseMatrix then return nil, 'unsupported_transform' end
+                    local relative = multiplyMatrix(multiplyMatrix(entry.sourceBone.globalBindMatrix,
+                        sample.poseMatrix), entry.sourceBone.inverseGlobalBindMatrix)
+                    transform = decomposeMatrix(relative)
+                    if not transform or transform.scale.x <= EPSILON or transform.scale.y <= EPSILON or
+                            transform.scale.z <= EPSILON then
+                        return nil, 'unsupported_transform'
+                    end
+                else
+                    transform = {translation=sample.pivotPosition, rotation=sample.rotation, scale=sample.scale}
+                end
+                local keys = plan.keys[entry.keyId]
+                keys[#keys + 1] = {time=sample.time, translation=transform.translation,
+                    rotation=transform.rotation, scale=transform.scale,
+                    easing=sample.easing, bezier=sample.bezier}
+            end
+        end
+    end
     return plan
 end
 
@@ -601,12 +670,15 @@ function M.apply(meshDebug, report, plan)
             if not okUpdate then return false, 'update_key_failed', updateError end
         end
     end
-    local okWeights, weightsChanged, weightsError = call(meshDebug, 'setSkeletalVertexWeightsBatch', plan.edits)
-    if not okWeights or weightsChanged ~= true then
-        return false, 'set_weights_failed', weightsError
+    if #plan.edits > 0 then
+        local okWeights, weightsChanged, weightsError = call(meshDebug, 'setSkeletalVertexWeightsBatch', plan.edits)
+        if not okWeights or weightsChanged ~= true then
+            return false, 'set_weights_failed', weightsError
+        end
     end
     return true, {clipIndex=tonumber(clipIndex), boneCount=#plan.bones,
-        vertexCount=#plan.edits, replacedWeights=report.hasWeights == true}
+        vertexCount=#plan.edits, replacedWeights=report.hasWeights == true,
+        prunedInfluences=plan.proxyDroppedInfluences or 0}
 end
 
 function M.errorKey(code)
