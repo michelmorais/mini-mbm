@@ -1384,7 +1384,10 @@ namespace
         if (!readFacialSections(sections, out.facialAsset, errorOut)) return false;
         if (out.facialAsset.meshId)
         {
-            if (out.typeMe != util::TYPE_MESH_3D || out.frames.size() != 1 || !out.articulatedParts.empty())
+            // Facial and articulated payloads may coexist in the file. The runtime render path
+            // still chooses facial rendering when targets are present, but parsing must preserve
+            // the articulated sections for MeshDebug and round-trip editing.
+            if (out.typeMe != util::TYPE_MESH_3D || out.frames.size() != 1)
             { errorOut = "facial data requires one unchanged 3D frame"; return false; }
             const auto &frame = out.frames[0];
             if (!mbm::facial::validateGeometry(out.facialAsset, frame.position.get(), frame.normal.get(),
