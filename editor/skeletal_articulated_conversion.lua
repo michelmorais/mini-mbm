@@ -27,6 +27,7 @@
 
 local M = {}
 local EPSILON = 0.000001
+local MATRIX_TOLERANCE = 0.00001
 
 local function call(object, method, ...)
     if not object or type(object[method]) ~= 'function' then
@@ -58,6 +59,95 @@ local function quaternion(value)
     if length <= EPSILON then return nil end
     q.x, q.y, q.z, q.w = q.x/length, q.y/length, q.z/length, q.w/length
     return q
+end
+
+local function matrix(value)
+    if type(value) ~= 'table' then return nil end
+    local result = {}
+    for index = 1, 16 do
+        result[index] = tonumber(value[index])
+        if not finite(result[index]) then return nil end
+    end
+    return result
+end
+
+local function multiplyMatrix(left, right)
+    local result = {}
+    for row = 0, 3 do
+        for column = 0, 3 do
+            local value = 0
+            for inner = 0, 3 do
+                value = value + left[row * 4 + inner + 1] * right[inner * 4 + column + 1]
+            end
+            result[row * 4 + column + 1] = value
+        end
+    end
+    return result
+end
+
+local function determinant3(matrixValue)
+    return matrixValue[1] * (matrixValue[6] * matrixValue[11] - matrixValue[7] * matrixValue[10]) -
+        matrixValue[2] * (matrixValue[5] * matrixValue[11] - matrixValue[7] * matrixValue[9]) +
+        matrixValue[3] * (matrixValue[5] * matrixValue[10] - matrixValue[6] * matrixValue[9])
+end
+
+local function quaternionFromRowRotation(matrixValue)
+    local m00, m01, m02 = matrixValue[1], matrixValue[5], matrixValue[9]
+    local m10, m11, m12 = matrixValue[2], matrixValue[6], matrixValue[10]
+    local m20, m21, m22 = matrixValue[3], matrixValue[7], matrixValue[11]
+    local trace = m00 + m11 + m22
+    local q
+    if trace > 0 then
+        local scale = math.sqrt(trace + 1) * 2
+        q = {x=(m21 - m12) / scale, y=(m02 - m20) / scale,
+            z=(m10 - m01) / scale, w=0.25 * scale}
+    elseif m00 > m11 and m00 > m22 then
+        local scale = math.sqrt(1 + m00 - m11 - m22) * 2
+        q = {x=0.25 * scale, y=(m01 + m10) / scale,
+            z=(m02 + m20) / scale, w=(m21 - m12) / scale}
+    elseif m11 > m22 then
+        local scale = math.sqrt(1 + m11 - m00 - m22) * 2
+        q = {x=(m01 + m10) / scale, y=0.25 * scale,
+            z=(m12 + m21) / scale, w=(m02 - m20) / scale}
+    else
+        local scale = math.sqrt(1 + m22 - m00 - m11) * 2
+        q = {x=(m02 + m20) / scale, y=(m12 + m21) / scale,
+            z=0.25 * scale, w=(m10 - m01) / scale}
+    end
+    return quaternion(q)
+end
+
+local function decomposeMatrix(value)
+    local matrixValue = matrix(value)
+    if not matrixValue then return nil end
+    local scale = {
+        math.sqrt(matrixValue[1] * matrixValue[1] + matrixValue[2] * matrixValue[2] + matrixValue[3] * matrixValue[3]),
+        math.sqrt(matrixValue[5] * matrixValue[5] + matrixValue[6] * matrixValue[6] + matrixValue[7] * matrixValue[7]),
+        math.sqrt(matrixValue[9] * matrixValue[9] + matrixValue[10] * matrixValue[10] + matrixValue[11] * matrixValue[11]),
+    }
+    if scale[1] <= EPSILON or scale[2] <= EPSILON or scale[3] <= EPSILON then return nil end
+    local rotation = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}
+    for column = 1, 3 do
+        rotation[column] = matrixValue[column] / scale[1]
+        rotation[4 + column] = matrixValue[4 + column] / scale[2]
+        rotation[8 + column] = matrixValue[8 + column] / scale[3]
+    end
+    local dot01 = rotation[1] * rotation[5] + rotation[2] * rotation[6] + rotation[3] * rotation[7]
+    local dot02 = rotation[1] * rotation[9] + rotation[2] * rotation[10] + rotation[3] * rotation[11]
+    local dot12 = rotation[5] * rotation[9] + rotation[6] * rotation[10] + rotation[7] * rotation[11]
+    if math.max(math.abs(dot01), math.abs(dot02), math.abs(dot12)) > MATRIX_TOLERANCE then return nil end
+    if determinant3(rotation) < 0 then
+        local axis = 1
+        if scale[2] > scale[axis] then axis = 2 end
+        if scale[3] > scale[axis] then axis = 3 end
+        scale[axis] = -scale[axis]
+        local offset = (axis - 1) * 4
+        for column = 1, 3 do rotation[offset + column] = -rotation[offset + column] end
+    end
+    local rotationQuaternion = quaternionFromRowRotation(rotation)
+    if not rotationQuaternion then return nil end
+    return {translation={x=matrixValue[13], y=matrixValue[14], z=matrixValue[15]},
+        rotation=rotationQuaternion, scale={x=scale[1], y=scale[2], z=scale[3]}}
 end
 
 local function addTime(times, value)
@@ -107,6 +197,33 @@ local function sourceKeyParameters(part, clip, time)
         end
     end
     return 0, 0.25, 0.25, 0.75, 0.75
+end
+
+local function readPartWeights(meshDebug, part, bonesByName)
+    local vertexWeights, sourceNames = {}, {}
+    for vertexIndex = 1, part.vertexCount do
+        local ok, name1, weight1, name2, weight2, name3, weight3, name4, weight4 =
+            call(meshDebug, 'getSkeletalVertexWeight', vertexIndex, part.subset)
+        if not ok then return nil, nil, 'weight_read' end
+        local names = {name1, name2, name3, name4}
+        local weights = {weight1, weight2, weight3, weight4}
+        local slots = {}
+        for slot = 1, 4 do
+            local name = names[slot]
+            local weight = tonumber(weights[slot]) or 0
+            if name and weight > EPSILON then
+                if not bonesByName[name] then return nil, nil, 'weight_mapping' end
+                slots[#slots + 1] = {name=name, weight=weight}
+                sourceNames[name] = true
+            end
+        end
+        if #slots == 0 then return nil, nil, 'weight_mapping' end
+        vertexWeights[vertexIndex] = slots
+    end
+    local sourceBones = {}
+    for name in pairs(sourceNames) do sourceBones[#sourceBones + 1] = bonesByName[name] end
+    table.sort(sourceBones, function(left, right) return left.name < right.name end)
+    return sourceBones, vertexWeights
 end
 
 local function invalid(result, code)
@@ -175,14 +292,46 @@ function M.inspect(meshDebug)
     end
 
     local okBind, bindReport = call(meshDebug, 'getSkeletonBindReport', false)
+    local bonesByName = {}
     if okBind and type(bindReport) == 'table' and bindReport.canonical == true then
         result.hasSkeleton = true
         result.skeletonBoneCount = #(bindReport.bones or {})
+        for index, bone in ipairs(bindReport.bones or {}) do
+            if type(bone.name) == 'string' and bone.name ~= '' then
+                bonesByName[bone.name] = {index=index, name=bone.name,
+                    globalBindMatrix=matrix(bone.globalBindMatrix),
+                    inverseGlobalBindMatrix=matrix(bone.inverseGlobalBindMatrix)}
+            end
+        end
     end
     local okWeights, hasWeights = call(meshDebug, 'hasSkeletalVertexWeights')
     result.hasWeights = okWeights and hasWeights == true
     if result.hasWeights then
-        result.warnings[#result.warnings + 1] = 'existing_weights_replace'
+        result.warnings[#result.warnings + 1] = 'existing_weights_proxy'
+        if not result.hasSkeleton then
+            invalid(result, 'weight_mapping')
+        else
+            for _, part in ipairs(result.parts) do
+                local sourceBones, vertexWeights, weightError = readPartWeights(meshDebug, part, bonesByName)
+                if not sourceBones then
+                    invalid(result, weightError or 'weight_mapping')
+                else
+                    local validMatrices = true
+                    for _, sourceBone in ipairs(sourceBones) do
+                        if not sourceBone.globalBindMatrix or not sourceBone.inverseGlobalBindMatrix then
+                            validMatrices = false
+                            break
+                        end
+                    end
+                    if not validMatrices then
+                        invalid(result, 'weight_mapping')
+                    else
+                        part.sourceBones = sourceBones
+                        part.vertexWeights = vertexWeights
+                    end
+                end
+            end
+        end
     end
 
     local okClipCount, clipCount = call(meshDebug, 'getTotalArticulatedAnimations')
@@ -269,11 +418,27 @@ function M.buildPlan(report, preview, clipIndex, generatedName)
     local plan = {version=1, sourceClip=clip, generatedName=generatedName, bones={},
         keys={}, edits={}, duration=math.max(0, clip.duration), loop=clip.loop}
     for _, part in ipairs(report.parts) do
-        plan.bones[#plan.bones + 1] = {part=part, name='art_' .. part.name,
-            parent=0, translation=part.pivot, radius=part.radius, length=part.length}
-        plan.keys[part.id] = {}
+        part.generatedEntries = {}
+        local sourceBones = report.hasWeights and part.sourceBones or {false}
+        for _, sourceBone in ipairs(sourceBones or {}) do
+            local entry = {part=part, sourceBone=sourceBone,
+                sourceName=sourceBone and sourceBone.name or nil,
+                parent=sourceBone and sourceBone.index or 0,
+                translation=sourceBone and {x=0,y=0,z=0} or part.pivot,
+                radius=part.radius, length=part.length}
+            entry.keyId = #plan.bones + 1
+            plan.bones[#plan.bones + 1] = entry
+            part.generatedEntries[#part.generatedEntries + 1] = entry
+            plan.keys[entry.keyId] = {}
+        end
         for vertexIndex = 1, part.vertexCount do
-            plan.edits[#plan.edits + 1] = {vertexIndex, part.name, 1.0, subset=part.subset}
+            local edit = {vertexIndex, subset=part.subset, part=part}
+            if report.hasWeights then
+                edit.sourceWeights = part.vertexWeights[vertexIndex]
+            else
+                edit.rigidEntry = part.generatedEntries[1]
+            end
+            plan.edits[#plan.edits + 1] = edit
         end
     end
     for _, time in ipairs(clip.times) do
@@ -292,6 +457,8 @@ function M.buildPlan(report, preview, clipIndex, generatedName)
             -- transform therefore needs the evaluated pivot position, not the
             -- transformed mesh-origin position plus the raw local pivot. The
             -- latter composes the translation in the wrong order for rotations.
+            local easing, x1, y1, x2, y2 = sourceKeyParameters(part, clip, time)
+            local poseMatrix = matrix(pose.matrix)
             local pivotPosition = vector(pose.pivotPosition, part.pivot.x, part.pivot.y, part.pivot.z)
             local rotation = quaternion(pose.rotation)
             local scale = vector(pose.scale, 1, 1, 1)
@@ -302,10 +469,29 @@ function M.buildPlan(report, preview, clipIndex, generatedName)
                 call(preview, 'disableArticulatedAnimation', clip.name)
                 return nil, 'unsupported_transform'
             end
-            local easing, x1, y1, x2, y2 = sourceKeyParameters(part, clip, time)
-            plan.keys[part.id][#plan.keys[part.id] + 1] = {time=time,
-                translation=pivotPosition, rotation=rotation, scale=scale,
-                easing=easing, bezier={x1=x1,y1=y1,x2=x2,y2=y2}}
+            for _, entry in ipairs(part.generatedEntries) do
+                local transform
+                if entry.sourceBone then
+                    if not poseMatrix then
+                        call(preview, 'disableArticulatedAnimation', clip.name)
+                        return nil, 'unsupported_transform'
+                    end
+                    local relative = multiplyMatrix(multiplyMatrix(entry.sourceBone.globalBindMatrix,
+                        poseMatrix), entry.sourceBone.inverseGlobalBindMatrix)
+                    transform = decomposeMatrix(relative)
+                    if not transform or transform.scale.x <= EPSILON or transform.scale.y <= EPSILON or
+                            transform.scale.z <= EPSILON then
+                        call(preview, 'disableArticulatedAnimation', clip.name)
+                        return nil, 'unsupported_transform'
+                    end
+                else
+                    transform = {translation=pivotPosition, rotation=rotation, scale=scale}
+                end
+                local keys = plan.keys[entry.keyId]
+                keys[#keys + 1] = {time=time, translation=transform.translation,
+                    rotation=transform.rotation, scale=transform.scale,
+                    easing=easing, bezier={x1=x1,y1=y1,x2=x2,y2=y2}}
+            end
         end
     end
     call(preview, 'disableArticulatedAnimation', clip.name)
@@ -331,31 +517,49 @@ function M.apply(meshDebug, report, plan)
     if hasSkeleton then
         for _, bone in ipairs(bindReport.bones or {}) do used[bone.name] = true end
     end
-    local indices = {}
+    local firstBone = true
     for _, entry in ipairs(plan.bones) do
-        entry.name = uniqueBoneName(entry.name, used)
-        for _, edit in ipairs(plan.edits) do
-            if edit[2] == entry.part.name then edit[2] = entry.name end
-        end
+        local baseName = 'art_' .. entry.part.name
+        if entry.sourceName then baseName = baseName .. '_' .. entry.sourceName end
+        entry.name = uniqueBoneName(baseName, used)
+        entry.part.generatedNames = entry.part.generatedNames or {}
+        if entry.sourceName then entry.part.generatedNames[entry.sourceName] = entry.name end
         local ok, index, boneError
-        if not hasSkeleton and #indices == 0 then
+        if not hasSkeleton and firstBone then
             ok, _, boneError = call(meshDebug, 'initializeSkeletalSkeleton', entry.name,
                 entry.translation.x, entry.translation.y, entry.translation.z,
                 entry.radius, entry.length, true)
             index = 1
         else
-            ok, index, boneError = call(meshDebug, 'addSkeletalBone', 0, entry.name,
+            ok, index, boneError = call(meshDebug, 'addSkeletalBone', entry.parent or 0, entry.name,
                 entry.translation.x, entry.translation.y, entry.translation.z,
                 entry.radius, entry.length, true, false)
         end
-        if not ok or (not hasSkeleton and #indices == 0 and not index) or
+        if not ok or (not hasSkeleton and firstBone and not index) or
                 (hasSkeleton and not tonumber(index)) then
             return false, 'add_bone_failed', boneError
         end
         index = tonumber(index) or 1
-        indices[entry.part.id] = index
         entry.index = index
         hasSkeleton = true
+        firstBone = false
+    end
+
+    for _, edit in ipairs(plan.edits) do
+        if edit.sourceWeights then
+            for slot, source in ipairs(edit.sourceWeights) do
+                if slot > 4 then return false, 'weight_mapping_failed' end
+                local generatedName = edit.part.generatedNames[source.name]
+                if not generatedName then return false, 'weight_mapping_failed' end
+                edit[2 + (slot - 1) * 2] = generatedName
+                edit[3 + (slot - 1) * 2] = source.weight
+            end
+        elseif edit.rigidEntry then
+            edit[2] = edit.rigidEntry.name
+            edit[3] = 1.0
+        else
+            return false, 'weight_mapping_failed'
+        end
     end
 
     if not report.hasWeights then
@@ -376,7 +580,7 @@ function M.apply(meshDebug, report, plan)
         if not okTrack or not tonumber(trackIndex) then
             return false, 'add_track_failed', trackError
         end
-        for _, key in ipairs(plan.keys[entry.part.id] or {}) do
+        for _, key in ipairs(plan.keys[entry.keyId] or {}) do
             -- addSkeletalTrack() already creates the required bind key at time zero.
             -- Replace that key with the sampled pose instead of inserting a duplicate.
             local keyIndex
@@ -415,6 +619,7 @@ function M.errorKey(code)
         track_part_missing='swl_articulated_convert_read_failed', key_read='swl_articulated_convert_read_failed',
         no_parts='swl_articulated_convert_no_parts', no_clips='swl_articulated_convert_no_clips',
         invalid_report='swl_articulated_convert_read_failed', clip_missing='swl_articulated_convert_read_failed',
+        weight_read='swl_articulated_convert_weight_mapping', weight_mapping='swl_articulated_convert_weight_mapping',
         preview_missing='swl_articulated_convert_preview_failed', clip_name_empty='swl_articulated_convert_name_required',
         preview_play_failed='swl_articulated_convert_preview_failed', preview_seek_failed='swl_articulated_convert_preview_failed',
         pose_read_failed='swl_articulated_convert_pose_failed', unsupported_transform='swl_articulated_convert_scale_unsupported',
@@ -422,7 +627,8 @@ function M.errorKey(code)
         initialize_weights_failed='swl_articulated_convert_failed',
         add_clip_failed='swl_articulated_convert_failed', add_track_failed='swl_articulated_convert_failed',
         add_key_failed='swl_articulated_convert_failed', update_key_failed='swl_articulated_convert_failed',
-        set_weights_failed='swl_articulated_convert_failed'})[code] or 'swl_articulated_convert_failed'
+        set_weights_failed='swl_articulated_convert_failed', weight_mapping_failed='swl_articulated_convert_weight_mapping'})[code]
+        or 'swl_articulated_convert_failed'
 end
 
 return M
