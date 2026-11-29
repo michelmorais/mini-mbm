@@ -1385,7 +1385,7 @@ namespace
         if (out.facialAsset.meshId)
         {
             if (out.typeMe != util::TYPE_MESH_3D || out.frames.size() != 1 || !out.articulatedParts.empty())
-            { errorOut = "facial data requires one 3D frame without articulated parts"; return false; }
+            { errorOut = "facial data requires one unchanged 3D frame"; return false; }
             const auto &frame = out.frames[0];
             if (!mbm::facial::validateGeometry(out.facialAsset, frame.position.get(), frame.normal.get(),
                     frame.vertexCount, frame.index.get(), frame.indexCount, errorOut)) return false;
@@ -4201,8 +4201,11 @@ namespace mbm
         {
             std::string error;
             const auto &frame = *impl->buffer[0];
-            if (recalculateNormal || impl->buffer.size() != 1 || impl->typeMe != util::TYPE_MESH_3D ||
-                !impl->articulatedParts.empty()) error = "facial save requires unchanged one-frame 3D geometry and normals";
+            // Facial and articulated sections are storage-compatible. The runtime currently
+            // selects the facial render path when facial targets are present, but that runtime
+            // policy must not prevent a lossless MSH round-trip of the articulated payload.
+            if (recalculateNormal || impl->buffer.size() != 1 || impl->typeMe != util::TYPE_MESH_3D)
+                error = "facial save requires unchanged one-frame 3D geometry and normals";
             else facial::validateGeometry(impl->facialAsset, reinterpret_cast<const VEC3 *>(frame.position),
                 impl->headerMesh.hasNorText[0] == HAS_NOR_NO ? nullptr : reinterpret_cast<const VEC3 *>(frame.normal),
                 frame.headerFrame.sizeVertexBuffer, frame.indexBuffer, frame.headerFrame.sizeIndexBuffer, error);
@@ -5570,8 +5573,10 @@ namespace mbm
             return log_util::onFailed(fp, __FILE__, __LINE__, "%s [%s]", facialError.c_str(), fileNamePath);
         if (impl->facialAsset.meshId)
         {
-            if (impl->typeMe != util::TYPE_MESH_3D || impl->buffer.size() != 1 || !impl->articulatedParts.empty())
-                return log_util::onFailed(fp, __FILE__, __LINE__, "facial data requires one 3D frame without articulated parts");
+            // Keep articulated data available to MeshDebug and future mixed render paths. Facial
+            // runtime rendering may still take precedence, but storage must preserve both payloads.
+            if (impl->typeMe != util::TYPE_MESH_3D || impl->buffer.size() != 1)
+                return log_util::onFailed(fp, __FILE__, __LINE__, "facial data requires one unchanged 3D frame");
             const auto &frame = *impl->buffer[0];
             if (!facial::validateGeometry(impl->facialAsset, reinterpret_cast<const VEC3 *>(frame.position),
                     hasNormalFlag == HAS_NOR_NO ? nullptr : reinterpret_cast<const VEC3 *>(frame.normal),

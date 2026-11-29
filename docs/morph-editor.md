@@ -277,6 +277,9 @@ targets must be ready before export. The derived file removes optional normal-ma
 facial runtime uses the geometric normal path for meshes with morph targets. When such a facial MSH
 is loaded, the runtime also ignores optional tangent batches, normal-map material settings, and
 normal texture slots in its in-memory render copy; the source MSH is not rewritten.
+Existing articulated rigid-subset sections are preserved in the derived MSH. They are storage-
+compatible with the facial sections, but the current runtime facial render path takes precedence
+over articulated subset animation when both are present.
 Texture files are not copied; their source references are preserved in the derived MSH. **Preserve
 existing** keeps normal deltas already stored in source targets and writes zero normal deltas for
 new targets; **Recompute from surface** derives normal deltas from the deformed triangle surface

@@ -163,6 +163,10 @@ morphing can still feed GPU skeletal LBS or rigid DQS, so a report may legitimat
 morphing together with GPU DQS. Facial weights and clip time remain instance state, while target
 deltas and clips remain immutable mesh-asset data.
 
+MSH V11 may also preserve facial sections together with articulated rigid-subset sections. This is
+storage compatibility only: when both payload families are present, the current runtime facial
+render path takes precedence and does not apply articulated subset transforms.
+
 Mesh V11 can also name one autoplay clip in optional `SECTION_AUTOPLAY_ANIMATION` (44). A newly
 loaded `MESH` starts the selected skeletal clip after its animation data is ready. Frame and
 articulated clips use the same selection section and can be selected from Mesh Debug; autoplay

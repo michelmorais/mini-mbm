@@ -716,8 +716,10 @@ the existing animation payloads. An unset selection is represented by omitting t
 
 ### Facial sections 45-46, version 1
 
-Facial data is optional and is associated with the frame-0 vertex order. At most one target section
-and one clip section may occur. The two sections carry the same nonzero `meshId`, and the target
+Facial data is optional and is associated with the frame-0 vertex order. It may coexist with the
+optional rigid/articulated sections 12-13; those sections remain storage-compatible even though
+the current runtime render dispatch does not compose rigid subset transforms with facial morphing.
+At most one target section and one clip section may occur. The two sections carry the same nonzero `meshId`, and the target
 section's `geometrySignature` must match the loaded frame-0 positions, normals, and indices. The
 signature is a 64-bit FNV-1a hash over the vertex/index counts, normal-presence flag, little-endian
 float bit patterns (signed zero canonicalized), and 16-bit index values. It detects changes to the
@@ -761,7 +763,8 @@ The first key time is exactly `0` and the final key time is exactly `duration`. 
 payloads are validated as UTF-8. Section payloads are capped at 64 MiB, target count at 256,
 vertex count at 1,000,000, clip count at 256, and total sampled weights at 1,000,000. Unsupported
 versions, duplicate/orphan sections, invalid identities, non-finite values, topology mismatches,
-and truncated payloads are fatal load errors. Facial edits that would reorder, resize, or otherwise
+and truncated payloads are fatal load errors. The presence of articulated sections is not itself a
+facial-load error. Facial edits that would reorder, resize, or otherwise
 change frame-0 geometry are rejected until a remapping implementation exists; ordinary load/save
 preserves the sections byte-for-byte semantically.
 Adding a facial target to a MeshDebug candidate appends a zero weight to every existing facial
@@ -779,8 +782,11 @@ remain owned by the shared cached mesh asset.
 ### Reader compatibility
 
 Loaders require explicit support for each section type and version; unsupported
-sections are rejected rather than silently ignored. This applies to canonical
-skeletal sections 41–43 and autoplay section 44.
+sections are rejected rather than silently ignored. This applies to articulated sections 12-13,
+canonical skeletal sections 41–43, and autoplay section 44. Facial sections 45-46 may be loaded
+alongside articulated sections and are retained on save. When a runtime `MESH` contains both
+payload families, the existing facial render path takes precedence; mixed facial/rigid-articulated
+rendering remains a separate runtime feature.
 
 There is deliberately no legacy skeletal writer mode. Readers, writers, structs, enum members,
 storage, and public Mesh Debug APIs for retired numeric types 11 and 40 have been removed. A file

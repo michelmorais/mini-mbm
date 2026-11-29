@@ -110,7 +110,7 @@ namespace
         c.keys={{0,{0,0}},{1,{1,0.5f}}}; a.clips.push_back(c);
         return a;
     }
-    bool makeFixture(bool indexed, bool skeletal, const char *file)
+    bool makeFixture(bool indexed, bool skeletal, bool articulated, const char *file)
     {
         std::filesystem::create_directories(directory);
         MESH_MBM_DEBUG mesh;
@@ -139,6 +139,27 @@ namespace
                 !mesh.addSkeletalKey(0,0,1,&index,error,sizeof(error)) ||
                 !mesh.updateSkeletalKey(0,0,index,1,VEC3(100,0,0),0,0,0,1,VEC3(1,1,1),0,0,0,1,1,error,sizeof(error)))
             { std::fprintf(stderr,"fixture skeleton: %s\n",error); return false; }
+        }
+        if (articulated)
+        {
+            if (mesh.initializeArticulatedParts() != 1)
+            {
+                std::fprintf(stderr,"fixture articulated parts: initialization failed\n");
+                return false;
+            }
+            const auto *part = mesh.getArticulatedPart(0);
+            if (!part || mesh.addArticulatedAnimation("rigid",1.0f,1.0f,0,true,
+                    util::ARTICULATED_BLEND_ABSOLUTE,error,sizeof(error)) != 1 ||
+                mesh.addArticulatedTrack(0,part->partId,util::ARTICULATED_CHANNEL_POSITION,
+                    error,sizeof(error)) != 1 ||
+                !mesh.addArticulatedKey(0,0,
+                    0.0f, 0.0f,0.0f,0.0f,
+                    0.0f,0.0f,0.0f,1.0f,
+                    1.0f,1.0f,1.0f,error,sizeof(error)))
+            {
+                std::fprintf(stderr,"fixture articulated animation: %s\n",error);
+                return false;
+            }
         }
         if (mesh.addAnimation("default", 0, 0, 0.0f, TYPE_ANIMATION_PAUSED, error, sizeof(error)) <= 0)
         {
@@ -179,8 +200,10 @@ namespace
             layout.valid && layout.textureWidth==4096 && layout.rowsPerVertexBlock==9 &&
             layout.rowsPerTarget==18 && layout.textureHeight==108,
             "GPU morph layout tiles Megan-scale vertices and normals");
-        expect(makeFixture(true,true,"indexed.msh"),"create indexed skinned facial fixture");
-        expect(makeFixture(false,false,"vertices.msh"),"create VB facial fixture");
+        expect(makeFixture(true,true,false,"indexed.msh"),"create indexed skinned facial fixture");
+        expect(makeFixture(false,false,false,"vertices.msh"),"create VB facial fixture");
+        expect(makeFixture(true,true,true,"indexed-articulated.msh"),
+            "create indexed skinned facial fixture with articulated payload");
         FILE_DATA original;
         if (!read(directory/"indexed.msh",original)) { expect(false,"read fixture"); return; }
         const auto targetSection=std::find_if(original.sections.begin(),original.sections.end(),
@@ -211,6 +234,22 @@ namespace
             mesh.getSkeletalClip(0,skeletalClip) && skeletalClip.duration==1.0f &&
             skeletalClip.trackCount==1,
             "debug skeletal clip metadata survives facial load");
+        MESH_MBM_DEBUG articulatedFacial;
+        expect(articulatedFacial.loadV11((directory/"indexed-articulated.msh").string().c_str()),
+            "load facial asset with articulated payload");
+        expect(articulatedFacial.getFacialMeshId()!=0 &&
+            articulatedFacial.getTotalFacialTargets()==2 &&
+            articulatedFacial.getTotalArticulatedParts()==1 &&
+            articulatedFacial.getTotalArticulatedAnimations()==1,
+            "facial and articulated payloads survive load together");
+        expect(save(articulatedFacial,"indexed-articulated-roundtrip.msh",true),
+            "save facial asset with articulated payload");
+        MESH_MBM_DEBUG articulatedReload;
+        expect(articulatedReload.loadV11((directory/"indexed-articulated-roundtrip.msh").string().c_str()) &&
+            articulatedReload.getTotalFacialTargets()==2 &&
+            articulatedReload.getTotalArticulatedParts()==1 &&
+            articulatedReload.getTotalArticulatedAnimations()==1,
+            "reload facial and articulated payloads together");
         expect(std::strcmp(mesh.getFacialTargetName(0),"jawOpen")==0 &&
             std::strcmp(mesh.getFacialTargetConvention(0),"test")==0 &&
             mesh.getFacialTargetId(0)==100,
@@ -475,7 +514,8 @@ int runFacialPerformanceBenchmark()
 bool beginFacialRuntimeTests(const mbm::SCENE *scene, bool dqs)
 {
     failures=0; tick=0; asyncDone=false; asyncOk=false;
-    if (!makeFixture(true,true,"runtime.msh") || !makeFixture(false,false,"async.msh")) return false;
+    if (!makeFixture(true,true,false,"runtime.msh") ||
+        !makeFixture(false,false,false,"async.msh")) return false;
     first=std::make_unique<mbm::MESH>(scene,true,false);
     second=std::make_unique<mbm::MESH>(scene,true,false);
     asyncMesh=std::make_unique<mbm::MESH>(scene,true,false);
