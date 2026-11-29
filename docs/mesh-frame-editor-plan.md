@@ -1,0 +1,558 @@
+# Plano: Mesh Frame Editor
+
+## 1. Objetivo
+
+Criar um editor orientado à autoria de uma única mesh, com foco em edição de
+frames, subsets, geometria, UVs, normais e transformação direta na viewport.
+O editor deverá permitir começar de uma mesh existente, criar uma mesh nova a
+partir de primitivas ou combinar as duas abordagens.
+
+O MeshDebug continuará sendo a ferramenta de inspeção e processamento de várias
+meshes. A janela **Bulk Window / Apply All** permanece nele, incluindo as
+operações em lote de transformação, frame, UV, material, shader, física e
+normais.
+
+Este documento é um plano de discovery e implementação; não altera ainda o
+código dos editores.
+
+## 2. Problema e resultado esperado
+
+Hoje o MeshDebug concentra duas experiências diferentes:
+
+1. inspeção e processamento de muitos arquivos;
+2. autoria detalhada de uma mesh, distribuída em worktrees como
+   **Transform**, **Frame** e **Normals**.
+
+A segunda experiência precisa de seleção, histórico, gizmos, criação de
+geometria e manipulação direta na viewport. O resultado esperado é um editor
+mais fluido, no qual uma alteração visual seja atualizada imediatamente em
+memória e só seja persistida quando o usuário escolher salvar ou exportar.
+
+## 3. Decisões de escopo
+
+### Decisões confirmadas
+
+- O novo editor trabalha principalmente com uma mesh selecionada.
+- O MeshDebug mantém o processamento em lote pela Bulk Window.
+- Os worktrees individuais de Transform, Frame e Normal migram para o novo
+  editor.
+- O novo editor terá criação de primitivas 3D e geração de UVs.
+- O novo editor poderá carregar uma mesh base, criar uma mesh própria ou
+  adicionar geometria como frame/subset.
+- O editor terá projetos com criar, carregar, salvar, desfazer e refazer.
+- A viewport permitirá transformação e rotação diretamente sobre a mesh.
+- A disposição visual seguirá o MeshDebug: operações à esquerda, câmera no
+  canto superior direito e luz no canto inferior direito.
+
+### Propostas para validação durante a implementação
+
+- Nome de trabalho: **Mesh Frame Editor**.
+- Atalho: `mesh_frame_editor`.
+- Extensão de projeto: `*.mfmesh` ou `*.meshproj`; a extensão final deve ser
+  decidida antes da implementação da persistência.
+- O projeto deve armazenar uma representação editável própria, e não apenas um
+  caminho para um MSH e uma sequência de comandos. Isso torna o projeto
+  reabrível mesmo depois que o arquivo de origem mudar.
+- O MSH continua sendo o formato de exportação/runtime; o projeto é o formato
+  de autoria.
+
+## 4. Limite entre os editores
+
+| Responsabilidade | Mesh Frame Editor | MeshDebug |
+|---|---:|---:|
+| Editar uma mesh/frame/subset | Sim | Não como fluxo principal após a migração |
+| Criar primitivas, revolução e extrusão | Sim | Não |
+| Gizmo e arraste direto na viewport | Sim | Apenas compatibilidade durante a transição |
+| Editar normais de uma mesh | Sim | Não como worktree individual |
+| Importar frame/subset para uma mesh | Sim | Manter somente o que for necessário ao fluxo em lote/diagnóstico |
+| Carregar pasta com muitas meshes | Não | Sim |
+| Apply All / Bulk Window | Não | Sim, sem redução de capacidade |
+| Diagnóstico, auditoria e simplificação em lote | Não | Sim |
+| Exportar MSH | Sim, para a mesh do projeto | Sim, para operações existentes |
+
+A migração não deve apagar as APIs compartilhadas. Módulos como
+`mesh_debug_transform.lua` e `mesh_debug_normals.lua` podem ser reutilizados
+como lógica de domínio, mas a UI do novo editor deve ser independente da árvore
+de worktrees do MeshDebug.
+
+## 5. Layout e experiência de uso
+
+### Layout base
+
+- Painel esquerdo: menu de operações, projeto, frames, subsets, propriedades,
+  primitivas, UV, transformação, normais, revolução e extrusão.
+- Área central: viewport 3D principal, com wireframe opcional, eixos, seleção,
+  origem/pivô e feedback de operação.
+- Canto superior direito: janela de câmera.
+- Canto inferior direito: janela de luz.
+- A câmera e a luz devem seguir os controles e a linguagem visual já usados no
+  MeshDebug.
+
+### Seleção e interação direta
+
+O fluxo principal deve ser:
+
+1. passar o mouse sobre a viewport;
+2. detectar mesh, frame, subset ou componente selecionável;
+3. destacar o alvo sob o cursor;
+4. clicar para selecionar;
+5. arrastar para mover, rotacionar ou usar o gizmo ativo;
+6. atualizar a prévia em memória durante o gesto;
+7. confirmar uma única operação no mouse-up, gerando um único passo de Undo.
+
+O editor deve distinguir claramente:
+
+- seleção da mesh inteira;
+- seleção de um frame;
+- seleção de um subset;
+- seleção de uma primitiva ou perfil em edição;
+- seleção de vértices, quando o modo de normais ou edição de geometria exigir.
+
+Operações incompletas devem poder ser canceladas com Escape. Um arraste
+cancelado não entra no histórico.
+
+### Atualização sem salvamento intermediário
+
+O estado editável deve viver em memória. A viewport não deve depender de o
+usuário salvar um MSH temporário para continuar trabalhando.
+
+Durante a implementação deve ser feito um spike para substituir o fluxo atual
+de preview baseado em salvar um arquivo temporário e recarregá-lo. Se o backend
+de render ainda exigir um caminho, esse arquivo poderá existir como cache
+interno, invisível ao usuário e recriado somente quando a geometria mudar; ele
+não será o mecanismo de persistência, nem interromperá o fluxo de edição.
+
+## 6. Projetos, histórico e persistência
+
+### Menu File
+
+- New Project / Criar projeto.
+- Open Project / Carregar projeto.
+- Save / Salvar.
+- Save As / Salvar como.
+- Import Mesh / Carregar mesh base.
+- Export MSH / Exportar MSH.
+- Close Project / Fechar projeto.
+
+Ao criar um projeto, a cena começa vazia e oferece ações de adicionar
+primitiva, revolução, extrusão ou importação de uma mesh existente.
+
+### Modelo de projeto
+
+O projeto deve conter, no mínimo:
+
+- versão do schema;
+- nome e caminho do projeto;
+- caminhos relativos das texturas;
+- mesh editável, com frames e subsets na ordem apresentada;
+- posição, rotação, escala e pivô por objeto quando aplicável;
+- materiais e texturas primárias/extras;
+- UVs, normais e modo de desenho/culling;
+- configurações de câmera, luz e viewport que sejam consideradas parte do
+  trabalho;
+- histórico somente em memória, sem serializar a pilha inteira de Undo/Redo.
+
+O carregamento deve validar o schema, migrar versões conhecidas e rejeitar
+projetos incompletos sem substituir o projeto atual.
+
+### Undo/Redo
+
+Toda operação autoral deve ser transacional:
+
+- edição numérica confirmada: um passo;
+- arraste completo: um passo;
+- criação de primitiva: um passo;
+- importação de frame/subset: um passo;
+- edição de vários vértices/normais por uma ação: um passo;
+- preview durante o arraste: não cria passos intermediários.
+
+O padrão de histórico do Image Mesh Editor, com cópia do estado anterior e
+limite finito de operações, é uma boa referência. A quantidade máxima deve ser
+configurável no modelo, com um valor inicial recomendado de 40 operações.
+
+## 7. Geometria e primitivas
+
+O painel **Add Primitive** deve oferecer:
+
+| Forma | Controles mínimos | UV padrão |
+|---|---|---|
+| Cubo | largura, altura, profundidade, segmentos e bevel/chamfer | seis faces com costuras explícitas |
+| Esfera | raio, segmentos, anéis, faixa angular | longitude/latitude com seam duplicado |
+| Meia esfera / calota | raio, ângulo inicial/final, segmentos e anéis | mesma parametrização da esfera, limitada à faixa |
+| Cilindro | raio, altura, segmentos, tampas e orientação | faixa lateral cilíndrica + UV planar nas tampas |
+| Cone | raio, altura, segmentos, tampa e orientação | faixa lateral com tratamento do ápice + tampa planar |
+| Pirâmide | número de lados, largura/raio, altura e tampas | projeção por face ou planificação configurável |
+| Plano | largura, altura, orientação e subdivisões | projeção planar, com flip e rotação |
+| Toro | raio maior, raio menor, segmentos maior/menor e arco opcional | dois ciclos paramétricos, U/V normalizados |
+
+Regras comuns:
+
+- UVs devem ser finitas, previsíveis e, por padrão, ficar em `[0, 1]`.
+- Costuras de UV não podem compartilhar vértices quando isso produziria
+  interpolação incorreta.
+- Polos de esfera e calota devem evitar triângulos degenerados sempre que a
+  parametrização escolhida permitir.
+- Normais devem ser geradas de forma coerente com a intenção da forma:
+  suavizadas em superfícies curvas e separadas em quinas/tampas quando
+  necessário.
+- A geração deve respeitar o limite de vértices por frame do MSH e informar o
+  custo antes de confirmar uma resolução muito alta.
+- Cada primitiva deve poder ser criada diretamente como novo frame/subset ou
+  como objeto intermediário que depois será aplicado ao projeto.
+
+### Bevel/chamfer e referência do Image Mesh Editor
+
+O Image Mesh Editor deve ser usado como referência para:
+
+- perfil de chanfro e cantos arredondados;
+- separação entre frente, costas e laterais;
+- mapeamento UV consistente nas faixas laterais;
+- preservação de normais e costuras nos limites.
+
+Isso não significa importar a semântica de regiões e mapas de altura para o
+novo editor. A primeira entrega deve priorizar:
+
+- bevel de cubo, com largura, segmentos, arredondamento e seleção de faces;
+- perfil de borda de plano, caso o plano seja convertido em uma superfície com
+  espessura;
+- UVs de frente, costas e laterais sem sobreposição acidental.
+
+Bevels arbitrários por seleção de arestas podem ficar para uma fase posterior,
+depois que o modelo de topologia estiver validado.
+
+## 8. Revolução e extrusão
+
+### Revolução
+
+O usuário cria ou edita um perfil 2D e escolhe:
+
+- eixo de revolução;
+- ângulo inicial e final;
+- número de segmentos;
+- fechamento das extremidades;
+- suavização das normais;
+- modo de UV.
+
+O mapeamento recomendado é `U` ao redor do eixo e `V` ao longo do perfil. A
+costura deve ser duplicada no fechamento angular. Perfil inválido, raio
+negativo, segmento insuficiente ou triângulo degenerado deve ser reportado
+antes de substituir a geometria.
+
+### Extrusão
+
+A primeira versão deve suportar extrusão de um perfil planar fechado ao longo de
+um eixo ou vetor:
+
+- profundidade ou início/fim;
+- tampas aberta/fechada;
+- material da frente, costas e paredes;
+- bevel opcional de entrada/saída;
+- UV planar nas tampas e UV longitudinal nas paredes.
+
+Extrusão ao longo de uma curva, sweep com perfil secundário e operações
+booleanas ficam fora do MVP, mas o modelo deve não impedir essa evolução.
+
+## 9. Worktrees migrados do MeshDebug
+
+### Transformação
+
+Migrar para o novo editor:
+
+- translação, rotação, escala e centralização;
+- escala por proporção e por dimensões exatas;
+- inversão por eixo;
+- seleção de frame/subset como alvo;
+- gizmo moderno na viewport;
+- arraste de subset diretamente na cena;
+- preview antes de aplicar;
+- validações para meshes articuladas/esqueléticas.
+
+O novo editor deve substituir o fluxo limitado de Transform por uma experiência
+orientada à viewport. A lógica matemática existente pode ser reaproveitada e
+testada separadamente.
+
+### Frame
+
+Migrar o fluxo autoral do worktree Frame:
+
+- listar frames e subsets com contagem de vértices/índices;
+- adicionar e remover frame;
+- adicionar e remover subset;
+- reordenar subsets;
+- mesclar subsets compatíveis;
+- importar frame de outra mesh;
+- importar subset de outra mesh;
+- escolher entre importação compatível, rígida ou sem skinning quando aplicável;
+- selecionar o frame/subset que recebe uma primitiva criada;
+- confirmar ou cancelar operações pendentes.
+
+Filtros de preview e operações estritamente diagnósticas do MeshDebug devem ser
+avaliados separadamente; não devem ser carregados para o novo editor apenas por
+estarem próximos do worktree Frame.
+
+### Normais
+
+Migrar o fluxo individual de normais:
+
+- visualizar normais e seu estado;
+- editar componentes de uma normal quando necessário;
+- inverter normais;
+- recalcular por método selecionado;
+- aplicar a um vértice, subset ou frame conforme o contexto;
+- revisar a prévia antes de confirmar quando a operação for destrutiva;
+- invalidar/atualizar wireframe, tangentes e materiais dependentes.
+
+As operações de normais para todas as meshes continuam na Bulk Window do
+MeshDebug.
+
+## 10. Carregar, combinar e exportar mesh
+
+### Mesh base
+
+Ao carregar um MSH, o editor deve:
+
+1. criar um snapshot editável do asset;
+2. preservar todos os frames e subsets por padrão;
+3. preservar materiais, texturas, UVs, normais, índices e metadados suportados;
+4. selecionar um frame/subset inicial de forma previsível;
+5. ajustar a câmera aos bounds da mesh;
+6. indicar claramente alterações não salvas.
+
+### Adicionar como frame ou subset
+
+O usuário deve poder importar uma mesh ou selecionar outra mesh carregada e
+escolher:
+
+- adicionar como novo frame;
+- adicionar os subsets em um frame existente;
+- adicionar um único subset;
+- copiar materiais/texturas junto;
+- remapear ou manter caminhos relativos;
+- usar compatibilidade estrita, rigid bone ou unskinned conforme as regras
+  existentes da API.
+
+Quando a topologia ou o contrato de skinning não permitirem a operação, o
+editor deve apresentar o motivo e não alterar o projeto.
+
+### Exportação
+
+- Exportação explícita para MSH v11.
+- Opção para manter texturas por caminho relativo.
+- Preparação/recalculo de normais e tangentes somente quando solicitado ou
+  necessário para garantir um asset válido.
+- Validação do limite de vértices, índices, UVs, normais e frames antes de
+  escrever o arquivo.
+- O export não deve limpar o estado de Undo/Redo nem substituir o projeto
+  aberto.
+
+## 11. Arquitetura de implementação proposta
+
+O editor deve ser uma entrada Lua independente, seguindo o padrão dos demais
+editores ImGui:
+
+```text
+editor/mesh_frame_editor.lua       # entry point e ciclo ImGui
+editor/mesh_frame_model.lua        # estado editável, seleção e validação
+editor/mesh_frame_io.lua           # criar/carregar/salvar projeto
+editor/mesh_frame_history.lua      # Undo/Redo transacional
+editor/mesh_frame_primitives.lua   # cubo, esfera, cilindro, cone, etc.
+editor/mesh_frame_uv.lua           # projeções, seams e regras de UV
+editor/mesh_frame_operations.lua   # extrusão, revolução, bevel e transforms
+editor/mesh_frame_view.lua         # câmera, picking, gizmos e viewport
+editor/mesh_frame_import.lua       # mesh base, frame/subset e materiais
+```
+
+Reuso recomendado:
+
+- `editor_utils.lua` para janelas, paths, mensagens e utilidades;
+- `lang/language.lua` para localização;
+- `mesh_debug_transform.lua` para matemática validada de transformação;
+- `mesh_debug_transform_gizmo.lua` como ponto de partida para o gizmo;
+- `mesh_debug_normals.lua` e `mesh_debug_normal_preview.lua` para políticas de
+  normais e revisão;
+- regras de bevel/UV do Image Mesh Editor como referência ou módulo comum,
+  somente depois de separar o que é específico de imagem.
+
+O editor deve manter o número de `local` do chunk principal baixo. Helpers de
+geometria, IO e histórico devem ficar em módulos separados para evitar o limite
+de 200 locais do Lua 5.4.
+
+Toda chamada protegida deve passar pelo wrapper `dpCall`, e nenhum trabalho
+caro deve ser repetido enquanto o editor estiver ocioso. Geração de geometria,
+recalculo de normais, cópia de snapshots, upload de buffers e validações globais
+devem ser acionados por dirty flags, alterações de entrada ou ações explícitas.
+
+## 12. Roadmap por fases
+
+### Fase 0 - decisões e spike de preview
+
+- fechar nome, atalho e extensão do projeto;
+- inventariar exatamente todos os controles dos worktrees Frame, Transform e
+  Normal;
+- provar preview de um `meshDebug` editável sem exigir salvamento manual;
+- definir o contrato de picking e o que é mesh/frame/subset selecionável;
+- criar fixtures pequenas para cada primitiva e cada UV seam.
+
+### Fase 1 - casca do editor e projeto
+
+- adicionar entrada do launcher;
+- criar layout de três áreas;
+- implementar New/Open/Save/Save As;
+- criar modelo de projeto, validação e paths relativos;
+- implementar Undo/Redo;
+- carregar e visualizar uma mesh base.
+
+### Fase 2 - viewport e transformação
+
+- câmera orbit/pan/zoom e fit bounds;
+- seleção por hover/click;
+- gizmo de translação/rotação/escala;
+- transformação de mesh, frame e subset;
+- commit no mouse-up, cancelamento por Escape e histórico;
+- wireframe e destaque do alvo.
+
+### Fase 3 - frames, subsets e importação
+
+- lista de frames/subsets;
+- adicionar/remover/reordenar/mesclar;
+- importar frame/subset;
+- preservar materiais, UVs e skinning compatível;
+- exportar MSH de um projeto.
+
+### Fase 4 - normais e materiais
+
+- editor de normais;
+- flip/recompute/review;
+- visualização de normais;
+- atualização de tangentes e caches quando necessário;
+- edição básica de texturas e slots de material.
+
+### Fase 5 - primitivas e UVs
+
+- plano e cubo;
+- cilindro e cone;
+- esfera, meia esfera e calota;
+- pirâmide;
+- toro;
+- UV mapping, seams, flips, escalas e diagnósticos de sobreposição;
+- bevel/chamfer de cubo e borda de plano.
+
+### Fase 6 - revolução e extrusão
+
+- editor de perfil;
+- geração por revolução;
+- extrusão planar;
+- tampas, paredes, materiais e UVs;
+- validação de degeneração e limites.
+
+### Fase 7 - migração e limpeza do MeshDebug
+
+- retirar da UI do MeshDebug os worktrees individuais já cobertos;
+- manter o Bulk Window funcional e coberto por regressão;
+- preservar links e mensagens de migração para o novo editor;
+- atualizar inventário de editores e documentação;
+- separar módulos comuns de UI específica.
+
+## 13. Critérios de aceite
+
+O MVP será considerado funcional quando:
+
+- um projeto vazio puder criar, salvar, fechar e reabrir uma mesh;
+- uma mesh base puder ser carregada, editada e exportada sem perda de frames,
+  subsets, materiais, UVs ou normais suportados;
+- Undo/Redo funcionar para transformações, importações, primitivas, extrusão e
+  revolução;
+- o arraste na viewport atualizar a prévia em memória e registrar uma única
+  operação ao terminar;
+- todos os sete grupos de formas solicitados estiverem disponíveis, incluindo
+  meia esfera/calota;
+- as UVs passarem por testes de faixa, seam, orientação e ausência de valores
+  não finitos;
+- frame/subset puder ser criado a partir de uma primitiva ou importado de outra
+  mesh;
+- normais puderem ser visualizadas, invertidas e recalculadas;
+- a Bulk Window do MeshDebug continuar aplicando as operações em lote existentes;
+- o editor ocioso não reconstruir geometria, copiar snapshots ou fazer uploads
+  continuamente;
+- o fluxo passar por verificação nos backends suportados relevantes, começando
+  por Linux/OpenGL ES e repetindo em Windows/macOS quando houver build;
+- projetos inválidos, meshes incompatíveis e limites excedidos falharem sem
+  corromper o estado atual.
+
+## 14. Testes planejados
+
+### Testes puros Lua
+
+- contagem de vértices/índices por primitiva;
+- winding e orientação das normais;
+- UVs em faixa e costuras duplicadas;
+- esfera/calota sem triângulos inválidos;
+- cilindro/cone com tampas opcionais;
+- revolução com perfil aberto/fechado;
+- extrusão com e sem tampas;
+- bevel/chamfer dentro dos bounds;
+- validação e migração do schema;
+- Undo/Redo e cancelamento de transação.
+
+### Smoke tests com engine
+
+- carregar e renderizar uma mesh importada;
+- criar cada primitiva e exportar/recarregar MSH;
+- editar um subset via gizmo e validar bounds;
+- copiar frame/subset com os três modos de compatibilidade;
+- visualizar/recalcular normais;
+- confirmar que o preview permanece correto sem salvar manualmente;
+- verificar contadores de rebuild/upload durante idle;
+- verificar que MeshDebug Bulk Window não regrediu.
+
+### Testes manuais
+
+- picking em mesh sobreposta e subsets próximos;
+- arraste, rotação, snap e cancelamento;
+- câmera/luz e layout em diferentes tamanhos de janela;
+- UVs sobre texturas atlas e texturas com transparência;
+- meshes grandes próximas ao limite de 65.535 vértices por frame;
+- assets com múltiplos frames, subsets, skinning e texturas extras.
+
+## 15. Riscos e dúvidas em aberto
+
+1. **Preview em memória:** o fluxo atual de algumas prévias usa MSH temporário.
+   O spike da Fase 0 precisa decidir entre uma API de preview em memória e um
+   cache temporário interno.
+2. **Modelo de projeto:** ainda é necessário confirmar se o projeto será um
+   snapshot completo ou se também guardará referência opcional à mesh original.
+3. **Topologia do bevel:** bevel de cubo/plane é viável no MVP; bevel arbitrário
+   por aresta exige definir uma representação topológica mais geral.
+4. **Piramide e UV:** deve ser escolhida a política padrão entre projeção por
+   face e atlas planificado.
+5. **Calota:** é necessário confirmar se calota significa uma faixa esférica
+   arbitrária ou somente um corte a partir do polo.
+6. **Meshes esqueléticas:** transformações inteiras, frames importados e
+   subsets rígidos precisam manter as restrições de skeleton/weights já
+   existentes.
+7. **Materiais por primitiva:** decidir se uma primitiva nasce com um material
+   único ou se o usuário pode criar subsets por face desde o primeiro passo.
+8. **Padrão de seleção:** confirmar se o clique em uma face deve selecionar o
+   subset inteiro no MVP ou se haverá seleção de face/aresta/vértice.
+9. **Revolução/extrusão:** definir o conjunto mínimo de edição de perfil e se o
+   perfil será salvo como dado paramétrico ou somente como geometria gerada.
+
+## 16. Handoff para implementação
+
+Antes de iniciar código de produção, a próxima rodada deve fechar os itens 1,
+2, 4, 5, 7 e 8 acima e produzir:
+
+- um mockup do layout;
+- um exemplo de projeto mínimo;
+- uma tabela de contrato de cada primitiva e UV;
+- fixtures de exportação/reload;
+- o inventário final dos controles a retirar do MeshDebug;
+- a decisão documentada sobre preview em memória.
+
+Quando a primeira fase de implementação for concluída, atualizar também:
+
+- `docs/editors.md`;
+- `editor/lang/language.lua`;
+- launchers e aliases do editor;
+- `include/version/version.h`, conforme a regra de versionamento do projeto;
+- documentação da API somente se forem adicionados bindings novos.
