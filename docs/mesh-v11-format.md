@@ -785,8 +785,9 @@ Loaders require explicit support for each section type and version; unsupported
 sections are rejected rather than silently ignored. This applies to articulated sections 12-13,
 canonical skeletal sections 41–43, and autoplay section 44. Facial sections 45-46 may be loaded
 alongside articulated sections and are retained on save. When a runtime `MESH` contains both
-payload families, the existing facial render path takes precedence; mixed facial/rigid-articulated
-rendering remains a separate runtime feature.
+payload families, an effective facial pose takes precedence; if facial state is neutral and no
+canonical skeletal animation is active, an active rigid-articulated clip may render. Mixed
+facial/rigid-articulated deformation in one draw remains unsupported.
 
 There is deliberately no legacy skeletal writer mode. Readers, writers, structs, enum members,
 storage, and public Mesh Debug APIs for retired numeric types 11 and 40 have been removed. A file

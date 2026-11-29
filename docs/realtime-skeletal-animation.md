@@ -164,8 +164,13 @@ morphing together with GPU DQS. Facial weights and clip time remain instance sta
 deltas and clips remain immutable mesh-asset data.
 
 MSH V11 may also preserve facial sections together with articulated rigid-subset sections. This is
-storage compatibility only: when both payload families are present, the current runtime facial
-render path takes precedence and does not apply articulated subset transforms.
+storage compatibility. At runtime, an effective facial pose takes precedence: a selected facial
+clip (including a paused or finished clip), a manual facial weight, or a non-neutral default weight
+uses the facial render path. If facial data is present but neutral and no canonical skeletal
+animation is active, an active articulated rigid-subset clip is allowed to render. The two
+deformation systems are still not composed in one draw; stopping/resetting the facial pose is the
+explicit hand-off to the articulated path (a selected clip must be stopped, and manual weights
+must be cleared or reset).
 
 Mesh V11 can also name one autoplay clip in optional `SECTION_AUTOPLAY_ANIMATION` (44). A newly
 loaded `MESH` starts the selected skeletal clip after its animation data is ready. Frame and

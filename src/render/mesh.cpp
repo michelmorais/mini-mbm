@@ -34,6 +34,31 @@
 
 namespace mbm
 {
+    namespace
+    {
+        bool hasActiveFacialPose(const MESH *owner,
+                                 const facial::RENDER_STATE *state) noexcept
+        {
+            if (!owner || !state || !state->targetCount)
+                return false;
+            // A selected clip remains the active facial pose after pause or natural end so
+            // switching to another render path cannot unexpectedly discard its last sample.
+            if (state->clipIndex != UINT32_MAX)
+                return true;
+            for (uint32_t index = 0; index < state->targetCount; ++index)
+            {
+                if (index < state->manualOverrides.size() && state->manualOverrides[index])
+                    return true;
+                const float defaultWeight = owner->getFacialTargetDefaultWeight(index);
+                if (defaultWeight != 0.0f)
+                    return true;
+                if (index < state->weights.size() && state->weights[index] != defaultWeight)
+                    return true;
+            }
+            return false;
+        }
+    }
+
     struct MESH::SKELETAL_POSE_SHARING_STATE
     {
         MESH *source = nullptr;
@@ -1081,7 +1106,8 @@ namespace mbm
         anim->updateAnimation(device->delta,this,this->getOnEndAnimation(),this->getOnEndFx());
         this->mesh->updateArticulatedAnimations(articulatedPlayer, device->delta,
                                                  this, this->getOnEndAnimation());
-        if (facialState && facialState->targetCount)
+        const bool hasFacialPose = hasActiveFacialPose(this, facialState.get());
+        if (hasFacialPose)
         {
             const bool prepared = prepareFacial(!facialState->poseAdvancedForRender);
             facialState->poseAdvancedForRender = false;
@@ -1090,7 +1116,7 @@ namespace mbm
         const bool hasSharedSkeletal = this->canUseSkeletalPoseSharing(nullptr);
         const bool hasSkeletal = hasSharedSkeletal ||
             this->mesh->hasActiveSkeletalAnimation(skeletalPlayer);
-        if ((!facialState || !facialState->targetCount) && !hasSharedSkeletal && hasSkeletal && !this->mesh->updateSkeletalAnimation(
+        if (!hasFacialPose && !hasSharedSkeletal && hasSkeletal && !this->mesh->updateSkeletalAnimation(
                 skeletalPlayer, device->delta, this, this->getOnEndAnimation()))
             return false;
         const VEC3 &position = this->getPosition();
@@ -1130,7 +1156,7 @@ namespace mbm
         fx.bindTextureAnimationEffect(frameBuffer ? frameBuffer->getRenderBuffer() : nullptr);
         const uint32_t frameIndex = static_cast<unsigned int>(anim->getIndexCurrentFrame());
         bool rendered = false;
-        if (facialState && facialState->targetCount)
+        if (hasFacialPose)
         {
             if (fx.fxVS->getCurrentShader() || fx.fxPS->getCurrentShader())
             {
@@ -1209,7 +1235,8 @@ namespace mbm
     {
         if (this->mesh && this->mesh->isLoaded())
         {
-            if (facialState && facialState->targetCount)
+            const bool hasFacialPose = hasActiveFacialPose(this, facialState.get());
+            if (hasFacialPose)
             {
                 if (!prepareFacial(true)) return false;
                 facialState->poseAdvancedForRender = true;
@@ -1224,7 +1251,7 @@ namespace mbm
                 this->mesh->updateArticulatedAnimations(this->getArticulatedAnimationPlayer(), device->delta,
                                                          this, this->getOnEndAnimation());
                 const bool hasSharedSkeletal = this->canUseSkeletalPoseSharing(nullptr);
-                if ((!facialState || !facialState->targetCount) && !hasSharedSkeletal &&
+                if (!hasFacialPose && !hasSharedSkeletal &&
                     this->mesh->hasActiveSkeletalAnimation(this->getSkeletalAnimationPlayer()))
                     this->mesh->updateSkeletalAnimation(this->getSkeletalAnimationPlayer(),
                                                         device->delta, this,
