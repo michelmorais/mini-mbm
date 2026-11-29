@@ -64,12 +64,45 @@ local function resetTransformDraft()
     State.transform = Operations.newTransform()
 end
 
+local function rotatePoint(x, y, z, rx, ry, rz)
+    if rx ~= 0 then
+        local c, s = math.cos(rx), math.sin(rx)
+        y, z = y * c - z * s, y * s + z * c
+    end
+    if ry ~= 0 then
+        local c, s = math.cos(ry), math.sin(ry)
+        x, z = x * c + z * s, -x * s + z * c
+    end
+    if rz ~= 0 then
+        local c, s = math.cos(rz), math.sin(rz)
+        x, y = x * c - y * s, x * s + y * c
+    end
+    return x, y, z
+end
+
+local function draftPreviewPosition()
+    local transform = State.transform
+    local bounds = State.bounds
+    if not bounds then return transform.dx, transform.dy, transform.dz end
+    local centerX = (bounds.minX + bounds.maxX) * 0.5
+    local centerY = (bounds.minY + bounds.maxY) * 0.5
+    local centerZ = (bounds.minZ + bounds.maxZ) * 0.5
+    local rotatedX, rotatedY, rotatedZ = rotatePoint(centerX, centerY, centerZ,
+        math.rad(transform.rx), math.rad(transform.ry), math.rad(transform.rz))
+    -- MeshDebug applies rotation around the geometry center, then scale around the
+    -- mesh origin, then translation. This offset makes the renderable preview match
+    -- that order while keeping the selected center fixed during rotation.
+    return centerX * transform.sx - rotatedX * transform.sx + transform.dx,
+        centerY * transform.sy - rotatedY * transform.sy + transform.dy,
+        centerZ * transform.sz - rotatedZ * transform.sz + transform.dz
+end
+
 local function applyDraftToPreview()
     if not State.preview then return end
     local transform = State.transform
     State.preview:setAngle(math.rad(transform.rx), math.rad(transform.ry), math.rad(transform.rz))
     State.preview:setScale(transform.sx, transform.sy, transform.sz)
-    State.preview:setPos(transform.dx, transform.dy, transform.dz)
+    State.preview:setPos(draftPreviewPosition())
 end
 
 local function ensureLightOrbit()

@@ -183,9 +183,9 @@ function M.rebuild(entry, bounds, transform, mode, visible)
         return
     end
 
-    local cx = (bounds.minX + bounds.maxX) * 0.5 + (transform.dx or 0)
-    local cy = (bounds.minY + bounds.maxY) * 0.5 + (transform.dy or 0)
-    local cz = (bounds.minZ + bounds.maxZ) * 0.5 + (transform.dz or 0)
+    local cx = (bounds.minX + bounds.maxX) * 0.5 * (transform.sx or 1) + (transform.dx or 0)
+    local cy = (bounds.minY + bounds.maxY) * 0.5 * (transform.sy or 1) + (transform.dy or 0)
+    local cz = (bounds.minZ + bounds.maxZ) * 0.5 * (transform.sz or 1) + (transform.dz or 0)
     local extent = math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY, bounds.maxZ - bounds.minZ)
     local radius = math.max(extent * 0.65, 0.05)
     local fingerprint = string.format('%s|%.6g|%.6g|%.6g|%.6g', mode, cx, cy, cz, radius)
