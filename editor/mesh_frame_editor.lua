@@ -165,6 +165,7 @@ local function destroyPreview()
     State.assetBounds = nil
     State.frameBoundsCache = {}
     State.hoveredSubset = nil
+    State.hoveredFrame = false
     State.markerDirty = true
     FrameGizmo.destroy(State.gizmoEntry)
     State.gizmoDirty = false
@@ -290,9 +291,8 @@ local function normalizeSelection()
     State.project.selectedSubset = math.max(1, math.min(subsetCount,
         math.floor(State.project.selectedSubset or 1)))
     local cached = frameBounds(State.project.selectedFrame)
-    if State.hoveredSubset and not cached.subsets[State.hoveredSubset] then
-        State.hoveredSubset = nil
-    end
+    State.hoveredSubset = nil
+    State.hoveredFrame = false
     State.bounds = State.project.subsetScope == 'current' and
         cached and cached.subsets[State.project.selectedSubset] or cached and cached.all
     State.markerDirty = true
@@ -313,8 +313,8 @@ local function hasPendingTransform()
     return State.asset and not Operations.isIdentity(State.transform)
 end
 
-local function hasPendingSubsetTransform()
-    return hasPendingTransform() and not isWholeMeshTarget()
+local function subsetSelectionActive()
+    return State.project.frameScope == 'current' and State.project.subsetScope == 'current'
 end
 
 local function selectionTargetLabel()
@@ -355,8 +355,8 @@ local function createSelectionMarkers()
         marker.visible = false
         return marker
     end
-    State.selectedMarker = createMarker('mesh_frame_selected_subset', {0.1, 0.9, 1, 0.14}, 5)
-    State.hoverMarker = createMarker('mesh_frame_hover_subset', {1, 0.75, 0.1, 0.2}, 6)
+    State.selectedMarker = createMarker('mesh_frame_selected_bounds', {0.1, 0.9, 1, 0.14}, 5)
+    State.hoverMarker = createMarker('mesh_frame_hover_bounds', {1, 0.75, 0.1, 0.2}, 6)
 end
 
 local function transformMarkerPoint(x, y, z)
@@ -425,16 +425,21 @@ local function updateSelectionMarkers()
     if not State.markerDirty then return end
     State.markerDirty = false
     local cache = State.project.selectedFrame > 0 and frameBounds(State.project.selectedFrame) or nil
-    local selectedBounds = cache and cache.subsets[State.project.selectedSubset] or nil
-    local hoveredBounds = cache and cache.subsets[State.hoveredSubset] or nil
+    local selectedBounds = subsetSelectionActive() and cache and
+        cache.subsets[State.project.selectedSubset] or cache and cache.all
+    local hoveredBounds = State.hoveredFrame and cache and cache.all or
+        cache and cache.subsets[State.hoveredSubset] or nil
     local function updateMarker(marker, bounds, visible)
         if not marker then return end
         marker.visible = visible and bounds ~= nil
         if marker.visible then applyMarkerTransform(marker, bounds) end
     end
     updateMarker(State.selectedMarker, selectedBounds, true)
-    updateMarker(State.hoverMarker, hoveredBounds,
-        State.hoveredSubset ~= nil and State.hoveredSubset ~= State.project.selectedSubset)
+    local hoverIsDifferentSubset = subsetSelectionActive() and State.hoveredSubset ~= nil and
+        State.hoveredSubset ~= State.project.selectedSubset
+    local hoverIsDifferentFrame = not subsetSelectionActive() and State.hoveredFrame and
+        selectedBounds ~= hoveredBounds
+    updateMarker(State.hoverMarker, hoveredBounds, hoverIsDifferentSubset or hoverIsDifferentFrame)
 end
 
 local function rayBoundsDistance(ox, oy, oz, dx, dy, dz, bounds)
@@ -458,7 +463,7 @@ local function rayBoundsDistance(ox, oy, oz, dx, dy, dz, bounds)
 end
 
 local function pickSubsetAt(x, y)
-    if not State.asset or not State.project.selectedFrame then return nil end
+    if not subsetSelectionActive() or not State.asset or not State.project.selectedFrame then return nil end
     local ok, ox, oy, oz, dx, dy, dz = dpCall(mbm.getPickRay, x, y)
     if not ok then return nil end
     local cache = frameBounds(State.project.selectedFrame)
@@ -478,8 +483,21 @@ local function pickSubsetAt(x, y)
     return picked
 end
 
+local function pickFrameAt(x, y)
+    if subsetSelectionActive() or not State.asset or not State.project.selectedFrame then return false end
+    local ok, ox, oy, oz, dx, dy, dz = dpCall(mbm.getPickRay, x, y)
+    if not ok then return false end
+    local cache = frameBounds(State.project.selectedFrame)
+    if not cache or not cache.all then return false end
+    local bounds = cache.all
+    if State.project.frameScope == 'all' and not Operations.isIdentity(State.transform) then
+        bounds = markerBounds(bounds)
+    end
+    return rayBoundsDistance(ox, oy, oz, dx, dy, dz, bounds) ~= nil
+end
+
 local function updateHoveredSubset(x, y)
-    if hasPendingSubsetTransform() then
+    if hasPendingTransform() then
         if State.hoveredSubset ~= State.project.selectedSubset then
             State.hoveredSubset = State.project.selectedSubset
             State.markerDirty = true
@@ -487,15 +505,24 @@ local function updateHoveredSubset(x, y)
         return
     end
     if tImGui.IsAnyWindowHovered() then
-        if State.hoveredSubset ~= nil then
+        if State.hoveredSubset ~= nil or State.hoveredFrame then
             State.hoveredSubset = nil
+            State.hoveredFrame = false
             State.markerDirty = true
         end
         return
     end
-    local hovered = pickSubsetAt(x, y)
-    if hovered ~= State.hoveredSubset then
+    local hovered, hoveredFrame
+    if subsetSelectionActive() then
+        hovered = pickSubsetAt(x, y)
+        hoveredFrame = false
+    else
+        hovered = nil
+        hoveredFrame = pickFrameAt(x, y)
+    end
+    if hovered ~= State.hoveredSubset or hoveredFrame ~= State.hoveredFrame then
         State.hoveredSubset = hovered
+        State.hoveredFrame = hoveredFrame
         State.markerDirty = true
     end
 end
@@ -867,12 +894,16 @@ local function showSelectionContext()
 
     local subsetCount = State.asset:getTotalSubset(State.project.selectedFrame) or 0
     local subsetItems = selectionItems(subsetCount)
+    local subsetViewLocked = selectionLocked or State.project.frameScope == 'all' or
+        State.project.subsetScope == 'all'
+    tImGui.BeginDisabled(subsetViewLocked)
     changed, value = tImGui.Combo(L('mfe_subset_view') .. '##mfeSubsetView',
         State.project.selectedSubset, subsetItems)
     if changed then
         State.project.selectedSubset = value
         selectionChanged()
     end
+    tImGui.EndDisabled()
 
     local frameScope = State.project.frameScope == 'all' and 2 or 1
     changed, value = tImGui.Combo(L('mfe_frame_scope') .. '##mfeFrameScope', frameScope,
@@ -901,6 +932,9 @@ local function showSelectionContext()
         tImGui.TextDisabled(L('mfe_selection_locked_hint'))
     elseif State.project.frameScope == 'current' and State.project.subsetScope == 'all' then
         tImGui.TextDisabled(L('mfe_current_frame_all_subsets_hint'))
+        tImGui.TextDisabled(L('mfe_subset_picking_disabled_hint'))
+    elseif not subsetSelectionActive() then
+        tImGui.TextDisabled(L('mfe_subset_picking_disabled_hint'))
     end
     tImGui.PopItemWidth()
 end
@@ -1151,6 +1185,7 @@ function onInitScene()
         mouseY = 0,
         frameBoundsCache = {},
         hoveredSubset = nil,
+        hoveredFrame = false,
         selectedMarker = nil,
         hoverMarker = nil,
         markerDirty = true,
@@ -1191,7 +1226,7 @@ function onTouchDown(key, x, y)
         end
     end
     updateHoveredSubset(x, y)
-    if hasPendingSubsetTransform() then
+    if hasPendingTransform() then
         State.drag = {
             kind = 'camera', button = key, x = x, y = y, moved = false,
             pickSubset = nil,
@@ -1200,7 +1235,7 @@ function onTouchDown(key, x, y)
     end
     State.drag = {
         kind = 'camera', button = key, x = x, y = y, moved = false,
-        pickSubset = key == 0 and State.hoveredSubset or nil,
+        pickSubset = key == 0 and subsetSelectionActive() and State.hoveredSubset or nil,
     }
 end
 

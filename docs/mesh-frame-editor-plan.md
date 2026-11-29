@@ -116,11 +116,16 @@ mesh ou depois de uma alteração que reconstrua a prévia. O resultado fica em
 cache; o loop de renderização não deve recalcular vértices, índices ou triângulos.
 
 Quando mais de um AABB for atingido, o subset com menor distância no raio da
-câmera vence. O feedback visual não deve transformar a mesh em wireframe:
+câmera vence, mas somente quando o escopo for `Frame atual + Subset atual`.
+O feedback visual não deve transformar a mesh em wireframe:
 
-- subset sob o cursor: cubo amarelo com faces translúcidas;
-- subset selecionado: cubo ciano com faces translúcidas;
-- sem subset sob o cursor: o cubo amarelo fica oculto;
+- `Frame atual + Subset atual`: subset sob o cursor em cubo amarelo e subset
+  selecionado em cubo ciano, ambos com faces translúcidas;
+- `Frame atual + Todos os subsets`: picking de subset desativado e o cubo ciano
+  representa o AABB combinado do frame atual;
+- `Todos os frames + Todos os subsets`: picking de subset desativado e o cubo
+  ciano representa apenas o frame atualmente visualizado como contexto;
+- sem alvo sob o cursor: o cubo amarelo fica oculto;
 - a mesh original continua sendo renderizada com seus materiais e texturas.
 
 Quando uma transformação em prévia alterar o volume aparente, o cubo de feedback
@@ -141,7 +146,8 @@ A seleção deve ficar no topo do painel esquerdo, antes dos worktrees, e deve
 separar o que está sendo visualizado do escopo que receberá a operação:
 
 - `Frame visualizado`: frame mostrado na viewport;
-- `Subset visualizado`: subset destacado na viewport;
+- `Subset visualizado`: subset destacado na viewport apenas quando o escopo
+  permitir edição de um subset;
 - `Frames da operação`: frame atual ou todos os frames;
 - `Subsets da operação`: subset atual ou todos os subsets do frame selecionado.
 
