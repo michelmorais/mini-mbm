@@ -382,7 +382,86 @@ caro deve ser repetido enquanto o editor estiver ocioso. Geração de geometria,
 recalculo de normais, cópia de snapshots, upload de buffers e validações globais
 devem ser acionados por dirty flags, alterações de entrada ou ações explícitas.
 
-## 12. Roadmap por fases
+## 12. Registro no build e nos launchers
+
+O novo editor deve ser tratado como editor oficial do engine desde a primeira
+entrega funcional. Não basta criar o arquivo Lua: ele precisa ser copiado para
+os artefatos de runtime, aparecer no seletor de aplicações e possuir shortcut
+nas plataformas de desenvolvimento.
+
+### CMake e shortcuts
+
+Atualizar `src/CMakeLists.txt` para:
+
+- incluir `mesh_frame_editor.lua` e seus módulos no staging habitual da pasta
+  `editor/`;
+- adicionar o alias `mesh_frame_editor` ao bloco de shortcuts Linux;
+- adicionar o mesmo alias ao bloco de shortcuts macOS;
+- manter o alias coerente com o nome do script, o título da aplicação e o
+  argumento `--scene`;
+- garantir que o alias use o mesmo tamanho de janela e as mesmas variáveis de
+  `PATH_LUA_EDITOR` dos outros editores;
+- atualizar mensagens/listas auxiliares de aliases quando o CMake imprimir os
+  shortcuts disponíveis.
+
+O alias de referência será equivalente a:
+
+```sh
+mini-mbm --scene <editor-path>/mesh_frame_editor.lua \
+    --nosplash --name mesh_frame_editor
+```
+
+### Linux
+
+- adicionar o editor à lista `default_applications` de
+  `platform-linux/main-lua.cpp`;
+- usar uma string em inglês e outra em português no padrão existente;
+- verificar o alias gerado em `shortcuts.sh` e a execução direta por
+  `--scene`.
+
+### macOS
+
+- adicionar o editor à lista `default_applications` de
+  `platform-macos/main-lua.cpp`;
+- manter a mesma identificação usada no alias do CMake;
+- verificar a execução pelo launcher, pelo alias e pelo fluxo `main-lua-mas`
+  quando aplicável.
+
+### Windows
+
+O caminho Windows deve cobrir as duas formas suportadas:
+
+- no CMake/MinGW, garantir que `editor/` seja copiado para o diretório de
+  runtime e que o alias/script de desenvolvimento seja gerado de maneira
+  equivalente ao Linux/macOS;
+- no Visual Studio, adicionar a entrada à lista `default_applications` de
+  `platform-msvs/mini-mbm-dev/mini-mbm-dev.cpp`;
+- garantir que o projeto `mini-mbm-dev` encontre o novo Lua script e todos os
+  módulos auxiliares no diretório de execução;
+- testar a execução direta com `mini-mbm-dev --scene` ou com o mecanismo de
+  seleção de aplicações, conforme o modo de build.
+
+### Android e iOS
+
+Como os editores são Lua/ImGui, a distribuição nesses alvos deve ser uma
+decisão explícita:
+
+- se forem suportados, incluir o script e módulos no pacote de assets e
+  permitir a entrada por `--scene`/cena inicial nas entradas Android e iOS;
+- se forem somente editores desktop, registrar isso na documentação e não
+  adicionar uma opção de launcher falsa nesses alvos.
+
+### Strings, inventário e verificação
+
+- adicionar as strings de nome do editor em `editor/lang/language.lua` e nos
+  headers/recursos de launcher que usam `STR_PT_BR_*`;
+- adicionar a entrada em `docs/editors.md` com script, atalho e cobertura;
+- validar que a mesma combinação nome em inglês, nome em português, atalho e
+  arquivo Lua apareça em todos os launchers;
+- incluir uma verificação de build que falhe se o launcher apontar para um
+  script que não esteja no pacote de runtime.
+
+## 13. Roadmap por fases
 
 ### Fase 0 - decisões e spike de preview
 
@@ -395,7 +474,9 @@ devem ser acionados por dirty flags, alterações de entrada ou ações explíci
 
 ### Fase 1 - casca do editor e projeto
 
-- adicionar entrada do launcher;
+- adicionar entrada do launcher em Linux, macOS e Windows;
+- adicionar o alias ao CMake e aos shortcuts gerados;
+- confirmar o staging do script e dos módulos Lua em cada build suportado;
 - criar layout de três áreas;
 - implementar New/Open/Save/Save As;
 - criar modelo de projeto, validação e paths relativos;
@@ -453,7 +534,7 @@ devem ser acionados por dirty flags, alterações de entrada ou ações explíci
 - atualizar inventário de editores e documentação;
 - separar módulos comuns de UI específica.
 
-## 13. Critérios de aceite
+## 14. Critérios de aceite
 
 O MVP será considerado funcional quando:
 
@@ -474,12 +555,14 @@ O MVP será considerado funcional quando:
 - a Bulk Window do MeshDebug continuar aplicando as operações em lote existentes;
 - o editor ocioso não reconstruir geometria, copiar snapshots ou fazer uploads
   continuamente;
+- o editor aparecer no launcher e iniciar por shortcut em Linux, macOS e
+  Windows nos builds suportados;
 - o fluxo passar por verificação nos backends suportados relevantes, começando
   por Linux/OpenGL ES e repetindo em Windows/macOS quando houver build;
 - projetos inválidos, meshes incompatíveis e limites excedidos falharem sem
   corromper o estado atual.
 
-## 14. Testes planejados
+## 15. Testes planejados
 
 ### Testes puros Lua
 
@@ -505,6 +588,17 @@ O MVP será considerado funcional quando:
 - verificar contadores de rebuild/upload durante idle;
 - verificar que MeshDebug Bulk Window não regrediu.
 
+### Testes de integração do build
+
+- verificar o alias `mesh_frame_editor` nos shortcuts gerados pelo CMake em
+  Linux e macOS;
+- verificar a entrada no seletor `default_applications` de Linux, macOS e
+  Windows;
+- executar o script pelo caminho absoluto e pelo caminho copiado para o
+  diretório de runtime;
+- confirmar que todos os módulos `mesh_frame_*` são encontrados no pacote;
+- confirmar que um build sem Lua não anuncia o shortcut do editor.
+
 ### Testes manuais
 
 - picking em mesh sobreposta e subsets próximos;
@@ -514,7 +608,7 @@ O MVP será considerado funcional quando:
 - meshes grandes próximas ao limite de 65.535 vértices por frame;
 - assets com múltiplos frames, subsets, skinning e texturas extras.
 
-## 15. Riscos e dúvidas em aberto
+## 16. Riscos e dúvidas em aberto
 
 1. **Preview em memória:** o fluxo atual de algumas prévias usa MSH temporário.
    O spike da Fase 0 precisa decidir entre uma API de preview em memória e um
@@ -537,7 +631,7 @@ O MVP será considerado funcional quando:
 9. **Revolução/extrusão:** definir o conjunto mínimo de edição de perfil e se o
    perfil será salvo como dado paramétrico ou somente como geometria gerada.
 
-## 16. Handoff para implementação
+## 17. Handoff para implementação
 
 Antes de iniciar código de produção, a próxima rodada deve fechar os itens 1,
 2, 4, 5, 7 e 8 acima e produzir:
@@ -547,7 +641,9 @@ Antes de iniciar código de produção, a próxima rodada deve fechar os itens 1
 - uma tabela de contrato de cada primitiva e UV;
 - fixtures de exportação/reload;
 - o inventário final dos controles a retirar do MeshDebug;
-- a decisão documentada sobre preview em memória.
+- a decisão documentada sobre preview em memória;
+- a matriz de launcher/build por plataforma, incluindo CMake, Linux, macOS,
+  Windows e a decisão para Android/iOS.
 
 Quando a primeira fase de implementação for concluída, atualizar também:
 

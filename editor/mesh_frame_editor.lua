@@ -1,0 +1,505 @@
+--[[
+-------------------------------------------------------------------------------------------------------------------------|
+| MIT License (MIT)                                                                                                      |
+| Copyright (C) 2026      by Michel Braz de Morais  <michel.braz.morais@gmail.com>                                       |
+|                                                                                                                        |
+| Permission is hereby granted, free of charge, to any person obtaining a copy of the software and associated           |
+| documentation files (the "Software"), to deal in the Software without restriction, including without limitation        |
+| the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and       |
+| to permit persons to whom the Software is furnished to do so, subject to the following conditions:                     |
+|                                                                                                                        |
+| The above copyright notice and this permission notice shall be included in all copies or substantial portions of       |
+| the Software.                                                                                                          |
+|                                                                                                                        |
+| THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE   |
+| WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR  |
+| COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR        |
+| OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
+|                                                                                                                        |
+|------------------------------------------------------------------------------------------------------------------------|
+
+   Mesh Frame Editor
+
+   Project shell for authoring one mesh with frames, subsets, primitives, UVs,
+   normals and direct viewport operations.
+
+   More info at: https://mbm-documentation.readthedocs.io/en/latest/editors.html
+]]--
+
+tImGui = require 'ImGui'
+tUtil = require 'editor_utils'
+
+local Model = require 'mesh_frame_model'
+local History = require 'mesh_frame_history'
+local ProjectIO = require 'mesh_frame_io'
+
+local State
+local camera3d
+local axisX
+local axisY
+local axisZ
+
+-- pcall wrapper that prints the error on failure, then returns all values normally
+local function dpCall(fn, ...)
+    local result = table.pack(pcall(fn, ...))
+    if not result[1] then print('[mesh_frame_editor] ' .. tostring(result[2])) end
+    return table.unpack(result, 1, result.n)
+end
+
+local function L(key)
+    return tLang.L(key)
+end
+
+local function copyColor(color)
+    return {r = color.r, g = color.g, b = color.b, a = color.a or 1}
+end
+
+local function copyDirection(direction)
+    return {x = direction.x, y = direction.y, z = direction.z}
+end
+
+local function applyCamera()
+    local camera = State.project.viewport
+    local cosElevation = math.cos(camera.elevation)
+    local x = camera.focusX + camera.distance * cosElevation * math.sin(camera.azimuth)
+    local y = camera.focusY + camera.distance * math.sin(camera.elevation)
+    local z = camera.focusZ + camera.distance * cosElevation * math.cos(camera.azimuth)
+    camera3d:setPos(x, y, z)
+    camera3d:setFocus(camera.focusX, camera.focusY, camera.focusZ)
+end
+
+local function applyLighting()
+    local light = State.project.light
+    dpCall(function() mbm.setLightEnabled('3d', light.enabled) end)
+    dpCall(function() mbm.setAmbientLight('3d', light.ambient) end)
+    dpCall(function() mbm.setDirectionalLight('3d', light.direction, light.directional) end)
+end
+
+local function createAxisLines()
+    axisX = line:new('3d', 0, 0, 0)
+    axisY = line:new('3d', 0, 0, 0)
+    axisZ = line:new('3d', 0, 0, 0)
+    axisX:add({-100000, 0, 0, 100000, 0, 0})
+    axisY:add({0, -100000, 0, 0, 100000, 0})
+    axisZ:add({0, 0, -100000, 0, 0, 100000})
+    axisX:setColor(1, 0, 0)
+    axisY:setColor(0, 1, 0)
+    axisZ:setColor(0, 0, 1)
+    axisX.alwaysOnTop = true
+    axisY.alwaysOnTop = true
+    axisZ.alwaysOnTop = true
+end
+
+local function destroyPreview()
+    if not State.preview then return end
+    dpCall(function() meshDebug:loadMeshPreview(State.preview, nil) end)
+    State.preview:destroy()
+    State.preview = nil
+    State.asset = nil
+end
+
+local function boundsOfAsset(asset)
+    local minX, minY, minZ = math.huge, math.huge, math.huge
+    local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
+    local okFrames, frameCount = dpCall(function() return asset:getTotalFrame() end)
+    if not okFrames or not frameCount or frameCount < 1 then return nil end
+    for frame = 1, frameCount do
+        local okSubsets, subsetCount = dpCall(function() return asset:getTotalSubset(frame) end)
+        if okSubsets and subsetCount then
+            for subset = 1, subsetCount do
+                local okVertices, vertexCount = dpCall(function() return asset:getTotalVertex(frame, subset) end)
+                if okVertices and vertexCount then
+                    for vertex = 1, vertexCount do
+                        local okVertex, data = dpCall(function() return asset:getVertex(frame, subset, vertex) end)
+                        if okVertex and data then
+                            minX = math.min(minX, data.x)
+                            minY = math.min(minY, data.y)
+                            minZ = math.min(minZ, data.z)
+                            maxX = math.max(maxX, data.x)
+                            maxY = math.max(maxY, data.y)
+                            maxZ = math.max(maxZ, data.z)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if minX == math.huge then return nil end
+    return {
+        minX = minX, minY = minY, minZ = minZ,
+        maxX = maxX, maxY = maxY, maxZ = maxZ,
+        centerX = (minX + maxX) * 0.5,
+        centerY = (minY + maxY) * 0.5,
+        centerZ = (minZ + maxZ) * 0.5,
+        diagonal = math.sqrt((maxX - minX)^2 + (maxY - minY)^2 + (maxZ - minZ)^2),
+    }
+end
+
+local function fitCameraToAsset(asset)
+    local bounds = boundsOfAsset(asset)
+    if not bounds then return end
+    local camera = State.project.viewport
+    camera.focusX, camera.focusY, camera.focusZ = bounds.centerX, bounds.centerY, bounds.centerZ
+    camera.distance = math.max(1, bounds.diagonal * 2.5)
+    applyCamera()
+end
+
+local function installPreview(path, asset)
+    destroyPreview()
+    local preview = mesh:new('3d')
+    local ok, errorMessage = dpCall(function() return meshDebug:loadMeshPreview(preview, path) end)
+    if not ok or not errorMessage then
+        preview:destroy()
+        return false, L('mfe_preview_failed')
+    end
+    preview:setPos(0, 0, 0)
+    State.preview = preview
+    State.asset = asset
+    fitCameraToAsset(asset)
+    return true
+end
+
+local function loadSource(path)
+    local directory = path:match('^(.*)[/\\]')
+    if directory then mbm.addPath(directory) end
+    local asset = meshDebug:new()
+    local loaded, loadError = dpCall(function() return asset:load(path) end)
+    if not loaded then
+        return false, tostring(loadError or L('mfe_load_failed'))
+    end
+    local previewOk, previewError = installPreview(path, asset)
+    if not previewOk then
+        asset:destroy()
+        return false, previewError
+    end
+    State.project.sourcePath = path
+    State.project.selectedFrame = 1
+    State.project.selectedSubset = 1
+    State.modified = true
+    State.status = L('mfe_mesh_loaded') .. ': ' .. tUtil.getShortName(path)
+    return true
+end
+
+local function newProject()
+    destroyPreview()
+    State.project = Model.new()
+    State.history = History.new()
+    State.projectPath = ''
+    State.modified = false
+    State.status = L('mfe_new_project_created')
+    applyCamera()
+    applyLighting()
+end
+
+local function saveProject(path)
+    State.project.name = tUtil.getShortName(path)
+    local ok, errorMessage = dpCall(function()
+        return ProjectIO.save(State.project, path, tUtil.save)
+    end)
+    if not ok then
+        State.status = L('mfe_project_save_failed') .. ': ' .. tostring(errorMessage)
+        return false
+    end
+    State.projectPath = path
+    State.modified = false
+    State.status = L('mfe_project_saved') .. ': ' .. tUtil.getShortName(path)
+    return true
+end
+
+local function openProject(path)
+    local ok, project = dpCall(ProjectIO.load, path)
+    if not ok or not project then
+        State.status = L('mfe_project_load_failed') .. ': ' .. tostring(project)
+        return false
+    end
+    destroyPreview()
+    State.project = project
+    State.history = History.new()
+    State.projectPath = path
+    State.modified = false
+    applyCamera()
+    applyLighting()
+    if project.sourcePath ~= '' then
+        local loaded, errorMessage = loadSource(project.sourcePath)
+        if not loaded then State.status = tostring(errorMessage) end
+        State.modified = false
+    else
+        State.status = L('mfe_project_loaded') .. ': ' .. tUtil.getShortName(path)
+    end
+    return true
+end
+
+local function importMesh()
+    local path = mbm.openFile(State.project.sourcePath, 'msh')
+    if not path or path == '' then return end
+    local before = Model.copy(State.project)
+    local loaded, errorMessage = loadSource(path)
+    if loaded then
+        History.commit(State.history, before)
+    else
+        State.status = tostring(errorMessage)
+    end
+end
+
+local function showFileMenu()
+    if not tImGui.BeginMenu(L('menu_file')) then return end
+    if tImGui.MenuItem(L('mfe_new_project'), 'Ctrl+N') then newProject() end
+    if tImGui.MenuItem(L('mfe_open_project')) then
+        local path = mbm.openFile(State.projectPath, 'mfmesh')
+        if path then openProject(path) end
+    end
+    if tImGui.MenuItem(L('mfe_save_project'), 'Ctrl+S', false, State.modified or State.projectPath ~= '') then
+        local path = State.projectPath
+        if path == '' then path = mbm.saveFile('mesh-frame-project.mfmesh', 'mfmesh') end
+        if path then saveProject(path) end
+    end
+    if tImGui.MenuItem(L('mfe_save_project_as')) then
+        local path = mbm.saveFile(State.projectPath ~= '' and State.projectPath or 'mesh-frame-project.mfmesh', 'mfmesh')
+        if path then saveProject(path) end
+    end
+    tImGui.Separator()
+    if tImGui.MenuItem(L('mfe_import_mesh')) then importMesh() end
+    tImGui.MenuItem(L('mfe_export_mesh'), nil, false, false)
+    tImGui.Separator()
+    if tImGui.MenuItem(L('menu_quit')) then mbm.quit() end
+    tImGui.EndMenu()
+end
+
+local function showEditMenu()
+    if not tImGui.BeginMenu(L('menu_edit')) then return end
+    if tImGui.MenuItem(L('undo'), 'Ctrl+Z', false, History.canUndo(State.history)) then
+        local project = History.undo(State.history, State.project)
+        if project then
+            State.project = project
+            State.modified = true
+            applyCamera()
+            applyLighting()
+        end
+    end
+    if tImGui.MenuItem(L('redo'), 'Ctrl+Y', false, History.canRedo(State.history)) then
+        local project = History.redo(State.history, State.project)
+        if project then
+            State.project = project
+            State.modified = true
+            applyCamera()
+            applyLighting()
+        end
+    end
+    tImGui.EndMenu()
+end
+
+local function showMainMenu()
+    if not tImGui.BeginMainMenuBar() then return end
+    showFileMenu()
+    showEditMenu()
+    if tImGui.BeginMenu(L('menu_view')) then
+        local pressed, checked = tImGui.MenuItem(L('mfe_show_origin'), nil, State.showOrigin)
+        if pressed then
+            State.showOrigin = checked
+            axisX.visible, axisY.visible, axisZ.visible = checked, checked, checked
+        end
+        tImGui.EndMenu()
+    end
+    if tImGui.BeginMenu(L('menu_options')) then
+        tLang.renderLanguageSubmenu()
+        tImGui.EndMenu()
+    end
+    if tImGui.BeginMenu(L('menu_about')) then
+        tImGui.TextDisabled('Mesh Frame Editor')
+        tImGui.TextDisabled(string.format('%s: %s', L('menu_version'), tostring(mbm.get('version'))))
+        tImGui.EndMenu()
+    end
+    tImGui.EndMainMenuBar()
+end
+
+local function showOperationsPanel()
+    tUtil.setInitialWindowPositionLeft('mfe_operations', 0, 0, 360, 520)
+    local opened = tImGui.Begin(L('mfe_operations'), false, 0)
+    if opened then
+        tImGui.Text(L('mfe_project'))
+        tImGui.Separator()
+        tImGui.TextDisabled(State.project.name)
+        if State.projectPath ~= '' then tImGui.TextWrapped(State.projectPath) end
+        if State.modified then
+            tImGui.TextColored({r = 1, g = 0.85, b = 0.2, a = 1}, L('mfe_unsaved'))
+        else
+            tImGui.TextDisabled(L('mfe_saved'))
+        end
+        if tImGui.Button(L('mfe_new_project') .. '##mfeNew') then newProject() end
+        tImGui.SameLine()
+        if tImGui.Button(L('mfe_import_mesh') .. '##mfeImport') then importMesh() end
+
+        tImGui.Separator()
+        tImGui.Text(L('mfe_source'))
+        if State.project.sourcePath == '' then
+            tImGui.TextDisabled(L('mfe_no_source'))
+        else
+            tImGui.TextWrapped(tUtil.getShortName(State.project.sourcePath))
+        end
+
+        tImGui.Separator()
+        tImGui.Text(L('mfe_frames_subsets'))
+        if not State.asset then
+            tImGui.TextWrapped(L('mfe_empty_project_help'))
+        else
+            local frameCount = State.asset:getTotalFrame() or 0
+            tImGui.Text(string.format(L('mfe_frame_count_fmt'), frameCount))
+            if frameCount > 0 then
+                local subsetCount = State.asset:getTotalSubset(math.max(1, State.project.selectedFrame)) or 0
+                tImGui.Text(string.format(L('mfe_subset_count_fmt'), subsetCount))
+            end
+        end
+
+        tImGui.Separator()
+        tImGui.Text(L('mfe_next_operations'))
+        tImGui.BulletText(L('mfe_primitives_pending'))
+        tImGui.BulletText(L('mfe_transform_pending'))
+        tImGui.BulletText(L('mfe_frame_pending'))
+        tImGui.BulletText(L('mfe_normals_pending'))
+        tImGui.TextWrapped(State.status)
+    end
+    tImGui.End()
+end
+
+local function showCameraPanel()
+    tUtil.setInitialWindowPositionRight('mfe_camera', -480, 0, 460, 520, 390)
+    local opened = tImGui.Begin(L('mfe_camera'), false, tImGui.Flags('ImGuiWindowFlags_NoCollapse'))
+    if opened then
+        local camera = State.project.viewport
+        local changedAzimuth, azimuth = tImGui.DragFloat(L('mfe_azimuth') .. '##mfeAzimuth', camera.azimuth, 0.01, -math.pi, math.pi, '%.3f', 0)
+        local changedElevation, elevation = tImGui.DragFloat(L('mfe_elevation') .. '##mfeElevation', camera.elevation, 0.01, -1.5, 1.5, '%.3f', 0)
+        local changedDistance, distance = tImGui.InputFloat(L('mfe_distance') .. '##mfeDistance', camera.distance, 10, 100, '%.2f', 0)
+        if changedAzimuth then camera.azimuth = azimuth end
+        if changedElevation then camera.elevation = elevation end
+        if changedDistance and distance > 0 then camera.distance = distance end
+        if changedAzimuth or changedElevation or changedDistance then applyCamera() end
+        tImGui.Text(L('mfe_focus'))
+        local fx, nfx = tImGui.DragFloat('X##mfeFocusX', camera.focusX, 1, 0, 0, '%.2f', 0)
+        local fy, nfy = tImGui.DragFloat('Y##mfeFocusY', camera.focusY, 1, 0, 0, '%.2f', 0)
+        local fz, nfz = tImGui.DragFloat('Z##mfeFocusZ', camera.focusZ, 1, 0, 0, '%.2f', 0)
+        if fx then camera.focusX = nfx end
+        if fy then camera.focusY = nfy end
+        if fz then camera.focusZ = nfz end
+        if fx or fy or fz then applyCamera() end
+        if tImGui.Button(L('reset_camera') .. '##mfeResetCamera') then
+            camera.azimuth, camera.elevation, camera.distance = 0.3, 0.3, 500
+            camera.focusX, camera.focusY, camera.focusZ = 0, 0, 0
+            applyCamera()
+        end
+        tImGui.TextDisabled(L('mfe_camera_hint'))
+    end
+    tImGui.End()
+end
+
+local function showLightPanel()
+    tUtil.setInitialWindowPositionRight('mfe_light', -480, 410, 460, 520, 390)
+    local opened = tImGui.Begin(L('mfe_light'), false, tImGui.Flags('ImGuiWindowFlags_NoCollapse'))
+    if opened then
+        local light = State.project.light
+        local enabled = tImGui.Checkbox(L('light_enabled') .. '##mfeLightEnabled', light.enabled)
+        if enabled ~= light.enabled then light.enabled = enabled; applyLighting() end
+        local changedAmbient, ambient = tImGui.ColorEdit4(L('ambient') .. '##mfeAmbient', light.ambient,
+            tImGui.Flags('ImGuiColorEditFlags_NoInputs'))
+        if changedAmbient then light.ambient = copyColor(ambient); applyLighting() end
+        local changedDirectional, directional = tImGui.ColorEdit4(L('directional_color') .. '##mfeDirectional',
+            light.directional, tImGui.Flags('ImGuiColorEditFlags_NoInputs'))
+        if changedDirectional then light.directional = copyColor(directional); applyLighting() end
+        tImGui.Text(L('direction_label'))
+        local dx, ndx = tImGui.DragFloat('X##mfeLightX', light.direction.x, 0.01, -1, 1, '%.2f', 0)
+        local dy, ndy = tImGui.DragFloat('Y##mfeLightY', light.direction.y, 0.01, -1, 1, '%.2f', 0)
+        local dz, ndz = tImGui.DragFloat('Z##mfeLightZ', light.direction.z, 0.01, -1, 1, '%.2f', 0)
+        if dx then light.direction.x = ndx end
+        if dy then light.direction.y = ndy end
+        if dz then light.direction.z = ndz end
+        if dx or dy or dz then applyLighting() end
+        if tImGui.Button(L('reset_light') .. '##mfeResetLight') then
+            light.enabled = true
+            light.ambient = {r = 0.18, g = 0.18, b = 0.22, a = 1}
+            light.directional = {r = 1, g = 0.96, b = 0.9, a = 1}
+            light.direction = {x = 0.35, y = -0.75, z = 0.45}
+            applyLighting()
+        end
+    end
+    tImGui.End()
+end
+
+function onInitScene()
+    camera3d = mbm.getCamera('3d')
+    camera3d:setFar(9999999)
+    State = {
+        project = Model.new(),
+        history = History.new(),
+        projectPath = '',
+        modified = false,
+        status = L('mfe_welcome'),
+        showOrigin = true,
+        drag = nil,
+    }
+    createAxisLines()
+    applyCamera()
+    applyLighting()
+    tUtil.bRightSide = true
+    tUtil.sMessageOverlay = L('mfe_welcome')
+    tUtil.tTimerOverlay:start()
+end
+
+function onLoop(delta)
+    showMainMenu()
+    showOperationsPanel()
+    showCameraPanel()
+    showLightPanel()
+    tUtil.showOverlayMessage()
+end
+
+function onTouchDown(key, x, y)
+    if tImGui.IsAnyWindowHovered() then return end
+    if key == 0 or key == 1 then State.drag = {button = key, x = x, y = y} end
+end
+
+function onTouchMove(key, x, y)
+    if not State.drag or tImGui.IsAnyWindowHovered() then return end
+    local camera = State.project.viewport
+    local dx, dy = x - State.drag.x, y - State.drag.y
+    if State.drag.button == 0 then
+        camera.azimuth = camera.azimuth + dx * 0.005
+        camera.elevation = math.max(-1.5, math.min(1.5, camera.elevation + dy * 0.005))
+    else
+        local scale = camera.distance * 0.002
+        camera.focusX = camera.focusX - dx * scale
+        camera.focusY = camera.focusY + dy * scale
+    end
+    State.drag.x, State.drag.y = x, y
+    applyCamera()
+end
+
+function onTouchUp(key, x, y)
+    State.drag = nil
+end
+
+function onTouchZoom(zoom)
+    if tImGui.IsAnyWindowHovered() then return end
+    local camera = State.project.viewport
+    camera.distance = math.max(1, camera.distance * (1 - zoom * 0.15))
+    applyCamera()
+end
+
+function onKeyDown(key)
+    if key == mbm.getKeyCode('control') then State.control = true; return end
+    if not State.control then return end
+    if key == mbm.getKeyCode('N') then newProject()
+    elseif key == mbm.getKeyCode('S') then
+        local path = State.projectPath
+        if path == '' then path = mbm.saveFile('mesh-frame-project.mfmesh', 'mfmesh') end
+        if path then saveProject(path) end
+    elseif key == mbm.getKeyCode('Z') then
+        local project = History.undo(State.history, State.project)
+        if project then State.project, State.modified = project, true; applyCamera(); applyLighting() end
+    elseif key == mbm.getKeyCode('Y') then
+        local project = History.redo(State.history, State.project)
+        if project then State.project, State.modified = project, true; applyCamera(); applyLighting() end
+    end
+end
+
+function onKeyUp(key)
+    if key == mbm.getKeyCode('control') then State.control = false end
+end
