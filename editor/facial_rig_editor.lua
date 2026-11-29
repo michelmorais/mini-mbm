@@ -8087,7 +8087,6 @@ function onTouchDown(key,x,y)
                 local axis=axisName and tSurfacePointGizmo.axes[axisName]
                 local parameter=axis and tSurfacePointGizmo.axisParameter(origin,direction,gizmo.origin,axis)
                 if parameter then
-                    local selectedGroup=state.project.facialMasks[state.selectedFacialMask]
                     local control=state.project.surfaceControls[state.selectedSurfaceControl]
                     local entries=tSurfacePointGizmo.dragEntries(control,
                         state.selectedSurfaceControlPoint,tSurfaceRelationships.allEntries(state.project))
@@ -8098,21 +8097,21 @@ function onTouchDown(key,x,y)
                 end
             end
             if state.controlDown then return end
+            local selectedGroup=state.project.facialMasks[state.selectedFacialMask]
             local entries={}
-            for groupIndex,group in ipairs(state.project.facialMasks or {}) do
-                if group.enabled~=false then
-                    for _,entry in ipairs(tFacialActionTemplates.groupControls(state.project,group)) do
-                        entries[#entries+1]={groupIndex=groupIndex,index=entry.index,
+            if selectedGroup and selectedGroup.enabled~=false then
+                for _,entry in ipairs(tFacialActionTemplates.groupControls(state.project,selectedGroup)) do
+                    entries[#entries+1]={index=entry.index,
                             control=entry.control}
-                    end
                 end
             end
             local scale=(state.project.faceOrigin and state.project.faceOrigin.scale) or 1
             local hit=tSurfacePointGizmo.pick(entries,state.topology,origin,direction,
                 math.max(scale*0.018,0.002),math.max(scale*0.012,0.0015))
             if hit then
-                state.selectedFacialMask=hit.entry.groupIndex
-                state.project.selectedFacialMask=hit.entry.groupIndex
+                -- The active FACS mask is selected exclusively by the combo box.
+                -- View clicks may select a control inside that mask, but must not
+                -- switch the mask when the cursor is over another contour.
                 state.selectedSurfaceControl=hit.entry.index
                 state.project.selectedSurfaceControl=hit.entry.index
                 state.selectedSurfaceControlPoint=hit.pointIndex

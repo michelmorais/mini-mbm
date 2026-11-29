@@ -45,7 +45,12 @@ end
 local function raySegment(origin,direction,a,b)
     local vx,vy,vz=b.x-a.x,b.y-a.y,b.z-a.z
     local lengthSquared=vx*vx+vy*vy+vz*vz
-    if lengthSquared<1e-12 then return rayPoint(origin,direction,a) end
+    if lengthSquared<1e-12 then
+        local distance,along=rayPoint(origin,direction,a)
+        -- Keep the segment parameter defined for a collapsed edge. M.pick()
+        -- uses it to choose the nearer endpoint of a hit segment.
+        return distance,along,0
+    end
     local wx,wy,wz=origin.x-a.x,origin.y-a.y,origin.z-a.z
     local uv=direction.x*vx+direction.y*vy+direction.z*vz
     local uw=direction.x*wx+direction.y*wy+direction.z*wz
