@@ -358,6 +358,7 @@ editor/mesh_frame_history.lua      # Undo/Redo transacional
 editor/mesh_frame_primitives.lua   # cubo, esfera, cilindro, cone, etc.
 editor/mesh_frame_uv.lua           # projeções, seams e regras de UV
 editor/mesh_frame_operations.lua   # extrusão, revolução, bevel e transforms
+editor/mesh_frame_gizmo.lua        # gizmos por modo de transformação
 editor/mesh_frame_view.lua         # câmera, picking, gizmos e viewport
 editor/mesh_frame_import.lua       # mesh base, frame/subset e materiais
 ```

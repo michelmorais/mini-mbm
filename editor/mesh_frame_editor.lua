@@ -33,7 +33,7 @@ local Model = require 'mesh_frame_model'
 local History = require 'mesh_frame_history'
 local ProjectIO = require 'mesh_frame_io'
 local Operations = require 'mesh_frame_operations'
-local TransformGizmo = require 'mesh_debug_transform_gizmo'
+local FrameGizmo = require 'mesh_frame_gizmo'
 
 local State
 local camera3d
@@ -115,7 +115,7 @@ local function destroyPreview()
     State.preview = nil
     State.asset = nil
     State.bounds = nil
-    TransformGizmo.destroy(State.gizmoEntry)
+    FrameGizmo.destroy(State.gizmoEntry)
     State.gizmoDirty = false
     if State.previewPath then os.remove(State.previewPath) end
     State.previewPath = nil
@@ -164,6 +164,18 @@ local function fitCameraToAsset(asset)
     local camera = State.project.viewport
     camera.focusX, camera.focusY, camera.focusZ = bounds.centerX, bounds.centerY, bounds.centerZ
     camera.distance = math.max(1, bounds.diagonal * 2.5)
+    applyCamera()
+end
+
+local function resetCameraView()
+    local camera = State.project.viewport
+    camera.azimuth, camera.elevation = 0.3, 0.3
+    if State.asset then
+        fitCameraToAsset(State.asset)
+        return
+    end
+    camera.distance = 500
+    camera.focusX, camera.focusY, camera.focusZ = 0, 0, 0
     applyCamera()
 end
 
@@ -459,8 +471,19 @@ local function showMainMenu()
     tImGui.EndMainMenuBar()
 end
 
+local function openWorktree(key, label)
+    local wantOpen = State.openWorktree == key
+    tImGui.SetNextItemOpen(wantOpen, State.treeOpenAlways)
+    local isOpen = tImGui.TreeNodeEx(label, 0)
+    if tImGui.IsItemClicked() then
+        State.openWorktree = wantOpen and nil or key
+        State.gizmoDirty = true
+    end
+    return isOpen
+end
+
 local function showPrimitiveWorktree()
-    if not tImGui.TreeNodeEx(L('mfe_add_primitive') .. '##mfePrimitiveWorktree', State.primitiveTreeFlags) then return end
+    if not openWorktree('primitive', L('mfe_add_primitive') .. '##mfePrimitiveWorktree') then return end
     tImGui.Text(L('mfe_primitive_type'))
     tImGui.PushItemWidth(190)
     local changedKind, kind = tImGui.Combo('##mfePrimitiveType', State.primitive.kind, {
@@ -483,32 +506,48 @@ local function showPrimitiveWorktree()
 end
 
 local function showTransformWorktree()
-    if not tImGui.TreeNodeEx(L('transform') .. '##mfeTransformWorktree', State.primitiveTreeFlags) then return end
+    if not openWorktree('transform', L('transform') .. '##mfeTransformWorktree') then return end
     local transform = State.transform
     local draftChanged = false
+    local mode = State.transformMode == 'rotation' and 2 or State.transformMode == 'scale' and 3 or 1
+    mode = tImGui.RadioButton(L('position') .. '##mfeTransformPosition', mode, 1)
+    tImGui.SameLine()
+    mode = tImGui.RadioButton(L('rotation') .. '##mfeTransformRotation', mode, 2)
+    tImGui.SameLine()
+    mode = tImGui.RadioButton(L('scale') .. '##mfeTransformScale', mode, 3)
+    local nextMode = mode == 2 and 'rotation' or mode == 3 and 'scale' or 'position'
+    if nextMode ~= State.transformMode then
+        State.transformMode = nextMode
+        State.gizmoDirty = true
+    end
     tImGui.TextDisabled(L('mfe_transform_target') .. ': ' .. L('mfe_transform_whole_mesh'))
     tImGui.PushItemWidth(190)
-    tImGui.Text(L('rotate_xyz'))
-    local changed, value = tImGui.DragFloat('X##mfeTransformRx', transform.rx, 0.5, 0, 0, '%.2f')
-    if changed then transform.rx = value; draftChanged = true end
-    changed, value = tImGui.DragFloat('Y##mfeTransformRy', transform.ry, 0.5, 0, 0, '%.2f')
-    if changed then transform.ry = value; draftChanged = true end
-    changed, value = tImGui.DragFloat('Z##mfeTransformRz', transform.rz, 0.5, 0, 0, '%.2f')
-    if changed then transform.rz = value; draftChanged = true end
-    tImGui.Text(L('scale_xyz'))
-    changed, value = tImGui.DragFloat('X##mfeTransformSx', transform.sx, 0.01, 0.001, 0, '%.3f')
-    if changed then transform.sx = value; draftChanged = true end
-    changed, value = tImGui.DragFloat('Y##mfeTransformSy', transform.sy, 0.01, 0.001, 0, '%.3f')
-    if changed then transform.sy = value; draftChanged = true end
-    changed, value = tImGui.DragFloat('Z##mfeTransformSz', transform.sz, 0.01, 0.001, 0, '%.3f')
-    if changed then transform.sz = value; draftChanged = true end
-    tImGui.Text(L('translate_xyz'))
-    changed, value = tImGui.DragFloat('X##mfeTransformDx', transform.dx, 1, 0, 0, '%.2f')
-    if changed then transform.dx = value; draftChanged = true end
-    changed, value = tImGui.DragFloat('Y##mfeTransformDy', transform.dy, 1, 0, 0, '%.2f')
-    if changed then transform.dy = value; draftChanged = true end
-    changed, value = tImGui.DragFloat('Z##mfeTransformDz', transform.dz, 1, 0, 0, '%.2f')
-    if changed then transform.dz = value; draftChanged = true end
+    local changed, value
+    if State.transformMode == 'rotation' then
+        tImGui.Text(L('rotate_xyz'))
+        changed, value = tImGui.DragFloat('X##mfeTransformRx', transform.rx, 0.5, 0, 0, '%.2f')
+        if changed then transform.rx = value; draftChanged = true end
+        changed, value = tImGui.DragFloat('Y##mfeTransformRy', transform.ry, 0.5, 0, 0, '%.2f')
+        if changed then transform.ry = value; draftChanged = true end
+        changed, value = tImGui.DragFloat('Z##mfeTransformRz', transform.rz, 0.5, 0, 0, '%.2f')
+        if changed then transform.rz = value; draftChanged = true end
+    elseif State.transformMode == 'scale' then
+        tImGui.Text(L('scale_xyz'))
+        changed, value = tImGui.DragFloat('X##mfeTransformSx', transform.sx, 0.01, 0.001, 0, '%.3f')
+        if changed then transform.sx = value; draftChanged = true end
+        changed, value = tImGui.DragFloat('Y##mfeTransformSy', transform.sy, 0.01, 0.001, 0, '%.3f')
+        if changed then transform.sy = value; draftChanged = true end
+        changed, value = tImGui.DragFloat('Z##mfeTransformSz', transform.sz, 0.01, 0.001, 0, '%.3f')
+        if changed then transform.sz = value; draftChanged = true end
+    else
+        tImGui.Text(L('translate_xyz'))
+        changed, value = tImGui.DragFloat('X##mfeTransformDx', transform.dx, 1, 0, 0, '%.2f')
+        if changed then transform.dx = value; draftChanged = true end
+        changed, value = tImGui.DragFloat('Y##mfeTransformDy', transform.dy, 1, 0, 0, '%.2f')
+        if changed then transform.dy = value; draftChanged = true end
+        changed, value = tImGui.DragFloat('Z##mfeTransformDz', transform.dz, 1, 0, 0, '%.2f')
+        if changed then transform.dz = value; draftChanged = true end
+    end
     tImGui.PopItemWidth()
     if draftChanged then State.gizmoDirty = true end
 
@@ -528,9 +567,10 @@ local function updateTransformGizmo()
     if not State.gizmoDirty then return end
     State.gizmoDirty = false
     if State.asset and State.bounds then
-        TransformGizmo.rebuild(State.gizmoEntry, State.bounds, State.transform, true)
+        FrameGizmo.rebuild(State.gizmoEntry, State.bounds, State.transform,
+            State.transformMode, State.openWorktree == 'transform')
     else
-        TransformGizmo.destroy(State.gizmoEntry)
+        FrameGizmo.destroy(State.gizmoEntry)
     end
 end
 
@@ -560,10 +600,8 @@ local function showOperationsPanel()
         end
 
         tImGui.Separator()
-        showPrimitiveWorktree()
-
-        tImGui.Separator()
         showTransformWorktree()
+        showPrimitiveWorktree()
 
         tImGui.Separator()
         tImGui.Text(L('mfe_frames_subsets'))
@@ -610,9 +648,7 @@ local function showCameraPanel()
         if fz then camera.focusZ = nfz end
         if fx or fy or fz then applyCamera() end
         if tImGui.Button(L('reset_camera') .. '##mfeResetCamera') then
-            camera.azimuth, camera.elevation, camera.distance = 0.3, 0.3, 500
-            camera.focusX, camera.focusY, camera.focusZ = 0, 0, 0
-            applyCamera()
+            resetCameraView()
         end
         tImGui.TextDisabled(L('mfe_camera_hint'))
         tImGui.PopItemWidth()
@@ -673,8 +709,10 @@ function onInitScene()
         status = L('mfe_welcome'),
         showOrigin = true,
         primitive = {kind = 1, target = 1},
-        primitiveTreeFlags = tImGui.Flags('ImGuiTreeNodeFlags_DefaultOpen'),
+        treeOpenAlways = tImGui.Flags('ImGuiCond_Always'),
         transform = Operations.newTransform(),
+        transformMode = 'position',
+        openWorktree = 'transform',
         gizmoEntry = {},
         gizmoDirty = false,
         drag = nil,
@@ -700,9 +738,9 @@ end
 function onTouchDown(key, x, y)
     if tImGui.IsAnyWindowHovered() then return end
     if key ~= 0 and key ~= 1 then return end
-    if key == 0 and State.asset then
-        local axis = TransformGizmo.hitTest(State.gizmoEntry, x, y)
-        if axis and TransformGizmo.beginDrag(State.gizmoEntry, axis, x, y, State.transform) then
+    if key == 0 and State.asset and State.openWorktree == 'transform' then
+        local axis = FrameGizmo.hitTest(State.gizmoEntry, State.transformMode, x, y)
+        if axis and FrameGizmo.beginDrag(State.gizmoEntry, State.transformMode, axis, x, y, State.transform) then
             State.drag = {
                 kind = 'transform_gizmo',
                 button = key,
@@ -717,15 +755,15 @@ end
 function onTouchMove(key, x, y)
     if not State.drag or tImGui.IsAnyWindowHovered() then return end
     if State.drag.kind == 'transform_gizmo' then
-        local deltaX, deltaY, deltaZ = TransformGizmo.updateDrag(
-            State.gizmoEntry.tXformSubsetDrag, x, y, 0)
+        local deltaX, deltaY, deltaZ = FrameGizmo.updateDrag(State.gizmoEntry,
+            State.transformMode, State.gizmoEntry.tXformSubsetDrag, x, y, 0)
         if deltaX then
             local initial = State.drag.initialTransform
             State.transform.dx = initial.dx + deltaX
             State.transform.dy = initial.dy + deltaY
             State.transform.dz = initial.dz + deltaZ
             if State.preview then State.preview:setPos(deltaX, deltaY, deltaZ) end
-            TransformGizmo.setDragOffset(State.gizmoEntry, deltaX, deltaY, deltaZ)
+            FrameGizmo.setDragOffset(State.gizmoEntry, State.transformMode, deltaX, deltaY, deltaZ)
             State.gizmoDirty = true
         end
         return
@@ -736,9 +774,18 @@ function onTouchMove(key, x, y)
         camera.azimuth = camera.azimuth + dx * 0.005
         camera.elevation = math.max(-1.5, math.min(1.5, camera.elevation + dy * 0.005))
     else
+        local cosElevation = math.cos(camera.elevation)
+        local cameraX = camera.focusX + camera.distance * cosElevation * math.sin(camera.azimuth)
+        local cameraZ = camera.focusZ + camera.distance * cosElevation * math.cos(camera.azimuth)
+        local viewX, viewZ = camera.focusX - cameraX, camera.focusZ - cameraZ
+        local rightX, rightZ = viewZ, -viewX
+        local rightLength = math.sqrt(rightX * rightX + rightZ * rightZ)
+        if rightLength > 0.0001 then rightX, rightZ = rightX / rightLength, rightZ / rightLength end
         local scale = camera.distance * 0.002
-        camera.focusX = camera.focusX - dx * scale
+        local previousX = -dx
+        camera.focusX = camera.focusX + rightX * previousX * scale
         camera.focusY = camera.focusY + dy * scale
+        camera.focusZ = camera.focusZ + rightZ * previousX * scale
     end
     State.drag.x, State.drag.y = x, y
     applyCamera()
@@ -746,13 +793,8 @@ end
 
 function onTouchUp(key, x, y)
     if State.drag and State.drag.kind == 'transform_gizmo' then
-        local changed = not Operations.isIdentity(State.transform)
         State.drag = nil
-        if changed then
-            applyTransform()
-        else
-            State.gizmoDirty = true
-        end
+        State.gizmoDirty = true
         return
     end
     State.drag = nil
