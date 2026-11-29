@@ -99,6 +99,12 @@ end
 
 local function applyDraftToPreview()
     if not State.preview then return end
+    if State.project.frameScope ~= 'all' or State.project.subsetScope ~= 'all' then
+        State.preview:setAngle(0, 0, 0)
+        State.preview:setScale(1, 1, 1)
+        State.preview:setPos(0, 0, 0)
+        return
+    end
     local transform = State.transform
     State.preview:setAngle(math.rad(transform.rx), math.rad(transform.ry), math.rad(transform.rz))
     State.preview:setScale(transform.sx, transform.sy, transform.sz)
@@ -156,21 +162,26 @@ local function destroyPreview()
     State.preview = nil
     State.asset = nil
     State.bounds = nil
+    State.assetBounds = nil
     FrameGizmo.destroy(State.gizmoEntry)
     State.gizmoDirty = false
     if State.previewPath then os.remove(State.previewPath) end
     State.previewPath = nil
 end
 
-local function boundsOfAsset(asset)
+local function boundsOfAsset(asset, selectedFrame, selectedSubset)
     local minX, minY, minZ = math.huge, math.huge, math.huge
     local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
     local okFrames, frameCount = dpCall(function() return asset:getTotalFrame() end)
     if not okFrames or not frameCount or frameCount < 1 then return nil end
-    for frame = 1, frameCount do
+    local firstFrame = selectedFrame or 1
+    local lastFrame = selectedFrame or frameCount
+    for frame = firstFrame, lastFrame do
         local okSubsets, subsetCount = dpCall(function() return asset:getTotalSubset(frame) end)
         if okSubsets and subsetCount then
-            for subset = 1, subsetCount do
+            local firstSubset = selectedSubset or 1
+            local lastSubset = selectedSubset or subsetCount
+            for subset = firstSubset, math.min(lastSubset, subsetCount) do
                 local okVertices, vertexCount = dpCall(function() return asset:getTotalVertex(frame, subset) end)
                 if okVertices and vertexCount then
                     for vertex = 1, vertexCount do
@@ -199,8 +210,52 @@ local function boundsOfAsset(asset)
     }
 end
 
+local function normalizeSelection()
+    Model.ensureSelection(State.project)
+    if not State.asset then
+        State.project.selectedFrame, State.project.selectedSubset = 0, 0
+        State.bounds = nil
+        return
+    end
+    local frameCount = State.asset:getTotalFrame() or 0
+    if frameCount < 1 then
+        State.project.selectedFrame, State.project.selectedSubset = 0, 0
+        State.bounds = nil
+        return
+    end
+    State.project.selectedFrame = math.max(1, math.min(frameCount,
+        math.floor(State.project.selectedFrame or 1)))
+    local subsetCount = State.asset:getTotalSubset(State.project.selectedFrame) or 0
+    if subsetCount < 1 then
+        State.project.selectedSubset = 0
+        State.bounds = nil
+        return
+    end
+    State.project.selectedSubset = math.max(1, math.min(subsetCount,
+        math.floor(State.project.selectedSubset or 1)))
+    local selectedSubset = State.project.subsetScope == 'current' and State.project.selectedSubset or nil
+    State.bounds = boundsOfAsset(State.asset, State.project.selectedFrame, selectedSubset)
+end
+
+local function operationTarget()
+    Model.ensureSelection(State.project)
+    local frame = State.project.frameScope == 'all' and 0 or State.project.selectedFrame
+    local subset = State.project.subsetScope == 'all' and 0 or State.project.selectedSubset
+    return frame, subset
+end
+
+local function isWholeMeshTarget()
+    return State.project.frameScope == 'all' and State.project.subsetScope == 'all'
+end
+
+local function selectionTargetLabel()
+    if State.project.frameScope == 'all' then return L('mfe_target_all_frames') end
+    if State.project.subsetScope == 'all' then return L('mfe_target_current_frame') end
+    return L('mfe_target_current_subset')
+end
+
 local function fitCameraToAsset(asset)
-    local bounds = boundsOfAsset(asset)
+    local bounds = State.assetBounds or boundsOfAsset(asset)
     if not bounds then return end
     local camera = State.project.viewport
     camera.focusX, camera.focusY, camera.focusZ = bounds.centerX, bounds.centerY, bounds.centerZ
@@ -232,7 +287,8 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
     State.preview = preview
     State.asset = asset
     State.previewPath = temporaryPath
-    State.bounds = boundsOfAsset(asset)
+    State.assetBounds = boundsOfAsset(asset)
+    normalizeSelection()
     State.gizmoDirty = true
     if fitCamera then fitCameraToAsset(asset) end
     return true
@@ -287,6 +343,7 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
         State.project.selectedFrame = 1
         State.project.selectedSubset = 1
     end
+    normalizeSelection()
     resetTransformDraft()
     State.modified = true
     State.status = L('mfe_mesh_loaded') .. ': ' .. tUtil.getShortName(path)
@@ -320,6 +377,7 @@ local function applyTransform()
     if not State.asset or Operations.isIdentity(State.transform) then return false end
     local before = Model.copy(State.project)
     local operation = Operations.copyTransform(State.transform)
+    operation.frame, operation.subset = operationTarget()
     local ok, errorMessage = dpCall(function()
         return Operations.apply(State.asset, operation)
     end)
@@ -341,11 +399,13 @@ local function applyTransform()
     State.status = L('mfe_transform_applied')
     State.gizmoDirty = true
     resetTransformDraft()
+    applyDraftToPreview()
     return true
 end
 
 local function restoreProject(project)
     State.project = project
+    Model.ensureSelection(State.project)
     State.project.operations = State.project.operations or {}
     State.modified = true
     resetTransformDraft()
@@ -391,6 +451,7 @@ local function openProject(path)
     end
     destroyPreview()
     State.project = project
+    Model.ensureSelection(State.project)
     State.project.operations = State.project.operations or {}
     State.history = History.new()
     State.projectPath = path
@@ -523,6 +584,71 @@ local function openWorktree(key, label)
     return isOpen
 end
 
+local function selectionItems(count)
+    local items = {}
+    for index = 1, count do items[index] = tostring(index) end
+    return items
+end
+
+local function selectionChanged()
+    normalizeSelection()
+    resetTransformDraft()
+    applyDraftToPreview()
+    State.gizmoDirty = true
+    State.modified = true
+end
+
+local function showSelectionContext()
+    tImGui.Text(L('mfe_selection'))
+    if not State.asset then
+        tImGui.TextDisabled(L('mfe_no_selection'))
+        return
+    end
+
+    local frameCount = State.asset:getTotalFrame() or 0
+    local frameItems = selectionItems(frameCount)
+    tImGui.PushItemWidth(180)
+    local changed, value = tImGui.Combo(L('mfe_frame_view') .. '##mfeFrameView',
+        State.project.selectedFrame, frameItems)
+    if changed then
+        State.project.selectedFrame = value
+        selectionChanged()
+    end
+
+    local subsetCount = State.asset:getTotalSubset(State.project.selectedFrame) or 0
+    local subsetItems = selectionItems(subsetCount)
+    changed, value = tImGui.Combo(L('mfe_subset_view') .. '##mfeSubsetView',
+        State.project.selectedSubset, subsetItems)
+    if changed then
+        State.project.selectedSubset = value
+        selectionChanged()
+    end
+
+    local frameScope = State.project.frameScope == 'all' and 2 or 1
+    changed, value = tImGui.Combo(L('mfe_frame_scope') .. '##mfeFrameScope', frameScope,
+        {L('mfe_scope_current'), L('mfe_scope_all')})
+    if changed then
+        State.project.frameScope = value == 2 and 'all' or 'current'
+        if State.project.frameScope == 'all' then State.project.subsetScope = 'all' end
+        selectionChanged()
+    end
+
+    tImGui.BeginDisabled(State.project.frameScope == 'all')
+    local subsetScope = State.project.subsetScope == 'all' and 2 or 1
+    changed, value = tImGui.Combo(L('mfe_subset_scope') .. '##mfeSubsetScope', subsetScope,
+        {L('mfe_scope_current'), L('mfe_scope_all')})
+    tImGui.EndDisabled()
+    if changed and State.project.frameScope ~= 'all' then
+        State.project.subsetScope = value == 2 and 'all' or 'current'
+        selectionChanged()
+    end
+
+    if State.project.frameScope == 'all' then
+        tImGui.TextDisabled(L('mfe_all_frames_pivot_hint'))
+    end
+    tImGui.PopItemWidth()
+end
+
 local function showPrimitiveWorktree()
     if not openWorktree('primitive', L('mfe_add_primitive') .. '##mfePrimitiveWorktree') then return end
     tImGui.Text(L('mfe_primitive_type'))
@@ -561,7 +687,8 @@ local function showTransformWorktree()
         State.transformMode = nextMode
         State.gizmoDirty = true
     end
-    tImGui.TextDisabled(L('mfe_transform_target') .. ': ' .. L('mfe_transform_whole_mesh'))
+    tImGui.TextDisabled(L('mfe_transform_target') .. ': ' .. selectionTargetLabel())
+    if not isWholeMeshTarget() then tImGui.TextDisabled(L('mfe_target_preview_hint')) end
     tImGui.PushItemWidth(190)
     local changed, value
     if State.transformMode == 'rotation' then
@@ -642,6 +769,9 @@ local function showOperationsPanel()
         else
             tImGui.TextWrapped(tUtil.getShortName(State.project.sourcePath))
         end
+
+        tImGui.Separator()
+        showSelectionContext()
 
         tImGui.Separator()
         showTransformWorktree()

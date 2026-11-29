@@ -46,6 +46,8 @@ function M.new()
         frames = {},
         selectedFrame = 0,
         selectedSubset = 0,
+        frameScope = 'all',
+        subsetScope = 'all',
         viewport = {
             azimuth = 0.3,
             elevation = 0.3,
@@ -64,6 +66,13 @@ function M.new()
     }
 end
 
+function M.ensureSelection(project)
+    project.frameScope = project.frameScope == 'current' and 'current' or 'all'
+    project.subsetScope = project.subsetScope == 'current' and 'current' or 'all'
+    if project.frameScope == 'all' then project.subsetScope = 'all' end
+    return project
+end
+
 local function finite(value)
     return type(value) == 'number' and value == value and math.abs(value) < math.huge
 end
@@ -75,6 +84,7 @@ end
 
 function M.validate(project)
     assert(type(project) == 'table', 'mesh_frame_invalid_project')
+    M.ensureSelection(project)
     assert(project.schema == M.SCHEMA, 'mesh_frame_invalid_schema')
     assert(project.version == M.VERSION, 'mesh_frame_unsupported_version')
     assert(type(project.name) == 'string' and project.name ~= '', 'mesh_frame_invalid_name')
@@ -85,6 +95,10 @@ function M.validate(project)
         'mesh_frame_invalid_selection')
     assert(type(project.selectedSubset) == 'number' and project.selectedSubset >= 0,
         'mesh_frame_invalid_selection')
+    assert(project.frameScope == 'current' or project.frameScope == 'all',
+        'mesh_frame_invalid_selection_scope')
+    assert(project.subsetScope == 'current' or project.subsetScope == 'all',
+        'mesh_frame_invalid_selection_scope')
     validateVector(project.viewport, {'azimuth', 'elevation', 'distance', 'focusX', 'focusY', 'focusZ'})
     assert(project.viewport.distance > 0, 'mesh_frame_invalid_camera')
     assert(type(project.light) == 'table', 'mesh_frame_invalid_light')
