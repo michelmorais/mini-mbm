@@ -59,6 +59,7 @@ function M.new()
             directional = {r = 1, g = 0.96, b = 0.9, a = 1},
             direction = {x = 0.35, y = -0.75, z = 0.45},
         },
+        background = {r = 37 / 255, g = 37 / 255, b = 37 / 255, a = 1},
     }
 end
 
@@ -89,6 +90,12 @@ function M.validate(project)
     validateVector(project.light.ambient, {'r', 'g', 'b', 'a'})
     validateVector(project.light.directional, {'r', 'g', 'b', 'a'})
     validateVector(project.light.direction, {'x', 'y', 'z'})
+    if project.light.orbit then
+        validateVector(project.light.orbit, {'azimuth', 'elevation'})
+    end
+    if project.background then
+        validateVector(project.background, {'r', 'g', 'b', 'a'})
+    end
     return true
 end
 

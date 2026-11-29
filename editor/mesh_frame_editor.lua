@@ -58,6 +58,11 @@ local function copyDirection(direction)
     return {x = direction.x, y = direction.y, z = direction.z}
 end
 
+local function ensureLightOrbit()
+    local light = State.project.light
+    if not light.orbit then light.orbit = tUtil.orbitFromDir(light.direction) end
+end
+
 local function applyCamera()
     local camera = State.project.viewport
     local cosElevation = math.cos(camera.elevation)
@@ -70,9 +75,15 @@ end
 
 local function applyLighting()
     local light = State.project.light
+    ensureLightOrbit()
     dpCall(function() mbm.setLightEnabled('3d', light.enabled) end)
     dpCall(function() mbm.setAmbientLight('3d', light.ambient) end)
     dpCall(function() mbm.setDirectionalLight('3d', light.direction, light.directional) end)
+end
+
+local function applyBackground()
+    local color = State.project.background or tUtil.tColorBackground
+    dpCall(function() mbm.setColor(color.r, color.g, color.b) end)
 end
 
 local function createAxisLines()
@@ -274,6 +285,7 @@ local function showEditMenu()
             State.modified = true
             applyCamera()
             applyLighting()
+            applyBackground()
         end
     end
     if tImGui.MenuItem(L('redo'), 'Ctrl+Y', false, History.canRedo(State.history)) then
@@ -283,6 +295,37 @@ local function showEditMenu()
             State.modified = true
             applyCamera()
             applyLighting()
+            applyBackground()
+        end
+    end
+    tImGui.EndMenu()
+end
+
+local function showBackgroundMenu()
+    if not tImGui.BeginMenu(L('background_color')) then return end
+    local size = tImGui.GetTextLineHeight()
+    local colors = {
+        {'default', tUtil.tColorBackground},
+        {'white', {r = 1, g = 1, b = 1, a = 1}},
+        {'black', {r = 0, g = 0, b = 0, a = 1}},
+        {'red', {r = 1, g = 0, b = 0, a = 1}},
+        {'green', {r = 0, g = 1, b = 0, a = 1}},
+        {'blue', {r = 0, g = 0, b = 1, a = 1}},
+        {'cyan', {r = 0, g = 1, b = 1, a = 1}},
+        {'yellow', {r = 1, g = 1, b = 0, a = 1}},
+        {'magenta', {r = 1, g = 0, b = 1, a = 1}},
+    }
+    for _, item in ipairs(colors) do
+        local color = item[2]
+        local pos = tImGui.GetCursorScreenPos()
+        tImGui.AddRectFilled(pos, {x = pos.x + size, y = pos.y + size}, color, 0, 0)
+        tImGui.Dummy({x = size, y = size})
+        tImGui.SameLine()
+        local pressed = tImGui.MenuItem(L(item[1]))
+        if pressed then
+            State.project.background = copyColor(color)
+            applyBackground()
+            State.modified = true
         end
     end
     tImGui.EndMenu()
@@ -302,6 +345,8 @@ local function showMainMenu()
     end
     if tImGui.BeginMenu(L('menu_options')) then
         tLang.renderLanguageSubmenu()
+        tImGui.Separator()
+        showBackgroundMenu()
         tImGui.EndMenu()
     end
     if tImGui.BeginMenu(L('menu_about')) then
@@ -310,6 +355,29 @@ local function showMainMenu()
         tImGui.EndMenu()
     end
     tImGui.EndMainMenuBar()
+end
+
+local function showPrimitiveWorktree()
+    if not tImGui.TreeNodeEx(L('mfe_add_primitive') .. '##mfePrimitiveWorktree', State.primitiveTreeFlags) then return end
+    tImGui.Text(L('mfe_primitive_type'))
+    tImGui.PushItemWidth(190)
+    local changedKind, kind = tImGui.Combo('##mfePrimitiveType', State.primitive.kind, {
+        L('mfe_primitive_cube'), L('mfe_primitive_sphere'), L('mfe_primitive_cylinder'),
+        L('mfe_primitive_cone'), L('mfe_primitive_pyramid'), L('mfe_primitive_plane'),
+        L('mfe_primitive_torus'),
+    })
+    if changedKind then State.primitive.kind = kind end
+    tImGui.Text(L('mfe_primitive_target'))
+    local changedTarget, target = tImGui.Combo('##mfePrimitiveTarget', State.primitive.target, {
+        L('mfe_target_frame'), L('mfe_target_subset'),
+    })
+    if changedTarget then State.primitive.target = target end
+    tImGui.PopItemWidth()
+    tImGui.BeginDisabled(true)
+    tImGui.Button(L('mfe_create_primitive'))
+    tImGui.EndDisabled()
+    tImGui.TextDisabled(L('mfe_primitive_pending'))
+    tImGui.TreePop()
 end
 
 local function showOperationsPanel()
@@ -338,6 +406,9 @@ local function showOperationsPanel()
         end
 
         tImGui.Separator()
+        showPrimitiveWorktree()
+
+        tImGui.Separator()
         tImGui.Text(L('mfe_frames_subsets'))
         if not State.asset then
             tImGui.TextWrapped(L('mfe_empty_project_help'))
@@ -352,7 +423,6 @@ local function showOperationsPanel()
 
         tImGui.Separator()
         tImGui.Text(L('mfe_next_operations'))
-        tImGui.BulletText(L('mfe_primitives_pending'))
         tImGui.BulletText(L('mfe_transform_pending'))
         tImGui.BulletText(L('mfe_frame_pending'))
         tImGui.BulletText(L('mfe_normals_pending'))
@@ -362,9 +432,10 @@ local function showOperationsPanel()
 end
 
 local function showCameraPanel()
-    tUtil.setInitialWindowPositionRight('mfe_camera', -480, 0, 460, 520, 390)
+    tUtil.setInitialWindowPositionRight('mfe_camera', 0, 0, 290, 320, 420)
     local opened = tImGui.Begin(L('mfe_camera'), false, tImGui.Flags('ImGuiWindowFlags_NoCollapse'))
     if opened then
+        tImGui.PushItemWidth(190)
         local camera = State.project.viewport
         local changedAzimuth, azimuth = tImGui.DragFloat(L('mfe_azimuth') .. '##mfeAzimuth', camera.azimuth, 0.01, -math.pi, math.pi, '%.3f', 0)
         local changedElevation, elevation = tImGui.DragFloat(L('mfe_elevation') .. '##mfeElevation', camera.elevation, 0.01, -1.5, 1.5, '%.3f', 0)
@@ -373,6 +444,7 @@ local function showCameraPanel()
         if changedElevation then camera.elevation = elevation end
         if changedDistance and distance > 0 then camera.distance = distance end
         if changedAzimuth or changedElevation or changedDistance then applyCamera() end
+        if tUtil.drawOrbitGizmo(camera, {size = 110}) then applyCamera() end
         tImGui.Text(L('mfe_focus'))
         local fx, nfx = tImGui.DragFloat('X##mfeFocusX', camera.focusX, 1, 0, 0, '%.2f', 0)
         local fy, nfy = tImGui.DragFloat('Y##mfeFocusY', camera.focusY, 1, 0, 0, '%.2f', 0)
@@ -387,14 +459,16 @@ local function showCameraPanel()
             applyCamera()
         end
         tImGui.TextDisabled(L('mfe_camera_hint'))
+        tImGui.PopItemWidth()
     end
     tImGui.End()
 end
 
 local function showLightPanel()
-    tUtil.setInitialWindowPositionRight('mfe_light', -480, 410, 460, 520, 390)
+    tUtil.setInitialWindowPositionRight('mfe_light', 0, 430, 290, 320, 420)
     local opened = tImGui.Begin(L('mfe_light'), false, tImGui.Flags('ImGuiWindowFlags_NoCollapse'))
     if opened then
+        tImGui.PushItemWidth(190)
         local light = State.project.light
         local enabled = tImGui.Checkbox(L('light_enabled') .. '##mfeLightEnabled', light.enabled)
         if enabled ~= light.enabled then light.enabled = enabled; applyLighting() end
@@ -411,14 +485,23 @@ local function showLightPanel()
         if dx then light.direction.x = ndx end
         if dy then light.direction.y = ndy end
         if dz then light.direction.z = ndz end
-        if dx or dy or dz then applyLighting() end
+        if dx or dy or dz then
+            light.orbit = tUtil.orbitFromDir(light.direction)
+            applyLighting()
+        end
+        if tUtil.drawOrbitGizmo(light.orbit, {size = 110}) then
+            light.direction = tUtil.dirFromOrbit(light.orbit)
+            applyLighting()
+        end
         if tImGui.Button(L('reset_light') .. '##mfeResetLight') then
             light.enabled = true
             light.ambient = {r = 0.18, g = 0.18, b = 0.22, a = 1}
             light.directional = {r = 1, g = 0.96, b = 0.9, a = 1}
             light.direction = {x = 0.35, y = -0.75, z = 0.45}
+            light.orbit = tUtil.orbitFromDir(light.direction)
             applyLighting()
         end
+        tImGui.PopItemWidth()
     end
     tImGui.End()
 end
@@ -433,11 +516,14 @@ function onInitScene()
         modified = false,
         status = L('mfe_welcome'),
         showOrigin = true,
+        primitive = {kind = 1, target = 1},
+        primitiveTreeFlags = tImGui.Flags('ImGuiTreeNodeFlags_DefaultOpen'),
         drag = nil,
     }
     createAxisLines()
     applyCamera()
     applyLighting()
+    applyBackground()
     tUtil.bRightSide = true
     tUtil.sMessageOverlay = L('mfe_welcome')
     tUtil.tTimerOverlay:start()
@@ -493,10 +579,10 @@ function onKeyDown(key)
         if path then saveProject(path) end
     elseif key == mbm.getKeyCode('Z') then
         local project = History.undo(State.history, State.project)
-        if project then State.project, State.modified = project, true; applyCamera(); applyLighting() end
+        if project then State.project, State.modified = project, true; applyCamera(); applyLighting(); applyBackground() end
     elseif key == mbm.getKeyCode('Y') then
         local project = History.redo(State.history, State.project)
-        if project then State.project, State.modified = project, true; applyCamera(); applyLighting() end
+        if project then State.project, State.modified = project, true; applyCamera(); applyLighting(); applyBackground() end
     end
 end
 
