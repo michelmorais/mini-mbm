@@ -30,6 +30,7 @@ tTutorials = require "skeletal_animation_tutorials"
 tTutorialAssets = require "skeletal_animation_tutorial_assets"
 tSkeletalVisual = require "skeletal_animation_visual"
 tSocketAuthoring = require "skeletal_socket_authoring"
+tArticulatedConversion = require "skeletal_articulated_conversion"
 
 local function getTemporaryMeshPath()
     return tUtil.getTemporaryFilePath('.msh')
@@ -98,6 +99,7 @@ local state = {
     animationTimelineSnapEnabled = false,
     animationTimelineSnapStep = 1/30,
     animationReport = nil,
+    articulatedConversion = {report=nil,clipSelected=1,clipName='',confirmReplace=false},
     animationImport = {open=false,path='',sourceMesh=nil,sourceBind=nil,sourceClips={},
         sourceClip=1,newName='',analysis=nil,error=nil,keyCount=0,confirmed=false},
     runtimePreviewFromMemory = false,
@@ -263,6 +265,7 @@ local cameraMove = {forward=0, right=0, vertical=0}
 local function shouldShowSkeleton()
     return state.workspace=='bind' or state.workspace=='bone_editor' or
         state.workspace=='armature_template' or state.workspace=='animation' or
+        state.workspace=='articulated_conversion' or
         (state.workspace=='runtime' and state.skeletalPreview.playing and
             state.skeletalPreview.layerMaskShowSkeleton) or
         (state.workspace=='paint' and state.paint.showSkeleton and
@@ -686,6 +689,7 @@ end
 local function refreshBindReport(includeDependencyImpact)
     state.bindReport = nil
     state.animationReport = nil
+    state.articulatedConversion.report = nil
     if not state.meshD then return end
     local ok, report = safeCall(function()
         return state.meshD:getSkeletonBindReport(includeDependencyImpact~=false)
@@ -3858,6 +3862,10 @@ local function loadMesh(path)
     state.bindWeightsBoneId=nil
     state.bindRemoveBoneId=nil
     state.animationClipSelected=1
+    state.articulatedConversion.report=nil
+    state.articulatedConversion.clipSelected=1
+    state.articulatedConversion.clipName=''
+    state.articulatedConversion.confirmReplace=false
     state.animationEditClipId=nil
     state.animationRemoveConfirmed=false
     state.animationTrackEdits={}
@@ -3956,6 +3964,7 @@ local function commitRollbackSnapshot(snapshot,descriptionKey)
     trimHistoryStack(state.undoStack)
     clearHistoryStack(state.redoStack)
     state.animationReport = nil
+    state.articulatedConversion.report = nil
     state.animationTimelineSelection = {}
     state.paint.heatmapDirty=true
     state.paint.globalSeamAudit=nil
@@ -6427,6 +6436,7 @@ local function restoreHistoryEntry(entry)
     state.paint.geometry=nil
     state.paint.heatmapDirty=true
     state.animationReport=nil
+    state.articulatedConversion.report=nil
     state.animationTimelineClip=nil
     state.animationTimelineSelection={}
     state.authoringPose=nil
@@ -6490,6 +6500,72 @@ local function redoHistory()
         state.redoStack[#state.redoStack+1]=entry
         discardRollbackSnapshot(current)
     end
+end
+
+-- Global callback kept deliberately to stay below Lua 5.4's 200-local limit in this large editor.
+function swlShowArticulatedConversion()
+    local conversion=state.articulatedConversion
+    local report=conversion.report or conversion.refresh()
+    tImGui.TextWrapped(tLang.L('swl_articulated_convert_help'))
+    if tImGui.Button(tLang.L('swl_articulated_convert_refresh')..'##swlArticulatedConvertRefresh') then
+        conversion.refresh()
+        report=conversion.report
+    end
+    if not report then return end
+    if #report.errors>0 then
+        tImGui.TextWrapped(tLang.L(tArticulatedConversion.errorKey(report.errors[1])))
+        return
+    end
+    tImGui.Text(string.format(tLang.L('swl_articulated_convert_summary_fmt'),
+        #report.parts,#report.clips,report.hasWeights and tLang.L('swl_yes') or tLang.L('swl_no')))
+    local names={}
+    for index,clip in ipairs(report.clips) do names[index]=clip.name or ('Clip '..index) end
+    conversion.clipSelected=math.max(1,math.min(conversion.clipSelected,#names))
+    tImGui.PushItemWidth(240)
+    local changed,selected=tImGui.Combo(tLang.L('swl_articulated_convert_source_clip'),
+        conversion.clipSelected,names,-1)
+    tImGui.PopItemWidth()
+    if changed then
+        conversion.clipSelected=selected
+        local clip=report.clips[selected]
+        conversion.clipName=clip and ('Art_'..clip.name) or ''
+    end
+    local clip=report.clips[conversion.clipSelected]
+    if clip then
+        tImGui.TextWrapped(string.format(tLang.L('swl_articulated_convert_clip_fmt'),
+            clip.duration,#clip.times))
+    end
+    tImGui.PushItemWidth(240)
+    local nameChanged,newName=tImGui.InputText(tLang.L('swl_articulated_convert_clip_name')..
+        '##swlArticulatedConvertClipName',conversion.clipName or '')
+    tImGui.PopItemWidth()
+    if nameChanged then conversion.clipName=newName end
+    if report.hasWeights then
+        tImGui.TextWrapped(tLang.L('swl_articulated_convert_weights_warning'))
+        conversion.confirmReplace=tImGui.Checkbox(tLang.L('swl_articulated_convert_confirm_replace')..
+            '##swlArticulatedConvertConfirmReplace',conversion.confirmReplace)
+    end
+    tImGui.TextWrapped(tLang.L('swl_articulated_convert_preservation_note'))
+    local canConvert=report.valid==true and clip~=nil and (conversion.clipName or ''):match('%S')~=nil and
+        (not report.hasWeights or conversion.confirmReplace)
+    tImGui.BeginDisabled(not canConvert)
+    if tImGui.Button(tLang.L('swl_articulated_convert_apply')..'##swlArticulatedConvertApply') then
+        conversion.convert()
+    end
+    tImGui.EndDisabled()
+    tImGui.Separator()
+    tImGui.Text(tLang.L('swl_history'))
+    local undoEntry=state.undoStack[#state.undoStack]
+    local redoEntry=state.redoStack[#state.redoStack]
+    tImGui.BeginDisabled(undoEntry==nil)
+    if tImGui.Button(string.format(tLang.L('swl_undo_fmt'),historyDescription(undoEntry))..
+            '##undoArticulatedConversion') then undoHistory() end
+    tImGui.EndDisabled()
+    tImGui.SameLine()
+    tImGui.BeginDisabled(redoEntry==nil)
+    if tImGui.Button(string.format(tLang.L('swl_redo_fmt'),historyDescription(redoEntry))..
+            '##redoArticulatedConversion') then redoHistory() end
+    tImGui.EndDisabled()
 end
 
 local function showRollbackControls(id)
@@ -10932,6 +11008,11 @@ local function showPanel()
                 showSkeletalAnimationInspection()
                 tImGui.TreePop()
             end
+            if openWorkspaceNode('articulated_conversion',tLang.L('swl_articulated_convert_workspace'),
+                    '##swlArticulatedConvertWorkspace') then
+                swlShowArticulatedConversion()
+                tImGui.TreePop()
+            end
             if openWorkspaceNode('paint',tLang.L('swl_paint_weights_workspace'),
                     '##swlPaintWeightsWorkspace') then
                 showPaintWeights()
@@ -11060,6 +11141,114 @@ local function showRuntimeLightWindow()
 end
 
 function onInitScene()
+    local conversion=state.articulatedConversion
+    conversion.refresh=function()
+        if not state.meshD then
+            conversion.report=nil
+            return nil
+        end
+        local ok,report=safeCall(function() return tArticulatedConversion.inspect(state.meshD) end)
+        if not ok or type(report)~='table' then
+            conversion.report={valid=false,errors={'part_api'},clips={},parts={}}
+        else
+            conversion.report=report
+        end
+        conversion.clipSelected=math.max(1,math.min(conversion.clipSelected or 1,
+            #conversion.report.clips>0 and #conversion.report.clips or 1))
+        local clip=conversion.report.clips[conversion.clipSelected]
+        if not clip then
+            conversion.clipName=''
+        elseif conversion.clipName=='' then
+            conversion.clipName='Art_'..clip.name
+        end
+        return conversion.report
+    end
+    conversion.convert=function()
+        local report=conversion.report or conversion.refresh()
+        if not report or report.valid~=true then
+            setStatus(tLang.L(tArticulatedConversion.errorKey(report and report.errors and report.errors[1] or
+                'invalid_report')),true)
+            return false
+        end
+        if report.hasWeights and not conversion.confirmReplace then
+            setStatus(tLang.L('swl_articulated_convert_confirm_weights'),true)
+            return false
+        end
+        local clip=report.clips[conversion.clipSelected]
+        local clipName=conversion.clipName or ''
+        if not clip or clipName:match('^%s*$') then
+            setStatus(tLang.L('swl_articulated_convert_name_required'),true)
+            return false
+        end
+        if report.skeletalClipNames and report.skeletalClipNames[clipName] then
+            setStatus(tLang.L('swl_articulated_convert_duplicate_clip'),true)
+            return false
+        end
+        local snapshot=stageRollbackSnapshot('swl_history_articulated_convert')
+        if not snapshot then
+            setStatus(tLang.L('swl_snapshot_failed'),true)
+            return false
+        end
+        local temporaryPath=nil
+        local sourcePath=state.fileName
+        if state.modified or not sourcePath then
+            temporaryPath=getTemporaryMeshPath()
+            local okSaved,saved=safeCall(function() return state.meshD:save(temporaryPath,false,false) end)
+            if not okSaved or not saved then
+                discardRollbackSnapshot(snapshot); pcall(os.remove,temporaryPath)
+                setStatus(tLang.L('swl_articulated_convert_preview_failed'),true)
+                return false
+            end
+            sourcePath=temporaryPath
+        end
+        local preview=mesh:new('3d')
+        local okLoaded,loaded=safeCall(function() return preview:load(sourcePath) end)
+        local plan,planError=nil,nil
+        if okLoaded and loaded then
+            plan,planError=tArticulatedConversion.buildPlan(report,preview,conversion.clipSelected,clipName)
+        else
+            planError='preview_missing'
+        end
+        destroyObject(preview)
+        if temporaryPath then pcall(os.remove,temporaryPath) end
+        if not plan then
+            discardRollbackSnapshot(snapshot)
+            setStatus(tLang.L(tArticulatedConversion.errorKey(planError)),true)
+            return false
+        end
+        local okApply,applied,applyResult,applyReason=safeCall(function()
+            return tArticulatedConversion.apply(state.meshD,report,plan)
+        end)
+        if not okApply or applied~=true then
+            restoreHistoryEntry(snapshot)
+            discardRollbackSnapshot(snapshot)
+            local failureCode=type(applyResult)=='string' and applyResult or 'invalid_apply_input'
+            local failureText=tLang.L(tArticulatedConversion.errorKey(failureCode))
+            if type(applyReason)=='string' and applyReason~='' then
+                failureText=string.format(tLang.L('swl_articulated_convert_failure_detail_fmt'),applyReason)
+            end
+            print('[skeletal-editor][articulated-conversion] '..failureText)
+            setStatus(failureText,true)
+            return false
+        end
+        commitRollbackSnapshot(snapshot,'swl_history_articulated_convert')
+        state.modified=true
+        state.animationReport=nil
+        state.articulatedConversion.report=nil
+        state.articulatedConversion.confirmReplace=false
+        refreshBindReport()
+        rebuildPreview()
+        buildPaintGeometryCache()
+        rebuildSkeletonVisuals()
+        applyWorkspaceVisibility()
+        state.animationClipSelected=applyResult and applyResult.clipIndex or 1
+        setWorkspace('animation')
+        setStatus(string.format(tLang.L('swl_articulated_convert_success_fmt'),
+            applyResult and applyResult.boneCount or #plan.bones,
+            applyResult and applyResult.vertexCount or #plan.edits,
+            applyResult and applyResult.prunedInfluences or 0),false,true)
+        return true
+    end
     state.facialDqsSupported=mbm.get("USE_OPENGL_ES") or mbm.get("USE_DIRECTX9") or
         mbm.get("USE_DIRECTX11") or mbm.get("USE_METAL")
     camera3d = mbm.getCamera('3d')
@@ -11143,6 +11332,7 @@ function onTouchDown(key, x, y)
     if key == 1 and not tImGui.GetWantCaptureMouse() and
             (state.workspace=='bind' or state.workspace=='bone_editor' or
              state.workspace=='armature_template' or state.workspace=='animation' or
+             state.workspace=='articulated_conversion' or
              state.workspace=='runtime') then
         state.cameraMousePan.active = true
         state.cameraMousePan.x, state.cameraMousePan.y = x, y

@@ -1,7 +1,7 @@
 # Skeletal Animation Editor
 
-Status: **Armature Templates, Bind, Bone Editor, canonical weight repair, sockets, OpenGL ES/DirectX 9/Metal GPU runtime preview, explicit CPU LBS/DQS preview, local animation and offline same-topology clip import, Paint Weights, transient composition, per-bone layer masks, and multiple wearable follower previews implemented**
-Last updated: **2026-11-22**
+Status: **Armature Templates, Bind, Bone Editor, canonical weight repair, sockets, OpenGL ES/DirectX 9/Metal GPU runtime preview, explicit CPU LBS/DQS preview, local animation and offline same-topology clip import, articulated-to-skeletal conversion, Paint Weights, transient composition, per-bone layer masks, and multiple wearable follower previews implemented**
+Last updated: **2026-11-29**
 
 ## 1. Purpose
 
@@ -19,12 +19,35 @@ boundaries are documented in
 Paint Weights uses backend-native heatmap and brush shaders on all three delivered backends;
 Metal keeps generated skeletal deformation active when a fragment-only editor shader is applied.
 
-The editor is organized into six mutually exclusive worktrees: **Armature Template**, **Bone Editor**, **Bind Pose Contract**,
-**Runtime Skeletal Preview**, **Create / Edit Animations**, and **Paint Weights**. Create / Edit
+The editor is organized into seven mutually exclusive worktrees: **Armature Template**, **Bone Editor**, **Bind Pose Contract**,
+**Runtime Skeletal Preview**, **Create / Edit Animations**, **Articulated to Skeletal**, and **Paint Weights**. Create / Edit
 Animations and direct brush-based weight authoring are active.
 No worktree is selected initially. Loading or replacing an asset returns to this neutral state,
 enables the ordinary textured mesh, and keeps skeletons, heatmaps, cursors, capture volumes, and
 diagnostic overlays hidden until the user explicitly opens a worktree.
+
+### Articulated to Skeletal worktree
+
+**Articulated to Skeletal** converts one selected articulated clip into a canonical skeletal clip
+inside the currently loaded MSH. The editor samples the already implemented runtime articulated
+evaluator, so pivot transforms, parent-part hierarchy, channel masks, and articulated easing are
+not reimplemented in the editor. The original articulated sections remain in the asset. When the
+mesh already has canonical skeletal weights, only Parts whose sampled model transform changes in
+the selected clip receive proxy child bones. Each original influence used by those moving Parts is
+remapped to its corresponding proxy without rigidifying the vertices. Weak moving-Part
+influences below 5% are dropped and the remaining weights are normalized to avoid creating
+proxies for cross-part residue; static Parts keep their original palette entries and weights. The
+converted clip animates each proxy in the original bone's local bind space, so old skeletal clips
+keep targeting the original bones while the new clip reproduces the articulated motion through the
+proxies. For meshes without existing weights, the fallback is one auxiliary root bone per Part
+with a rigid subset weight.
+
+The first slice requires unique Part names, one Part per subset, and Parts on frame 1. It rejects
+zero or negative sampled scales instead of creating an ambiguous asset. If the mesh already has
+skeletal weights, the worktree requires an explicit confirmation because the weight palette is
+extended with proxy bones; the original influence layout is preserved and old skeletal clips keep
+their original targets. The conversion is one Undo transaction and supports conversion from the
+current in-memory asset, including unsaved edits.
 
 ### Socket authoring
 
