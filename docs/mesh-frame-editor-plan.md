@@ -108,6 +108,42 @@ O editor deve distinguir claramente:
 - seleção de uma primitiva ou perfil em edição;
 - seleção de vértices, quando o modo de normais ou edição de geometria exigir.
 
+### Contexto de seleção e escopo da operação
+
+A seleção deve ficar no topo do painel esquerdo, antes dos worktrees, e deve
+separar o que está sendo visualizado do escopo que receberá a operação:
+
+- `Frame visualizado`: frame mostrado na viewport;
+- `Subset visualizado`: subset destacado na viewport;
+- `Frames da operação`: frame atual ou todos os frames;
+- `Subsets da operação`: subset atual ou todos os subsets do frame selecionado.
+
+As combinações permitidas inicialmente são:
+
+| Frames da operação | Subsets da operação | Resultado |
+|---|---|---|
+| Frame atual | Subset atual | Edita um subset de um frame |
+| Frame atual | Todos os subsets | Edita todos os subsets do frame atual |
+| Todos os frames | Todos os subsets | Edita todos os frames e subsets |
+
+`Todos os frames` com um subset específico não deve ser permitido no primeiro
+momento. O índice de subset pode não representar o mesmo elemento em todos os
+frames, especialmente em meshes animadas.
+
+Quando uma operação atingir todos os frames, cada frame deve usar o próprio
+centro geométrico como pivô. Para todos os subsets de um frame, o pivô deve ser
+calculado a partir dos bounds combinados dos subsets daquele frame. Dessa
+forma, uma rotação ou escala preserva a coerência da animação sem orbitar em
+torno do centro de outro frame.
+
+O frame visualizado é apenas o contexto de prévia; ele não altera sozinho o
+escopo da operação. Uma operação aplicada a vários frames deve entrar no
+histórico como uma única ação de Undo/Redo.
+
+`Adicionar primitiva` deve respeitar a seleção atual, mas não deve criar
+primitivas em todos os frames por acidente. A criação em múltiplos frames deve
+ser uma ação explícita futura.
+
 Operações incompletas devem poder ser canceladas com Escape. Um arraste
 cancelado não entra no histórico.
 
@@ -263,6 +299,8 @@ Migrar para o novo editor:
 - inversão por eixo;
 - seleção de frame/subset como alvo;
 - gizmo moderno na viewport;
+- pivô calculado pelo centro do subset ou pelos bounds combinados do frame;
+- pivô próprio para cada frame em operações aplicadas a todos os frames;
 - arraste de subset diretamente na cena;
 - preview antes de aplicar;
 - validações para meshes articuladas/esqueléticas.
