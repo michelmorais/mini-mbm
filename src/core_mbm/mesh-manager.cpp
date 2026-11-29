@@ -4018,22 +4018,59 @@ namespace mbm
             return UINT32_MAX;
         }
 
+        return copySubsetFromInternal(targetFrame, src, srcFrame, srcSubsetIdx,
+                                      false, false, 0, nullptr, 0);
+    }
+
+    uint32_t MESH_MBM_DEBUG::copySubsetFromRigid(uint32_t targetFrame, MESH_MBM_DEBUG &src,
+                                                  uint32_t srcFrame, uint32_t srcSubsetIdx,
+                                                  uint32_t targetBoneIndex, char *errorOut,
+                                                  int errorOutLen)
+    {
+        return copySubsetFromInternal(targetFrame, src, srcFrame, srcSubsetIdx,
+                                      true, false, targetBoneIndex, errorOut, errorOutLen);
+    }
+
+    uint32_t MESH_MBM_DEBUG::copySubsetFromUnskinned(uint32_t targetFrame, MESH_MBM_DEBUG &src,
+                                                     uint32_t srcFrame, uint32_t srcSubsetIdx,
+                                                     char *errorOut, int errorOutLen)
+    {
+        return copySubsetFromInternal(targetFrame, src, srcFrame, srcSubsetIdx,
+                                      false, true, 0, errorOut, errorOutLen);
+    }
+
+    uint32_t MESH_MBM_DEBUG::copySubsetFromInternal(uint32_t targetFrame, MESH_MBM_DEBUG &src,
+                                                    uint32_t srcFrame, uint32_t srcSubsetIdx,
+                                                    bool forceTargetBone, bool forceUnskinned,
+                                                    uint32_t targetBoneIndex,
+                                                    char *errorOut, int errorOutLen)
+    {
+        const auto fail = [errorOut, errorOutLen](const char *message)
+        {
+            if (errorOut && errorOutLen > 0)
+                snprintf(errorOut, errorOutLen, "%s", message);
+            return static_cast<uint32_t>(0);
+        };
+
+        if (impl->facialAsset.meshId || src.impl->facialAsset.meshId)
+            return fail("facial geometry edit unsupported");
+
         if (targetFrame >= static_cast<uint32_t>(this->impl->buffer.size()))
-            return 0;
+            return fail("target frame is out of range");
         if (srcFrame >= static_cast<uint32_t>(src.impl->buffer.size()))
-            return 0;
+            return fail("source frame is out of range");
         util::BUFFER_MESH_DEBUG *tgtBuf = this->impl->buffer[targetFrame];
         util::BUFFER_MESH_DEBUG *srcBuf = src.impl->buffer[srcFrame];
         if (srcSubsetIdx >= static_cast<uint32_t>(srcBuf->subset.size()))
-            return 0;
+            return fail("source subset is out of range");
         const int tgtStride = tgtBuf->headerFrame.stride;
         const int srcStride = srcBuf->headerFrame.stride;
         if (tgtStride != srcStride)
-            return 0; // incompatible strides
+            return fail("source and target strides are incompatible");
         const bool tgtHasIB = (tgtBuf->indexBuffer != nullptr);
         const bool srcHasIB = (srcBuf->indexBuffer != nullptr);
         if (tgtHasIB != srcHasIB)
-            return 0; // incompatible VB/IB modes
+            return fail("source and target index-buffer modes are incompatible");
         util::SUBSET_DEBUG *srcSub = srcBuf->subset[srcSubsetIdx];
         const int srcVStart  = srcSub->vertexStart;
         const int srcVCount  = srcSub->vertexCount;
@@ -4041,11 +4078,88 @@ namespace mbm
         const int srcICount  = srcSub->indexCount;
         const int tgtOldV    = tgtBuf->headerFrame.sizeVertexBuffer;
         const int tgtOldI    = tgtBuf->headerFrame.sizeIndexBuffer;
+        if (srcVStart < 0 || srcVCount < 0 || srcIStart < 0 || srcICount < 0 ||
+            static_cast<uint64_t>(srcVStart) + static_cast<uint64_t>(srcVCount) >
+                static_cast<uint64_t>(srcBuf->headerFrame.sizeVertexBuffer) ||
+            static_cast<uint64_t>(srcIStart) + static_cast<uint64_t>(srcICount) >
+                static_cast<uint64_t>(srcBuf->headerFrame.sizeIndexBuffer))
+            return fail("source subset ranges are invalid");
+        if (static_cast<uint64_t>(tgtOldV) + static_cast<uint64_t>(srcVCount) >
+            static_cast<uint64_t>(UINT16_MAX) + 1u)
+            return fail("combined vertex buffer exceeds 16-bit index capacity");
+        if (srcHasIB)
+        {
+            for (int i = 0; i < srcICount; ++i)
+            {
+                const uint16_t sourceIndex = srcBuf->indexBuffer[srcIStart + i];
+                const uint32_t sourceIndexValue = static_cast<uint32_t>(sourceIndex);
+                if (sourceIndexValue < static_cast<uint32_t>(srcVStart) ||
+                    sourceIndexValue - static_cast<uint32_t>(srcVStart) >=
+                        static_cast<uint32_t>(srcVCount))
+                    return fail("source subset contains an out-of-range index");
+                if (static_cast<uint64_t>(sourceIndexValue - static_cast<uint32_t>(srcVStart)) +
+                        static_cast<uint64_t>(tgtOldV) > UINT16_MAX)
+                    return fail("combined index buffer exceeds 16-bit index capacity");
+            }
+        }
         const bool copyCanonicalWeights = this->impl->canonicalWeights.skeletonId != 0 &&
             this->impl->canonicalWeights.frameIndex == targetFrame;
+        if (forceTargetBone && forceUnskinned)
+            return fail("rigid and unskinned import modes cannot be combined");
+        skeletal::CANONICAL_WEIGHTS candidateWeights;
         std::vector<skeletal::CANONICAL_VERTEX_WEIGHT> sourceWeights;
-        if (copyCanonicalWeights)
+        if (forceUnskinned)
         {
+            if (this->impl->canonicalWeights.skeletonId != 0 ||
+                !this->impl->canonicalWeights.vertices.empty())
+                return fail("unskinned import requires a destination without canonical skin weights");
+        }
+        else if (forceTargetBone)
+        {
+            if (this->impl->canonicalSkeleton.skeletonId == 0 ||
+                this->impl->canonicalWeights.skeletonId == 0 ||
+                this->impl->canonicalWeights.skeletonId != this->impl->canonicalSkeleton.skeletonId ||
+                this->impl->canonicalWeights.frameIndex != targetFrame ||
+                this->impl->canonicalWeights.vertices.size() != static_cast<size_t>(tgtOldV) ||
+                targetBoneIndex >= this->impl->canonicalSkeleton.compiled.bones.size())
+                return fail("rigid import requires matching destination skeleton weights and a valid target bone");
+            if (!skeletal::validateCanonicalWeights(this->impl->canonicalSkeleton,
+                                                    this->impl->canonicalWeights,
+                                                    static_cast<uint32_t>(tgtOldV)))
+                return fail("destination canonical skin weights are invalid");
+
+            candidateWeights = this->impl->canonicalWeights;
+            const uint64_t targetBoneId = this->impl->canonicalSkeleton.compiled.bones[targetBoneIndex].boneId;
+            auto paletteIt = std::find(candidateWeights.paletteBoneIds.begin(),
+                                       candidateWeights.paletteBoneIds.end(), targetBoneId);
+            if (paletteIt == candidateWeights.paletteBoneIds.end())
+            {
+                if (candidateWeights.paletteBoneIds.size() >= UINT16_MAX)
+                    return fail("destination weight palette is full");
+                candidateWeights.paletteBoneIds.push_back(targetBoneId);
+                paletteIt = candidateWeights.paletteBoneIds.end() - 1;
+            }
+            const uint16_t targetPaletteIndex = static_cast<uint16_t>(
+                paletteIt - candidateWeights.paletteBoneIds.begin());
+            std::vector<skeletal::CANONICAL_VERTEX_WEIGHT> forcedWeights(
+                static_cast<size_t>(srcVCount));
+            for (skeletal::CANONICAL_VERTEX_WEIGHT &vertex : forcedWeights)
+            {
+                vertex.paletteIndex[0] = targetPaletteIndex;
+                vertex.weight[0] = 1.0f;
+            }
+            candidateWeights.vertices.insert(candidateWeights.vertices.end(),
+                                             forcedWeights.begin(), forcedWeights.end());
+            if (!skeletal::validateCanonicalWeights(this->impl->canonicalSkeleton,
+                                                    candidateWeights,
+                                                    static_cast<uint32_t>(tgtOldV + srcVCount)))
+                return fail("rigid import would produce invalid destination skin weights");
+        }
+        else if (copyCanonicalWeights)
+        {
+            SKELETAL_SHARING_COMPATIBILITY compatibility;
+            if (!getSkeletalSharingCompatibility(src, compatibility) || !compatibility.compatible)
+                return fail("source and destination canonical skeletons are incompatible");
             if (src.impl->canonicalWeights.skeletonId == 0 ||
                 src.impl->canonicalWeights.frameIndex != srcFrame ||
                 this->impl->canonicalWeights.skeletonId != src.impl->canonicalWeights.skeletonId ||
@@ -4055,11 +4169,21 @@ namespace mbm
                     static_cast<size_t>(srcBuf->headerFrame.sizeVertexBuffer) ||
                 srcVStart < 0 || srcVCount < 0 ||
                 static_cast<size_t>(srcVStart + srcVCount) > src.impl->canonicalWeights.vertices.size())
-                return 0;
+                return fail("source canonical skin weights are incompatible with destination");
+            if (!skeletal::validateCanonicalWeights(this->impl->canonicalSkeleton,
+                                                    this->impl->canonicalWeights,
+                                                    static_cast<uint32_t>(tgtOldV)) ||
+                !skeletal::validateCanonicalWeights(src.impl->canonicalSkeleton,
+                                                    src.impl->canonicalWeights,
+                                                    static_cast<uint32_t>(srcBuf->headerFrame.sizeVertexBuffer)))
+                return fail("source or destination canonical skin weights are invalid");
             sourceWeights.insert(sourceWeights.end(),
                 src.impl->canonicalWeights.vertices.begin() + srcVStart,
                 src.impl->canonicalWeights.vertices.begin() + srcVStart + srcVCount);
         }
+        else if (src.impl->canonicalWeights.skeletonId != 0 &&
+                 this->impl->canonicalWeights.skeletonId == 0)
+            return fail("source canonical skin weights require a destination weight set or unskinned import mode");
         // Append vertex data
         if (srcVCount > 0)
         {
@@ -4121,7 +4245,9 @@ namespace mbm
         newSub->indexCount  = srcICount;
         tgtBuf->subset.push_back(newSub);
         tgtBuf->headerFrame.totalSubset = static_cast<int>(tgtBuf->subset.size());
-        if (copyCanonicalWeights)
+        if (forceTargetBone)
+            this->impl->canonicalWeights = std::move(candidateWeights);
+        else if (copyCanonicalWeights)
             this->impl->canonicalWeights.vertices.insert(
                 this->impl->canonicalWeights.vertices.end(), sourceWeights.begin(), sourceWeights.end());
         const auto settings = normal_map::getMaterialSettings(src.impl->normalMapMaterials, srcFrame, srcSubsetIdx);

@@ -57,6 +57,10 @@ local function dpCall(fn, ...)
     return table.unpack(res, 1, res.n)
 end
 
+local SUBSET_IMPORT_MODE_COMPATIBLE = 1
+local SUBSET_IMPORT_MODE_RIGID_BONE = 2
+local SUBSET_IMPORT_MODE_UNSKINNED = 3
+
 -- Shared policy for import, individual/batch edits, and preview clones.
 local function applyMeshTransform(meshD, operation, xf)
     local ok, err = dpCall(tMeshTransform.apply, meshD, operation, xf)
@@ -3403,6 +3407,9 @@ function addMeshToTable(fileName,imageMeshProjectOwner,imageMeshRegion)
         tImportMeshD         = nil,
         iLeftSelectedRow     = nil,
         tRightChecked        = {},
+        iSubsetImportMode    = SUBSET_IMPORT_MODE_COMPATIBLE,
+        iSubsetImportBone    = 1,
+        tSubsetImportInfo    = nil,
         tPickLeftExpanded    = {},
         tPickRightExpanded   = {},
         sOpenNode            = nil,
@@ -4878,9 +4885,94 @@ end
 -- ---------------------------------------------------------------------------
 -- Execute all pending frame/subset ops for tEntry in-memory
 -- ---------------------------------------------------------------------------
+local function isSuccessfulCopyResult(result)
+    return type(result) == 'number' and result > 0 and result ~= 4294967295
+end
+
+local function getSubsetImportInfo(tEntry, meshD)
+    if tEntry.tSubsetImportInfo then return tEntry.tSubsetImportInfo end
+    local okWeights, hasWeights = dpCall(function()
+        return meshD:hasSkeletalVertexWeights()
+    end)
+    local bones = {}
+    if okWeights and hasWeights then
+        local okReport, report = dpCall(function()
+            return meshD:getSkeletonBindReport(false)
+        end)
+        if okReport and type(report) == 'table' and type(report.bones) == 'table' then
+            bones = report.bones
+        end
+    end
+    tEntry.tSubsetImportInfo = {
+        hasWeights = okWeights and hasWeights or false,
+        bones = bones,
+    }
+    return tEntry.tSubsetImportInfo
+end
+
+local function validateCopySubsetOperation(meshD, op)
+    local okTargetStride, targetStride = dpCall(function()
+        return meshD:getStride(op.targetFrame)
+    end)
+    local okSourceStride, sourceStride = dpCall(function()
+        return op.srcMesh:getStride(op.srcFrame)
+    end)
+    if not okTargetStride or not okSourceStride or targetStride ~= sourceStride then
+        return false, tLang.L('mesh_copy_subset_incompatible_layout')
+    end
+
+    local okTargetIndexed, targetIndexed = dpCall(function()
+        return meshD:isIndexBuffer()
+    end)
+    local okSourceIndexed, sourceIndexed = dpCall(function()
+        return op.srcMesh:isIndexBuffer()
+    end)
+    if not okTargetIndexed or not okSourceIndexed or targetIndexed ~= sourceIndexed then
+        return false, tLang.L('mesh_copy_subset_incompatible_layout')
+    end
+
+    local okTargetWeights, targetHasWeights = dpCall(function()
+        return meshD:hasSkeletalVertexWeights()
+    end)
+    if op.importMode == SUBSET_IMPORT_MODE_RIGID_BONE then
+        local okReport, report = dpCall(function()
+            return meshD:getSkeletonBindReport(false)
+        end)
+        local bones = okReport and type(report) == 'table' and report.bones or nil
+        if not okTargetWeights or not targetHasWeights or type(bones) ~= 'table' or
+                not op.targetBone or op.targetBone < 1 or op.targetBone > #bones then
+            return false, tLang.L('mesh_copy_rigid_requires_weights')
+        end
+        return true
+    end
+    if op.importMode == SUBSET_IMPORT_MODE_UNSKINNED then
+        if not okTargetWeights then
+            return false, tLang.L('mesh_copy_incompatible')
+        end
+        if targetHasWeights then
+            return false, tLang.L('mesh_copy_unskinned_target_has_weights')
+        end
+        return true
+    end
+
+    local okSourceWeights, sourceHasWeights = dpCall(function()
+        return op.srcMesh:hasSkeletalVertexWeights()
+    end)
+    if okTargetWeights and okSourceWeights and targetHasWeights and not sourceHasWeights then
+        return false, tLang.L('mesh_copy_subset_missing_weights')
+    end
+
+    return true
+end
+
+local function copyOperationFailure(kind, reason)
+    local key = kind == 'copyFrame' and 'mesh_copy_frame_failed' or 'mesh_copy_subset_failed'
+    return string.format(tLang.L(key), reason or tLang.L('mesh_copy_incompatible'))
+end
+
 function executeFrameOps(tEntry, meshD, index)
     local ops = tEntry.tPendingOps
-    if not ops or #ops == 0 then return end
+    if not ops or #ops == 0 then return true end
     -- Sort removals descending to avoid index shifting
     local removals = {}
     local copies   = {}
@@ -4891,12 +4983,27 @@ function executeFrameOps(tEntry, meshD, index)
             table.insert(copies, op)
         end
     end
+
+    -- Validate all imported subsets before mutating the target. In particular, a canonical
+    -- skinned mesh cannot accept vertices from a source without compatible skin weights.
+    for _, op in ipairs(copies) do
+        if op.kind == 'copySubset' then
+            local valid, reason = validateCopySubsetOperation(meshD, op)
+            if not valid then
+                return false, copyOperationFailure(op.kind, reason)
+            end
+        end
+    end
+
     -- Execute copy/insert ops first (low→high target)
     for _, op in ipairs(copies) do
         if op.kind == 'copyFrame' then
-            dpCall(function()
-                meshD:copyFrameFrom(op.srcMesh, op.srcFrame)
+            local okCopy, result = dpCall(function()
+                return meshD:copyFrameFrom(op.srcMesh, op.srcFrame)
             end)
+            if not okCopy or not isSuccessfulCopyResult(result) then
+                return false, copyOperationFailure(op.kind)
+            end
             -- copyFrameFrom always appends; rotate into the correct position when an
             -- explicit anchor is set (insertBefore=true → position anchor; false → anchor+1).
             local anchor = op.anchor or 0
@@ -4909,7 +5016,12 @@ function executeFrameOps(tEntry, meshD, index)
                     local N = nTotal - 1  -- number of frames before this append
                     -- Create stable staging copies of the frames that must shift right
                     for p = insertAt, N do
-                        dpCall(function() meshD:copyFrameFrom(meshD, p) end)
+                        local okStage, stageResult = dpCall(function()
+                            return meshD:copyFrameFrom(meshD, p)
+                        end)
+                        if not okStage or not isSuccessfulCopyResult(stageResult) then
+                            return false, copyOperationFailure(op.kind)
+                        end
                     end
                     -- Remove the original frames by always picking from position insertAt;
                     -- each removal shifts subsequent frames left, bubbling fNEW into place.
@@ -4919,9 +5031,20 @@ function executeFrameOps(tEntry, meshD, index)
                 end
             end
         elseif op.kind == 'copySubset' then
-            dpCall(function()
-                meshD:copySubsetFrom(op.targetFrame, op.srcMesh, op.srcFrame, op.srcSubset)
+            local okCopy, result, copyError = dpCall(function()
+                if op.importMode == SUBSET_IMPORT_MODE_RIGID_BONE then
+                    return meshD:copySubsetFromRigid(op.targetFrame, op.srcMesh, op.srcFrame,
+                        op.srcSubset, op.targetBone)
+                end
+                if op.importMode == SUBSET_IMPORT_MODE_UNSKINNED then
+                    return meshD:copySubsetFromUnskinned(op.targetFrame, op.srcMesh, op.srcFrame,
+                        op.srcSubset)
+                end
+                return meshD:copySubsetFrom(op.targetFrame, op.srcMesh, op.srcFrame, op.srcSubset)
             end)
+            if not okCopy or not isSuccessfulCopyResult(result) then
+                return false, copyOperationFailure(op.kind, copyError or result)
+            end
             -- copySubsetFrom always appends; rotate into the correct position when an
             -- explicit anchor is set (insertBefore=true → position anchor; false → anchor+1).
             local anchor = op.anchorSubset or 0
@@ -4936,7 +5059,12 @@ function executeFrameOps(tEntry, meshD, index)
                     -- copy from it (self-copy within the same frame is a use-after-free in C++).
                     local okF, nFramesNow = dpCall(function() return meshD:getTotalFrame() end)
                     nFramesNow = (okF and nFramesNow) or 0
-                    dpCall(function() meshD:copyFrameFrom(meshD, op.targetFrame) end)
+                    local okStage, stageResult = dpCall(function()
+                        return meshD:copyFrameFrom(meshD, op.targetFrame)
+                    end)
+                    if not okStage or not isSuccessfulCopyResult(stageResult) then
+                        return false, copyOperationFailure(op.kind)
+                    end
                     local tempFrame = nFramesNow + 1
                     -- For each subset that must shift right (positions insertAt..nTotal-1),
                     -- copy it from the stable tempFrame to the end of targetFrame and then
@@ -4944,9 +5072,12 @@ function executeFrameOps(tEntry, meshD, index)
                     -- After (nTotal-insertAt) passes the new subset has bubbled to insertAt.
                     for i = 0, (nTotal - 1 - insertAt) do
                         local srcIdx = insertAt + i
-                        dpCall(function()
-                            meshD:copySubsetFrom(op.targetFrame, meshD, tempFrame, srcIdx)
+                        local okShift, shiftResult = dpCall(function()
+                            return meshD:copySubsetFrom(op.targetFrame, meshD, tempFrame, srcIdx)
                         end)
+                        if not okShift or not isSuccessfulCopyResult(shiftResult) then
+                            return false, copyOperationFailure(op.kind)
+                        end
                         dpCall(function()
                             meshD:removeSubset(op.targetFrame, insertAt)
                         end)
@@ -4976,6 +5107,7 @@ function executeFrameOps(tEntry, meshD, index)
         end
     end
     tEntry.tPendingOps        = {}
+    tEntry.tSubsetImportInfo  = nil
     tEntry.iLeftSelectedRow   = nil
     tEntry.tRightChecked      = {}
     tEntry.tCheckedRemove     = {}
@@ -5007,6 +5139,7 @@ function executeFrameOps(tEntry, meshD, index)
         if ok3 and newInfo2 then tEntry.info = newInfo2 end
     end
     tEntry.modified = true
+    return true
 end
 
 -- ---------------------------------------------------------------------------
@@ -5046,7 +5179,7 @@ function showFramePickWindow(tEntry, meshD, index)
             local okLF, nLeftFrames = dpCall(function() return meshD:getTotalFrame() end)
             if not okLF then nLeftFrames = 0 end
             tImGui.Text(tLang.L('frame_pick_left'))
-            if tImGui.BeginTable('fpLeft-' .. index, 2, tblFlags, {x=halfW, y=popH - 120}) then
+            if tImGui.BeginTable('fpLeft-' .. index, 2, tblFlags, {x=halfW, y=popH - 190}) then
                 tImGui.TableSetupColumn('##fpleft-sel', tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 40)
                 tImGui.TableSetupColumn(tLang.L('frame_selection'))
                 tImGui.TableHeadersRow()
@@ -5099,7 +5232,7 @@ function showFramePickWindow(tEntry, meshD, index)
             if not okRF then nRightFrames = 0 end
             tImGui.BeginGroup()
             tImGui.Text(tLang.L('frame_pick_right'))
-            if tImGui.BeginTable('fpRight-' .. index, 2, tblFlags, {x=halfW, y=popH - 120}) then
+            if tImGui.BeginTable('fpRight-' .. index, 2, tblFlags, {x=halfW, y=popH - 190}) then
                 tImGui.TableSetupColumn('##fpright-sel', tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 40)
                 tImGui.TableSetupColumn(tLang.L('frame_selection'))
                 tImGui.TableHeadersRow()
@@ -5158,6 +5291,9 @@ function showFramePickWindow(tEntry, meshD, index)
             -- Add buttons
             local canAddFrame  = anchorIsFrame and rightHasFrames and not mixedRight and anchorRow
             local canAddSubset = (not anchorIsFrame and anchorRow) and rightHasSubsets and not mixedRight
+            local canQueueSubset = canAddSubset
+            local subsetImportMode = tEntry.iSubsetImportMode or SUBSET_IMPORT_MODE_COMPATIBLE
+            local subsetImportBone = tEntry.iSubsetImportBone or 1
 
             if not anchorRow then
                 tImGui.TextDisabled(tLang.L('no_anchor_selected'))
@@ -5178,6 +5314,9 @@ function showFramePickWindow(tEntry, meshD, index)
                 local function queueSubsets(before)
                     local tgtFrame  = math.floor(anchorRow / 100)
                     local tgtSubset = anchorRow % 100
+                    local importMode = tEntry.iSubsetImportMode or SUBSET_IMPORT_MODE_COMPATIBLE
+                    local targetBone = importMode == SUBSET_IMPORT_MODE_RIGID_BONE and
+                        (tEntry.iSubsetImportBone or 1) or nil
                     table.sort(selectedRightSubsets, function(a, b)
                         if a.f == b.f then
                             if before then return a.s < b.s else return a.s > b.s end
@@ -5187,7 +5326,8 @@ function showFramePickWindow(tEntry, meshD, index)
                     for _, ss in ipairs(selectedRightSubsets) do
                         table.insert(tEntry.tPendingOps, {
                             kind='copySubset', srcMesh=importD, srcFrame=ss.f, srcSubset=ss.s,
-                            targetFrame=tgtFrame, insertBefore=before, anchorSubset=tgtSubset
+                            targetFrame=tgtFrame, insertBefore=before, anchorSubset=tgtSubset,
+                            importMode=importMode, targetBone=targetBone
                         })
                     end
                     tEntry.bShowFramePick = false
@@ -5197,9 +5337,57 @@ function showFramePickWindow(tEntry, meshD, index)
                     tImGui.SameLine()
                     if tImGui.Button(tLang.L('add_frame_before') .. '##fpbf-' .. index) then queueFrames(true) end
                 elseif canAddSubset then
+                    local importInfo = getSubsetImportInfo(tEntry, meshD)
+                    local modeLabels = {
+                        tLang.L('mesh_import_subset_compatible'),
+                        tLang.L('mesh_import_subset_force_bone'),
+                        tLang.L('mesh_import_subset_unskinned'),
+                    }
+                    tImGui.Text(tLang.L('mesh_import_subset_mode'))
+                    local modeChanged, newMode = tImGui.Combo(
+                        '##subsetImportMode-' .. index, subsetImportMode, modeLabels, -1)
+                    if modeChanged and newMode then
+                        subsetImportMode = newMode
+                        tEntry.iSubsetImportMode = newMode
+                    end
+                    if subsetImportMode == SUBSET_IMPORT_MODE_RIGID_BONE then
+                        if not importInfo.hasWeights or #importInfo.bones == 0 then
+                            canQueueSubset = false
+                            tImGui.TextDisabled(tLang.L('mesh_copy_rigid_requires_weights'))
+                        else
+                            local boneLabels = {}
+                            for boneIndex, bone in ipairs(importInfo.bones) do
+                                boneLabels[boneIndex] = string.format('%d: %s', boneIndex, bone.name or '')
+                            end
+                            if subsetImportBone < 1 or subsetImportBone > #boneLabels then
+                                subsetImportBone = 1
+                                tEntry.iSubsetImportBone = 1
+                            end
+                            local boneChanged, newBone = tImGui.Combo(
+                                tLang.L('mesh_import_target_bone') .. '##subsetImportBone-' .. index,
+                                subsetImportBone, boneLabels, -1)
+                            if boneChanged and newBone then
+                                subsetImportBone = newBone
+                                tEntry.iSubsetImportBone = newBone
+                            end
+                            tImGui.TextWrapped(tLang.L('mesh_copy_rigid_help'))
+                        end
+                    elseif subsetImportMode == SUBSET_IMPORT_MODE_UNSKINNED then
+                        if importInfo.hasWeights then
+                            canQueueSubset = false
+                            tImGui.TextDisabled(tLang.L('mesh_copy_unskinned_target_has_weights'))
+                        else
+                            tImGui.TextWrapped(tLang.L('mesh_copy_unskinned_help'))
+                        end
+                    else
+                        tImGui.TextWrapped(tLang.L('mesh_copy_compatible_help'))
+                    end
+
+                    if not canQueueSubset then tImGui.BeginDisabled(true) end
                     if tImGui.Button(tLang.L('add_subset_after') .. '##fpas-' .. index) then queueSubsets(false) end
                     tImGui.SameLine()
                     if tImGui.Button(tLang.L('add_subset_before') .. '##fpbs-' .. index) then queueSubsets(true) end
+                    if not canQueueSubset then tImGui.EndDisabled() end
                 end
             end
         end
@@ -8242,7 +8430,10 @@ function showFrameNode(tEntry, meshD, index)
     -- nFrames/allSubsets from the updated mesh instead of using the stale lists computed above.
     if #tEntry.tPendingOps > 0 then
         if tImGui.Button(tLang.L('execute_ops') .. '##fnex-' .. index) then
-            executeFrameOps(tEntry, meshD, index)
+            local okOps, errorMessage = executeFrameOps(tEntry, meshD, index)
+            if not okOps then
+                tUtil.showMessageWarn(errorMessage or tLang.L('mesh_copy_incompatible'))
+            end
             tImGui.TreePop()
             return
         end
@@ -8402,6 +8593,7 @@ function showFrameNode(tEntry, meshD, index)
     if tImGui.Button(tLang.L('import_frames_from_file') .. '##fnif-' .. index) then
         tEntry.bShowFramePick = true
         tEntry.tRightChecked  = {}
+        tEntry.tSubsetImportInfo = nil
     end
     if tImGui.Button(tLang.L('export_frame_subset_files') .. '##fnExportSubset-' .. index) then
         exportSelectedFrameSubsets(tEntry)

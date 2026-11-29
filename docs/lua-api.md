@@ -2284,7 +2284,7 @@ operations below document their stronger validation contracts in detail.
 | Material/physics | `getMaterial()`, `setMaterial(table)`, `setPhysics(table)`, `getPhysics()` |
 | Geometry counts and data | `getTotalFrame()`, `getTotalSubset(frame)`, `getTotalVertex(frame, subset)`, `getTotalIndex(frame, subset)`, `isIndexBuffer()`, `getVertex([frame, subset, index, count])`, `setVertex(frame, subset, index, vertex)`, `getIndex(frame, subset)`, `addIndex(frame, subset, indices)`, `addVertex(frame, subset, vertices)` |
 | Texture state | `getTexture(frame, subset)`, `setTexture(frame, subset, name)`, `getMaterialTexture(frame, subset, slot)`, `setMaterialTexture(frame, subset, slot, name)`, `getFxTexture(animation)`, `setFxTexture(animation, name)` |
-| Frame/subset editing | `addFrame()`, `removeFrame(frame)`, `addSubSet(frame)`, `removeSubset(frame, subset)`, `copyFrameFrom(target, source, frame)`, `copySubsetFrom(targetFrame, source, sourceFrame, sourceSubset)`, `moveSubsetUp(frame, subset)`, `mergeSubsets(frame, subsets)` |
+| Frame/subset editing | `addFrame()`, `removeFrame(frame)`, `addSubSet(frame)`, `removeSubset(frame, subset)`, `copyFrameFrom(target, source, frame)`, `copySubsetFrom(targetFrame, source, sourceFrame, sourceSubset)`, `copySubsetFromRigid(targetFrame, source, sourceFrame, sourceSubset, targetBone)`, `copySubsetFromUnskinned(targetFrame, source, sourceFrame, sourceSubset)`, `moveSubsetUp(frame, subset)`, `mergeSubsets(frame, subsets)` |
 | Legacy animation editing | `addAnim(...)`, `removeAnim(...)`, `copyAnimationsFromMesh(mesh)`, `updateAnim(...)`, `getAnim(...)` |
 | Geometry transforms | `centralize(frame, subset)`, `centralizeItself(frame, subset)`, `rotateFrame(frame, subset, ax, ay, az)`, `scaleFrame(frame, sx, sy, sz [, subset])`, `translateFrame(frame, subset, dx, dy, dz)`, `scaleSkeletalAsset(scale)` |
 | Skeletal sockets | `getSkeletalSocketReport()`, `addSkeletalSocket(...)`, `updateSkeletalSocket(...)`, `removeSkeletalSocket(index)` |
@@ -2296,6 +2296,20 @@ skeletons or animation data. Use the canonical authoring methods below when thos
 must remain valid. `setModeDraw` accepts `TRIANGLES`, `TRIANGLE_STRIP`, `TRIANGLE_FAN`, `LINES`,
 `LINE_LOOP`, `LINE_STRIP`, or `POINTS`; cull mode accepts `FRONT`, `BACK`, or `FRONT_AND_BACK`,
 and front-face direction accepts `CW` or `CCW`.
+
+The explicit subset import methods below are exceptions: the rigid form extends the destination
+canonical weights, while the unskinned form refuses to operate on a destination that has them.
+
+`copySubsetFromRigid(targetFrame, source, sourceFrame, sourceSubset, targetBone)` is the explicit
+compatibility escape hatch for importing geometry whose source skeleton or weights do not match the
+destination. It copies the subset geometry and materials, then assigns every imported vertex weight
+`1.0` to the selected one-based destination canonical bone. It returns the new one-based subset count
+on success, or `nil, errorMessage` on failure. The destination must already have valid canonical
+weights; `copySubsetFrom` remains the strict compatible-skeleton operation. When the destination has
+no canonical weights, use `copySubsetFromUnskinned` to import a subset without skinning.
+`copySubsetFromUnskinned(targetFrame, source, sourceFrame, sourceSubset)` makes that intent
+explicit and discards any source skinning; it returns the new subset count or `nil, errorMessage`.
+It is rejected if the destination already contains canonical skin weights.
 
 Facial target authoring is transactional and currently operates on the in-memory MeshDebug
 candidate. `addFacialTarget`, `updateFacialTarget`, and `removeFacialTarget` preserve the previous

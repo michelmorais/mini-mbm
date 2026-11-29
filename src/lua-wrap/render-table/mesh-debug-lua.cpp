@@ -2095,6 +2095,57 @@ namespace mbm
         return 1;
     }
 
+    int onCopySubsetFromRigidDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        const lua_Integer targetFrameValue = luaL_checkinteger(lua, 2);
+        MESH_DEBUG_LUA *srcDebug = getMeshDebugFromRawTable(lua, 1, 3);
+        const lua_Integer srcFrameValue = luaL_checkinteger(lua, 4);
+        const lua_Integer srcSubsetValue = luaL_checkinteger(lua, 5);
+        const lua_Integer targetBoneValue = luaL_checkinteger(lua, 6);
+        if (targetFrameValue <= 0 || srcFrameValue <= 0 || srcSubsetValue <= 0 || targetBoneValue <= 0)
+            return luaL_error(lua, "Mesh Debug frame, subset, and bone indices must be one-based positive integers");
+
+        char errorOut[255] = "";
+        const uint32_t ret = meshDebug->mesh.copySubsetFromRigid(
+            static_cast<uint32_t>(targetFrameValue - 1), srcDebug->mesh,
+            static_cast<uint32_t>(srcFrameValue - 1), static_cast<uint32_t>(srcSubsetValue - 1),
+            static_cast<uint32_t>(targetBoneValue - 1), errorOut, static_cast<int>(sizeof(errorOut)));
+        if (ret == 0)
+        {
+            lua_pushnil(lua);
+            lua_pushstring(lua, errorOut[0] ? errorOut : "rigid subset import failed");
+            return 2;
+        }
+        lua_pushinteger(lua, static_cast<lua_Integer>(ret));
+        return 1;
+    }
+
+    int onCopySubsetFromUnskinnedDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        const lua_Integer targetFrameValue = luaL_checkinteger(lua, 2);
+        MESH_DEBUG_LUA *srcDebug = getMeshDebugFromRawTable(lua, 1, 3);
+        const lua_Integer srcFrameValue = luaL_checkinteger(lua, 4);
+        const lua_Integer srcSubsetValue = luaL_checkinteger(lua, 5);
+        if (targetFrameValue <= 0 || srcFrameValue <= 0 || srcSubsetValue <= 0)
+            return luaL_error(lua, "Mesh Debug frame and subset indices must be one-based positive integers");
+
+        char errorOut[255] = "";
+        const uint32_t ret = meshDebug->mesh.copySubsetFromUnskinned(
+            static_cast<uint32_t>(targetFrameValue - 1), srcDebug->mesh,
+            static_cast<uint32_t>(srcFrameValue - 1), static_cast<uint32_t>(srcSubsetValue - 1),
+            errorOut, static_cast<int>(sizeof(errorOut)));
+        if (ret == 0)
+        {
+            lua_pushnil(lua);
+            lua_pushstring(lua, errorOut[0] ? errorOut : "unskinned subset import failed");
+            return 2;
+        }
+        lua_pushinteger(lua, static_cast<lua_Integer>(ret));
+        return 1;
+    }
+
     int onRemoveAnimationDebugLua(lua_State *lua)
     {
         MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
@@ -4217,6 +4268,8 @@ namespace mbm
                                           {"mergeSubsets", onMergeSubsetsDebugLua},
                                           {"copyFrameFrom", onCopyFrameFromDebugLua},
                                           {"copySubsetFrom", onCopySubsetFromDebugLua},
+                                          {"copySubsetFromRigid", onCopySubsetFromRigidDebugLua},
+                                          {"copySubsetFromUnskinned", onCopySubsetFromUnskinnedDebugLua},
                                           {"addAnim", onAddAnimationDebugLua},
                                           {"removeAnim", onRemoveAnimationDebugLua},
                                           {"centralize", onCentralizeMeshDebugLua},

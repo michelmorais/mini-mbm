@@ -302,6 +302,18 @@ namespace mbm
         API_IMPL bool     mergeSubsets(uint32_t indexFrame, const std::vector<uint32_t> &subsetIndices);
         API_IMPL uint32_t copyBufferFrom(MESH_MBM_DEBUG &src, uint32_t srcFrameIdx);
         API_IMPL uint32_t copySubsetFrom(uint32_t targetFrame, MESH_MBM_DEBUG &src, uint32_t srcFrame, uint32_t srcSubsetIdx);
+        // Copies geometry/material data and rigidly assigns every imported vertex to one target
+        // skeleton bone. This is the explicit compatibility escape hatch for a source subset
+        // whose skeleton or weights do not match the destination canonical asset.
+        API_IMPL uint32_t copySubsetFromRigid(uint32_t targetFrame, MESH_MBM_DEBUG &src,
+                                              uint32_t srcFrame, uint32_t srcSubsetIdx,
+                                              uint32_t targetBoneIndex, char *errorOut,
+                                              int errorOutLen);
+        // Copies geometry/material data while explicitly discarding source skinning. The target
+        // must not already contain canonical vertex weights.
+        API_IMPL uint32_t copySubsetFromUnskinned(uint32_t targetFrame, MESH_MBM_DEBUG &src,
+                                                  uint32_t srcFrame, uint32_t srcSubsetIdx,
+                                                  char *errorOut, int errorOutLen);
         API_IMPL bool getInfo(util::HEADER_MESH &headerMeshMbmOut, util::TYPE_MESH &typeOut, INFO_BOUND_FONT **datailFontOut,
                      std::vector<util::STAGE_PARTICLE> &lsStageParticle);
         API_IMPL static bool getInfo(const char *fileNamePath, util::HEADER_MESH &headerMeshMbmOut,util::INFO_DRAW_MODE & info_mode,
@@ -799,6 +811,11 @@ namespace mbm
                                const std::map<int, float>& lsLetterChangedValuesByCurFrameY,
                                util::HEADER_FRAME* headerFrame,
                                util::BUFFER_MESH_DEBUG* pBuffer);//need to be implemented by specific backend engine
+        uint32_t copySubsetFromInternal(uint32_t targetFrame, MESH_MBM_DEBUG &src,
+                                        uint32_t srcFrame, uint32_t srcSubsetIdx,
+                                        bool forceTargetBone, bool forceUnskinned,
+                                        uint32_t targetBoneIndex,
+                                        char *errorOut, int errorOutLen);
         bool readDebugTriangleDetailCompat(util::MEM_CURSOR_V11 &fp, const char *fileNamePath, const int totalBounding);
         bool readFrameStaticV11Payload(util::MEM_CURSOR_V11 &fp, const util::BUFFER_MESH_DEBUG *frame0, util::BUFFER_MESH_DEBUG *&out,
                                        util::FRAME_HEADER_V11 &outFrameHeader);
