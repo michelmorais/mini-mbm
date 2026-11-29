@@ -32,6 +32,8 @@ tUtil = require 'editor_utils'
 local Model = require 'mesh_frame_model'
 local History = require 'mesh_frame_history'
 local ProjectIO = require 'mesh_frame_io'
+local Operations = require 'mesh_frame_operations'
+local TransformGizmo = require 'mesh_debug_transform_gizmo'
 
 local State
 local camera3d
@@ -56,6 +58,10 @@ end
 
 local function copyDirection(direction)
     return {x = direction.x, y = direction.y, z = direction.z}
+end
+
+local function resetTransformDraft()
+    State.transform = Operations.newTransform()
 end
 
 local function ensureLightOrbit()
@@ -102,11 +108,17 @@ local function createAxisLines()
 end
 
 local function destroyPreview()
-    if not State.preview then return end
-    dpCall(function() meshDebug:loadMeshPreview(State.preview, nil) end)
-    State.preview:destroy()
+    if State.preview then
+        dpCall(function() meshDebug:loadMeshPreview(State.preview, nil) end)
+        State.preview:destroy()
+    end
     State.preview = nil
     State.asset = nil
+    State.bounds = nil
+    TransformGizmo.destroy(State.gizmoEntry)
+    State.gizmoDirty = false
+    if State.previewPath then os.remove(State.previewPath) end
+    State.previewPath = nil
 end
 
 local function boundsOfAsset(asset)
@@ -155,7 +167,7 @@ local function fitCameraToAsset(asset)
     applyCamera()
 end
 
-local function installPreview(path, asset)
+local function installPreview(path, asset, temporaryPath, fitCamera)
     destroyPreview()
     local preview = mesh:new('3d')
     local ok, errorMessage = dpCall(function() return meshDebug:loadMeshPreview(preview, path) end)
@@ -166,11 +178,25 @@ local function installPreview(path, asset)
     preview:setPos(0, 0, 0)
     State.preview = preview
     State.asset = asset
-    fitCameraToAsset(asset)
+    State.previewPath = temporaryPath
+    State.bounds = boundsOfAsset(asset)
+    State.gizmoDirty = true
+    if fitCamera then fitCameraToAsset(asset) end
     return true
 end
 
-local function loadSource(path)
+local function saveAssetPreview(asset)
+    local path = tUtil.getTemporaryFilePath('_mesh_frame_preview.msh')
+    local ok, saved = dpCall(function() return asset:save(path, false, false) end)
+    if not ok or not saved then
+        os.remove(path)
+        return nil, L('mfe_preview_failed')
+    end
+    dpCall(function() meshDebug:fakeRelease(path) end)
+    return path
+end
+
+local function loadSource(path, resetSelection, resetOperations, fitCamera)
     local directory = path:match('^(.*)[/\\]')
     if directory then mbm.addPath(directory) end
     local asset = meshDebug:new()
@@ -178,17 +204,102 @@ local function loadSource(path)
     if not loaded then
         return false, tostring(loadError or L('mfe_load_failed'))
     end
-    local previewOk, previewError = installPreview(path, asset)
+    if resetOperations then State.project.operations = {} end
+    local applied, applyError = dpCall(function()
+        Operations.applyAll(asset, State.project.operations)
+        return true
+    end)
+    if not applied then
+        asset:destroy()
+        return false, tostring(applyError or L('mfe_load_failed'))
+    end
+    local previewPath = path
+    local temporaryPath
+    if #(State.project.operations or {}) > 0 then
+        previewPath, applyError = saveAssetPreview(asset)
+        if not previewPath then
+            asset:destroy()
+            return false, applyError
+        end
+        temporaryPath = previewPath
+    end
+    local previewOk, previewError = installPreview(previewPath, asset, temporaryPath, fitCamera ~= false)
     if not previewOk then
+        if temporaryPath then os.remove(temporaryPath) end
         asset:destroy()
         return false, previewError
     end
     State.project.sourcePath = path
-    State.project.selectedFrame = 1
-    State.project.selectedSubset = 1
+    if resetSelection then
+        State.project.selectedFrame = 1
+        State.project.selectedSubset = 1
+    end
+    resetTransformDraft()
     State.modified = true
     State.status = L('mfe_mesh_loaded') .. ': ' .. tUtil.getShortName(path)
     return true
+end
+
+local function rebuildPreviewFromAsset()
+    if not State.asset then return false, L('mfe_no_source') end
+    local asset = State.asset
+    local previewPath, errorMessage = saveAssetPreview(asset)
+    if not previewPath then return false, errorMessage end
+    local ok, previewError = installPreview(previewPath, asset, previewPath, false)
+    if not ok then return false, previewError end
+    return true
+end
+
+local function reloadProjectAsset()
+    if State.project.sourcePath == '' then
+        destroyPreview()
+        return true
+    end
+    local loaded, errorMessage = loadSource(State.project.sourcePath, false, false, false)
+    if not loaded then
+        State.status = tostring(errorMessage)
+        return false
+    end
+    return true
+end
+
+local function applyTransform()
+    if not State.asset or Operations.isIdentity(State.transform) then return false end
+    local before = Model.copy(State.project)
+    local operation = Operations.copyTransform(State.transform)
+    local ok, errorMessage = dpCall(function()
+        return Operations.apply(State.asset, operation)
+    end)
+    if not ok then
+        State.status = L('mfe_transform_failed') .. ': ' .. tostring(errorMessage)
+        return false
+    end
+    State.project.operations = State.project.operations or {}
+    State.project.operations[#State.project.operations + 1] = operation
+    local previewOk, previewError = rebuildPreviewFromAsset()
+    if not previewOk then
+        State.project = before
+        reloadProjectAsset()
+        State.status = tostring(previewError)
+        return false
+    end
+    History.commit(State.history, before)
+    State.modified = true
+    State.status = L('mfe_transform_applied')
+    State.gizmoDirty = true
+    resetTransformDraft()
+    return true
+end
+
+local function restoreProject(project)
+    State.project = project
+    State.project.operations = State.project.operations or {}
+    State.modified = true
+    resetTransformDraft()
+    applyCamera()
+    applyLighting()
+    applyBackground()
+    reloadProjectAsset()
 end
 
 local function newProject()
@@ -198,8 +309,10 @@ local function newProject()
     State.projectPath = ''
     State.modified = false
     State.status = L('mfe_new_project_created')
+    resetTransformDraft()
     applyCamera()
     applyLighting()
+    applyBackground()
 end
 
 local function saveProject(path)
@@ -225,13 +338,14 @@ local function openProject(path)
     end
     destroyPreview()
     State.project = project
+    State.project.operations = State.project.operations or {}
     State.history = History.new()
     State.projectPath = path
     State.modified = false
     applyCamera()
     applyLighting()
     if project.sourcePath ~= '' then
-        local loaded, errorMessage = loadSource(project.sourcePath)
+        local loaded, errorMessage = loadSource(project.sourcePath, false, false, false)
         if not loaded then State.status = tostring(errorMessage) end
         State.modified = false
     else
@@ -244,7 +358,7 @@ local function importMesh()
     local path = mbm.openFile(State.project.sourcePath, 'msh')
     if not path or path == '' then return end
     local before = Model.copy(State.project)
-    local loaded, errorMessage = loadSource(path)
+    local loaded, errorMessage = loadSource(path, true, true, true)
     if loaded then
         History.commit(State.history, before)
     else
@@ -280,23 +394,11 @@ local function showEditMenu()
     if not tImGui.BeginMenu(L('menu_edit')) then return end
     if tImGui.MenuItem(L('undo'), 'Ctrl+Z', false, History.canUndo(State.history)) then
         local project = History.undo(State.history, State.project)
-        if project then
-            State.project = project
-            State.modified = true
-            applyCamera()
-            applyLighting()
-            applyBackground()
-        end
+        if project then restoreProject(project) end
     end
     if tImGui.MenuItem(L('redo'), 'Ctrl+Y', false, History.canRedo(State.history)) then
         local project = History.redo(State.history, State.project)
-        if project then
-            State.project = project
-            State.modified = true
-            applyCamera()
-            applyLighting()
-            applyBackground()
-        end
+        if project then restoreProject(project) end
     end
     tImGui.EndMenu()
 end
@@ -380,6 +482,58 @@ local function showPrimitiveWorktree()
     tImGui.TreePop()
 end
 
+local function showTransformWorktree()
+    if not tImGui.TreeNodeEx(L('transform') .. '##mfeTransformWorktree', State.primitiveTreeFlags) then return end
+    local transform = State.transform
+    local draftChanged = false
+    tImGui.TextDisabled(L('mfe_transform_target') .. ': ' .. L('mfe_transform_whole_mesh'))
+    tImGui.PushItemWidth(190)
+    tImGui.Text(L('rotate_xyz'))
+    local changed, value = tImGui.DragFloat('X##mfeTransformRx', transform.rx, 0.5, 0, 0, '%.2f')
+    if changed then transform.rx = value; draftChanged = true end
+    changed, value = tImGui.DragFloat('Y##mfeTransformRy', transform.ry, 0.5, 0, 0, '%.2f')
+    if changed then transform.ry = value; draftChanged = true end
+    changed, value = tImGui.DragFloat('Z##mfeTransformRz', transform.rz, 0.5, 0, 0, '%.2f')
+    if changed then transform.rz = value; draftChanged = true end
+    tImGui.Text(L('scale_xyz'))
+    changed, value = tImGui.DragFloat('X##mfeTransformSx', transform.sx, 0.01, 0.001, 0, '%.3f')
+    if changed then transform.sx = value; draftChanged = true end
+    changed, value = tImGui.DragFloat('Y##mfeTransformSy', transform.sy, 0.01, 0.001, 0, '%.3f')
+    if changed then transform.sy = value; draftChanged = true end
+    changed, value = tImGui.DragFloat('Z##mfeTransformSz', transform.sz, 0.01, 0.001, 0, '%.3f')
+    if changed then transform.sz = value; draftChanged = true end
+    tImGui.Text(L('translate_xyz'))
+    changed, value = tImGui.DragFloat('X##mfeTransformDx', transform.dx, 1, 0, 0, '%.2f')
+    if changed then transform.dx = value; draftChanged = true end
+    changed, value = tImGui.DragFloat('Y##mfeTransformDy', transform.dy, 1, 0, 0, '%.2f')
+    if changed then transform.dy = value; draftChanged = true end
+    changed, value = tImGui.DragFloat('Z##mfeTransformDz', transform.dz, 1, 0, 0, '%.2f')
+    if changed then transform.dz = value; draftChanged = true end
+    tImGui.PopItemWidth()
+    if draftChanged then State.gizmoDirty = true end
+
+    tImGui.BeginDisabled(not State.asset or Operations.isIdentity(transform))
+    if tImGui.Button(L('apply_transform') .. '##mfeApplyTransform') then applyTransform() end
+    tImGui.EndDisabled()
+    tImGui.SameLine()
+    if tImGui.Button(L('mfe_reset_transform') .. '##mfeResetTransform') then
+        resetTransformDraft()
+        if State.preview then State.preview:setPos(0, 0, 0) end
+        State.gizmoDirty = true
+    end
+    tImGui.TreePop()
+end
+
+local function updateTransformGizmo()
+    if not State.gizmoDirty then return end
+    State.gizmoDirty = false
+    if State.asset and State.bounds then
+        TransformGizmo.rebuild(State.gizmoEntry, State.bounds, State.transform, true)
+    else
+        TransformGizmo.destroy(State.gizmoEntry)
+    end
+end
+
 local function showOperationsPanel()
     tUtil.setInitialWindowPositionLeft('mfe_operations', 0, 0, 360, 520)
     local opened = tImGui.Begin(L('mfe_operations'), false, 0)
@@ -409,6 +563,9 @@ local function showOperationsPanel()
         showPrimitiveWorktree()
 
         tImGui.Separator()
+        showTransformWorktree()
+
+        tImGui.Separator()
         tImGui.Text(L('mfe_frames_subsets'))
         if not State.asset then
             tImGui.TextWrapped(L('mfe_empty_project_help'))
@@ -423,7 +580,6 @@ local function showOperationsPanel()
 
         tImGui.Separator()
         tImGui.Text(L('mfe_next_operations'))
-        tImGui.BulletText(L('mfe_transform_pending'))
         tImGui.BulletText(L('mfe_frame_pending'))
         tImGui.BulletText(L('mfe_normals_pending'))
         tImGui.TextWrapped(State.status)
@@ -518,6 +674,9 @@ function onInitScene()
         showOrigin = true,
         primitive = {kind = 1, target = 1},
         primitiveTreeFlags = tImGui.Flags('ImGuiTreeNodeFlags_DefaultOpen'),
+        transform = Operations.newTransform(),
+        gizmoEntry = {},
+        gizmoDirty = false,
         drag = nil,
     }
     createAxisLines()
@@ -534,16 +693,43 @@ function onLoop(delta)
     showOperationsPanel()
     showCameraPanel()
     showLightPanel()
+    updateTransformGizmo()
     tUtil.showOverlayMessage()
 end
 
 function onTouchDown(key, x, y)
     if tImGui.IsAnyWindowHovered() then return end
-    if key == 0 or key == 1 then State.drag = {button = key, x = x, y = y} end
+    if key ~= 0 and key ~= 1 then return end
+    if key == 0 and State.asset then
+        local axis = TransformGizmo.hitTest(State.gizmoEntry, x, y)
+        if axis and TransformGizmo.beginDrag(State.gizmoEntry, axis, x, y, State.transform) then
+            State.drag = {
+                kind = 'transform_gizmo',
+                button = key,
+                initialTransform = Operations.copyTransform(State.transform),
+            }
+            return
+        end
+    end
+    State.drag = {kind = 'camera', button = key, x = x, y = y}
 end
 
 function onTouchMove(key, x, y)
     if not State.drag or tImGui.IsAnyWindowHovered() then return end
+    if State.drag.kind == 'transform_gizmo' then
+        local deltaX, deltaY, deltaZ = TransformGizmo.updateDrag(
+            State.gizmoEntry.tXformSubsetDrag, x, y, 0)
+        if deltaX then
+            local initial = State.drag.initialTransform
+            State.transform.dx = initial.dx + deltaX
+            State.transform.dy = initial.dy + deltaY
+            State.transform.dz = initial.dz + deltaZ
+            if State.preview then State.preview:setPos(deltaX, deltaY, deltaZ) end
+            TransformGizmo.setDragOffset(State.gizmoEntry, deltaX, deltaY, deltaZ)
+            State.gizmoDirty = true
+        end
+        return
+    end
     local camera = State.project.viewport
     local dx, dy = x - State.drag.x, y - State.drag.y
     if State.drag.button == 0 then
@@ -559,6 +745,16 @@ function onTouchMove(key, x, y)
 end
 
 function onTouchUp(key, x, y)
+    if State.drag and State.drag.kind == 'transform_gizmo' then
+        local changed = not Operations.isIdentity(State.transform)
+        State.drag = nil
+        if changed then
+            applyTransform()
+        else
+            State.gizmoDirty = true
+        end
+        return
+    end
     State.drag = nil
 end
 
@@ -570,6 +766,13 @@ function onTouchZoom(zoom)
 end
 
 function onKeyDown(key)
+    if key == mbm.getKeyCode('ESC') and State.drag and State.drag.kind == 'transform_gizmo' then
+        State.transform = State.drag.initialTransform
+        State.drag = nil
+        if State.preview then State.preview:setPos(0, 0, 0) end
+        State.gizmoDirty = true
+        return
+    end
     if key == mbm.getKeyCode('control') then State.control = true; return end
     if not State.control then return end
     if key == mbm.getKeyCode('N') then newProject()
@@ -579,10 +782,10 @@ function onKeyDown(key)
         if path then saveProject(path) end
     elseif key == mbm.getKeyCode('Z') then
         local project = History.undo(State.history, State.project)
-        if project then State.project, State.modified = project, true; applyCamera(); applyLighting(); applyBackground() end
+        if project then restoreProject(project) end
     elseif key == mbm.getKeyCode('Y') then
         local project = History.redo(State.history, State.project)
-        if project then State.project, State.modified = project, true; applyCamera(); applyLighting(); applyBackground() end
+        if project then restoreProject(project) end
     end
 end
 

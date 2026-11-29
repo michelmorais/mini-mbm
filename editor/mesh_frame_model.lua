@@ -42,6 +42,7 @@ function M.new()
         version = M.VERSION,
         name = 'Untitled Mesh Frame Project',
         sourcePath = '',
+        operations = {},
         frames = {},
         selectedFrame = 0,
         selectedSubset = 0,
@@ -78,6 +79,7 @@ function M.validate(project)
     assert(project.version == M.VERSION, 'mesh_frame_unsupported_version')
     assert(type(project.name) == 'string' and project.name ~= '', 'mesh_frame_invalid_name')
     assert(type(project.sourcePath) == 'string', 'mesh_frame_invalid_source')
+    if project.operations then assert(type(project.operations) == 'table', 'mesh_frame_invalid_operations') end
     assert(type(project.frames) == 'table', 'mesh_frame_invalid_frames')
     assert(type(project.selectedFrame) == 'number' and project.selectedFrame >= 0,
         'mesh_frame_invalid_selection')
