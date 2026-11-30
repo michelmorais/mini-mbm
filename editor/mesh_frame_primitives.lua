@@ -90,6 +90,15 @@ function M.definition(kind, values)
             cap = values.cap ~= false,
         }
     end
+    if kind == M.KIND_PYRAMID then
+        return {
+            kind = M.KIND_PYRAMID,
+            radius = number(values.radius, 50, 0.001),
+            height = number(values.height, 100, 0.001),
+            sides = integer(values.sides, 4, 3, 256),
+            cap = values.cap ~= false,
+        }
+    end
     if kind == M.KIND_PLANE then
         return {
             kind = M.KIND_PLANE,
@@ -236,6 +245,56 @@ local function cone(definition)
     return vertices, indices
 end
 
+local function normalize(x, y, z)
+    local length = math.sqrt(x * x + y * y + z * z)
+    if length < 0.000000001 then return 0, 1, 0 end
+    return x / length, y / length, z / length
+end
+
+local function addPyramidSide(vertices, indices, radius, halfHeight, sides, side)
+    local firstAngle = (side / sides) * math.pi * 2
+    local nextAngle = ((side + 1) / sides) * math.pi * 2
+    local baseX, baseZ = math.cos(firstAngle) * radius, math.sin(firstAngle) * radius
+    local nextX, nextZ = math.cos(nextAngle) * radius, math.sin(nextAngle) * radius
+    local edgeAX, edgeAY, edgeAZ = -baseX, 2 * halfHeight, -baseZ
+    local edgeBX, edgeBY, edgeBZ = nextX - baseX, 0, nextZ - baseZ
+    local nx, ny, nz = normalize(
+        edgeAY * edgeBZ - edgeAZ * edgeBY,
+        edgeAZ * edgeBX - edgeAX * edgeBZ,
+        edgeAX * edgeBY - edgeAY * edgeBX)
+    local first = #vertices + 1
+    vertices[first] = normalPoint(baseX, -halfHeight, baseZ, 0, 1, nx, ny, nz)
+    vertices[first + 1] = normalPoint(0, halfHeight, 0, 0.5, 0, nx, ny, nz)
+    vertices[first + 2] = normalPoint(nextX, -halfHeight, nextZ, 1, 1, nx, ny, nz)
+    addTriangle(indices, first, first + 1, first + 2)
+end
+
+local function addPyramidCap(vertices, indices, radius, y, sides)
+    local center = #vertices + 1
+    vertices[center] = normalPoint(0, y, 0, 0.5, 0.5, 0, -1, 0)
+    local ring = {}
+    for side = 0, sides do
+        local angle = (side / sides) * math.pi * 2
+        local x, z = math.cos(angle) * radius, math.sin(angle) * radius
+        ring[side] = #vertices + 1
+        vertices[ring[side]] = normalPoint(x, y, z, 0.5 + x / (radius * 2),
+            0.5 + z / (radius * 2), 0, -1, 0)
+    end
+    for side = 0, sides - 1 do
+        addTriangle(indices, center, ring[side], ring[side + 1])
+    end
+end
+
+local function pyramid(definition)
+    local halfHeight, sides = definition.height * 0.5, definition.sides
+    local vertices, indices = {}, {}
+    for side = 0, sides - 1 do
+        addPyramidSide(vertices, indices, definition.radius, halfHeight, sides, side)
+    end
+    if definition.cap then addPyramidCap(vertices, indices, definition.radius, -halfHeight, sides) end
+    return vertices, indices
+end
+
 local function sphereVertex(vertices, row, index, definition, latitude, segment)
     local latitudeRadians = math.rad(latitude)
     local longitude = (segment / definition.segments) * math.pi * 2
@@ -308,6 +367,9 @@ function M.vertexCount(definition)
         if definition.kind == M.KIND_CONE then
             return definition.segments + 2 + (definition.cap and definition.segments + 2 or 0)
         end
+        if definition.kind == M.KIND_PYRAMID then
+            return definition.sides * 3 + (definition.cap and definition.sides + 2 or 0)
+        end
         return 0
     end
     local poles = (isPole(definition.angleStart) and 1 or 0) +
@@ -328,6 +390,9 @@ function M.triangleCount(definition)
     end
     if definition.kind == M.KIND_CONE then
         return definition.segments + (definition.cap and definition.segments or 0)
+    end
+    if definition.kind == M.KIND_PYRAMID then
+        return definition.sides + (definition.cap and definition.sides or 0)
     end
     return 0
 end
@@ -351,6 +416,8 @@ function M.generate(definition)
         vertices, indices = cylinder(definition)
     elseif definition.kind == M.KIND_CONE then
         vertices, indices = cone(definition)
+    elseif definition.kind == M.KIND_PYRAMID then
+        vertices, indices = pyramid(definition)
     elseif definition.kind == M.KIND_SPHERE or definition.kind == M.KIND_HEMISPHERE then
         vertices, indices = sphericalSurface(definition)
     else

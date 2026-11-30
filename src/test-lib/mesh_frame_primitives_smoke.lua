@@ -95,6 +95,16 @@ function onInitScene()
         local cap = Primitives.definition(Primitives.KIND_HEMISPHERE,
             {radius = 20, angleStart = -25, angleEnd = 55, segments = 10, rings = 4})
         checkGeometry(cap, 55, 80)
+
+        local pyramid = Primitives.definition(Primitives.KIND_PYRAMID,
+            {radius = 20, height = 40, sides = 5, cap = true})
+        checkGeometry(pyramid, 22, 10)
+        checkBuild(pyramid, 22, 10)
+
+        local openPyramid = Primitives.definition(Primitives.KIND_PYRAMID,
+            {radius = 20, height = 40, sides = 3, cap = false})
+        checkGeometry(openPyramid, 9, 3)
+
         local oversized = Primitives.estimate(Primitives.definition(Primitives.KIND_HEMISPHERE,
             {angleStart = -45, angleEnd = 45, segments = 255, rings = 255}))
         assert(not oversized.withinLimit and oversized.vertices == 65536,

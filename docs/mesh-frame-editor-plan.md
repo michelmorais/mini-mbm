@@ -807,7 +807,7 @@ decisão explícita:
   altura, segmentos, tampas opcionais, UV lateral e preview reconstruido em
   memoria;
 - esfera, meia esfera e calota; **terceira fatia concluida neste milestone**, com esfera parametrica, calota por faixa angular, seam UV duplicada, normais radiais e limite de vertices validado;
-- pirâmide;
+- pirâmide; **quarta fatia concluida neste milestone**, com base regular parametrica, UV planar na tampa, UVs laterais por face e normais planas;
 - toro;
 - UV mapping, seams, flips, escalas e diagnósticos de sobreposição;
 - bevel/chamfer de cubo e borda de plano.
@@ -866,7 +866,7 @@ O MVP será considerado funcional quando:
 ### Testes puros Lua
 
 - contagem de vértices/índices por primitiva;
-- geracao de esfera e calota: `src/test-lib/mesh_frame_primitives_smoke.lua` cobre contagem, UVs, seams, winding, normais, roundtrip MSH e limite de vertices;
+- geracao de esfera, calota e piramide: `src/test-lib/mesh_frame_primitives_smoke.lua` cobre contagem, UVs, seams, winding, normais, roundtrip MSH e limite de vertices;
 - winding e orientação das normais;
 - UVs em faixa e costuras duplicadas;
 - esfera/calota sem triângulos inválidos;

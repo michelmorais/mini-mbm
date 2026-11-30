@@ -2399,7 +2399,8 @@ local function createPrimitive()
             State.primitive.kind ~= PrimitiveOps.KIND_CONE and
             State.primitive.kind ~= PrimitiveOps.KIND_PLANE and
             State.primitive.kind ~= PrimitiveOps.KIND_SPHERE and
-            State.primitive.kind ~= PrimitiveOps.KIND_HEMISPHERE then
+            State.primitive.kind ~= PrimitiveOps.KIND_HEMISPHERE and
+            State.primitive.kind ~= PrimitiveOps.KIND_PYRAMID then
         State.status = L('mfe_primitive_pending')
         return false
     end
@@ -2495,6 +2496,21 @@ local function showPrimitiveWorktree()
         if changedRadius then State.primitive.radius = radius end
         if changedSegments then State.primitive.segments = math.max(3, math.min(255, segments)) end
         if changedRings then State.primitive.rings = math.max(2, math.min(255, rings)) end
+    elseif State.primitive.kind == PrimitiveOps.KIND_PYRAMID then
+        tImGui.PushItemWidth(140)
+        local changedRadius, radius = tImGui.DragFloat(L('mfe_primitive_radius') .. '##mfePrimitiveRadius',
+            State.primitive.radius or 50, 1, 0.001, 0, '%.2f', 0)
+        local changedHeight, height = tImGui.DragFloat(L('mfe_primitive_height') .. '##mfePrimitiveHeight',
+            State.primitive.height or 100, 1, 0.001, 0, '%.2f', 0)
+        local changedSides, sides = tImGui.InputInt(L('mfe_primitive_sides') .. '##mfePrimitiveSides',
+            State.primitive.sides or 4, 1, 4, 0)
+        local cap = tImGui.Checkbox(L('mfe_primitive_cap') .. '##mfePrimitiveCap',
+            State.primitive.cap ~= false)
+        tImGui.PopItemWidth()
+        if changedRadius then State.primitive.radius = radius end
+        if changedHeight then State.primitive.height = height end
+        if changedSides then State.primitive.sides = math.max(3, math.min(256, sides)) end
+        if cap ~= (State.primitive.cap ~= false) then State.primitive.cap = cap end
     elseif State.primitive.kind == PrimitiveOps.KIND_PLANE then
         tImGui.PushItemWidth(140)
         local changedWidth, width = tImGui.DragFloat(L('mfe_primitive_width') .. '##mfePrimitiveWidth',
@@ -2510,7 +2526,8 @@ local function showPrimitiveWorktree()
         State.primitive.kind == PrimitiveOps.KIND_CONE or
         State.primitive.kind == PrimitiveOps.KIND_PLANE or
         State.primitive.kind == PrimitiveOps.KIND_SPHERE or
-        State.primitive.kind == PrimitiveOps.KIND_HEMISPHERE
+        State.primitive.kind == PrimitiveOps.KIND_HEMISPHERE or
+        State.primitive.kind == PrimitiveOps.KIND_PYRAMID
     local estimate = supported and PrimitiveOps.estimate(State.primitive) or nil
     if estimate and (State.primitive.kind == PrimitiveOps.KIND_SPHERE or
             State.primitive.kind == PrimitiveOps.KIND_HEMISPHERE) then
@@ -3043,7 +3060,8 @@ function onInitScene()
         showOrigin = true,
         primitive = {
             kind = 1, target = 1, width = 100, height = 100, depth = 100,
-            radius = 50, segments = 24, rings = 16, angleStart = 0, angleEnd = 90,
+            radius = 50, height = 100, segments = 24, rings = 16, sides = 4,
+            angleStart = 0, angleEnd = 90,
         },
         treeOpenAlways = tImGui.Flags('ImGuiCond_Always'),
         transform = Operations.newTransform(),
