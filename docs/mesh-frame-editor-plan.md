@@ -537,6 +537,17 @@ persistencia no MSH; reordenar na tabela nao altera a geometria renderizada nem
 troca a identidade do subset. A posicao fisica no binario e calculada apenas no
 `Update Binary`.
 
+Visibilidade e remocao sao estados independentes da instancia. `visible` controla
+somente a exibicao no editor; `removed` controla o estado logico de remocao, o
+botao `X`/`+` e a omissao durante o `Update Binary`. Assim, desmarcar `Visible`
+nao transforma `X` em `+`, e uma instancia removida pode continuar registrada no
+projeto para ser restaurada.
+
+Uma instancia com `removed = true` nao pode permanecer como alvo ativo de
+transformacao. Ao remover o subset selecionado, o editor escolhe outro subset
+ativo do mesmo frame; se nao houver um, o gizmo e as operacoes de transformacao
+ficam sem alvo.
+
 O usuário deve poder importar uma mesh ou selecionar outra mesh carregada e
 escolher:
 

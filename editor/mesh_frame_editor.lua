@@ -43,6 +43,18 @@ local function instanceOrder(instance)
     return Model.subsetOrder(instance and instance.subset)
 end
 
+local function instanceVisible(instance)
+    return instance and instance.visible ~= false
+end
+
+local function instanceRemoved(instance)
+    return instance and instance.removed == true
+end
+
+local function instanceRenderable(instance)
+    return instanceVisible(instance) and not instanceRemoved(instance)
+end
+
 local State
 local camera3d
 local axisX
@@ -400,7 +412,7 @@ end
 local function committedFrameBounds(frame)
     local result
     for _, instance in ipairs(State.project.instances or {}) do
-        if instance.frame == frame and instance.enabled ~= false then
+        if instance.frame == frame and instanceRenderable(instance) then
             result = mergeBounds(result, instanceBounds(instance, false))
         end
     end
@@ -484,10 +496,13 @@ local function normalizeSelection()
     State.hoveredFrame = false
     local selectedInstance = Model.findInstance(State.project, State.project.selectedFrame,
         State.project.selectedSubset)
-    if State.project.subsetScope == 'current' and not selectedInstance then
+    if State.project.subsetScope == 'current' and
+            (not selectedInstance or instanceRemoved(selectedInstance)) then
+        selectedInstance = nil
         for subset = 1, subsetCount do
-            selectedInstance = Model.findInstance(State.project, State.project.selectedFrame, subset)
-            if selectedInstance then
+            local candidate = Model.findInstance(State.project, State.project.selectedFrame, subset)
+            if candidate and not instanceRemoved(candidate) then
+                selectedInstance = candidate
                 State.project.selectedSubset = subset
                 break
             end
@@ -627,6 +642,7 @@ local function transformBounds(bounds, transform)
 end
 
 local function instanceMatchesTransformTarget(instance)
+    if instanceRemoved(instance) then return false end
     local selectedFrame = tonumber(State.project.selectedFrame) or 0
     local selectedSubset = tonumber(State.project.selectedSubset) or 0
     local frameMatches = State.project.frameScope == 'all' or tonumber(instance.frame) == selectedFrame
@@ -660,7 +676,7 @@ transformedFrameBounds = function(frame)
     for _, instance in ipairs(State.project.instances or {}) do
         if instance.frame == frame then
             hasInstance = true
-            if instance.enabled ~= false then result = mergeBounds(result, instanceBounds(instance)) end
+            if instanceRenderable(instance) then result = mergeBounds(result, instanceBounds(instance)) end
         end
     end
     if hasInstance then return result end
@@ -687,17 +703,17 @@ local function updateSelectionMarkers()
     local selectedInstance = subsetSelectionActive() and
         Model.findInstance(State.project, State.project.selectedFrame, State.project.selectedSubset)
     local selectedBounds = subsetSelectionActive() and selectedInstance and
-        selectedInstance.enabled ~= false and instanceBounds(selectedInstance) or
+        instanceRenderable(selectedInstance) and instanceBounds(selectedInstance) or
         transformedFrameBounds(State.project.selectedFrame)
     local tableHoverActive = State.tableHoverRemaining and State.tableHoverRemaining > 0 and
         State.tableHoverFrame and State.tableHoverSubset
     local hoveredInstance = tableHoverActive and
         Model.findInstance(State.project, State.tableHoverFrame, State.tableHoverSubset) or
         State.hoveredSubset and Model.findInstance(State.project, State.project.selectedFrame, State.hoveredSubset)
-    local hoveredBounds = tableHoverActive and hoveredInstance and hoveredInstance.enabled ~= false and
+    local hoveredBounds = tableHoverActive and hoveredInstance and instanceRenderable(hoveredInstance) and
         instanceBounds(hoveredInstance) or State.hoveredFrame and
         transformedFrameBounds(State.project.selectedFrame) or
-        hoveredInstance and hoveredInstance.enabled ~= false and instanceBounds(hoveredInstance) or nil
+        hoveredInstance and instanceRenderable(hoveredInstance) and instanceBounds(hoveredInstance) or nil
     local function updateMarker(marker, bounds, visible)
         if not marker then return end
         marker.visible = visible and bounds ~= nil
@@ -738,7 +754,7 @@ local function pickSubsetAt(x, y)
     local picked, bestDistance = nil, math.huge
     for _, instance in ipairs(State.project.instances or {}) do
         if instance.frame ~= State.project.selectedFrame then goto continue end
-        local pickBounds = instance and instance.enabled ~= false and instanceBounds(instance) or nil
+        local pickBounds = instanceRenderable(instance) and instanceBounds(instance) or nil
         local distance = pickBounds and rayBoundsDistance(ox, oy, oz, dx, dy, dz, pickBounds)
         if distance then
             if distance < bestDistance then picked, bestDistance = instanceSubset(instance), distance end
@@ -869,8 +885,10 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
                 destroyPreview()
                 return false, message
             end
-            preview.visible = instance.enabled ~= false
             preview.alwaysRender = true
+            -- alwaysRender enables rendering in the engine; set visible after it
+            -- so a soft-removed instance remains hidden after a preview reload.
+            preview.visible = instanceRenderable(instance)
             local entry = {object = preview, instance = instance}
             local key = Model.instanceKey(instance.frame, instanceSubset(instance))
             State.previewInstances[key] = entry
@@ -988,7 +1006,7 @@ local function applyTransform()
     for _, instance in ipairs(State.project.instances or {}) do
         local frameMatches = editAllFrames or tonumber(instance.frame) == selectedFrame
         local subsetMatches = editAllSubsets or instanceSubset(instance) == selectedSubset
-        if frameMatches and subsetMatches then
+        if not instanceRemoved(instance) and frameMatches and subsetMatches then
             local base = instance.transform or Operations.newTransform()
             instance.transform = globalPivot and applyGlobalFrameTransform(instance, base, State.transform,
                 globalPivot) or composeTransforms(base, State.transform)
@@ -1013,20 +1031,42 @@ local function applyTransform()
     return true
 end
 
-local function setInstanceEnabled(frame, subset, enabled)
+local function setInstanceVisible(frame, subset, visible)
     if hasPendingTransform() then return false end
     local instance = Model.findInstance(State.project, frame, subset)
-    if not instance or instance.enabled == enabled then return false end
+    if not instance or instanceVisible(instance) == visible then return false end
     local before = Model.copy(State.project)
-    instance.enabled = enabled
+    instance.visible = visible
     local entry = State.previewInstances[Model.instanceKey(frame, subset)]
-    if entry and entry.object then entry.object.visible = enabled end
+    if entry and entry.object then entry.object.visible = instanceRenderable(instance) end
     History.commit(State.history, before)
     State.modified = true
     State.markerDirty = true
     State.gizmoDirty = true
     showSelectedMarker()
-    State.status = enabled and L('mfe_subset_restored') or L('mfe_subset_removed')
+    return true
+end
+
+local function setInstanceRemoved(frame, subset, removed)
+    if hasPendingTransform() then return false end
+    local instance = Model.findInstance(State.project, frame, subset)
+    if not instance or instanceRemoved(instance) == removed then return false end
+    local before = Model.copy(State.project)
+    instance.removed = removed
+    local entry = State.previewInstances[Model.instanceKey(frame, subset)]
+    if entry and entry.object then entry.object.visible = instanceRenderable(instance) end
+    History.commit(State.history, before)
+    State.modified = true
+    State.markerDirty = true
+    State.gizmoDirty = true
+    showSelectedMarker()
+    if removed and State.project.selectedFrame == frame and State.project.selectedSubset == subset and
+            State.project.subsetScope == 'current' then
+        normalizeSelection()
+        resetTransformDraft()
+        applyDraftToPreview()
+    end
+    State.status = removed and L('mfe_subset_removed') or L('mfe_subset_restored')
     return true
 end
 
@@ -1079,7 +1119,7 @@ end
 local function destinationSubset(instance)
     local target = 0
     for _, candidate in ipairs(State.project.instances or {}) do
-        if candidate.frame == instance.frame and candidate.enabled ~= false and
+        if candidate.frame == instance.frame and not instanceRemoved(candidate) and
                 instanceOrder(candidate) <= instanceOrder(instance) then
             target = target + 1
         end
@@ -1134,7 +1174,7 @@ local function hasPendingBinaryUpdate()
     if not State.asset or State.project.sourcePath == '' then return false end
     if #(State.project.operations or {}) > 0 then return true end
     for _, instance in ipairs(State.project.instances or {}) do
-        if instance.enabled == false or not Operations.isIdentity(instance.transform or Operations.newTransform()) then
+        if instanceRemoved(instance) or not Operations.isIdentity(instance.transform or Operations.newTransform()) then
             return true
         end
         if instanceOrder(instance) ~= instanceSubset(instance) then
@@ -1167,7 +1207,7 @@ local function updateBinary()
         local sourceCache = {}
         local meshGroups = {}
         for _, instance in ipairs(State.project.instances or {}) do
-            if importedInstance(instance) and instance.enabled ~= false then
+            if importedInstance(instance) and not instanceRemoved(instance) then
                 local origin = instance.origin
                 local source = sourceCache[origin.path]
                 if not source then
@@ -1207,7 +1247,7 @@ local function updateBinary()
         end
         local removed = {}
         for _, instance in ipairs(State.project.instances or {}) do
-            if instance.enabled == false and instance.origin and
+            if instanceRemoved(instance) and instance.origin and
                     (instance.origin.group == 'base' or importedMeshInstance(instance)) then
                 removed[#removed + 1] = {
                     frame = instance.frame,
@@ -1227,7 +1267,7 @@ local function updateBinary()
         end
         local hasActiveImported = false
         for _, instance in ipairs(State.project.instances or {}) do
-            if importedInstance(instance) and instance.enabled ~= false then
+            if importedInstance(instance) and not instanceRemoved(instance) then
                 hasActiveImported = true
                 break
             end
@@ -1244,7 +1284,7 @@ local function updateBinary()
         local importedSubsetInstances = {}
         for _, instance in ipairs(State.project.instances or {}) do
             if importedInstance(instance) and not importedMeshInstance(instance) and
-                    instance.enabled ~= false then
+                    not instanceRemoved(instance) then
                 importedSubsetInstances[#importedSubsetInstances + 1] = instance
             end
         end
@@ -1277,7 +1317,7 @@ local function updateBinary()
         end
 
         for _, instance in ipairs(State.project.instances or {}) do
-            if importedInstance(instance) and instance.enabled ~= false then
+            if importedInstance(instance) and not instanceRemoved(instance) then
                 local origin = instance.origin
                 local copied = destinationSubset(instance)
                 if not copied or copied == 0 or copied == 4294967295 then
@@ -1292,7 +1332,7 @@ local function updateBinary()
             end
         end
         for _, instance in ipairs(State.project.instances or {}) do
-            if not importedInstance(instance) and instance.enabled ~= false and
+            if not importedInstance(instance) and not instanceRemoved(instance) and
                     not Operations.isIdentity(instance.transform) then
                 local transform = Operations.copyTransform(instance.transform)
                 transform.frame = instance.frame
@@ -1607,7 +1647,13 @@ local function openWorktree(key, label)
     tImGui.SetNextItemOpen(wantOpen, State.treeOpenAlways)
     local isOpen = tImGui.TreeNodeEx(label, 0)
     if tImGui.IsItemClicked() then
-        State.openWorktree = wantOpen and nil or key
+        local nextWorktree = wantOpen and nil or key
+        if nextWorktree == 'transform' then
+            normalizeSelection()
+            resetTransformDraft()
+            applyDraftToPreview()
+        end
+        State.openWorktree = nextWorktree
         State.gizmoDirty = true
     end
     return isOpen
@@ -1791,6 +1837,7 @@ local function gizmoBoundsAndTransform()
     end
     if subsetSelectionActive() then
         local instance = Model.findInstance(State.project, State.project.selectedFrame, State.project.selectedSubset)
+        if not instance or instanceRemoved(instance) then return nil, nil end
         -- FrameGizmo applies this transform internally. Passing instanceBounds
         -- here would apply the instance transform a second time and move the
         -- gizmo away from the same AABB used by picking.
@@ -1826,7 +1873,7 @@ local function showFrameWorktree()
             local ordered = orderedInstancesForFrame(frame)
             for rowIndex, instance in ipairs(ordered) do
                 local subset = instanceSubset(instance)
-                local removed = instance and instance.enabled == false
+                local removed = instanceRemoved(instance)
                 local selected = State.project.selectedFrame == frame and
                     State.project.selectedSubset == subset
                 local rowHovered = false
@@ -1844,10 +1891,10 @@ local function showFrameWorktree()
                 end
                 rowHovered = rowHovered or tImGui.IsItemHovered()
                 tImGui.TableSetColumnIndex(2)
-                local visible = instance and instance.enabled ~= false or false
+                local visible = instanceVisible(instance) or false
                 local nextVisible = tImGui.Checkbox(
                     '##mfeSubsetVisible' .. frame .. '_' .. subset, visible)
-                if nextVisible ~= visible then setInstanceEnabled(frame, subset, nextVisible) end
+                if nextVisible ~= visible then setInstanceVisible(frame, subset, nextVisible) end
                 rowHovered = rowHovered or tImGui.IsItemHovered()
                 tImGui.TableSetColumnIndex(3)
                 tImGui.BeginDisabled(rowIndex <= 1)
@@ -1860,9 +1907,19 @@ local function showFrameWorktree()
                 tImGui.EndDisabled()
                 tImGui.SameLine()
                 local actionLabel = removed and '+' or 'X'
+                local actionColor = removed and {r = 0.75, g = 0.12, b = 0.12, a = 1} or
+                    {r = 0.12, g = 0.65, b = 0.18, a = 1}
+                tImGui.PushStyleColor('ImGuiCol_Button', actionColor)
+                tImGui.PushStyleColor('ImGuiCol_ButtonHovered', {
+                    r = math.min(actionColor.r + 0.15, 1),
+                    g = math.min(actionColor.g + 0.15, 1),
+                    b = math.min(actionColor.b + 0.15, 1),
+                    a = 1,
+                })
                 if tImGui.SmallButton(actionLabel .. '##mfeSubsetAction' .. frame .. '_' .. subset) then
-                    setInstanceEnabled(frame, subset, not removed)
+                    setInstanceRemoved(frame, subset, not removed)
                 end
+                tImGui.PopStyleColor(2)
                 rowHovered = rowHovered or tImGui.IsItemHovered()
                 if rowHovered then showTableHover(frame, subset) end
             end

@@ -65,7 +65,8 @@ function M.newInstance(frame, subset)
     return {
         frame = frame,
         subset = subset,
-        enabled = true,
+        visible = true,
+        removed = false,
         transform = {
             rx = 0, ry = 0, rz = 0,
             sx = 1, sy = 1, sz = 1,
@@ -109,7 +110,15 @@ function M.syncInstances(project, frameCount, subsetCounts, sourcePath)
     for _, instance in ipairs(project.instances) do
         local subset = M.subsetIndex(instance.subset)
         if type(instance.frame) == 'number' and type(subset) == 'number' then
-            if instance.enabled == nil then instance.enabled = true end
+            if instance.visible == nil then
+                instance.visible = instance.enabled ~= false
+            end
+            if instance.removed == nil then
+                -- Before visibility and removal were separate, `enabled=false`
+                -- represented the soft-removed state.
+                instance.removed = instance.enabled == false
+            end
+            instance.enabled = nil
             if not instance.transform then instance.transform = M.newInstance(instance.frame, instance.subset).transform end
             if instance.origin then
                 -- `kind` was used by an early format and is no longer needed:
@@ -249,6 +258,10 @@ function M.validate(project)
             end
             if instance.enabled ~= nil then assert(type(instance.enabled) == 'boolean',
                 'mesh_frame_invalid_instance_enabled') end
+            if instance.visible ~= nil then assert(type(instance.visible) == 'boolean',
+                'mesh_frame_invalid_instance_visible') end
+            if instance.removed ~= nil then assert(type(instance.removed) == 'boolean',
+                'mesh_frame_invalid_instance_removed') end
             local transform = instance.transform
             if transform then
                 validateVector(transform, {'rx', 'ry', 'rz', 'sx', 'sy', 'sz', 'dx', 'dy', 'dz'})
