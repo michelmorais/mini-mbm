@@ -40,11 +40,17 @@ local camera3d
 local axisX
 local axisY
 local axisZ
+local previewObjects = {}
 
 -- pcall wrapper that prints the error on failure, then returns all values normally
 local function setStatus(message, warning)
     State.status = tostring(message or '')
     if warning then tUtil.showMessageWarn(State.status, 6) else tUtil.showMessage(State.status, 6) end
+end
+
+local function setWarningStatus(message)
+    setStatus(message, true)
+    print('[mesh_frame_editor] ' .. State.status)
 end
 
 local function dpCall(fn, ...)
@@ -89,6 +95,12 @@ local function rotatePoint(x, y, z, rx, ry, rz)
 end
 
 local frameBounds
+local instanceBounds
+local transformedFrameBounds
+local mergeBounds
+local finalizeBounds
+local importedInstance
+local sourceBoundsForInstance
 
 local function transformPosition(bounds, transform)
     if not bounds then return transform.dx, transform.dy, transform.dz end
@@ -129,7 +141,10 @@ end
 local function applyDraftToPreview()
     for _, entry in ipairs(State.previewInstanceList or {}) do
         local transform = effectiveInstanceTransform(entry.instance)
-        local bounds = frameBounds(entry.instance.frame).subsets[entry.instance.subset]
+        -- The preview object receives this transform below. Using
+        -- instanceBounds here would feed an already transformed AABB back into
+        -- transformPosition and apply the instance transform twice.
+        local bounds = sourceBoundsForInstance(entry.instance)
         applyPreviewTransform(entry.object, bounds, transform)
     end
 end
@@ -178,11 +193,12 @@ local function createAxisLines()
 end
 
 local function destroyPreview()
-    for _, entry in ipairs(State.previewInstanceList or {}) do
-        if entry.object then
-            dpCall(function() meshDebug:loadMeshPreview(entry.object, nil) end)
-            entry.object:destroy()
-        end
+    local objects = {}
+    for object in pairs(previewObjects) do objects[#objects + 1] = object end
+    for _, object in ipairs(objects) do
+        dpCall(function() meshDebug:loadMeshPreview(object, nil) end)
+        pcall(function() object:destroy() end)
+        previewObjects[object] = nil
     end
     State.previewInstances = {}
     State.previewInstanceList = {}
@@ -190,6 +206,8 @@ local function destroyPreview()
     State.bounds = nil
     State.assetBounds = nil
     State.frameBoundsCache = {}
+    State.externalAssets = {}
+    State.externalInstanceBounds = {}
     State.hoveredSubset = nil
     State.hoveredFrame = false
     State.markerDirty = true
@@ -240,7 +258,7 @@ local function boundsOfAsset(asset, selectedFrame, selectedSubset)
     }
 end
 
-local function mergeBounds(target, source)
+mergeBounds = function(target, source)
     if not source then return target end
     if not target then
         return {
@@ -257,7 +275,7 @@ local function mergeBounds(target, source)
     return target
 end
 
-local function finalizeBounds(bounds)
+finalizeBounds = function(bounds)
     if not bounds then return nil end
     bounds.centerX = (bounds.minX + bounds.maxX) * 0.5
     bounds.centerY = (bounds.minY + bounds.maxY) * 0.5
@@ -271,6 +289,23 @@ frameBounds = function(frame)
     if not State.asset then return nil end
     State.frameBoundsCache = State.frameBoundsCache or {}
     if State.frameBoundsCache[frame] then return State.frameBoundsCache[frame] end
+    local baseFrameCount = State.asset:getTotalFrame() or 0
+    if frame > baseFrameCount then
+        local result = {subsets = {}, all = nil}
+        for _, instance in ipairs(State.project.instances or {}) do
+            if instance.frame == frame and importedInstance(instance) then
+                local bounds = State.externalInstanceBounds and
+                    State.externalInstanceBounds[Model.instanceKey(instance.frame, instance.subset)]
+                if bounds then
+                    result.subsets[instance.subset] = bounds
+                    result.all = mergeBounds(result.all, bounds)
+                end
+            end
+        end
+        result.all = finalizeBounds(result.all)
+        State.frameBoundsCache[frame] = result
+        return result
+    end
     local totalSubsets = State.asset:getTotalSubset(frame) or 0
     local result = {subsets = {}, all = nil}
     for subset = 1, totalSubsets do
@@ -293,6 +328,123 @@ local function cacheAllFrameBounds()
     return finalizeBounds(allBounds)
 end
 
+importedInstance = function(instance)
+    local origin = instance and instance.origin
+    if type(origin) ~= 'table' or type(origin.path) ~= 'string' then return false end
+    if origin.group == 'base' or origin.kind == 'base' then return false end
+    if origin.kind == 'mesh' or origin.kind == 'subset' then return true
+    end
+    local group = tostring(origin.group or '')
+    if group:match('^mesh:') or group:match('^subset:') or tonumber(group) then return true end
+    return tonumber(instance.frame) ~= tonumber(origin.frame) or
+        tonumber(instance.subset) ~= tonumber(origin.subset)
+end
+
+local function importedMeshInstance(instance)
+    if not importedInstance(instance) then return false end
+    local origin = instance.origin
+    local group = tostring(origin.group or '')
+    return origin.kind == 'mesh' or group:match('^mesh:') ~= nil or tonumber(group) ~= nil
+end
+
+local function importedInstancesForFrame(frame)
+    local result = {}
+    for _, instance in ipairs(State.project.instances or {}) do
+        if importedInstance(instance) and instance.frame == frame then
+            result[#result + 1] = instance
+        end
+    end
+    table.sort(result, function(left, right) return left.subset < right.subset end)
+    return result
+end
+
+local function projectFrameSubsetCount(frame)
+    local count = 0
+    local baseFrameCount = State.asset and (State.asset:getTotalFrame() or 0) or 0
+    if State.asset and frame <= baseFrameCount then count = State.asset:getTotalSubset(frame) or 0 end
+    for _, instance in ipairs(importedInstancesForFrame(frame)) do
+        count = math.max(count, instance.subset)
+    end
+    return count
+end
+
+local function projectFrameCount()
+    local count = State.asset and (State.asset:getTotalFrame() or 0) or 0
+    for _, instance in ipairs(State.project.instances or {}) do
+        count = math.max(count, instance.frame or 0)
+    end
+    return count
+end
+
+sourceBoundsForInstance = function(instance)
+    if not instance then return nil end
+    if importedInstance(instance) then
+        return State.externalInstanceBounds and
+            State.externalInstanceBounds[Model.instanceKey(instance.frame, instance.subset)]
+    end
+    local cache = frameBounds(instance.frame)
+    return cache and cache.subsets[instance.subset]
+end
+
+local function committedFrameBounds(frame)
+    local result
+    for _, instance in ipairs(State.project.instances or {}) do
+        if instance.frame == frame and instance.enabled ~= false then
+            result = mergeBounds(result, instanceBounds(instance, false))
+        end
+    end
+    if result then return finalizeBounds(result) end
+    local cache = frameBounds(frame)
+    return cache and cache.all
+end
+
+local function frameTransformPivot(frame)
+    local bounds = committedFrameBounds(frame)
+    if not bounds then return nil end
+    return {
+        x = (bounds.minX + bounds.maxX) * 0.5,
+        y = (bounds.minY + bounds.maxY) * 0.5,
+        z = (bounds.minZ + bounds.maxZ) * 0.5,
+    }
+end
+
+local function applyGlobalFrameTransform(instance, base, delta, pivot)
+    local bounds = sourceBoundsForInstance(instance)
+    if not bounds or not pivot then return composeTransforms(base, delta) end
+
+    local centerX = (bounds.minX + bounds.maxX) * 0.5
+    local centerY = (bounds.minY + bounds.maxY) * 0.5
+    local centerZ = (bounds.minZ + bounds.maxZ) * 0.5
+    local baseScaleX, baseScaleY, baseScaleZ = base.sx or 1, base.sy or 1, base.sz or 1
+    local centerWorldX = centerX * baseScaleX + (base.dx or 0)
+    local centerWorldY = centerY * baseScaleY + (base.dy or 0)
+    local centerWorldZ = centerZ * baseScaleZ + (base.dz or 0)
+
+    local deltaScaleX, deltaScaleY, deltaScaleZ = delta.sx or 1, delta.sy or 1, delta.sz or 1
+    local relativeX = (centerWorldX - pivot.x) * deltaScaleX
+    local relativeY = (centerWorldY - pivot.y) * deltaScaleY
+    local relativeZ = (centerWorldZ - pivot.z) * deltaScaleZ
+    relativeX, relativeY, relativeZ = rotatePoint(relativeX, relativeY, relativeZ,
+        math.rad(delta.rx or 0), math.rad(delta.ry or 0), math.rad(delta.rz or 0))
+    centerWorldX = pivot.x + relativeX + (delta.dx or 0)
+    centerWorldY = pivot.y + relativeY + (delta.dy or 0)
+    centerWorldZ = pivot.z + relativeZ + (delta.dz or 0)
+
+    local scaleX, scaleY, scaleZ = baseScaleX * deltaScaleX,
+        baseScaleY * deltaScaleY, baseScaleZ * deltaScaleZ
+    return {
+        rx = (base.rx or 0) + (delta.rx or 0),
+        ry = (base.ry or 0) + (delta.ry or 0),
+        rz = (base.rz or 0) + (delta.rz or 0),
+        sx = scaleX,
+        sy = scaleY,
+        sz = scaleZ,
+        dx = centerWorldX - centerX * scaleX,
+        dy = centerWorldY - centerY * scaleY,
+        dz = centerWorldZ - centerZ * scaleZ,
+    }
+end
+
 local function normalizeSelection()
     Model.ensureSelection(State.project)
     if not State.asset then
@@ -300,7 +452,7 @@ local function normalizeSelection()
         State.bounds = nil
         return
     end
-    local frameCount = State.asset:getTotalFrame() or 0
+    local frameCount = projectFrameCount()
     if frameCount < 1 then
         State.project.selectedFrame, State.project.selectedSubset = 0, 0
         State.bounds = nil
@@ -308,7 +460,7 @@ local function normalizeSelection()
     end
     State.project.selectedFrame = math.max(1, math.min(frameCount,
         math.floor(State.project.selectedFrame or 1)))
-    local subsetCount = State.asset:getTotalSubset(State.project.selectedFrame) or 0
+    local subsetCount = projectFrameSubsetCount(State.project.selectedFrame)
     if subsetCount < 1 then
         State.project.selectedSubset = 0
         State.bounds = nil
@@ -319,8 +471,20 @@ local function normalizeSelection()
     local cached = frameBounds(State.project.selectedFrame)
     State.hoveredSubset = nil
     State.hoveredFrame = false
-    State.bounds = State.project.subsetScope == 'current' and
-        cached and cached.subsets[State.project.selectedSubset] or cached and cached.all
+    local selectedInstance = Model.findInstance(State.project, State.project.selectedFrame,
+        State.project.selectedSubset)
+    if State.project.subsetScope == 'current' and not selectedInstance then
+        for subset = 1, subsetCount do
+            selectedInstance = Model.findInstance(State.project, State.project.selectedFrame, subset)
+            if selectedInstance then
+                State.project.selectedSubset = subset
+                break
+            end
+        end
+    end
+    State.bounds = State.project.subsetScope == 'current' and selectedInstance and
+        instanceBounds(selectedInstance) or transformedFrameBounds(State.project.selectedFrame) or
+        cached and cached.all
     State.markerDirty = true
 end
 
@@ -434,30 +598,34 @@ local function transformBounds(bounds, transform)
 end
 
 local function instanceMatchesTransformTarget(instance)
-    local frameMatches = State.project.frameScope == 'all' or
-        instance.frame == State.project.selectedFrame
-    local subsetMatches = State.project.subsetScope == 'all' or
-        instance.subset == State.project.selectedSubset
+    local selectedFrame = tonumber(State.project.selectedFrame) or 0
+    local selectedSubset = tonumber(State.project.selectedSubset) or 0
+    local frameMatches = State.project.frameScope == 'all' or tonumber(instance.frame) == selectedFrame
+    local subsetMatches = State.project.subsetScope == 'all' or tonumber(instance.subset) == selectedSubset
     return frameMatches and subsetMatches
 end
 
 effectiveInstanceTransform = function(instance)
     local instanceTransform = instance.transform or Operations.newTransform()
     if instanceMatchesTransformTarget(instance) and not Operations.isIdentity(State.transform) then
+        if State.project.subsetScope == 'all' then
+            return applyGlobalFrameTransform(instance, instanceTransform, State.transform,
+                frameTransformPivot(State.project.selectedFrame))
+        end
         return composeTransforms(instanceTransform, State.transform)
     end
     return instanceTransform
 end
 
-local function instanceBounds(instance, includeDraft)
-    local cache = frameBounds(instance.frame)
-    local bounds = cache and cache.subsets[instance.subset]
+instanceBounds = function(instance, includeDraft)
+    if not instance then return nil end
+    local bounds = sourceBoundsForInstance(instance)
     if not bounds then return nil end
     if includeDraft == false then return transformBounds(bounds, instance.transform) end
     return transformBounds(bounds, effectiveInstanceTransform(instance))
 end
 
-local function transformedFrameBounds(frame)
+transformedFrameBounds = function(frame)
     local result
     local hasInstance = false
     for _, instance in ipairs(State.project.instances or {}) do
@@ -533,16 +701,15 @@ local function pickSubsetAt(x, y)
     if not subsetSelectionActive() or not State.asset or not State.project.selectedFrame then return nil end
     local ok, ox, oy, oz, dx, dy, dz = dpCall(mbm.getPickRay, x, y)
     if not ok then return nil end
-    local cache = frameBounds(State.project.selectedFrame)
-    if not cache then return nil end
     local picked, bestDistance = nil, math.huge
-    for subset, _ in ipairs(cache.subsets) do
-        local instance = Model.findInstance(State.project, State.project.selectedFrame, subset)
+    for _, instance in ipairs(State.project.instances or {}) do
+        if instance.frame ~= State.project.selectedFrame then goto continue end
         local pickBounds = instance and instance.enabled ~= false and instanceBounds(instance) or nil
         local distance = pickBounds and rayBoundsDistance(ox, oy, oz, dx, dy, dz, pickBounds)
         if distance then
-            if distance < bestDistance then picked, bestDistance = subset, distance end
+            if distance < bestDistance then picked, bestDistance = instance.subset, distance end
         end
+        ::continue::
     end
     return picked
 end
@@ -552,7 +719,7 @@ local function pickFrameAt(x, y)
     local ok, ox, oy, oz, dx, dy, dz = dpCall(mbm.getPickRay, x, y)
     if not ok then return false end
     local bounds = transformedFrameBounds(State.project.selectedFrame)
-    return rayBoundsDistance(ox, oy, oz, dx, dy, dz, bounds) ~= nil
+    return bounds and rayBoundsDistance(ox, oy, oz, dx, dy, dz, bounds) ~= nil or false
 end
 
 local function updateHoveredSubset(x, y)
@@ -612,27 +779,59 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
     State.asset = asset
     State.previewPath = temporaryPath
     State.frameBoundsCache = {}
+    State.externalAssets = {}
+    State.externalInstanceBounds = {}
     State.assetBounds = cacheAllFrameBounds()
     local frameCount = asset:getTotalFrame() or 0
     Model.syncInstances(State.project, frameCount, function(frame)
         return asset:getTotalSubset(frame) or 0
-    end)
+    end, path)
     State.previewInstances = {}
     State.previewInstanceList = {}
     local loadedPreviewCount = 0
+    print(string.format('[mesh_frame_editor] installing %d project instance(s), base frame count %d',
+        #(State.project.instances or {}), frameCount))
     for _, instance in ipairs(State.project.instances or {}) do
-        local subsetCount = asset:getTotalSubset(instance.frame) or 0
-        if instance.frame <= frameCount and instance.subset <= subsetCount then
+        local previewPath = path
+        local sourceFrame = instance.frame
+        local sourceSubset = instance.subset
+        local sourceAsset = asset
+        if importedInstance(instance) then
+            previewPath = instance.origin.path
+            sourceFrame = instance.origin.frame
+            sourceSubset = instance.origin.subset
+            sourceAsset = State.externalAssets[previewPath]
+            if not sourceAsset then
+                sourceAsset = meshDebug:new()
+                local sourceLoaded, sourceError = dpCall(function()
+                    local directory = previewPath:match('^(.*)[/\\]')
+                    if directory then mbm.addPath(directory) end
+                    return sourceAsset:load(previewPath)
+                end)
+                if not sourceLoaded then
+                    local message = L('mfe_import_failed') .. ': ' .. tostring(sourceError or previewPath)
+                    setStatus(message, true)
+                    sourceAsset = nil
+                    destroyPreview()
+                    return false, message
+                end
+                State.externalAssets[previewPath] = sourceAsset
+            end
+            State.externalInstanceBounds[Model.instanceKey(instance.frame, instance.subset)] =
+                boundsOfAsset(sourceAsset, sourceFrame, sourceSubset)
+        end
+        local subsetCount = sourceAsset:getTotalSubset(sourceFrame) or 0
+        if sourceFrame <= (sourceAsset:getTotalFrame() or 0) and sourceSubset <= subsetCount then
             local preview = mesh:new('3d')
+            previewObjects[preview] = true
             local callOk, loaded = dpCall(function()
-                return meshDebug:loadMeshPreview(preview, path, instance.frame, instance.subset)
+                return meshDebug:loadMeshPreview(preview, previewPath, sourceFrame, sourceSubset)
             end)
             if not callOk or not loaded then
                 local message = string.format('%s (frame %d, subset %d, path %s)',
-                    L('mfe_preview_failed'), instance.frame, instance.subset, tostring(path))
+                    L('mfe_preview_failed'), sourceFrame, sourceSubset, tostring(previewPath))
                 setStatus(message, true)
                 print('[mesh_frame_editor] ' .. State.status)
-                preview:destroy()
                 destroyPreview()
                 return false, message
             end
@@ -643,8 +842,16 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
             State.previewInstances[key] = entry
             State.previewInstanceList[#State.previewInstanceList + 1] = entry
             loadedPreviewCount = loadedPreviewCount + 1
+            local originGroup = instance.origin and instance.origin.group or 'legacy'
+            print(string.format('[mesh_frame_editor] preview group %s destination frame %d subset %d <- %s frame %d subset %d',
+                tostring(originGroup), instance.frame, instance.subset, tostring(previewPath),
+                sourceFrame, sourceSubset))
         end
     end
+    for _, bounds in pairs(State.externalInstanceBounds) do
+        State.assetBounds = mergeBounds(State.assetBounds, bounds)
+    end
+    State.assetBounds = finalizeBounds(State.assetBounds)
     print(string.format('[mesh_frame_editor] loaded %d mesh preview instance(s) from %s',
         loadedPreviewCount, tostring(path)))
     if frameCount > 0 and loadedPreviewCount == 0 then
@@ -738,14 +945,21 @@ local function applyTransform()
     if not State.asset or Operations.isIdentity(State.transform) then return false end
     local before = Model.copy(State.project)
     local changed = false
+    local targetCount = 0
+    local selectedFrame = tonumber(State.project.selectedFrame) or 0
+    local selectedSubset = tonumber(State.project.selectedSubset) or 0
+    local editAllFrames = State.project.frameScope == 'all'
+    local editAllSubsets = State.project.subsetScope == 'all'
+    local globalPivot = State.project.subsetScope == 'all' and frameTransformPivot(selectedFrame) or nil
     for _, instance in ipairs(State.project.instances or {}) do
-        local frameMatches = State.project.frameScope == 'all' or
-            instance.frame == State.project.selectedFrame
-        local subsetMatches = State.project.subsetScope == 'all' or
-            instance.subset == State.project.selectedSubset
+        local frameMatches = editAllFrames or tonumber(instance.frame) == selectedFrame
+        local subsetMatches = editAllSubsets or tonumber(instance.subset) == selectedSubset
         if frameMatches and subsetMatches then
-            instance.transform = composeTransforms(instance.transform or Operations.newTransform(), State.transform)
+            local base = instance.transform or Operations.newTransform()
+            instance.transform = globalPivot and applyGlobalFrameTransform(instance, base, State.transform,
+                globalPivot) or composeTransforms(base, State.transform)
             changed = true
+            targetCount = targetCount + 1
         end
     end
     if not changed then
@@ -755,6 +969,9 @@ local function applyTransform()
     History.commit(State.history, before)
     State.modified = true
     State.status = L('mfe_transform_applied')
+    print(string.format('[mesh_frame_editor] applied transform to %d instance(s) frame=%d subset=%d frameScope=%s subsetScope=%s',
+        targetCount, selectedFrame, selectedSubset, tostring(State.project.frameScope),
+        tostring(State.project.subsetScope)))
     State.gizmoDirty = true
     showSelectedMarker()
     resetTransformDraft()
@@ -805,8 +1022,50 @@ local function updateBinary()
             return false, L('mfe_load_failed')
         end
         Operations.applyAll(working, State.project.operations)
+        local sourceCache = {}
+        local meshGroups = {}
         for _, instance in ipairs(State.project.instances or {}) do
-            if instance.enabled ~= false and not Operations.isIdentity(instance.transform) then
+            if importedInstance(instance) and instance.enabled ~= false then
+                local origin = instance.origin
+                local source = sourceCache[origin.path]
+                if not source then
+                    source = meshDebug:new()
+                    local sourceLoaded = source:load(origin.path)
+                    if not sourceLoaded then
+                        return false, L('mfe_import_failed') .. ': ' .. origin.path
+                    end
+                    sourceCache[origin.path] = source
+                end
+                if importedMeshInstance(instance) then
+                    local groupKey = origin.path .. ':' .. tostring(origin.group)
+                    if not meshGroups[groupKey] then
+                        meshGroups[groupKey] = {
+                            firstFrame = instance.frame,
+                            source = source,
+                            frameCount = source:getTotalFrame() or 0,
+                        }
+                    end
+                end
+            end
+        end
+        local orderedGroups = {}
+        for _, group in pairs(meshGroups) do orderedGroups[#orderedGroups + 1] = group end
+        table.sort(orderedGroups, function(left, right) return left.firstFrame < right.firstFrame end)
+        for _, group in ipairs(orderedGroups) do
+            for sourceFrame = 1, group.frameCount do
+                local destinationFrame = group.firstFrame + sourceFrame - 1
+                if destinationFrame ~= working:getTotalFrame() + 1 then
+                    return false, L('mfe_invalid_destination_frame')
+                end
+                local copiedFrame = working:copyFrameFrom(group.source, sourceFrame)
+                if not copiedFrame or copiedFrame == 0 or copiedFrame == 4294967295 then
+                    return false, L('mfe_import_failed')
+                end
+            end
+        end
+        for _, instance in ipairs(State.project.instances or {}) do
+            if not importedInstance(instance) and instance.enabled ~= false and
+                    not Operations.isIdentity(instance.transform) then
                 local transform = Operations.copyTransform(instance.transform)
                 transform.frame = instance.frame
                 transform.subset = instance.subset
@@ -830,11 +1089,48 @@ local function updateBinary()
                 working:removeSubset(target.frame, target.subset)
             end
         end
-        for frame = working:getTotalFrame(), 1, -1 do
-            if working:getTotalSubset(frame) == 0 then working:removeFrame(frame) end
+        local hasActiveImported = false
+        for _, instance in ipairs(State.project.instances or {}) do
+            if importedInstance(instance) and instance.enabled ~= false then
+                hasActiveImported = true
+                break
+            end
+        end
+        if not hasActiveImported then
+            for frame = working:getTotalFrame(), 1, -1 do
+                if working:getTotalSubset(frame) == 0 then working:removeFrame(frame) end
+            end
         end
         if working:getTotalFrame() == 0 then
             return false, L('mfe_update_binary_failed')
+        end
+        for _, instance in ipairs(State.project.instances or {}) do
+            if importedInstance(instance) and instance.enabled ~= false then
+                local origin = instance.origin
+                local source = sourceCache[origin.path]
+                if instance.frame > working:getTotalFrame() then
+                    return false, L('mfe_import_failed') .. ': ' .. L('mfe_invalid_destination_frame')
+                end
+                local copied = instance.subset
+                local copyError
+                if not importedMeshInstance(instance) then
+                    copied = working:copySubsetFrom(instance.frame, source,
+                        origin.frame, origin.subset)
+                    if not copied or copied == 0 or copied == 4294967295 then
+                        copied, copyError = working:copySubsetFromUnskinned(instance.frame, source,
+                        origin.frame, origin.subset)
+                    end
+                end
+                if not copied or copied == 0 or copied == 4294967295 then
+                    return false, L('mfe_import_failed') .. ': ' .. tostring(copyError or origin.path)
+                end
+                if not Operations.isIdentity(instance.transform) then
+                    local transform = Operations.copyTransform(instance.transform)
+                    transform.frame = instance.frame
+                    transform.subset = copied
+                    Operations.apply(working, transform)
+                end
+            end
         end
         return working:save(outputPath, false, false, true)
     end)
@@ -925,16 +1221,124 @@ local function openProject(path)
     return true
 end
 
-local function importMesh()
+local function addMesh()
+    if hasPendingTransform() then return false end
     local path = mbm.openFile(State.project.sourcePath, 'msh')
     if not path or path == '' then return end
-    local before = Model.copy(State.project)
-    local loaded, errorMessage = loadSource(path, true, true, true)
-    if loaded then
-        History.commit(State.history, before)
-    else
-        State.status = tostring(errorMessage)
+    if not State.asset then
+        local before = Model.copy(State.project)
+        local loaded, loadError = loadSource(path, true, true, true)
+        if loaded then History.commit(State.history, before) else State.status = tostring(loadError) end
+        return loaded
     end
+    local source = meshDebug:new()
+    local loaded, loadError = dpCall(function() return source:load(path) end)
+    if not loaded then
+        State.status = L('mfe_import_failed') .. ': ' .. tostring(loadError or path)
+        return false
+    end
+    local sourceFrameOk, sourceFrameCount = dpCall(function() return source:getTotalFrame() end)
+    sourceFrameCount = sourceFrameOk and sourceFrameCount or 0
+    if sourceFrameCount < 1 then
+        State.status = L('mfe_import_failed')
+        return false
+    end
+    local destinationFrame = projectFrameCount() + 1
+    local group = 0
+    for _, instance in ipairs(State.project.instances or {}) do
+        if importedMeshInstance(instance) then
+            local value = tostring(instance.origin.group or ''):match('^mesh:(%d+)$')
+            value = tonumber(value) or tonumber(instance.origin.group) or 0
+            group = math.max(group, value)
+        end
+    end
+    group = 'mesh:' .. tostring(group + 1)
+    local before = Model.copy(State.project)
+    for frame = 1, sourceFrameCount do
+        local subsetOk, subsetCount = dpCall(function() return source:getTotalSubset(frame) end)
+        if not subsetOk or not subsetCount or subsetCount < 1 then
+            State.status = L('mfe_import_failed')
+            State.project = before
+            return false
+        end
+        for subset = 1, subsetCount do
+            local instance = Model.newImportedInstance(destinationFrame + frame - 1, subset,
+                path, frame, subset)
+            instance.origin.group = group
+            State.project.instances[#State.project.instances + 1] = instance
+        end
+    end
+    State.project.selectedFrame = destinationFrame
+    State.project.selectedSubset = 1
+    local previewOk, previewError = reloadProjectAsset()
+    if not previewOk then
+        State.project = before
+        reloadProjectAsset()
+        State.status = L('mfe_import_failed') .. ': ' .. tostring(previewError)
+        return false
+    end
+    History.commit(State.history, before)
+    State.modified = true
+    showSelectedMarker()
+    State.status = string.format(L('mfe_mesh_added'), tUtil.getShortName(path))
+    return true
+end
+
+local function addSubset()
+    if hasPendingTransform() then return false end
+    if not State.asset then
+        setWarningStatus(L('mfe_import_failed') .. ': ' .. L('mfe_no_source'))
+        return false
+    end
+    local path = mbm.openFile(State.project.sourcePath, 'msh')
+    if not path or path == '' then return false end
+    local source = meshDebug:new()
+    local loaded, loadError = dpCall(function() return source:load(path) end)
+    if not loaded then
+        setWarningStatus(L('mfe_import_failed') .. ': ' .. tostring(loadError or path))
+        return false
+    end
+    local frameCallOk, frameCount = dpCall(function() return source:getTotalFrame() end)
+    frameCount = frameCallOk and frameCount or 0
+    local sourceFrame = math.max(1, State.project.selectedFrame or 1)
+    local sourceSubset = math.max(1, State.project.selectedSubset or 1)
+    local subsetCallOk, subsetCount = false, 0
+    if sourceFrame <= frameCount then
+        subsetCallOk, subsetCount = dpCall(function() return source:getTotalSubset(sourceFrame) end)
+        subsetCount = subsetCallOk and subsetCount or 0
+    end
+    if frameCount < sourceFrame or subsetCount < sourceSubset then
+        setWarningStatus(string.format(L('mfe_subset_source_out_of_range'),
+            sourceFrame, sourceSubset, frameCount, sourceFrame, subsetCount))
+        return false
+    end
+    local targetFrame = math.max(1, State.project.selectedFrame or 1)
+    local targetSubset = projectFrameSubsetCount(targetFrame) + 1
+    local group = 0
+    for _, instance in ipairs(State.project.instances or {}) do
+        if importedInstance(instance) and tostring(instance.origin.group or ''):match('^subset:') then
+            local value = tostring(instance.origin.group or ''):match('^subset:(%d+)$')
+            group = math.max(group, tonumber(value) or 0)
+        end
+    end
+    local before = Model.copy(State.project)
+    local imported = Model.newImportedInstance(targetFrame, targetSubset, path, sourceFrame, sourceSubset)
+    imported.origin.group = 'subset:' .. tostring(group + 1)
+    State.project.instances[#State.project.instances + 1] = imported
+    State.project.selectedFrame = targetFrame
+    State.project.selectedSubset = targetSubset
+    local previewOk, previewError = reloadProjectAsset()
+    if not previewOk then
+        State.project = before
+        reloadProjectAsset()
+        State.status = L('mfe_import_failed') .. ': ' .. tostring(previewError)
+        return false
+    end
+    History.commit(State.history, before)
+    State.modified = true
+    showSelectedMarker()
+    State.status = string.format(L('mfe_subset_imported'), tUtil.getShortName(path), sourceFrame, sourceSubset)
+    return true
 end
 
 local function showFileMenu()
@@ -954,7 +1358,7 @@ local function showFileMenu()
         if path then saveProject(path) end
     end
     tImGui.Separator()
-    if tImGui.MenuItem(L('mfe_import_mesh')) then importMesh() end
+    if tImGui.MenuItem(L('mfe_add_mesh'), nil, false, not hasPendingTransform()) then addMesh() end
     tImGui.MenuItem(L('mfe_export_mesh'), nil, false, false)
     tImGui.Separator()
     if tImGui.MenuItem(L('menu_quit')) then mbm.quit() end
@@ -1064,7 +1468,7 @@ local function showSelectionContext()
         return
     end
 
-    local frameCount = State.asset:getTotalFrame() or 0
+    local frameCount = projectFrameCount()
     local frameItems = selectionItems(frameCount)
     tImGui.PushItemWidth(180)
     local selectionLocked = hasPendingTransform()
@@ -1076,7 +1480,7 @@ local function showSelectionContext()
         selectionChanged()
     end
 
-    local subsetCount = State.asset:getTotalSubset(State.project.selectedFrame) or 0
+    local subsetCount = projectFrameSubsetCount(State.project.selectedFrame)
     local subsetItems = selectionItems(subsetCount)
     local subsetViewLocked = selectionLocked or State.project.frameScope == 'all' or
         State.project.subsetScope == 'all'
@@ -1210,10 +1614,19 @@ end
 
 local function gizmoBoundsAndTransform()
     if not State.project.selectedFrame or State.project.selectedFrame < 1 then return nil, nil end
+    if State.project.subsetScope == 'all' then
+        local bounds = committedFrameBounds(State.project.selectedFrame)
+        if bounds and not Operations.isIdentity(State.transform) then
+            bounds = transformBounds(bounds, State.transform)
+        end
+        return bounds, Operations.newTransform()
+    end
     if subsetSelectionActive() then
         local instance = Model.findInstance(State.project, State.project.selectedFrame, State.project.selectedSubset)
-        local cache = frameBounds(State.project.selectedFrame)
-        local bounds = cache and cache.subsets[State.project.selectedSubset]
+        -- FrameGizmo applies this transform internally. Passing instanceBounds
+        -- here would apply the instance transform a second time and move the
+        -- gizmo away from the same AABB used by picking.
+        local bounds = sourceBoundsForInstance(instance)
         return bounds, instance and effectiveInstanceTransform(instance) or State.transform
     end
     return transformedFrameBounds(State.project.selectedFrame), Operations.newTransform()
@@ -1221,16 +1634,17 @@ end
 
 local function showFrameSubsetList()
     if not State.asset then return end
-    local frameCount = State.asset:getTotalFrame() or 0
+    local frameCount = projectFrameCount()
     tImGui.BeginDisabled(hasPendingTransform())
     for frame = 1, frameCount do
         local frameLabel = string.format(L('mfe_frame_label'), frame) .. '##mfeFrameNode' .. frame
         if tImGui.TreeNodeEx(frameLabel, 0) then
-            local subsetCount = State.asset:getTotalSubset(frame) or 0
+            local subsetCount = projectFrameSubsetCount(frame)
             for subset = 1, subsetCount do
                 local instance = Model.findInstance(State.project, frame, subset)
                 local removed = instance and instance.enabled == false
                 local label = string.format(L('mfe_subset_label'), subset)
+                if instance and importedInstance(instance) then label = label .. ' [' .. L('mfe_subset_imported') .. ']' end
                 if removed then label = label .. ' [' .. L('mfe_subset_removed') .. ']' end
                 label = label .. '##mfeSubsetNode' .. frame .. '_' .. subset
                 if tImGui.Selectable(label, State.project.selectedFrame == frame and
@@ -1278,8 +1692,14 @@ local function showOperationsPanel()
             tImGui.TextDisabled(L('mfe_saved'))
         end
         if tImGui.Button(L('mfe_new_project') .. '##mfeNew') then newProject() end
+        tImGui.NewLine()
+        tImGui.BeginDisabled(hasPendingTransform())
+        if tImGui.Button(L('mfe_add_mesh') .. '##mfeAddMesh') then addMesh() end
         tImGui.SameLine()
-        if tImGui.Button(L('mfe_import_mesh') .. '##mfeImport') then importMesh() end
+        tImGui.BeginDisabled(not State.asset)
+        if tImGui.Button(L('mfe_add_subset') .. '##mfeAddSubset') then addSubset() end
+        tImGui.EndDisabled()
+        tImGui.EndDisabled()
         tImGui.BeginDisabled(not State.asset or hasPendingTransform())
         local binaryUpdatePending = hasPendingBinaryUpdate()
         if binaryUpdatePending then
@@ -1312,10 +1732,10 @@ local function showOperationsPanel()
         if not State.asset then
             tImGui.TextWrapped(L('mfe_empty_project_help'))
         else
-            local frameCount = State.asset:getTotalFrame() or 0
+            local frameCount = projectFrameCount()
             tImGui.Text(string.format(L('mfe_frame_count_fmt'), frameCount))
             if frameCount > 0 then
-                local subsetCount = State.asset:getTotalSubset(math.max(1, State.project.selectedFrame)) or 0
+                local subsetCount = projectFrameSubsetCount(math.max(1, State.project.selectedFrame))
                 tImGui.Text(string.format(L('mfe_subset_count_fmt'), subsetCount))
             end
             tImGui.Text(string.format(L('mfe_instance_count_fmt'), #(State.project.instances or {})))
@@ -1453,6 +1873,10 @@ function onLoop(delta)
     updateSelectedMarkerLifetime(delta)
     updateSelectionMarkers()
     tUtil.showOverlayMessage()
+end
+
+function onEndScene()
+    destroyPreview()
 end
 
 function onTouchDown(key, x, y)

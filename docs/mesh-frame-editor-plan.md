@@ -169,11 +169,18 @@ As combinações permitidas inicialmente são:
 momento. O índice de subset pode não representar o mesmo elemento em todos os
 frames, especialmente em meshes animadas.
 
-Quando uma operação atingir todos os frames, cada frame deve usar o próprio
-centro geométrico como pivô. Para todos os subsets de um frame, o pivô deve ser
-calculado a partir dos bounds combinados dos subsets daquele frame. Dessa
-forma, uma rotação ou escala preserva a coerência da animação sem orbitar em
-torno do centro de outro frame.
+Quando `Frames da operação` estiver em `Todos os frames`, o pivô global deve ser
+calculado a partir dos bounds combinados do frame atualmente visualizado. A
+mesma transformação deve então ser aplicada aos centros de todos os subsets de
+todos os frames, mantendo as posições relativas entre eles. As rotações e
+escalas individuais de cada subset devem ser preservadas e receber apenas o
+delta angular ou de escala da operação global. Assim, uma rotação no eixo Y
+produz o mesmo resultado esperado no MeshDebug: o conjunto inteiro orbita em
+torno do frame atual, sem girar cada subset isoladamente em torno do próprio
+centro.
+
+Quando apenas o frame atual estiver selecionado, o comportamento continua
+usando o centro combinado dos subsets desse frame como pivô da operação local.
 
 O frame visualizado é apenas o contexto de prévia; ele não altera sozinho o
 escopo da operação. Uma operação aplicada a vários frames deve entrar no
@@ -486,6 +493,34 @@ Ao carregar um MSH, o editor deve:
 7. indicar claramente alterações não salvas.
 
 ### Adicionar como frame ou subset
+
+A primeira fatia implementada adiciona meshes completas e subsets externos como
+instancias de projeto. Cada entrada de `instances` deve persistir sua propria
+origem (`path`, `frame` e `subset`), separada do destino (`frame/subset`):
+
+```lua
+instances = {
+    {
+        frame = 1,
+        subset = 1,
+        origin = {path = '/assets/ChompBot.msh', frame = 1, subset = 1, group = 'base'},
+    },
+    {
+        frame = 1,
+        subset = 7,
+        origin = {path = '/assets/ChompBot.msh', frame = 1, subset = 3, group = 'subset:1'},
+    },
+}
+```
+
+O campo `kind` nao faz parte do formato novo. A origem especifica do subset e o
+grupo opcional ja determinam qual geometria deve ser carregada; projetos antigos
+que ainda contenham `kind` sao migrados ao serem instalados e salvos novamente.
+O preview usa `loadMeshPreview` diretamente no arquivo de origem. A mesh-base
+persiste sua origem como grupo `base`. `Adicionar mesh` cria um novo grupo de
+frames, permitindo adicionar a mesma mesh mais de uma vez. `Adicionar subset`
+usa o frame e o subset atualmente selecionados e valida esses indices no arquivo
+escolhido.
 
 O usuário deve poder importar uma mesh ou selecionar outra mesh carregada e
 escolher:
