@@ -14165,6 +14165,9 @@ namespace mbm
             static_cast<uint64_t>(vertexStart) + static_cast<uint64_t>(vertexCount) > sourceFrame.vertexCount)
             return log_util::onFailed(nullptr, __FILE__, __LINE__,
                                       "preview subset vertex range is invalid [%s]", fileNamePath);
+        if (vertexCount == 0 || !sourceFrame.position)
+            return log_util::onFailed(nullptr, __FILE__, __LINE__,
+                                      "preview subset has no vertex positions [%s]", fileNamePath);
         if (indexStart < 0 || indexCount < 0 ||
             static_cast<uint64_t>(indexStart) + static_cast<uint64_t>(indexCount) > sourceFrame.indexCount)
             return log_util::onFailed(nullptr, __FILE__, __LINE__,
@@ -14218,9 +14221,40 @@ namespace mbm
         intermediate.frames.push_back(std::move(previewFrame));
 
         // A preview is deliberately static. The authoring MeshDebug asset remains the source of
-        // truth for skeletal, articulated, facial and frame-animation payloads.
+        // truth for skeletal, articulated, facial and frame-animation payloads. MESH::render()
+        // still requires one runtime animation to select the mesh buffer, so keep a synthetic
+        // paused animation that points at the only frame in this preview.
         intermediate.infoPhysics.release();
+        VEC3 minimum(FLT_MAX, FLT_MAX, FLT_MAX);
+        VEC3 maximum(-FLT_MAX, -FLT_MAX, -FLT_MAX);
+        for (uint32_t vertex = 0; vertex < intermediate.frames[0].vertexCount; ++vertex)
+        {
+            const VEC3 &position = intermediate.frames[0].position[vertex];
+            minimum.x = std::min(minimum.x, position.x);
+            minimum.y = std::min(minimum.y, position.y);
+            minimum.z = std::min(minimum.z, position.z);
+            maximum.x = std::max(maximum.x, position.x);
+            maximum.y = std::max(maximum.y, position.y);
+            maximum.z = std::max(maximum.z, position.z);
+        }
+        auto *previewBounds = new CUBE();
+        previewBounds->halfDim = VEC3((maximum.x - minimum.x) * 0.5f,
+                                      (maximum.y - minimum.y) * 0.5f,
+                                      (maximum.z - minimum.z) * 0.5f);
+        previewBounds->absCenter = VEC3(minimum.x + previewBounds->halfDim.x,
+                                        minimum.y + previewBounds->halfDim.y,
+                                        minimum.z + previewBounds->halfDim.z);
+        intermediate.infoPhysics.lsCube.push_back(previewBounds);
         intermediate.infoAnimation.release();
+        auto *previewAnimation = new util::INFO_ANIMATION::INFO_HEADER_ANIM();
+        previewAnimation->headerAnim = new util::HEADER_ANIMATION();
+        strncpy(previewAnimation->headerAnim->nameAnimation, "preview", sizeof(previewAnimation->headerAnim->nameAnimation) - 1);
+        previewAnimation->headerAnim->nameAnimation[sizeof(previewAnimation->headerAnim->nameAnimation) - 1] = '\0';
+        previewAnimation->headerAnim->initialFrame = 0;
+        previewAnimation->headerAnim->finalFrame = 0;
+        previewAnimation->headerAnim->timeBetweenFrame = 0.0f;
+        previewAnimation->headerAnim->typeAnimation = TYPE_ANIMATION_PAUSED;
+        intermediate.infoAnimation.lsHeaderAnim.push_back(previewAnimation);
         intermediate.autoplayAnimation = {};
         intermediate.articulatedParts.clear();
         intermediate.articulatedClips.clear();

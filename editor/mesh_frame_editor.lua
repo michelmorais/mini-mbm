@@ -42,9 +42,17 @@ local axisY
 local axisZ
 
 -- pcall wrapper that prints the error on failure, then returns all values normally
+local function setStatus(message, warning)
+    State.status = tostring(message or '')
+    if warning then tUtil.showMessageWarn(State.status, 6) else tUtil.showMessage(State.status, 6) end
+end
+
 local function dpCall(fn, ...)
     local result = table.pack(pcall(fn, ...))
-    if not result[1] then print('[mesh_frame_editor] ' .. tostring(result[2])) end
+    if not result[1] then
+        setStatus(result[2], true)
+        print('[mesh_frame_editor] ' .. State.status)
+    end
     return table.unpack(result, 1, result.n)
 end
 
@@ -108,6 +116,8 @@ local function composeTransforms(base, delta)
     }
 end
 
+local effectiveInstanceTransform
+
 local function applyPreviewTransform(preview, bounds, transform)
     if not preview then return end
     preview:setAngle(math.rad(transform.rx or 0), math.rad(transform.ry or 0), math.rad(transform.rz or 0))
@@ -118,12 +128,7 @@ end
 
 local function applyDraftToPreview()
     for _, entry in ipairs(State.previewInstanceList or {}) do
-        local instanceTransform = entry.instance.transform or Operations.newTransform()
-        local transform = instanceTransform
-        if State.project.frameScope == 'all' and State.project.subsetScope == 'all' and
-                not Operations.isIdentity(State.transform) then
-            transform = composeTransforms(instanceTransform, State.transform)
-        end
+        local transform = effectiveInstanceTransform(entry.instance)
         local bounds = frameBounds(entry.instance.frame).subsets[entry.instance.subset]
         applyPreviewTransform(entry.object, bounds, transform)
     end
@@ -319,13 +324,6 @@ local function normalizeSelection()
     State.markerDirty = true
 end
 
-local function operationTarget()
-    Model.ensureSelection(State.project)
-    local frame = State.project.frameScope == 'all' and 0 or State.project.selectedFrame
-    local subset = State.project.subsetScope == 'all' and 0 or State.project.selectedSubset
-    return frame, subset
-end
-
 local function isWholeMeshTarget()
     return State.project.frameScope == 'all' and State.project.subsetScope == 'all'
 end
@@ -380,28 +378,21 @@ local function createSelectionMarkers()
     State.hoverMarker = createMarker('mesh_frame_hover_bounds', {1, 0.75, 0.1, 0.2}, 6)
 end
 
-local function transformMarkerPoint(x, y, z)
-    local transform = State.transform
-    if State.project.frameScope ~= 'all' or State.project.subsetScope ~= 'all' then
-        return x, y, z
-    end
+local function transformPoint(bounds, x, y, z, transform)
     local rotatedX, rotatedY, rotatedZ = rotatePoint(x, y, z,
-        math.rad(transform.rx), math.rad(transform.ry), math.rad(transform.rz))
-    local sourceCenter = State.bounds
-    local pivotX = sourceCenter and sourceCenter.centerX or 0
-    local pivotY = sourceCenter and sourceCenter.centerY or 0
-    local pivotZ = sourceCenter and sourceCenter.centerZ or 0
+        math.rad(transform.rx or 0), math.rad(transform.ry or 0), math.rad(transform.rz or 0))
+    local pivotX = (bounds.minX + bounds.maxX) * 0.5
+    local pivotY = (bounds.minY + bounds.maxY) * 0.5
+    local pivotZ = (bounds.minZ + bounds.maxZ) * 0.5
     local pivotRotatedX, pivotRotatedY, pivotRotatedZ = rotatePoint(pivotX, pivotY, pivotZ,
-        math.rad(transform.rx), math.rad(transform.ry), math.rad(transform.rz))
-    return rotatedX * transform.sx + pivotX * transform.sx - pivotRotatedX * transform.sx + transform.dx,
-        rotatedY * transform.sy + pivotY * transform.sy - pivotRotatedY * transform.sy + transform.dy,
-        rotatedZ * transform.sz + pivotZ * transform.sz - pivotRotatedZ * transform.sz + transform.dz
+        math.rad(transform.rx or 0), math.rad(transform.ry or 0), math.rad(transform.rz or 0))
+    return rotatedX * (transform.sx or 1) + pivotX * (transform.sx or 1) - pivotRotatedX * (transform.sx or 1) + (transform.dx or 0),
+        rotatedY * (transform.sy or 1) + pivotY * (transform.sy or 1) - pivotRotatedY * (transform.sy or 1) + (transform.dy or 0),
+        rotatedZ * (transform.sz or 1) + pivotZ * (transform.sz or 1) - pivotRotatedZ * (transform.sz or 1) + (transform.dz or 0)
 end
 
-local function markerBounds(bounds)
-    if State.project.frameScope ~= 'all' or State.project.subsetScope ~= 'all' then
-        return bounds
-    end
+local function transformBounds(bounds, transform)
+    if not bounds or not transform or Operations.isIdentity(transform) then return bounds end
     local points = {
         {bounds.minX, bounds.minY, bounds.minZ}, {bounds.maxX, bounds.minY, bounds.minZ},
         {bounds.maxX, bounds.maxY, bounds.minZ}, {bounds.minX, bounds.maxY, bounds.minZ},
@@ -410,7 +401,7 @@ local function markerBounds(bounds)
     }
     local transformed = {}
     for _, point in ipairs(points) do
-        local x, y, z = transformMarkerPoint(point[1], point[2], point[3])
+        local x, y, z = transformPoint(bounds, point[1], point[2], point[3], transform)
         transformed[#transformed + 1] = {x, y, z}
     end
     local result = {
@@ -428,15 +419,51 @@ local function markerBounds(bounds)
     return result
 end
 
+local function instanceMatchesTransformTarget(instance)
+    local frameMatches = State.project.frameScope == 'all' or
+        instance.frame == State.project.selectedFrame
+    local subsetMatches = State.project.subsetScope == 'all' or
+        instance.subset == State.project.selectedSubset
+    return frameMatches and subsetMatches
+end
+
+effectiveInstanceTransform = function(instance)
+    local instanceTransform = instance.transform or Operations.newTransform()
+    if instanceMatchesTransformTarget(instance) and not Operations.isIdentity(State.transform) then
+        return composeTransforms(instanceTransform, State.transform)
+    end
+    return instanceTransform
+end
+
+local function instanceBounds(instance, includeDraft)
+    local cache = frameBounds(instance.frame)
+    local bounds = cache and cache.subsets[instance.subset]
+    if not bounds then return nil end
+    if includeDraft == false then return transformBounds(bounds, instance.transform) end
+    return transformBounds(bounds, effectiveInstanceTransform(instance))
+end
+
+local function transformedFrameBounds(frame)
+    local result
+    local hasInstance = false
+    for _, instance in ipairs(State.project.instances or {}) do
+        if instance.frame == frame then
+            hasInstance = true
+            if instance.enabled ~= false then result = mergeBounds(result, instanceBounds(instance)) end
+        end
+    end
+    if hasInstance then return result end
+    return frameBounds(frame) and frameBounds(frame).all
+end
+
 local function applyMarkerTransform(marker, bounds)
     if not marker or not bounds then return end
-    local displayBounds = markerBounds(bounds)
-    local width = math.max(displayBounds.maxX - displayBounds.minX, 0.001) * 1.04
-    local height = math.max(displayBounds.maxY - displayBounds.minY, 0.001) * 1.04
-    local depth = math.max(displayBounds.maxZ - displayBounds.minZ, 0.001) * 1.04
-    local centerX = (displayBounds.minX + displayBounds.maxX) * 0.5
-    local centerY = (displayBounds.minY + displayBounds.maxY) * 0.5
-    local centerZ = (displayBounds.minZ + displayBounds.maxZ) * 0.5
+    local width = math.max(bounds.maxX - bounds.minX, 0.001) * 1.04
+    local height = math.max(bounds.maxY - bounds.minY, 0.001) * 1.04
+    local depth = math.max(bounds.maxZ - bounds.minZ, 0.001) * 1.04
+    local centerX = (bounds.minX + bounds.maxX) * 0.5
+    local centerY = (bounds.minY + bounds.maxY) * 0.5
+    local centerZ = (bounds.minZ + bounds.maxZ) * 0.5
     marker:setPos(centerX, centerY, centerZ)
     marker:setScale(width, height, depth)
     marker:setAngle(0, 0, 0)
@@ -446,10 +473,14 @@ local function updateSelectionMarkers()
     if not State.markerDirty then return end
     State.markerDirty = false
     local cache = State.project.selectedFrame > 0 and frameBounds(State.project.selectedFrame) or nil
-    local selectedBounds = subsetSelectionActive() and cache and
-        cache.subsets[State.project.selectedSubset] or cache and cache.all
-    local hoveredBounds = State.hoveredFrame and cache and cache.all or
-        cache and cache.subsets[State.hoveredSubset] or nil
+    local selectedInstance = subsetSelectionActive() and
+        Model.findInstance(State.project, State.project.selectedFrame, State.project.selectedSubset)
+    local selectedBounds = subsetSelectionActive() and selectedInstance and
+        instanceBounds(selectedInstance) or transformedFrameBounds(State.project.selectedFrame)
+    local hoveredInstance = State.hoveredSubset and
+        Model.findInstance(State.project, State.project.selectedFrame, State.hoveredSubset)
+    local hoveredBounds = State.hoveredFrame and transformedFrameBounds(State.project.selectedFrame) or
+        hoveredInstance and instanceBounds(hoveredInstance) or nil
     local function updateMarker(marker, bounds, visible)
         if not marker then return end
         marker.visible = visible and bounds ~= nil
@@ -490,12 +521,9 @@ local function pickSubsetAt(x, y)
     local cache = frameBounds(State.project.selectedFrame)
     if not cache then return nil end
     local picked, bestDistance = nil, math.huge
-    for subset, bounds in ipairs(cache.subsets) do
-        local pickBounds = bounds
-        if State.project.frameScope == 'all' and State.project.subsetScope == 'all' and
-                not Operations.isIdentity(State.transform) then
-            pickBounds = bounds and markerBounds(bounds)
-        end
+    for subset, _ in ipairs(cache.subsets) do
+        local instance = Model.findInstance(State.project, State.project.selectedFrame, subset)
+        local pickBounds = instance and instance.enabled ~= false and instanceBounds(instance) or nil
         local distance = pickBounds and rayBoundsDistance(ox, oy, oz, dx, dy, dz, pickBounds)
         if distance then
             if distance < bestDistance then picked, bestDistance = subset, distance end
@@ -508,12 +536,7 @@ local function pickFrameAt(x, y)
     if subsetSelectionActive() or not State.asset or not State.project.selectedFrame then return false end
     local ok, ox, oy, oz, dx, dy, dz = dpCall(mbm.getPickRay, x, y)
     if not ok then return false end
-    local cache = frameBounds(State.project.selectedFrame)
-    if not cache or not cache.all then return false end
-    local bounds = cache.all
-    if State.project.frameScope == 'all' and not Operations.isIdentity(State.transform) then
-        bounds = markerBounds(bounds)
-    end
+    local bounds = transformedFrameBounds(State.project.selectedFrame)
     return rayBoundsDistance(ox, oy, oz, dx, dy, dz, bounds) ~= nil
 end
 
@@ -581,24 +604,40 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
     end)
     State.previewInstances = {}
     State.previewInstanceList = {}
+    local loadedPreviewCount = 0
     for _, instance in ipairs(State.project.instances or {}) do
         local subsetCount = asset:getTotalSubset(instance.frame) or 0
         if instance.frame <= frameCount and instance.subset <= subsetCount then
             local preview = mesh:new('3d')
-            local ok = dpCall(function()
+            local callOk, loaded = dpCall(function()
                 return meshDebug:loadMeshPreview(preview, path, instance.frame, instance.subset)
             end)
-            if not ok then
+            if not callOk or not loaded then
+                local message = string.format('%s (frame %d, subset %d, path %s)',
+                    L('mfe_preview_failed'), instance.frame, instance.subset, tostring(path))
+                setStatus(message, true)
+                print('[mesh_frame_editor] ' .. State.status)
                 preview:destroy()
                 destroyPreview()
-                return false, L('mfe_preview_failed')
+                return false, message
             end
             preview.visible = instance.enabled ~= false
+            preview.alwaysRender = true
             local entry = {object = preview, instance = instance}
             local key = Model.instanceKey(instance.frame, instance.subset)
             State.previewInstances[key] = entry
             State.previewInstanceList[#State.previewInstanceList + 1] = entry
+            loadedPreviewCount = loadedPreviewCount + 1
         end
+    end
+    print(string.format('[mesh_frame_editor] loaded %d mesh preview instance(s) from %s',
+        loadedPreviewCount, tostring(path)))
+    if frameCount > 0 and loadedPreviewCount == 0 then
+        local message = L('mfe_preview_failed') .. ' (no renderable frame/subset instance)'
+        setStatus(message, true)
+        print('[mesh_frame_editor] ' .. State.status)
+        destroyPreview()
+        return false, message
     end
     normalizeSelection()
     applyDraftToPreview()
@@ -666,16 +705,6 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
     return true
 end
 
-local function rebuildPreviewFromAsset()
-    if not State.asset then return false, L('mfe_no_source') end
-    local asset = State.asset
-    local previewPath, errorMessage = saveAssetPreview(asset)
-    if not previewPath then return false, errorMessage end
-    local ok, previewError = installPreview(previewPath, asset, previewPath, false)
-    if not ok then return false, previewError end
-    return true
-end
-
 local function reloadProjectAsset()
     if State.project.sourcePath == '' then
         destroyPreview()
@@ -692,22 +721,19 @@ end
 local function applyTransform()
     if not State.asset or Operations.isIdentity(State.transform) then return false end
     local before = Model.copy(State.project)
-    local operation = Operations.copyTransform(State.transform)
-    operation.frame, operation.subset = operationTarget()
-    local ok, errorMessage = dpCall(function()
-        return Operations.apply(State.asset, operation)
-    end)
-    if not ok then
-        State.status = L('mfe_transform_failed') .. ': ' .. tostring(errorMessage)
-        return false
+    local changed = false
+    for _, instance in ipairs(State.project.instances or {}) do
+        local frameMatches = State.project.frameScope == 'all' or
+            instance.frame == State.project.selectedFrame
+        local subsetMatches = State.project.subsetScope == 'all' or
+            instance.subset == State.project.selectedSubset
+        if frameMatches and subsetMatches then
+            instance.transform = composeTransforms(instance.transform or Operations.newTransform(), State.transform)
+            changed = true
+        end
     end
-    State.project.operations = State.project.operations or {}
-    State.project.operations[#State.project.operations + 1] = operation
-    local previewOk, previewError = rebuildPreviewFromAsset()
-    if not previewOk then
-        State.project = before
-        reloadProjectAsset()
-        State.status = tostring(previewError)
+    if not changed then
+        State.status = L('mfe_transform_failed')
         return false
     end
     History.commit(State.history, before)
@@ -1066,12 +1092,24 @@ local function showTransformWorktree()
     tImGui.TreePop()
 end
 
+local function gizmoBoundsAndTransform()
+    if not State.project.selectedFrame or State.project.selectedFrame < 1 then return nil, nil end
+    if subsetSelectionActive() then
+        local instance = Model.findInstance(State.project, State.project.selectedFrame, State.project.selectedSubset)
+        local cache = frameBounds(State.project.selectedFrame)
+        local bounds = cache and cache.subsets[State.project.selectedSubset]
+        return bounds, instance and effectiveInstanceTransform(instance) or State.transform
+    end
+    return transformedFrameBounds(State.project.selectedFrame), Operations.newTransform()
+end
+
 local function updateTransformGizmo()
     if not State.gizmoDirty then return end
     State.gizmoDirty = false
     State.markerDirty = true
-    if State.asset and State.bounds then
-        FrameGizmo.rebuild(State.gizmoEntry, State.bounds, State.transform,
+    local gizmoBounds, gizmoTransform = gizmoBoundsAndTransform()
+    if State.asset and gizmoBounds then
+        FrameGizmo.rebuild(State.gizmoEntry, gizmoBounds, gizmoTransform,
             State.transformMode, State.openWorktree == 'transform')
     else
         FrameGizmo.destroy(State.gizmoEntry)

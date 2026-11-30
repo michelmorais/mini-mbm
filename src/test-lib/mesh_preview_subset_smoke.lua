@@ -36,6 +36,8 @@ function onInitScene()
         for subset = 1, debugMesh:getTotalSubset(frame) do
             assert(meshDebug:loadMeshPreview(preview, source, frame, subset),
                 'static frame/subset preview failed')
+            assert(preview:getTotalAnim() == 1,
+                'static frame/subset preview has no runtime animation')
             totalCalls = totalCalls + 1
         end
     end
