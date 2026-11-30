@@ -381,7 +381,7 @@ Regras comuns:
   suavizadas em superfícies curvas e separadas em quinas/tampas quando
   necessário.
 - A geração deve respeitar o limite de vértices por frame do MSH e informar o
-  custo antes de confirmar uma resolução muito alta.
+  custo de vértices e triângulos antes de confirmar cada primitiva suportada.
 - Cada primitiva deve poder ser criada diretamente como novo frame/subset ou
   como objeto intermediário que depois será aplicado ao projeto.
 

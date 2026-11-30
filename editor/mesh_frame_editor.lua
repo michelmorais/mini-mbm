@@ -2529,8 +2529,7 @@ local function showPrimitiveWorktree()
         State.primitive.kind == PrimitiveOps.KIND_HEMISPHERE or
         State.primitive.kind == PrimitiveOps.KIND_PYRAMID
     local estimate = supported and PrimitiveOps.estimate(State.primitive) or nil
-    if estimate and (State.primitive.kind == PrimitiveOps.KIND_SPHERE or
-            State.primitive.kind == PrimitiveOps.KIND_HEMISPHERE) then
+    if estimate then
         tImGui.TextDisabled(string.format(L('mfe_primitive_cost_fmt'), estimate.vertices,
             estimate.triangles))
         if not estimate.withinLimit then

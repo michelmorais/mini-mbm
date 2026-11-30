@@ -80,8 +80,27 @@ local function checkBuild(definition, expectedVertices, expectedTriangles)
     end
 end
 
+local function checkEstimate(kind, values, expectedVertices, expectedTriangles)
+    local definition = Primitives.definition(kind, values)
+    local estimate = Primitives.estimate(definition)
+    assert(estimate.vertices == expectedVertices, 'primitive estimate vertex count mismatch')
+    assert(estimate.triangles == expectedTriangles, 'primitive estimate triangle count mismatch')
+    assert(estimate.withinLimit, 'supported primitive unexpectedly exceeded vertex limit')
+end
+
 function onInitScene()
     local ok, errorMessage = pcall(function()
+        checkEstimate(Primitives.KIND_CUBE, {width = 20, height = 30, depth = 40}, 24, 12)
+        checkEstimate(Primitives.KIND_PLANE, {width = 20, height = 30}, 4, 2)
+        checkEstimate(Primitives.KIND_CYLINDER,
+            {radius = 20, height = 40, segments = 12, cap = true}, 54, 48)
+        checkEstimate(Primitives.KIND_CYLINDER,
+            {radius = 20, height = 40, segments = 12, cap = false}, 26, 24)
+        checkEstimate(Primitives.KIND_CONE,
+            {radius = 20, height = 40, segments = 12, cap = true}, 28, 24)
+        checkEstimate(Primitives.KIND_CONE,
+            {radius = 20, height = 40, segments = 12, cap = false}, 14, 12)
+
         local sphere = Primitives.definition(Primitives.KIND_SPHERE,
             {radius = 20, segments = 12, rings = 6})
         checkGeometry(sphere, 67, 120)
