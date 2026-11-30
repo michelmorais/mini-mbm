@@ -675,7 +675,7 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
         return true
     end)
     if not applied then
-        asset:destroy()
+        asset = nil
         return false, tostring(applyError or L('mfe_load_failed'))
     end
     local previewPath = path
@@ -683,7 +683,7 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
     if #(State.project.operations or {}) > 0 then
         previewPath, applyError = saveAssetPreview(asset)
         if not previewPath then
-            asset:destroy()
+            asset = nil
             return false, applyError
         end
         temporaryPath = previewPath
@@ -691,7 +691,7 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
     local previewOk, previewError = installPreview(previewPath, asset, temporaryPath, fitCamera ~= false)
     if not previewOk then
         if temporaryPath then os.remove(temporaryPath) end
-        asset:destroy()
+        asset = nil
         return false, previewError
     end
     State.project.sourcePath = path
@@ -762,6 +762,17 @@ local function setInstanceEnabled(frame, subset, enabled)
     return true
 end
 
+local function hasPendingBinaryUpdate()
+    if not State.asset or State.project.sourcePath == '' then return false end
+    if #(State.project.operations or {}) > 0 then return true end
+    for _, instance in ipairs(State.project.instances or {}) do
+        if instance.enabled == false or not Operations.isIdentity(instance.transform or Operations.newTransform()) then
+            return true
+        end
+    end
+    return false
+end
+
 local function updateBinary()
     if not State.asset or State.project.sourcePath == '' then
         State.status = L('mfe_update_binary_failed') .. ': ' .. L('mfe_no_source')
@@ -782,7 +793,7 @@ local function updateBinary()
                 local transform = Operations.copyTransform(instance.transform)
                 transform.frame = instance.frame
                 transform.subset = instance.subset
-                Operations.apply(working, 'combined', transform)
+                Operations.apply(working, transform)
             end
         end
 
@@ -810,7 +821,7 @@ local function updateBinary()
         end
         return working:save(outputPath, false, false, true)
     end)
-    working:destroy()
+    working = nil
     if not callOk or not saved then
         State.status = L('mfe_update_binary_failed') .. ': ' .. tostring(errorMessage or saved or '')
         return false
@@ -1252,7 +1263,14 @@ local function showOperationsPanel()
         tImGui.SameLine()
         if tImGui.Button(L('mfe_import_mesh') .. '##mfeImport') then importMesh() end
         tImGui.BeginDisabled(not State.asset or hasPendingTransform())
+        local binaryUpdatePending = hasPendingBinaryUpdate()
+        if binaryUpdatePending then
+            tImGui.PushStyleColor('ImGuiCol_Text', {r = 1, g = 1, b = 1, a = 1})
+            tImGui.PushStyleColor('ImGuiCol_Button', {r = 0.85, g = 0.45, b = 0.05, a = 1})
+            tImGui.PushStyleColor('ImGuiCol_ButtonHovered', {r = 1, g = 0.60, b = 0.10, a = 1})
+        end
         if tImGui.Button(L('mfe_update_binary') .. '##mfeUpdateBinary') then updateBinary() end
+        if binaryUpdatePending then tImGui.PopStyleColor(3) end
         tImGui.EndDisabled()
         tImGui.TextDisabled(L('mfe_update_binary_hint'))
 
