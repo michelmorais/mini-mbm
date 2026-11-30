@@ -35,6 +35,14 @@ local ProjectIO = require 'mesh_frame_io'
 local Operations = require 'mesh_frame_operations'
 local FrameGizmo = require 'mesh_frame_gizmo'
 
+local function instanceSubset(instance)
+    return Model.subsetIndex(instance and instance.subset)
+end
+
+local function instanceOrder(instance)
+    return Model.subsetOrder(instance and instance.subset)
+end
+
 local State
 local camera3d
 local axisX
@@ -210,6 +218,9 @@ local function destroyPreview()
     State.externalInstanceBounds = {}
     State.hoveredSubset = nil
     State.hoveredFrame = false
+    State.tableHoverFrame = nil
+    State.tableHoverSubset = nil
+    State.tableHoverRemaining = 0
     State.markerDirty = true
     FrameGizmo.destroy(State.gizmoEntry)
     State.gizmoDirty = false
@@ -295,9 +306,9 @@ frameBounds = function(frame)
         for _, instance in ipairs(State.project.instances or {}) do
             if instance.frame == frame and importedInstance(instance) then
                 local bounds = State.externalInstanceBounds and
-                    State.externalInstanceBounds[Model.instanceKey(instance.frame, instance.subset)]
+                    State.externalInstanceBounds[Model.instanceKey(instance.frame, instanceSubset(instance))]
                 if bounds then
-                    result.subsets[instance.subset] = bounds
+                    result.subsets[instanceSubset(instance)] = bounds
                     result.all = mergeBounds(result.all, bounds)
                 end
             end
@@ -337,7 +348,7 @@ importedInstance = function(instance)
     local group = tostring(origin.group or '')
     if group:match('^mesh:') or group:match('^subset:') or tonumber(group) then return true end
     return tonumber(instance.frame) ~= tonumber(origin.frame) or
-        tonumber(instance.subset) ~= tonumber(origin.subset)
+        tonumber(instanceSubset(instance)) ~= tonumber(origin.subset)
 end
 
 local function importedMeshInstance(instance)
@@ -354,7 +365,7 @@ local function importedInstancesForFrame(frame)
             result[#result + 1] = instance
         end
     end
-    table.sort(result, function(left, right) return left.subset < right.subset end)
+    table.sort(result, function(left, right) return instanceSubset(left) < instanceSubset(right) end)
     return result
 end
 
@@ -363,7 +374,7 @@ local function projectFrameSubsetCount(frame)
     local baseFrameCount = State.asset and (State.asset:getTotalFrame() or 0) or 0
     if State.asset and frame <= baseFrameCount then count = State.asset:getTotalSubset(frame) or 0 end
     for _, instance in ipairs(importedInstancesForFrame(frame)) do
-        count = math.max(count, instance.subset)
+        count = math.max(count, instanceSubset(instance))
     end
     return count
 end
@@ -380,10 +391,10 @@ sourceBoundsForInstance = function(instance)
     if not instance then return nil end
     if importedInstance(instance) then
         return State.externalInstanceBounds and
-            State.externalInstanceBounds[Model.instanceKey(instance.frame, instance.subset)]
+            State.externalInstanceBounds[Model.instanceKey(instance.frame, instanceSubset(instance))]
     end
     local cache = frameBounds(instance.frame)
-    return cache and cache.subsets[instance.subset]
+    return cache and cache.subsets[instanceSubset(instance)]
 end
 
 local function committedFrameBounds(frame)
@@ -548,12 +559,30 @@ local function showSelectedMarker()
 end
 
 local function updateSelectedMarkerLifetime(delta)
-    if not State.selectedMarkerRemaining or State.selectedMarkerRemaining <= 0 then return end
-    State.selectedMarkerRemaining = State.selectedMarkerRemaining - math.max(delta or 0, 0)
-    if State.selectedMarkerRemaining <= 0 then
-        State.selectedMarkerRemaining = 0
-        if State.selectedMarker then State.selectedMarker.visible = false end
+    local elapsed = math.max(delta or 0, 0)
+    if State.selectedMarkerRemaining and State.selectedMarkerRemaining > 0 then
+        State.selectedMarkerRemaining = State.selectedMarkerRemaining - elapsed
+        if State.selectedMarkerRemaining <= 0 then
+            State.selectedMarkerRemaining = 0
+            if State.selectedMarker then State.selectedMarker.visible = false end
+        end
     end
+    if State.tableHoverRemaining and State.tableHoverRemaining > 0 then
+        State.tableHoverRemaining = State.tableHoverRemaining - elapsed
+        if State.tableHoverRemaining <= 0 then
+            State.tableHoverRemaining = 0
+            State.tableHoverFrame = nil
+            State.tableHoverSubset = nil
+            State.markerDirty = true
+        end
+    end
+end
+
+local function showTableHover(frame, subset)
+    State.tableHoverFrame = frame
+    State.tableHoverSubset = subset
+    State.tableHoverRemaining = 5
+    State.markerDirty = true
 end
 
 local function transformPoint(bounds, x, y, z, transform)
@@ -601,7 +630,7 @@ local function instanceMatchesTransformTarget(instance)
     local selectedFrame = tonumber(State.project.selectedFrame) or 0
     local selectedSubset = tonumber(State.project.selectedSubset) or 0
     local frameMatches = State.project.frameScope == 'all' or tonumber(instance.frame) == selectedFrame
-    local subsetMatches = State.project.subsetScope == 'all' or tonumber(instance.subset) == selectedSubset
+    local subsetMatches = State.project.subsetScope == 'all' or instanceSubset(instance) == selectedSubset
     return frameMatches and subsetMatches
 end
 
@@ -660,9 +689,14 @@ local function updateSelectionMarkers()
     local selectedBounds = subsetSelectionActive() and selectedInstance and
         selectedInstance.enabled ~= false and instanceBounds(selectedInstance) or
         transformedFrameBounds(State.project.selectedFrame)
-    local hoveredInstance = State.hoveredSubset and
-        Model.findInstance(State.project, State.project.selectedFrame, State.hoveredSubset)
-    local hoveredBounds = State.hoveredFrame and transformedFrameBounds(State.project.selectedFrame) or
+    local tableHoverActive = State.tableHoverRemaining and State.tableHoverRemaining > 0 and
+        State.tableHoverFrame and State.tableHoverSubset
+    local hoveredInstance = tableHoverActive and
+        Model.findInstance(State.project, State.tableHoverFrame, State.tableHoverSubset) or
+        State.hoveredSubset and Model.findInstance(State.project, State.project.selectedFrame, State.hoveredSubset)
+    local hoveredBounds = tableHoverActive and hoveredInstance and hoveredInstance.enabled ~= false and
+        instanceBounds(hoveredInstance) or State.hoveredFrame and
+        transformedFrameBounds(State.project.selectedFrame) or
         hoveredInstance and hoveredInstance.enabled ~= false and instanceBounds(hoveredInstance) or nil
     local function updateMarker(marker, bounds, visible)
         if not marker then return end
@@ -670,7 +704,7 @@ local function updateSelectionMarkers()
         if marker.visible then applyMarkerTransform(marker, bounds) end
     end
     updateMarker(State.selectedMarker, selectedBounds, State.selectedMarkerRemaining > 0)
-    local hoverIsDifferentSubset = subsetSelectionActive() and State.hoveredSubset ~= nil and
+    local hoverIsDifferentSubset = tableHoverActive or subsetSelectionActive() and State.hoveredSubset ~= nil and
         State.hoveredSubset ~= State.project.selectedSubset
     local hoverIsDifferentFrame = not subsetSelectionActive() and State.hoveredFrame and
         selectedBounds ~= hoveredBounds
@@ -707,7 +741,7 @@ local function pickSubsetAt(x, y)
         local pickBounds = instance and instance.enabled ~= false and instanceBounds(instance) or nil
         local distance = pickBounds and rayBoundsDistance(ox, oy, oz, dx, dy, dz, pickBounds)
         if distance then
-            if distance < bestDistance then picked, bestDistance = instance.subset, distance end
+            if distance < bestDistance then picked, bestDistance = instanceSubset(instance), distance end
         end
         ::continue::
     end
@@ -794,7 +828,7 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
     for _, instance in ipairs(State.project.instances or {}) do
         local previewPath = path
         local sourceFrame = instance.frame
-        local sourceSubset = instance.subset
+        local sourceSubset = instanceSubset(instance)
         local sourceAsset = asset
         if importedInstance(instance) then
             previewPath = instance.origin.path
@@ -817,7 +851,7 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
                 end
                 State.externalAssets[previewPath] = sourceAsset
             end
-            State.externalInstanceBounds[Model.instanceKey(instance.frame, instance.subset)] =
+            State.externalInstanceBounds[Model.instanceKey(instance.frame, instanceSubset(instance))] =
                 boundsOfAsset(sourceAsset, sourceFrame, sourceSubset)
         end
         local subsetCount = sourceAsset:getTotalSubset(sourceFrame) or 0
@@ -838,13 +872,13 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
             preview.visible = instance.enabled ~= false
             preview.alwaysRender = true
             local entry = {object = preview, instance = instance}
-            local key = Model.instanceKey(instance.frame, instance.subset)
+            local key = Model.instanceKey(instance.frame, instanceSubset(instance))
             State.previewInstances[key] = entry
             State.previewInstanceList[#State.previewInstanceList + 1] = entry
             loadedPreviewCount = loadedPreviewCount + 1
             local originGroup = instance.origin and instance.origin.group or 'legacy'
             print(string.format('[mesh_frame_editor] preview group %s destination frame %d subset %d <- %s frame %d subset %d',
-                tostring(originGroup), instance.frame, instance.subset, tostring(previewPath),
+                tostring(originGroup), instance.frame, instanceSubset(instance), tostring(previewPath),
                 sourceFrame, sourceSubset))
         end
     end
@@ -953,7 +987,7 @@ local function applyTransform()
     local globalPivot = State.project.subsetScope == 'all' and frameTransformPivot(selectedFrame) or nil
     for _, instance in ipairs(State.project.instances or {}) do
         local frameMatches = editAllFrames or tonumber(instance.frame) == selectedFrame
-        local subsetMatches = editAllSubsets or tonumber(instance.subset) == selectedSubset
+        local subsetMatches = editAllSubsets or instanceSubset(instance) == selectedSubset
         if frameMatches and subsetMatches then
             local base = instance.transform or Operations.newTransform()
             instance.transform = globalPivot and applyGlobalFrameTransform(instance, base, State.transform,
@@ -1000,34 +1034,66 @@ local function moveSelectedSubsetUp()
     if hasPendingTransform() then return false end
     local frame = tonumber(State.project.selectedFrame) or 0
     local subset = tonumber(State.project.selectedSubset) or 0
-    if frame < 1 or subset <= 1 then return false end
+    if frame < 1 then return false end
     local current = Model.findInstance(State.project, frame, subset)
-    local previous = Model.findInstance(State.project, frame, subset - 1)
-    if not current or not previous then return false end
+    local currentOrder = current and instanceOrder(current) or 0
+    if not current or currentOrder <= 1 then return false end
+    local ordered = {}
+    for _, instance in ipairs(State.project.instances or {}) do
+        if instance.frame == frame then ordered[#ordered + 1] = instance end
+    end
+    table.sort(ordered, function(left, right)
+        return instanceOrder(left) < instanceOrder(right)
+    end)
+    local currentPosition
+    for position, instance in ipairs(ordered) do
+        if instance == current then
+            currentPosition = position
+            break
+        end
+    end
+    local previous = currentPosition and ordered[currentPosition - 1]
+    if not currentPosition or not previous then return false end
 
     local before = Model.copy(State.project)
-    current.subset, previous.subset = previous.subset, current.subset
-    State.project.selectedSubset = subset - 1
-    local loaded, loadError = reloadProjectAsset()
-    if not loaded then
-        State.project = before
-        reloadProjectAsset()
-        State.status = L('mfe_transform_failed') .. ': ' .. tostring(loadError or '')
-        return false
-    end
+    for order, instance in ipairs(ordered) do Model.setSubsetOrder(instance, order) end
+    Model.setSubsetOrder(current, currentPosition - 1)
+    Model.setSubsetOrder(previous, currentPosition)
     History.commit(State.history, before)
     State.modified = true
-    State.gizmoDirty = true
-    showSelectedMarker()
     State.status = L('mfe_subset_moved')
     return true
+end
+
+local function orderedInstancesForFrame(frame)
+    local result = {}
+    for _, instance in ipairs(State.project.instances or {}) do
+        if instance.frame == frame then result[#result + 1] = instance end
+    end
+    table.sort(result, function(left, right)
+        return instanceOrder(left) < instanceOrder(right)
+    end)
+    return result
 end
 
 local function destinationSubset(instance)
     local target = 0
     for _, candidate in ipairs(State.project.instances or {}) do
         if candidate.frame == instance.frame and candidate.enabled ~= false and
-                candidate.subset <= instance.subset then
+                instanceOrder(candidate) <= instanceOrder(instance) then
+            target = target + 1
+        end
+    end
+    return target
+end
+
+local function binaryDestinationSubset(instance)
+    local target = 0
+    for _, candidate in ipairs(State.project.instances or {}) do
+        local origin = candidate.origin
+        local represented = origin and origin.group == 'base' or importedMeshInstance(candidate)
+        if candidate.frame == instance.frame and represented and
+                instanceOrder(candidate) <= instanceOrder(instance) then
             target = target + 1
         end
     end
@@ -1042,7 +1108,7 @@ local function reorderBaseFrameInBinary(working, frame)
             entries[#entries + 1] = instance
         end
     end
-    table.sort(entries, function(left, right) return left.subset < right.subset end)
+    table.sort(entries, function(left, right) return instanceOrder(left) < instanceOrder(right) end)
     if #entries < 2 then return true end
 
     local order = {}
@@ -1071,8 +1137,7 @@ local function hasPendingBinaryUpdate()
         if instance.enabled == false or not Operations.isIdentity(instance.transform or Operations.newTransform()) then
             return true
         end
-        if instance.origin and instance.origin.group == 'base' and
-                instance.origin.subset ~= instance.subset then
+        if instanceOrder(instance) ~= instanceSubset(instance) then
             return true
         end
     end
@@ -1142,8 +1207,12 @@ local function updateBinary()
         end
         local removed = {}
         for _, instance in ipairs(State.project.instances or {}) do
-            if instance.enabled == false then
-                removed[#removed + 1] = {frame = instance.frame, subset = instance.subset}
+            if instance.enabled == false and instance.origin and
+                    (instance.origin.group == 'base' or importedMeshInstance(instance)) then
+                removed[#removed + 1] = {
+                    frame = instance.frame,
+                    subset = binaryDestinationSubset(instance),
+                }
             end
         end
         table.sort(removed, function(left, right)
@@ -1180,7 +1249,7 @@ local function updateBinary()
             end
         end
         table.sort(importedSubsetInstances, function(left, right)
-            if left.frame == right.frame then return left.subset < right.subset end
+            if left.frame == right.frame then return instanceOrder(left) < instanceOrder(right) end
             return left.frame < right.frame
         end)
         for _, instance in ipairs(importedSubsetInstances) do
@@ -1436,7 +1505,7 @@ local function addSubset()
     History.commit(State.history, before)
     State.modified = true
     showSelectedMarker()
-    State.status = string.format(L('mfe_subset_imported'), tUtil.getShortName(path), sourceFrame, sourceSubset)
+    State.status = L('mfe_subset_added')
     return true
 end
 
@@ -1731,43 +1800,77 @@ local function gizmoBoundsAndTransform()
     return transformedFrameBounds(State.project.selectedFrame), Operations.newTransform()
 end
 
-local function showFrameSubsetList()
-    if not State.asset then return end
+local function showFrameWorktree()
+    if not openWorktree('frame', L('mfe_frame_worktree') .. '##mfeFrameWorktree') then return end
+    if not State.asset then
+        tImGui.TextWrapped(L('mfe_empty_project_help'))
+        tImGui.TreePop()
+        return
+    end
     local frameCount = projectFrameCount()
+    tImGui.Text(string.format(L('mfe_frame_count_fmt'), frameCount))
+    if frameCount > 0 then
+        local subsetCount = projectFrameSubsetCount(math.max(1, State.project.selectedFrame))
+        tImGui.Text(string.format(L('mfe_subset_count_fmt'), subsetCount))
+    end
+    tImGui.Text(string.format(L('mfe_instance_count_fmt'), #(State.project.instances or {})))
     tImGui.BeginDisabled(hasPendingTransform())
-    for frame = 1, frameCount do
-        local frameLabel = string.format(L('mfe_frame_label'), frame) .. '##mfeFrameNode' .. frame
-        if tImGui.TreeNodeEx(frameLabel, 0) then
-            local subsetCount = projectFrameSubsetCount(frame)
-            for subset = 1, subsetCount do
-                local instance = Model.findInstance(State.project, frame, subset)
+    if tImGui.BeginTable('mfeFrameSubsetTable', 4,
+            tImGui.Flags('ImGuiTableFlags_Borders', 'ImGuiTableFlags_RowBg')) then
+        tImGui.TableSetupColumn(L('frame'))
+        tImGui.TableSetupColumn(L('subset'))
+        tImGui.TableSetupColumn(L('visible'))
+        tImGui.TableSetupColumn(L('actions'))
+        tImGui.TableHeadersRow()
+        for frame = 1, frameCount do
+            local ordered = orderedInstancesForFrame(frame)
+            for rowIndex, instance in ipairs(ordered) do
+                local subset = instanceSubset(instance)
                 local removed = instance and instance.enabled == false
-                local label = string.format(L('mfe_subset_label'), subset)
-                if instance and importedInstance(instance) then label = label .. ' [' .. L('mfe_subset_imported') .. ']' end
-                if removed then label = label .. ' [' .. L('mfe_subset_removed') .. ']' end
-                label = label .. '##mfeSubsetNode' .. frame .. '_' .. subset
-                if tImGui.Selectable(label, State.project.selectedFrame == frame and
-                        State.project.selectedSubset == subset) then
+                local selected = State.project.selectedFrame == frame and
+                    State.project.selectedSubset == subset
+                local rowHovered = false
+                tImGui.TableNextRow()
+                tImGui.TableSetColumnIndex(0)
+                tImGui.Text(tostring(frame))
+                rowHovered = rowHovered or tImGui.IsItemHovered()
+                tImGui.TableSetColumnIndex(1)
+                local label = string.format(L('mfe_subset_label'), subset) ..
+                    '##mfeSubsetRow' .. frame .. '_' .. subset
+                if tImGui.Selectable(label, selected) then
                     State.project.selectedFrame = frame
                     State.project.selectedSubset = subset
                     selectionChanged()
                 end
-                tImGui.SameLine()
-                tImGui.BeginDisabled(subset <= 1)
+                rowHovered = rowHovered or tImGui.IsItemHovered()
+                tImGui.TableSetColumnIndex(2)
+                local visible = instance and instance.enabled ~= false or false
+                local nextVisible = tImGui.Checkbox(
+                    '##mfeSubsetVisible' .. frame .. '_' .. subset, visible)
+                if nextVisible ~= visible then setInstanceEnabled(frame, subset, nextVisible) end
+                rowHovered = rowHovered or tImGui.IsItemHovered()
+                tImGui.TableSetColumnIndex(3)
+                tImGui.BeginDisabled(rowIndex <= 1)
                 if tImGui.SmallButton(L('move_subset_up') .. '##mfeSubsetUp' .. frame .. '_' .. subset) then
+                    State.project.selectedFrame = frame
+                    State.project.selectedSubset = subset
                     moveSelectedSubsetUp()
                 end
+                rowHovered = rowHovered or tImGui.IsItemHovered()
                 tImGui.EndDisabled()
                 tImGui.SameLine()
-                local actionLabel = removed and L('mfe_restore_subset') or L('mfe_remove_subset')
+                local actionLabel = removed and '+' or 'X'
                 if tImGui.SmallButton(actionLabel .. '##mfeSubsetAction' .. frame .. '_' .. subset) then
-                    setInstanceEnabled(frame, subset, removed)
+                    setInstanceEnabled(frame, subset, not removed)
                 end
+                rowHovered = rowHovered or tImGui.IsItemHovered()
+                if rowHovered then showTableHover(frame, subset) end
             end
-            tImGui.TreePop()
         end
+        tImGui.EndTable()
     end
     tImGui.EndDisabled()
+    tImGui.TreePop()
 end
 
 local function updateTransformGizmo()
@@ -1830,22 +1933,8 @@ local function showOperationsPanel()
 
         tImGui.Separator()
         showTransformWorktree()
+        showFrameWorktree()
         showPrimitiveWorktree()
-
-        tImGui.Separator()
-        tImGui.Text(L('mfe_frames_subsets'))
-        if not State.asset then
-            tImGui.TextWrapped(L('mfe_empty_project_help'))
-        else
-            local frameCount = projectFrameCount()
-            tImGui.Text(string.format(L('mfe_frame_count_fmt'), frameCount))
-            if frameCount > 0 then
-                local subsetCount = projectFrameSubsetCount(math.max(1, State.project.selectedFrame))
-                tImGui.Text(string.format(L('mfe_subset_count_fmt'), subsetCount))
-            end
-            tImGui.Text(string.format(L('mfe_instance_count_fmt'), #(State.project.instances or {})))
-            showFrameSubsetList()
-        end
 
         tImGui.Separator()
         tImGui.Text(L('mfe_next_operations'))
@@ -1956,6 +2045,9 @@ function onInitScene()
         hoverMarker = nil,
         markerDirty = true,
         selectedMarkerRemaining = 0,
+        tableHoverFrame = nil,
+        tableHoverSubset = nil,
+        tableHoverRemaining = 0,
         previewInstances = {},
         previewInstanceList = {},
     }

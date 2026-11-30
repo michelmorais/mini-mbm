@@ -41,8 +41,24 @@ local function keyPart(value)
     return integer and tostring(integer) or tostring(value)
 end
 
+function M.subsetIndex(value)
+    if type(value) == 'table' then return value.index end
+    return value
+end
+
+function M.subsetOrder(value)
+    if type(value) == 'table' then return value.desired_order or value.index end
+    return value
+end
+
+function M.setSubsetOrder(instance, order)
+    local index = M.subsetIndex(instance.subset)
+    instance.subset = {index = index, desired_order = order}
+    return instance
+end
+
 function M.instanceKey(frame, subset)
-    return keyPart(frame) .. ':' .. keyPart(subset)
+    return keyPart(frame) .. ':' .. keyPart(M.subsetIndex(subset))
 end
 
 function M.newInstance(frame, subset)
@@ -72,7 +88,7 @@ function M.setBaseOrigin(instance, path, group)
     instance.origin = {
         path = path,
         frame = instance.frame,
-        subset = instance.subset,
+        subset = M.subsetIndex(instance.subset),
         group = group or 'base',
     }
     return instance
@@ -91,7 +107,8 @@ function M.syncInstances(project, frameCount, subsetCounts, sourcePath)
     local known = {}
     local uniqueInstances = {}
     for _, instance in ipairs(project.instances) do
-        if type(instance.frame) == 'number' and type(instance.subset) == 'number' then
+        local subset = M.subsetIndex(instance.subset)
+        if type(instance.frame) == 'number' and type(subset) == 'number' then
             if instance.enabled == nil then instance.enabled = true end
             if not instance.transform then instance.transform = M.newInstance(instance.frame, instance.subset).transform end
             if instance.origin then
@@ -115,7 +132,7 @@ function M.syncInstances(project, frameCount, subsetCounts, sourcePath)
             elseif sourcePath and not instance.origin and instance.frame <= frameCount then
                 M.setBaseOrigin(instance, sourcePath)
             end
-            local key = M.instanceKey(instance.frame, instance.subset)
+            local key = M.instanceKey(instance.frame, subset)
             if not known[key] then
                 known[key] = true
                 uniqueInstances[#uniqueInstances + 1] = instance
@@ -201,8 +218,16 @@ function M.validate(project)
             assert(type(instance) == 'table', 'mesh_frame_invalid_instance')
             assert(type(instance.frame) == 'number' and instance.frame >= 1,
                 'mesh_frame_invalid_instance_source')
-            assert(type(instance.subset) == 'number' and instance.subset >= 1,
+            local subset = M.subsetIndex(instance.subset)
+            assert(type(subset) == 'number' and subset >= 1,
                 'mesh_frame_invalid_instance_source')
+            if type(instance.subset) == 'table' then
+                assert(type(instance.subset.index) == 'number' and instance.subset.index >= 1,
+                    'mesh_frame_invalid_instance_source')
+                assert(type(instance.subset.desired_order) == 'number' and
+                    instance.subset.desired_order >= 1,
+                    'mesh_frame_invalid_instance_source')
+            end
             if instance.origin then
                 assert(type(instance.origin) == 'table', 'mesh_frame_invalid_instance_origin')
                 if instance.origin.kind ~= nil then

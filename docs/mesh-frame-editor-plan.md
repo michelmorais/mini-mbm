@@ -157,6 +157,13 @@ separar o que está sendo visualizado do escopo que receberá a operação:
 - `Frames da operação`: frame atual ou todos os frames;
 - `Subsets da operação`: subset atual ou todos os subsets do frame selecionado.
 
+O worktree `Frame` deve aparecer logo depois de `Transform` e apresentar uma
+tabela única com frame, subset, visibilidade e ações. A tabela não diferencia
+subsets importados dos subsets da mesh base. O hover de uma linha deve destacar
+temporariamente o AABB do frame/subset correspondente na viewport, sem alterar
+a seleção atual. O worktree `Frame` é exclusivo; enquanto estiver aberto, os
+gizmos de transformação permanecem ocultos.
+
 As combinações permitidas inicialmente são:
 
 | Frames da operação | Subsets da operação | Resultado |
@@ -521,6 +528,14 @@ persiste sua origem como grupo `base`. `Adicionar mesh` cria um novo grupo de
 frames, permitindo adicionar a mesma mesh mais de uma vez. `Adicionar subset`
 usa o frame e o subset atualmente selecionados e valida esses indices no arquivo
 escolhido.
+
+Para o destino, o campo `subset` pode ser um numero (formato legado e ordem sem
+alteracao) ou uma tabela `{ index = N, desired_order = M }`. `index` e a
+identidade estavel da instancia usada pelo preview, picking, gizmo e
+transformacoes. `desired_order` e somente a ordem solicitada pelo usuario para a
+persistencia no MSH; reordenar na tabela nao altera a geometria renderizada nem
+troca a identidade do subset. A posicao fisica no binario e calculada apenas no
+`Update Binary`.
 
 O usuário deve poder importar uma mesh ou selecionar outra mesh carregada e
 escolher:
