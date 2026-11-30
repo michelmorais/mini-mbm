@@ -518,41 +518,62 @@ Ao carregar um MSH, o editor deve:
 
 ### Adicionar como frame ou subset
 
+Ao adicionar um subset, o frame selecionado no projeto e sempre o destino.
+O frame/subset selecionado tambem e usado como origem quando existir no arquivo
+escolhido; se o arquivo nao possuir esse frame, a origem cai para o frame 1,
+mantendo o subset selecionado e validando seu alcance. Assim, um arquivo com
+apenas frame 1 pode ser anexado ao frame 2 do projeto sem confundir frame de
+destino com frame de origem.
+
 A primeira fatia implementada adiciona meshes completas e subsets externos como
 instancias de projeto. Cada entrada de `instances` deve persistir sua propria
-origem (`path`, `frame` e `subset`), separada do destino (`frame/subset`):
+origem (`path`, `frame` e `subset`), separada do destino (`destination`):
 
 ```lua
 instances = {
     {
-        frame = 1,
-        subset = 1,
+        destination = {frame = 1, subset = 1},
         origin = {path = '/assets/ChompBot.msh', frame = 1, subset = 1, group = 'base'},
     },
     {
-        frame = 1,
-        subset = 7,
+        destination = {frame = 1, subset = 7},
         origin = {path = '/assets/ChompBot.msh', frame = 1, subset = 3, group = 'subset:1'},
     },
 }
 ```
 
-O campo `kind` nao faz parte do formato novo. A origem especifica do subset e o
-grupo opcional ja determinam qual geometria deve ser carregada; projetos antigos
-que ainda contenham `kind` sao migrados ao serem instalados e salvos novamente.
-O preview usa `loadMeshPreview` diretamente no arquivo de origem. A mesh-base
+O campo `kind` nao faz parte do formato do editor. A origem especifica do subset
+e o grupo opcional determinam qual geometria deve ser carregada. O preview usa
+`loadMeshPreview` diretamente no arquivo de origem. A mesh-base
 persiste sua origem como grupo `base`. `Adicionar mesh` cria um novo grupo de
 frames, permitindo adicionar a mesma mesh mais de uma vez. `Adicionar subset`
 usa o frame e o subset atualmente selecionados e valida esses indices no arquivo
 escolhido.
 
-Para o destino, o campo `subset` pode ser um numero (formato legado e ordem sem
-alteracao) ou uma tabela `{ index = N, desired_order = M }`. `index` e a
-identidade estavel da instancia usada pelo preview, picking, gizmo e
-transformacoes. `desired_order` e somente a ordem solicitada pelo usuario para a
-persistencia no MSH; reordenar na tabela nao altera a geometria renderizada nem
-troca a identidade do subset. A posicao fisica no binario e calculada apenas no
-`Update Binary`.
+Dentro de `destination`, o campo `subset` pode ser um numero (ordem sem
+alteracao) ou uma tabela `{ index = N, desired_order = M }`. `index`
+e a identidade estavel da instancia usada pelo preview, picking, gizmo e
+transformacoes. `desired_order` e somente a ordem solicitada pelo usuario para
+a persistencia no MSH; reordenar na tabela nao altera a geometria renderizada
+nem troca a identidade do subset. A posicao fisica no binario e calculada
+apenas no `Update Binary`.
+
+Na tabela do worktree `Frame`, a coluna `Frame` e um combo com todos os frames
+possiveis do projeto. Alterar esse combo move a instancia selecionada para o
+frame de destino e a coloca sempre no final da ordem desse frame, atualizando
+`destination.frame` e `destination.subset.desired_order`. A origem
+(`origin.frame` e `origin.subset`) nao e alterada: ela continua apontando para
+a geometria que deve ser carregada no preview. A mudanca e persistida no
+`.mfmesh` e o preview passa a exibir a instancia somente quando o frame de
+destino estiver sendo visualizado. O frame de origem deixa de recriar
+automaticamente essa instancia base durante a sincronizacao do projeto.
+
+O schema `mini-mbm-mesh-frame` esta na versao 2 e e estrito durante este branch
+de desenvolvimento. Nao ha
+retrocompatibilidade com projetos anteriores: arquivos com outra versao ou
+com `instance.frame`/`instance.subset` no lugar de `instance.destination` devem
+ser rejeitados. Para os testes, crie um projeto novo e adicione novamente as
+meshes, frames e subsets necessarios.
 
 Visibilidade e remocao sao estados independentes da instancia. `visible` controla
 somente a exibicao no editor; `removed` controla o estado logico de remocao, o

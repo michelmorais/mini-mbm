@@ -25,7 +25,7 @@
 local M = {}
 
 M.SCHEMA = 'mini-mbm-mesh-frame'
-M.VERSION = 1
+M.VERSION = 2
 
 local function copy(value)
     if type(value) ~= 'table' then return value end
@@ -52,8 +52,34 @@ function M.subsetOrder(value)
 end
 
 function M.setSubsetOrder(instance, order)
-    local index = M.subsetIndex(instance.subset)
-    instance.subset = {index = index, desired_order = order}
+    local destination = M.ensureDestination(instance)
+    local index = M.subsetIndex(destination.subset)
+    destination.subset = {index = index, desired_order = order}
+    return instance
+end
+
+function M.ensureDestination(instance)
+    assert(type(instance.destination) == 'table', 'mesh_frame_invalid_destination')
+    return instance.destination
+end
+
+function M.destinationFrame(instance)
+    local destination = M.ensureDestination(instance)
+    return destination and destination.frame
+end
+
+function M.destinationSubset(instance)
+    local destination = M.ensureDestination(instance)
+    return destination and M.subsetIndex(destination.subset)
+end
+
+function M.setDestinationFrame(instance, frame)
+    M.ensureDestination(instance).frame = frame
+    return instance
+end
+
+function M.setDestinationSubset(instance, subset)
+    M.ensureDestination(instance).subset = subset
     return instance
 end
 
@@ -85,8 +111,10 @@ end
 
 function M.newInstance(frame, subset)
     return {
-        frame = frame,
-        subset = subset,
+        destination = {
+            frame = frame,
+            subset = subset,
+        },
         visible = true,
         removed = false,
         transform = {
@@ -108,10 +136,11 @@ function M.newImportedInstance(frame, subset, path, sourceFrame, sourceSubset)
 end
 
 function M.setBaseOrigin(instance, path, group)
+    local destination = M.ensureDestination(instance)
     instance.origin = {
         path = path,
-        frame = instance.frame,
-        subset = M.subsetIndex(instance.subset),
+        frame = destination.frame,
+        subset = M.subsetIndex(destination.subset),
         group = group or 'base',
     }
     return instance
@@ -120,7 +149,7 @@ end
 function M.findInstance(project, frame, subset)
     local key = M.instanceKey(frame, subset)
     for _, instance in ipairs(project.instances or {}) do
-        if M.instanceKey(instance.frame, instance.subset) == key then return instance end
+        if M.instanceKey(M.destinationFrame(instance), M.destinationSubset(instance)) == key then return instance end
     end
     return nil
 end
@@ -128,10 +157,13 @@ end
 function M.syncInstances(project, frameCount, subsetCounts, sourcePath)
     project.instances = project.instances or {}
     local known = {}
+    local representedBaseOrigins = {}
     local uniqueInstances = {}
     for _, instance in ipairs(project.instances) do
-        local subset = M.subsetIndex(instance.subset)
-        if type(instance.frame) == 'number' and type(subset) == 'number' then
+        local destination = M.ensureDestination(instance)
+        local frame = destination and destination.frame
+        local subset = M.subsetIndex(destination and destination.subset)
+        if type(frame) == 'number' and type(subset) == 'number' then
             if instance.visible == nil then
                 instance.visible = instance.enabled ~= false
             end
@@ -141,29 +173,16 @@ function M.syncInstances(project, frameCount, subsetCounts, sourcePath)
                 instance.removed = instance.enabled == false
             end
             instance.enabled = nil
-            if not instance.transform then instance.transform = M.newInstance(instance.frame, instance.subset).transform end
-            if instance.origin then
-                -- `kind` was used by an early format and is no longer needed:
-                -- the origin path/frame/subset plus the optional group fully
-                -- describe where this destination instance comes from.
-                local legacyKind = instance.origin.kind
-                if instance.origin.group == nil then
-                    if legacyKind == 'base' then
-                        instance.origin.group = 'base'
-                    elseif legacyKind == 'mesh' then
-                        instance.origin.group = 'mesh:legacy'
-                    elseif legacyKind == 'subset' then
-                        instance.origin.group = 'subset:legacy'
-                    end
-                end
-                instance.origin.kind = nil
-            end
+            if not instance.transform then instance.transform = M.newInstance(frame, subset).transform end
             if sourcePath and instance.origin and instance.origin.group == 'base' then
                 instance.origin.path = sourcePath
-            elseif sourcePath and not instance.origin and instance.frame <= frameCount then
+            elseif sourcePath and not instance.origin and frame <= frameCount then
                 M.setBaseOrigin(instance, sourcePath)
             end
-            local key = M.instanceKey(instance.frame, subset)
+            local key = M.instanceKey(frame, subset)
+            if instance.origin and instance.origin.group == 'base' then
+                representedBaseOrigins[M.instanceKey(instance.origin.frame, instance.origin.subset)] = true
+            end
             if not known[key] then
                 known[key] = true
                 uniqueInstances[#uniqueInstances + 1] = instance
@@ -176,7 +195,7 @@ function M.syncInstances(project, frameCount, subsetCounts, sourcePath)
             (subsetCounts and subsetCounts[frame]) or 0
         for subset = 1, subsetCount do
             local key = M.instanceKey(frame, subset)
-            if not known[key] then
+            if not known[key] and not representedBaseOrigins[key] then
                 local instance = M.newInstance(frame, subset)
                 if sourcePath then M.setBaseOrigin(instance, sourcePath) end
                 project.instances[#project.instances + 1] = instance
@@ -259,25 +278,25 @@ function M.validate(project)
         assert(type(project.instances) == 'table', 'mesh_frame_invalid_instances')
         for _, instance in ipairs(project.instances) do
             assert(type(instance) == 'table', 'mesh_frame_invalid_instance')
-            assert(type(instance.frame) == 'number' and instance.frame >= 1,
+            assert(instance.frame == nil and instance.subset == nil,
+                'mesh_frame_legacy_destination')
+            local destination = M.ensureDestination(instance)
+            assert(type(destination) == 'table', 'mesh_frame_invalid_destination')
+            assert(type(destination.frame) == 'number' and destination.frame >= 1,
                 'mesh_frame_invalid_instance_source')
-            local subset = M.subsetIndex(instance.subset)
+            local subset = M.subsetIndex(destination.subset)
             assert(type(subset) == 'number' and subset >= 1,
                 'mesh_frame_invalid_instance_source')
-            if type(instance.subset) == 'table' then
-                assert(type(instance.subset.index) == 'number' and instance.subset.index >= 1,
+            if type(destination.subset) == 'table' then
+                assert(type(destination.subset.index) == 'number' and destination.subset.index >= 1,
                     'mesh_frame_invalid_instance_source')
-                assert(type(instance.subset.desired_order) == 'number' and
-                    instance.subset.desired_order >= 1,
+                assert(type(destination.subset.desired_order) == 'number' and
+                    destination.subset.desired_order >= 1,
                     'mesh_frame_invalid_instance_source')
             end
             if instance.origin then
                 assert(type(instance.origin) == 'table', 'mesh_frame_invalid_instance_origin')
-                if instance.origin.kind ~= nil then
-                    assert(instance.origin.kind == 'base' or instance.origin.kind == 'subset' or
-                        instance.origin.kind == 'mesh',
-                        'mesh_frame_invalid_instance_origin')
-                end
+                assert(instance.origin.kind == nil, 'mesh_frame_legacy_origin')
                 assert(type(instance.origin.path) == 'string' and instance.origin.path ~= '',
                     'mesh_frame_invalid_instance_origin')
                 assert(type(instance.origin.frame) == 'number' and instance.origin.frame >= 1,
@@ -285,8 +304,7 @@ function M.validate(project)
                 assert(type(instance.origin.subset) == 'number' and instance.origin.subset >= 1,
                     'mesh_frame_invalid_instance_origin')
                 if instance.origin.group ~= nil then
-                    assert(type(instance.origin.group) == 'string' or
-                        type(instance.origin.group) == 'number',
+                    assert(type(instance.origin.group) == 'string',
                         'mesh_frame_invalid_instance_origin')
                 end
             end

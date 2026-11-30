@@ -39,11 +39,19 @@ local NormalVisual = require 'mesh_frame_normal_visual'
 local State
 
 local function instanceSubset(instance)
-    return Model.subsetIndex(instance and instance.subset)
+    if not instance then return nil end
+    return Model.destinationSubset(instance)
+end
+
+local function instanceFrame(instance)
+    if not instance then return nil end
+    return Model.destinationFrame(instance)
 end
 
 local function instanceOrder(instance)
-    return Model.subsetOrder(instance and instance.subset)
+    if not instance then return 0 end
+    local destination = Model.ensureDestination(instance)
+    return Model.subsetOrder(destination and destination.subset)
 end
 
 local function instanceVisible(instance)
@@ -60,7 +68,7 @@ end
 
 local function instanceViewportRenderable(instance)
     return instanceRenderable(instance) and State.project and
-        tonumber(instance.frame) == tonumber(State.project.selectedFrame)
+        tonumber(instanceFrame(instance)) == tonumber(State.project.selectedFrame)
 end
 
 local camera3d
@@ -140,13 +148,13 @@ local function applyNormalEditsToDestination(asset, instance, destinationSubset)
     if normals.mode == 'remove' then return end
     local origin = instance.origin or {}
     for _, edit in pairs(normals.edits) do
-        if edit.kind == 'imported' and edit.frame == instance.frame and
+        if edit.kind == 'imported' and edit.frame == instanceFrame(instance) and
                 edit.subset == instanceSubset(instance) and
                 edit.sourcePath == origin.path then
-            local vertex = asset:getVertex(instance.frame, destinationSubset, edit.vertex)
+            local vertex = asset:getVertex(instanceFrame(instance), destinationSubset, edit.vertex)
             if vertex then
                 vertex.nx, vertex.ny, vertex.nz = edit.nx, edit.ny, edit.nz
-                asset:setVertex(instance.frame, destinationSubset, edit.vertex, vertex)
+                asset:setVertex(instanceFrame(instance), destinationSubset, edit.vertex, vertex)
             end
         end
     end
@@ -392,9 +400,9 @@ frameBounds = function(frame)
     if frame > baseFrameCount then
         local result = {subsets = {}, all = nil}
         for _, instance in ipairs(State.project.instances or {}) do
-            if instance.frame == frame and importedInstance(instance) then
+            if instanceFrame(instance) == frame and importedInstance(instance) then
                 local bounds = State.externalInstanceBounds and
-                    State.externalInstanceBounds[Model.instanceKey(instance.frame, instanceSubset(instance))]
+                    State.externalInstanceBounds[Model.instanceKey(instanceFrame(instance), instanceSubset(instance))]
                 if bounds then
                     result.subsets[instanceSubset(instance)] = bounds
                     result.all = mergeBounds(result.all, bounds)
@@ -430,12 +438,10 @@ end
 importedInstance = function(instance)
     local origin = instance and instance.origin
     if type(origin) ~= 'table' or type(origin.path) ~= 'string' then return false end
-    if origin.group == 'base' or origin.kind == 'base' then return false end
-    if origin.kind == 'mesh' or origin.kind == 'subset' then return true
-    end
+    if origin.group == 'base' then return false end
     local group = tostring(origin.group or '')
-    if group:match('^mesh:') or group:match('^subset:') or tonumber(group) then return true end
-    return tonumber(instance.frame) ~= tonumber(origin.frame) or
+    if group:match('^mesh:') or group:match('^subset:') then return true end
+    return tonumber(instanceFrame(instance)) ~= tonumber(origin.frame) or
         tonumber(instanceSubset(instance)) ~= tonumber(origin.subset)
 end
 
@@ -443,13 +449,13 @@ local function importedMeshInstance(instance)
     if not importedInstance(instance) then return false end
     local origin = instance.origin
     local group = tostring(origin.group or '')
-    return origin.kind == 'mesh' or group:match('^mesh:') ~= nil or tonumber(group) ~= nil
+    return group:match('^mesh:') ~= nil
 end
 
 local function importedInstancesForFrame(frame)
     local result = {}
     for _, instance in ipairs(State.project.instances or {}) do
-        if importedInstance(instance) and instance.frame == frame then
+        if importedInstance(instance) and instanceFrame(instance) == frame then
             result[#result + 1] = instance
         end
     end
@@ -470,7 +476,7 @@ end
 local function projectFrameCount()
     local count = State.asset and (State.asset:getTotalFrame() or 0) or 0
     for _, instance in ipairs(State.project.instances or {}) do
-        count = math.max(count, instance.frame or 0)
+        count = math.max(count, instanceFrame(instance) or 0)
     end
     return count
 end
@@ -479,16 +485,19 @@ sourceBoundsForInstance = function(instance)
     if not instance then return nil end
     if importedInstance(instance) then
         return State.externalInstanceBounds and
-            State.externalInstanceBounds[Model.instanceKey(instance.frame, instanceSubset(instance))]
+            State.externalInstanceBounds[Model.instanceKey(instanceFrame(instance), instanceSubset(instance))]
     end
-    local cache = frameBounds(instance.frame)
-    return cache and cache.subsets[instanceSubset(instance)]
+    local origin = instance.origin
+    local sourceFrame = origin and origin.group == 'base' and origin.frame or instanceFrame(instance)
+    local sourceSubset = origin and origin.group == 'base' and origin.subset or instanceSubset(instance)
+    local cache = frameBounds(sourceFrame)
+    return cache and cache.subsets[sourceSubset]
 end
 
 local function committedFrameBounds(frame)
     local result
     for _, instance in ipairs(State.project.instances or {}) do
-        if instance.frame == frame and instanceRenderable(instance) then
+        if instanceFrame(instance) == frame and instanceRenderable(instance) then
             result = mergeBounds(result, instanceBounds(instance, false))
         end
     end
@@ -720,7 +729,7 @@ local function instanceMatchesTransformTarget(instance)
     if instanceRemoved(instance) then return false end
     local selectedFrame = tonumber(State.project.selectedFrame) or 0
     local selectedSubset = tonumber(State.project.selectedSubset) or 0
-    local frameMatches = State.project.frameScope == 'all' or tonumber(instance.frame) == selectedFrame
+    local frameMatches = State.project.frameScope == 'all' or tonumber(instanceFrame(instance)) == selectedFrame
     local subsetMatches = State.project.subsetScope == 'all' or instanceSubset(instance) == selectedSubset
     return frameMatches and subsetMatches
 end
@@ -749,7 +758,7 @@ transformedFrameBounds = function(frame)
     local result
     local hasInstance = false
     for _, instance in ipairs(State.project.instances or {}) do
-        if instance.frame == frame then
+        if instanceFrame(instance) == frame then
             hasInstance = true
             if instanceRenderable(instance) then result = mergeBounds(result, instanceBounds(instance)) end
         end
@@ -828,7 +837,7 @@ local function pickSubsetAt(x, y)
     if not ok then return nil end
     local picked, bestDistance = nil, math.huge
     for _, instance in ipairs(State.project.instances or {}) do
-        if instance.frame ~= State.project.selectedFrame then goto continue end
+        if instanceFrame(instance) ~= State.project.selectedFrame then goto continue end
         local pickBounds = instanceRenderable(instance) and instanceBounds(instance) or nil
         local distance = pickBounds and rayBoundsDistance(ox, oy, oz, dx, dy, dz, pickBounds)
         if distance then
@@ -922,8 +931,9 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
         #(State.project.instances or {}), frameCount))
     for _, instance in ipairs(State.project.instances or {}) do
         local previewPath = path
-        local sourceFrame = instance.frame
-        local sourceSubset = instanceSubset(instance)
+        local origin = instance.origin
+        local sourceFrame = origin and origin.group == 'base' and origin.frame or instanceFrame(instance)
+        local sourceSubset = origin and origin.group == 'base' and origin.subset or instanceSubset(instance)
         local sourceAsset = asset
         if importedInstance(instance) then
             local sourcePath = instance.origin.path
@@ -960,7 +970,7 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
                 end
             end
             previewPath = State.externalPreviewPaths[sourcePath] or sourcePath
-            State.externalInstanceBounds[Model.instanceKey(instance.frame, instanceSubset(instance))] =
+            State.externalInstanceBounds[Model.instanceKey(instanceFrame(instance), instanceSubset(instance))] =
                 boundsOfAsset(sourceAsset, sourceFrame, sourceSubset)
         end
         local subsetCount = sourceAsset:getTotalSubset(sourceFrame) or 0
@@ -983,13 +993,13 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
             -- so a soft-removed instance remains hidden after a preview reload.
             preview.visible = instanceViewportRenderable(instance)
             local entry = {object = preview, instance = instance}
-            local key = Model.instanceKey(instance.frame, instanceSubset(instance))
+            local key = Model.instanceKey(instanceFrame(instance), instanceSubset(instance))
             State.previewInstances[key] = entry
             State.previewInstanceList[#State.previewInstanceList + 1] = entry
             loadedPreviewCount = loadedPreviewCount + 1
             local originGroup = instance.origin and instance.origin.group or 'legacy'
             print(string.format('[mesh_frame_editor] preview group %s destination frame %d subset %d <- %s frame %d subset %d',
-                tostring(originGroup), instance.frame, instanceSubset(instance), tostring(previewPath),
+                tostring(originGroup), instanceFrame(instance), instanceSubset(instance), tostring(previewPath),
                 sourceFrame, sourceSubset))
         end
     end
@@ -1119,14 +1129,16 @@ local function normalTargetRef(frame, subset)
             kind = 'imported',
         }
     end
+    local sourceFrame = origin and origin.group == 'base' and origin.frame or frame
+    local sourceSubset = origin and origin.group == 'base' and origin.subset or subset
     return {
         instance = instance,
         asset = State.asset,
         destinationFrame = frame,
         destinationSubset = subset,
         sourcePath = State.project.sourcePath,
-        sourceFrame = frame,
-        sourceSubset = subset,
+        sourceFrame = sourceFrame,
+        sourceSubset = sourceSubset,
         kind = 'base',
     }
 end
@@ -1162,7 +1174,7 @@ local function normalTargets(scope)
     local firstFrame = scope == 'all' and 1 or selected.destinationFrame
     local lastFrame = scope == 'all' and math.huge or selected.destinationFrame
     for _, instance in ipairs(State.project.instances or {}) do
-        local targetFrame = tonumber(instance.frame) or 0
+        local targetFrame = tonumber(instanceFrame(instance)) or 0
         local targetSubset = instanceSubset(instance)
         if targetFrame >= firstFrame and targetFrame <= lastFrame and
                 not instanceRemoved(instance) and targetSubset and
@@ -1364,6 +1376,7 @@ local function updateNormalVisualization(visible, hasNormals)
         hasNormals = hasNormals,
         normalOps = NormalOps,
         targetRef = normalTargetRef,
+        instanceFrame = instanceFrame,
         instanceSubset = instanceSubset,
         instanceRenderable = instanceViewportRenderable,
         sourceBoundsForInstance = sourceBoundsForInstance,
@@ -1384,7 +1397,7 @@ local function applyTransform()
     local editAllSubsets = State.project.subsetScope == 'all'
     local globalPivot = State.project.subsetScope == 'all' and frameTransformPivot(selectedFrame) or nil
     for _, instance in ipairs(State.project.instances or {}) do
-        local frameMatches = editAllFrames or tonumber(instance.frame) == selectedFrame
+        local frameMatches = editAllFrames or tonumber(instanceFrame(instance)) == selectedFrame
         local subsetMatches = editAllSubsets or instanceSubset(instance) == selectedSubset
         if not instanceRemoved(instance) and frameMatches and subsetMatches then
             local base = instance.transform or Operations.newTransform()
@@ -1462,7 +1475,7 @@ local function moveSelectedSubsetUp()
     if not current or currentOrder <= 1 then return false end
     local ordered = {}
     for _, instance in ipairs(State.project.instances or {}) do
-        if instance.frame == frame then ordered[#ordered + 1] = instance end
+        if instanceFrame(instance) == frame then ordered[#ordered + 1] = instance end
     end
     table.sort(ordered, function(left, right)
         return instanceOrder(left) < instanceOrder(right)
@@ -1487,10 +1500,58 @@ local function moveSelectedSubsetUp()
     return true
 end
 
+local function moveInstanceToFrame(instance, targetFrame)
+    if hasPendingTransform() or not instance or instanceRemoved(instance) then return false end
+    targetFrame = math.tointeger(targetFrame)
+    local sourceFrame = tonumber(instanceFrame(instance)) or 0
+    local sourceSubset = instanceSubset(instance)
+    if not targetFrame or targetFrame < 1 or sourceFrame == targetFrame then return false end
+
+    local targetSubset = projectFrameSubsetCount(targetFrame) + 1
+    local before = Model.copy(State.project)
+    Model.setDestinationFrame(instance, targetFrame)
+    Model.setSubsetOrder(instance, targetSubset)
+
+    local normals = normalState()
+    local movedEdits = {}
+    for key, edit in pairs(normals.edits) do
+        if edit.frame == sourceFrame and edit.subset == sourceSubset then
+            movedEdits[#movedEdits + 1] = {key = key, edit = edit}
+        end
+    end
+    for _, item in ipairs(movedEdits) do
+        normals.edits[item.key] = nil
+        item.edit.frame = targetFrame
+        item.edit.subset = targetSubset
+        normals.edits[NormalOps.key(targetFrame, targetSubset, item.edit.vertex)] = item.edit
+    end
+
+    State.project.selectedFrame = targetFrame
+    State.project.selectedSubset = targetSubset
+    local loaded, loadError = reloadProjectAsset()
+    if not loaded then
+        State.project = before
+        reloadProjectAsset()
+        State.status = L('mfe_transform_failed') .. ': ' .. tostring(loadError or '')
+        return false
+    end
+    State.normalPages = {}
+    State.normalPageCache = {}
+    State.normalGeometryCache = {}
+    State.normalCacheVersion = (State.normalCacheVersion or 0) + 1
+    if State.normalViz then State.normalViz.dirty = true end
+    History.commit(State.history, before)
+    State.modified = true
+    State.status = L('mfe_subset_frame_changed')
+    showSelectedMarker()
+    State.gizmoDirty = true
+    return true
+end
+
 local function orderedInstancesForFrame(frame)
     local result = {}
     for _, instance in ipairs(State.project.instances or {}) do
-        if instance.frame == frame then result[#result + 1] = instance end
+        if instanceFrame(instance) == frame then result[#result + 1] = instance end
     end
     table.sort(result, function(left, right)
         return instanceOrder(left) < instanceOrder(right)
@@ -1501,7 +1562,7 @@ end
 local function destinationSubset(instance)
     local target = 0
     for _, candidate in ipairs(State.project.instances or {}) do
-        if candidate.frame == instance.frame and not instanceRemoved(candidate) and
+        if instanceFrame(candidate) == instanceFrame(instance) and not instanceRemoved(candidate) and
                 instanceOrder(candidate) <= instanceOrder(instance) then
             target = target + 1
         end
@@ -1514,7 +1575,7 @@ local function binaryDestinationSubset(instance)
     for _, candidate in ipairs(State.project.instances or {}) do
         local origin = candidate.origin
         local represented = origin and origin.group == 'base' or importedMeshInstance(candidate)
-        if candidate.frame == instance.frame and represented and
+        if instanceFrame(candidate) == instanceFrame(instance) and represented and
                 instanceOrder(candidate) <= instanceOrder(instance) then
             target = target + 1
         end
@@ -1526,7 +1587,7 @@ local function reorderBaseFrameInBinary(working, frame)
     local entries = {}
     for _, instance in ipairs(State.project.instances or {}) do
         local origin = instance.origin
-        if instance.frame == frame and origin and origin.group == 'base' then
+        if instanceFrame(instance) == frame and origin and origin.group == 'base' then
             entries[#entries + 1] = instance
         end
     end
@@ -1607,7 +1668,7 @@ local function updateBinary()
                     local groupKey = origin.path .. ':' .. tostring(origin.group)
                     if not meshGroups[groupKey] then
                         meshGroups[groupKey] = {
-                            firstFrame = instance.frame,
+                            firstFrame = instanceFrame(instance),
                             source = source,
                             frameCount = source:getTotalFrame() or 0,
                         }
@@ -1635,7 +1696,7 @@ local function updateBinary()
             if instanceRemoved(instance) and instance.origin and
                     (instance.origin.group == 'base' or importedMeshInstance(instance)) then
                 removed[#removed + 1] = {
-                    frame = instance.frame,
+                    frame = instanceFrame(instance),
                     subset = binaryDestinationSubset(instance),
                 }
             end
@@ -1674,19 +1735,19 @@ local function updateBinary()
             end
         end
         table.sort(importedSubsetInstances, function(left, right)
-            if left.frame == right.frame then return instanceOrder(left) < instanceOrder(right) end
-            return left.frame < right.frame
+            if instanceFrame(left) == instanceFrame(right) then return instanceOrder(left) < instanceOrder(right) end
+            return instanceFrame(left) < instanceFrame(right)
         end)
         for _, instance in ipairs(importedSubsetInstances) do
             local origin = instance.origin
             local source = sourceCache[origin.path]
-            if instance.frame > working:getTotalFrame() then
+            if instanceFrame(instance) > working:getTotalFrame() then
                 return false, L('mfe_import_failed') .. ': ' .. L('mfe_invalid_destination_frame')
             end
-            local copied, copyError = working:copySubsetFrom(instance.frame, source,
+            local copied, copyError = working:copySubsetFrom(instanceFrame(instance), source,
                 origin.frame, origin.subset)
             if not copied or copied == 0 or copied == 4294967295 then
-                copied, copyError = working:copySubsetFromUnskinned(instance.frame, source,
+                copied, copyError = working:copySubsetFromUnskinned(instanceFrame(instance), source,
                     origin.frame, origin.subset)
             end
             if not copied or copied == 0 or copied == 4294967295 then
@@ -1694,7 +1755,7 @@ local function updateBinary()
             end
             local targetSubset = destinationSubset(instance)
             while copied > targetSubset do
-                if not working:moveSubsetUp(instance.frame, copied) then
+                if not working:moveSubsetUp(instanceFrame(instance), copied) then
                     return false, L('mfe_import_failed')
                 end
                 copied = copied - 1
@@ -1711,7 +1772,7 @@ local function updateBinary()
                 end
                 if not Operations.isIdentity(instance.transform) then
                     local transform = Operations.copyTransform(instance.transform)
-                    transform.frame = instance.frame
+                    transform.frame = instanceFrame(instance)
                     transform.subset = copied
                     Operations.apply(working, transform)
                 end
@@ -1721,7 +1782,7 @@ local function updateBinary()
             if not importedInstance(instance) and not instanceRemoved(instance) and
                     not Operations.isIdentity(instance.transform) then
                 local transform = Operations.copyTransform(instance.transform)
-                transform.frame = instance.frame
+                transform.frame = instanceFrame(instance)
                 transform.subset = destinationSubset(instance)
                 Operations.apply(working, transform)
             end
@@ -1894,8 +1955,14 @@ local function addSubset()
     end
     local frameCallOk, frameCount = dpCall(function() return source:getTotalFrame() end)
     frameCount = frameCallOk and frameCount or 0
-    local sourceFrame = math.max(1, State.project.selectedFrame or 1)
+    local targetFrame = math.max(1, State.project.selectedFrame or 1)
+    local requestedSourceFrame = targetFrame
+    local sourceFrame = requestedSourceFrame <= frameCount and requestedSourceFrame or 1
     local sourceSubset = math.max(1, State.project.selectedSubset or 1)
+    if sourceFrame ~= requestedSourceFrame then
+        print(string.format('[mesh_frame_editor] add subset source frame %d unavailable in %s; using source frame 1 for destination frame %d',
+            requestedSourceFrame, tostring(path), targetFrame))
+    end
     local subsetCallOk, subsetCount = false, 0
     if sourceFrame <= frameCount then
         subsetCallOk, subsetCount = dpCall(function() return source:getTotalSubset(sourceFrame) end)
@@ -1906,7 +1973,6 @@ local function addSubset()
             sourceFrame, sourceSubset, frameCount, sourceFrame, subsetCount))
         return false
     end
-    local targetFrame = math.max(1, State.project.selectedFrame or 1)
     local targetSubset = projectFrameSubsetCount(targetFrame) + 1
     local group = 0
     for _, instance in ipairs(State.project.instances or {}) do
@@ -1931,6 +1997,8 @@ local function addSubset()
     History.commit(State.history, before)
     State.modified = true
     showSelectedMarker()
+    print(string.format('[mesh_frame_editor] added subset destination frame %d subset %d <- %s frame %d subset %d',
+        targetFrame, targetSubset, tostring(path), sourceFrame, sourceSubset))
     State.status = L('mfe_subset_added')
     return true
 end
@@ -2244,6 +2312,8 @@ local function showFrameWorktree()
         return
     end
     local frameCount = projectFrameCount()
+    local frameItems = selectionItems(frameCount)
+    State.pendingFrameMove = nil
     tImGui.Text(string.format(L('mfe_frame_count_fmt'), frameCount))
     if frameCount > 0 then
         local subsetCount = projectFrameSubsetCount(math.max(1, State.project.selectedFrame))
@@ -2268,7 +2338,13 @@ local function showFrameWorktree()
                 local rowHovered = false
                 tImGui.TableNextRow()
                 tImGui.TableSetColumnIndex(0)
-                tImGui.Text(tostring(frame))
+                tImGui.PushItemWidth(72)
+                local frameChanged, destinationFrame = tImGui.Combo(
+                    '##mfeSubsetFrame' .. frame .. '_' .. subset, frame, frameItems)
+                tImGui.PopItemWidth()
+                if frameChanged then
+                    State.pendingFrameMove = {instance = instance, targetFrame = destinationFrame}
+                end
                 rowHovered = rowHovered or tImGui.IsItemHovered()
                 tImGui.TableSetColumnIndex(1)
                 local label = string.format(L('mfe_subset_label'), subset) ..
@@ -2317,6 +2393,9 @@ local function showFrameWorktree()
     end
     tImGui.EndDisabled()
     tImGui.TreePop()
+    local pendingMove = State.pendingFrameMove
+    State.pendingFrameMove = nil
+    if pendingMove then moveInstanceToFrame(pendingMove.instance, pendingMove.targetFrame) end
 end
 
 local function showNormalSubsetWorktree(frame, subset, hasNormals, normals)
@@ -2465,7 +2544,7 @@ local function showNormalWorktree()
     end
     local subsets = {}
     for _, instance in ipairs(State.project.instances or {}) do
-        if instance.frame == frame and not instanceRemoved(instance) then
+        if instanceFrame(instance) == frame and not instanceRemoved(instance) then
             subsets[instanceSubset(instance)] = true
         end
     end

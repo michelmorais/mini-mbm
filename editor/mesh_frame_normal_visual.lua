@@ -79,7 +79,7 @@ function M.rebuild(state, options)
     local totalVertices = 0
     for _, instance in ipairs(options.project.instances or {}) do
         if options.instanceRenderable(instance) then
-            local target = options.targetRef(instance.frame, options.instanceSubset(instance))
+            local target = options.targetRef(options.instanceFrame(instance), options.instanceSubset(instance))
             if target then
                 local okCount, count = options.dpCall(function()
                     return target.asset:getTotalVertex(target.sourceFrame, target.sourceSubset)
