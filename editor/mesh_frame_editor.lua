@@ -205,6 +205,7 @@ local finalizeBounds
 local importedInstance
 local sourceBoundsForInstance
 local saveAssetPreview
+local reloadProjectAsset
 
 local function transformPosition(bounds, transform)
     if not bounds then return transform.dx, transform.dy, transform.dz end
@@ -408,7 +409,7 @@ frameBounds = function(frame)
     if not State.asset then return nil end
     State.frameBoundsCache = State.frameBoundsCache or {}
     if State.frameBoundsCache[frame] then return State.frameBoundsCache[frame] end
-    local baseFrameCount = State.asset:getTotalFrame() or 0
+    local baseFrameCount = State.project.sourcePath ~= '' and State.asset:getTotalFrame() or 0
     if frame > baseFrameCount then
         local result = {subsets = {}, all = nil}
         for _, instance in ipairs(State.project.instances or {}) do
@@ -443,7 +444,7 @@ frameBounds = function(frame)
 end
 
 local function cacheAllFrameBounds()
-    local frameCount = State.asset and State.asset:getTotalFrame() or 0
+    local frameCount = State.project.sourcePath ~= '' and State.asset:getTotalFrame() or 0
     local allBounds = nil
     for frame = 1, frameCount do
         local cached = frameBounds(frame)
@@ -482,7 +483,8 @@ end
 
 local function projectFrameSubsetCount(frame)
     local count = 0
-    local baseFrameCount = State.asset and (State.asset:getTotalFrame() or 0) or 0
+    local baseFrameCount = State.project.sourcePath ~= '' and State.asset and
+        (State.asset:getTotalFrame() or 0) or 0
     if State.asset and frame <= baseFrameCount then count = State.asset:getTotalSubset(frame) or 0 end
     for _, instance in ipairs(State.project.instances or {}) do
         if (importedInstance(instance) or primitiveInstance(instance)) and instanceFrame(instance) == frame then
@@ -493,7 +495,8 @@ local function projectFrameSubsetCount(frame)
 end
 
 local function projectFrameCount()
-    local count = State.asset and (State.asset:getTotalFrame() or 0) or 0
+    local count = State.project.sourcePath ~= '' and State.asset and
+        (State.asset:getTotalFrame() or 0) or 0
     for _, instance in ipairs(State.project.instances or {}) do
         count = math.max(count, instanceFrame(instance) or 0)
     end
@@ -961,9 +964,11 @@ local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath
     State.primitivePreviewPaths = {}
     State.assetBounds = cacheAllFrameBounds()
     local frameCount = asset:getTotalFrame() or 0
-    Model.syncInstances(State.project, frameCount, function(frame)
-        return asset:getTotalSubset(frame) or 0
-    end, sourcePath)
+    if sourcePath ~= '' then
+        Model.syncInstances(State.project, frameCount, function(frame)
+            return asset:getTotalSubset(frame) or 0
+        end, sourcePath)
+    end
     State.previewInstances = {}
     State.previewInstanceList = {}
     local loadedPreviewCount = 0
@@ -1076,6 +1081,29 @@ local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath
     return true
 end
 
+local function reloadPrimitiveOnlyProject()
+    local definition
+    for _, instance in ipairs(State.project.instances or {}) do
+        if primitiveInstance(instance) and not instanceRemoved(instance) then
+            definition = instance.primitive
+            break
+        end
+    end
+    if not definition then
+        destroyPreview()
+        return true
+    end
+    local asset, buildError = dpCall(function()
+        return PrimitiveOps.build(function() return meshDebug:new() end, definition)
+    end)
+    if not asset then return false, tostring(buildError or L('mfe_preview_failed')) end
+    local loaded, loadError = installPreview('', '', asset, nil, false)
+    if not loaded then
+        return false, loadError
+    end
+    return true
+end
+
 saveAssetPreview = function(asset)
     local path = tUtil.getTemporaryFilePath('_mesh_frame_preview.msh')
     local ok, saved = dpCall(function() return asset:save(path, false, false) end)
@@ -1149,10 +1177,9 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
     return true
 end
 
-local function reloadProjectAsset()
+reloadProjectAsset = function()
     if State.project.sourcePath == '' then
-        destroyPreview()
-        return true
+        return reloadPrimitiveOnlyProject()
     end
     local loaded, errorMessage = loadSource(State.project.sourcePath, false, false, false)
     if not loaded then
@@ -1509,6 +1536,13 @@ local function setInstanceRemoved(frame, subset, removed)
     State.gizmoDirty = true
     if State.normalViz then State.normalViz.dirty = true end
     showSelectedMarker()
+    if primitiveInstance(instance) then
+        local loaded, loadError = reloadProjectAsset()
+        if not loaded then
+            State.status = tostring(loadError or L('mfe_preview_failed'))
+            return false
+        end
+    end
     if removed and State.project.selectedFrame == frame and State.project.selectedSubset == subset and
             State.project.subsetScope == 'current' then
         normalizeSelection()
@@ -1932,7 +1966,13 @@ local function openProject(path)
         if not loaded then State.status = tostring(errorMessage) end
         State.modified = false
     else
-        State.status = L('mfe_project_loaded') .. ': ' .. tUtil.getShortName(path)
+        local loaded, errorMessage = reloadProjectAsset()
+        if not loaded then
+            State.status = tostring(errorMessage)
+        else
+            State.status = L('mfe_project_loaded') .. ': ' .. tUtil.getShortName(path)
+        end
+        State.modified = false
     end
     return true
 end
@@ -1941,9 +1981,10 @@ local function addMesh()
     if hasPendingTransform() then return false end
     local path = mbm.openFile(State.project.sourcePath, 'msh')
     if not path or path == '' then return end
-    if not State.asset then
+    if State.project.sourcePath == '' then
         local before = Model.copy(State.project)
-        local loaded, loadError = loadSource(path, true, true, true)
+        local resetProject = #(State.project.instances or {}) == 0
+        local loaded, loadError = loadSource(path, true, resetProject, true)
         if loaded then History.commit(State.history, before) else State.status = tostring(loadError) end
         return loaded
     end
@@ -2002,7 +2043,7 @@ end
 
 local function addSubset()
     if hasPendingTransform() then return false end
-    if not State.asset then
+    if State.project.sourcePath == '' then
         setWarningStatus(L('mfe_import_failed') .. ': ' .. L('mfe_no_source'))
         return false
     end
@@ -2261,10 +2302,6 @@ end
 
 local function createPrimitive()
     if hasPendingTransform() then return false end
-    if not State.asset then
-        setWarningStatus(L('mfe_import_failed') .. ': ' .. L('mfe_no_source'))
-        return false
-    end
     if State.primitive.kind ~= PrimitiveOps.KIND_CUBE and
             State.primitive.kind ~= PrimitiveOps.KIND_PLANE then
         State.status = L('mfe_primitive_pending')
@@ -2335,7 +2372,7 @@ local function showPrimitiveWorktree()
     end
     local supported = State.primitive.kind == PrimitiveOps.KIND_CUBE or
         State.primitive.kind == PrimitiveOps.KIND_PLANE
-    tImGui.BeginDisabled(not State.asset or hasPendingTransform() or not supported)
+    tImGui.BeginDisabled(hasPendingTransform() or not supported)
     if tImGui.Button(L('mfe_create_primitive')) then createPrimitive() end
     tImGui.EndDisabled()
     if not supported then tImGui.TextDisabled(L('mfe_primitive_pending')) end
@@ -2730,7 +2767,7 @@ local function showOperationsPanel()
         tImGui.BeginDisabled(hasPendingTransform())
         if tImGui.Button(L('mfe_add_mesh') .. '##mfeAddMesh') then addMesh() end
         tImGui.SameLine()
-        tImGui.BeginDisabled(not State.asset)
+        tImGui.BeginDisabled(State.project.sourcePath == '')
         if tImGui.Button(L('mfe_add_subset') .. '##mfeAddSubset') then addSubset() end
         tImGui.EndDisabled()
         tImGui.EndDisabled()
