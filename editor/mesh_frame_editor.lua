@@ -35,6 +35,8 @@ local ProjectIO = require 'mesh_frame_io'
 local Operations = require 'mesh_frame_operations'
 local FrameGizmo = require 'mesh_frame_gizmo'
 local NormalOps = require 'mesh_frame_normals'
+local NormalVisual = require 'mesh_frame_normal_visual'
+local State
 
 local function instanceSubset(instance)
     return Model.subsetIndex(instance and instance.subset)
@@ -56,7 +58,11 @@ local function instanceRenderable(instance)
     return instanceVisible(instance) and not instanceRemoved(instance)
 end
 
-local State
+local function instanceViewportRenderable(instance)
+    return instanceRenderable(instance) and State.project and
+        tonumber(instance.frame) == tonumber(State.project.selectedFrame)
+end
+
 local camera3d
 local axisX
 local axisY
@@ -95,19 +101,30 @@ local function normalState()
     return Model.ensureNormals(State.project)
 end
 
-local function applyProjectNormals(asset)
+local function applyProjectNormalMode(asset)
     local normals = normalState()
     if normals.mode == 'add' then
         asset:addNormals()
     elseif normals.mode == 'remove' then
         asset:removeNormals()
     end
+end
+
+local function applyProjectNormals(asset, sourcePath, kind)
+    applyProjectNormalMode(asset)
+    local normals = normalState()
     if normals.mode ~= 'remove' then
         for _, edit in pairs(normals.edits) do
-            local vertex = asset:getVertex(edit.frame, edit.subset, edit.vertex)
-            if vertex then
-                vertex.nx, vertex.ny, vertex.nz = edit.nx, edit.ny, edit.nz
-                asset:setVertex(edit.frame, edit.subset, edit.vertex, vertex)
+            local matchesPath = not edit.sourcePath or edit.sourcePath == sourcePath
+            local matchesKind = not kind or (edit.kind or 'base') == kind
+            local frame = edit.sourceFrame or edit.frame
+            local subset = edit.sourceSubset or edit.subset
+            if matchesPath and matchesKind then
+                local vertex = asset:getVertex(frame, subset, edit.vertex)
+                if vertex then
+                    vertex.nx, vertex.ny, vertex.nz = edit.nx, edit.ny, edit.nz
+                    asset:setVertex(frame, subset, edit.vertex, vertex)
+                end
             end
         end
     end
@@ -116,6 +133,23 @@ end
 local function normalPreviewChanged()
     local normals = normalState()
     return normals.mode ~= 'source' or next(normals.edits) ~= nil
+end
+
+local function applyNormalEditsToDestination(asset, instance, destinationSubset)
+    local normals = normalState()
+    if normals.mode == 'remove' then return end
+    local origin = instance.origin or {}
+    for _, edit in pairs(normals.edits) do
+        if edit.kind == 'imported' and edit.frame == instance.frame and
+                edit.subset == instanceSubset(instance) and
+                edit.sourcePath == origin.path then
+            local vertex = asset:getVertex(instance.frame, destinationSubset, edit.vertex)
+            if vertex then
+                vertex.nx, vertex.ny, vertex.nz = edit.nx, edit.ny, edit.nz
+                asset:setVertex(instance.frame, destinationSubset, edit.vertex, vertex)
+            end
+        end
+    end
 end
 
 local function copyDirection(direction)
@@ -127,19 +161,27 @@ local function resetTransformDraft()
 end
 
 local function rotatePoint(x, y, z, rx, ry, rz)
-    if rx ~= 0 then
-        local c, s = math.cos(rx), math.sin(rx)
-        y, z = y * c - z * s, y * s + z * c
+    if rz ~= 0 then
+        local c, s = math.cos(rz), math.sin(rz)
+        x, y = x * c - y * s, x * s + y * c
     end
     if ry ~= 0 then
         local c, s = math.cos(ry), math.sin(ry)
         x, z = x * c + z * s, -x * s + z * c
     end
-    if rz ~= 0 then
-        local c, s = math.cos(rz), math.sin(rz)
-        x, y = x * c - y * s, x * s + y * c
+    if rx ~= 0 then
+        local c, s = math.cos(rx), math.sin(rx)
+        y, z = y * c - z * s, y * s + z * c
     end
     return x, y, z
+end
+
+local function transformLocalPoint(x, y, z, transform)
+    x = x * (transform.sx or 1)
+    y = y * (transform.sy or 1)
+    z = z * (transform.sz or 1)
+    return rotatePoint(x, y, z,
+        math.rad(transform.rx or 0), math.rad(transform.ry or 0), math.rad(transform.rz or 0))
 end
 
 local frameBounds
@@ -149,17 +191,17 @@ local mergeBounds
 local finalizeBounds
 local importedInstance
 local sourceBoundsForInstance
+local saveAssetPreview
 
 local function transformPosition(bounds, transform)
     if not bounds then return transform.dx, transform.dy, transform.dz end
     local centerX = (bounds.minX + bounds.maxX) * 0.5
     local centerY = (bounds.minY + bounds.maxY) * 0.5
     local centerZ = (bounds.minZ + bounds.maxZ) * 0.5
-    local rotatedX, rotatedY, rotatedZ = rotatePoint(centerX, centerY, centerZ,
-        math.rad(transform.rx), math.rad(transform.ry), math.rad(transform.rz))
-    return centerX * transform.sx - rotatedX * transform.sx + transform.dx,
-        centerY * transform.sy - rotatedY * transform.sy + transform.dy,
-        centerZ * transform.sz - rotatedZ * transform.sz + transform.dz
+    local transformedX, transformedY, transformedZ = transformLocalPoint(centerX, centerY, centerZ, transform)
+    return centerX - transformedX + (transform.dx or 0),
+        centerY - transformedY + (transform.dy or 0),
+        centerZ - transformedZ + (transform.dz or 0)
 end
 
 local function composeTransforms(base, delta)
@@ -194,7 +236,9 @@ local function applyDraftToPreview()
         -- transformPosition and apply the instance transform twice.
         local bounds = sourceBoundsForInstance(entry.instance)
         applyPreviewTransform(entry.object, bounds, transform)
+        entry.object.visible = instanceViewportRenderable(entry.instance)
     end
+    if State.normalViz then State.normalViz.dirty = true end
 end
 
 local function ensureLightOrbit()
@@ -241,6 +285,7 @@ local function createAxisLines()
 end
 
 local function destroyPreview()
+    NormalVisual.destroy(State, dpCall)
     local objects = {}
     for object in pairs(previewObjects) do objects[#objects + 1] = object end
     for _, object in ipairs(objects) do
@@ -256,6 +301,9 @@ local function destroyPreview()
     State.frameBoundsCache = {}
     State.externalAssets = {}
     State.externalInstanceBounds = {}
+    for _, path in pairs(State.externalPreviewPaths or {}) do os.remove(path) end
+    State.externalPreviewPaths = {}
+    State.externalSourceHasNormals = {}
     State.hoveredSubset = nil
     State.hoveredFrame = false
     State.tableHoverFrame = nil
@@ -629,16 +677,15 @@ local function showTableHover(frame, subset)
 end
 
 local function transformPoint(bounds, x, y, z, transform)
-    local rotatedX, rotatedY, rotatedZ = rotatePoint(x, y, z,
-        math.rad(transform.rx or 0), math.rad(transform.ry or 0), math.rad(transform.rz or 0))
     local pivotX = (bounds.minX + bounds.maxX) * 0.5
     local pivotY = (bounds.minY + bounds.maxY) * 0.5
     local pivotZ = (bounds.minZ + bounds.maxZ) * 0.5
-    local pivotRotatedX, pivotRotatedY, pivotRotatedZ = rotatePoint(pivotX, pivotY, pivotZ,
-        math.rad(transform.rx or 0), math.rad(transform.ry or 0), math.rad(transform.rz or 0))
-    return rotatedX * (transform.sx or 1) + pivotX * (transform.sx or 1) - pivotRotatedX * (transform.sx or 1) + (transform.dx or 0),
-        rotatedY * (transform.sy or 1) + pivotY * (transform.sy or 1) - pivotRotatedY * (transform.sy or 1) + (transform.dy or 0),
-        rotatedZ * (transform.sz or 1) + pivotZ * (transform.sz or 1) - pivotRotatedZ * (transform.sz or 1) + (transform.dz or 0)
+    local transformedX, transformedY, transformedZ = transformLocalPoint(x, y, z, transform)
+    local pivotTransformedX, pivotTransformedY, pivotTransformedZ =
+        transformLocalPoint(pivotX, pivotY, pivotZ, transform)
+    return transformedX + pivotX - pivotTransformedX + (transform.dx or 0),
+        transformedY + pivotY - pivotTransformedY + (transform.dy or 0),
+        transformedZ + pivotZ - pivotTransformedZ + (transform.dz or 0)
 end
 
 local function transformBounds(bounds, transform)
@@ -832,7 +879,9 @@ local function updateHoveredSubset(x, y)
 end
 
 local function fitCameraToAsset(asset)
-    local bounds = State.assetBounds or boundsOfAsset(asset)
+    local selectedFrame = tonumber(State.project.selectedFrame) or 0
+    local bounds = selectedFrame > 0 and transformedFrameBounds(selectedFrame) or
+        State.assetBounds or boundsOfAsset(asset)
     if not bounds then return end
     local camera = State.project.viewport
     camera.focusX, camera.focusY, camera.focusZ = bounds.centerX, bounds.centerY, bounds.centerZ
@@ -859,6 +908,8 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
     State.frameBoundsCache = {}
     State.externalAssets = {}
     State.externalInstanceBounds = {}
+    State.externalPreviewPaths = {}
+    State.externalSourceHasNormals = {}
     State.assetBounds = cacheAllFrameBounds()
     local frameCount = asset:getTotalFrame() or 0
     Model.syncInstances(State.project, frameCount, function(frame)
@@ -875,26 +926,40 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
         local sourceSubset = instanceSubset(instance)
         local sourceAsset = asset
         if importedInstance(instance) then
-            previewPath = instance.origin.path
+            local sourcePath = instance.origin.path
+            previewPath = sourcePath
             sourceFrame = instance.origin.frame
             sourceSubset = instance.origin.subset
-            sourceAsset = State.externalAssets[previewPath]
+            sourceAsset = State.externalAssets[sourcePath]
             if not sourceAsset then
                 sourceAsset = meshDebug:new()
                 local sourceLoaded, sourceError = dpCall(function()
-                    local directory = previewPath:match('^(.*)[/\\]')
+                    local directory = sourcePath:match('^(.*)[/\\]')
                     if directory then mbm.addPath(directory) end
-                    return sourceAsset:load(previewPath)
+                    return sourceAsset:load(sourcePath)
                 end)
                 if not sourceLoaded then
-                    local message = L('mfe_import_failed') .. ': ' .. tostring(sourceError or previewPath)
+                    local message = L('mfe_import_failed') .. ': ' .. tostring(sourceError or sourcePath)
                     setStatus(message, true)
                     sourceAsset = nil
                     destroyPreview()
                     return false, message
                 end
-                State.externalAssets[previewPath] = sourceAsset
+                State.externalAssets[sourcePath] = sourceAsset
+                local infoOk, info = dpCall(function() return meshDebug:getInfo(sourcePath) end)
+                State.externalSourceHasNormals[sourcePath] = infoOk and info and info.hasNormal == true or false
+                applyProjectNormals(sourceAsset, sourcePath, 'imported')
+                if normalPreviewChanged() then
+                    local externalPreview, previewError = saveAssetPreview(sourceAsset)
+                    if not externalPreview then
+                        setStatus(L('mfe_preview_failed') .. ': ' .. tostring(previewError or sourcePath), true)
+                        destroyPreview()
+                        return false, State.status
+                    end
+                    State.externalPreviewPaths[sourcePath] = externalPreview
+                end
             end
+            previewPath = State.externalPreviewPaths[sourcePath] or sourcePath
             State.externalInstanceBounds[Model.instanceKey(instance.frame, instanceSubset(instance))] =
                 boundsOfAsset(sourceAsset, sourceFrame, sourceSubset)
         end
@@ -916,7 +981,7 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
             preview.alwaysRender = true
             -- alwaysRender enables rendering in the engine; set visible after it
             -- so a soft-removed instance remains hidden after a preview reload.
-            preview.visible = instanceRenderable(instance)
+            preview.visible = instanceViewportRenderable(instance)
             local entry = {object = preview, instance = instance}
             local key = Model.instanceKey(instance.frame, instanceSubset(instance))
             State.previewInstances[key] = entry
@@ -949,7 +1014,7 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
     return true
 end
 
-local function saveAssetPreview(asset)
+saveAssetPreview = function(asset)
     local path = tUtil.getTemporaryFilePath('_mesh_frame_preview.msh')
     local ok, saved = dpCall(function() return asset:save(path, false, false) end)
     if not ok or not saved then
@@ -986,7 +1051,7 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
     end)
     State.sourceHasNormals = sourceInfoOk and sourceInfo and sourceInfo.hasNormal == true or false
     local normalsApplied, normalsError = dpCall(function()
-        applyProjectNormals(asset)
+        applyProjectNormals(asset, path, 'base')
         return true
     end)
     if not normalsApplied then
@@ -1034,11 +1099,47 @@ local function reloadProjectAsset()
     return true
 end
 
+local function normalTargetRef(frame, subset)
+    if not State.asset or frame < 1 or subset < 1 then return nil end
+    local instance = Model.findInstance(State.project, frame, subset)
+    if not instance or instanceRemoved(instance) then return nil end
+    local origin = instance.origin
+    if importedInstance(instance) then
+        local sourcePath = origin and origin.path
+        local sourceAsset = sourcePath and State.externalAssets[sourcePath]
+        if not sourceAsset then return nil end
+        return {
+            instance = instance,
+            asset = sourceAsset,
+            destinationFrame = frame,
+            destinationSubset = subset,
+            sourcePath = sourcePath,
+            sourceFrame = origin.frame,
+            sourceSubset = origin.subset,
+            kind = 'imported',
+        }
+    end
+    return {
+        instance = instance,
+        asset = State.asset,
+        destinationFrame = frame,
+        destinationSubset = subset,
+        sourcePath = State.project.sourcePath,
+        sourceFrame = frame,
+        sourceSubset = subset,
+        kind = 'base',
+    }
+end
+
 local function normalHasNormals()
     local normals = normalState()
     if normals.mode == 'remove' then return false end
     if normals.mode == 'add' or next(normals.edits) ~= nil then return true end
-    return State.sourceHasNormals == true
+    if State.sourceHasNormals == true then return true end
+    for _, hasNormals in pairs(State.externalSourceHasNormals or {}) do
+        if hasNormals == true then return true end
+    end
+    return false
 end
 
 local function normalSelectedTarget()
@@ -1046,48 +1147,49 @@ local function normalSelectedTarget()
     local frame = tonumber(State.project.selectedFrame) or 0
     local subset = tonumber(State.project.selectedSubset) or 0
     if frame < 1 or subset < 1 then return nil end
-    local instance = Model.findInstance(State.project, frame, subset)
-    if not instance or instanceRemoved(instance) or importedInstance(instance) then return nil end
-    local totalFrame = State.asset:getTotalFrame() or 0
-    local totalSubset = frame <= totalFrame and State.asset:getTotalSubset(frame) or 0
-    if subset > totalSubset then return nil end
-    return frame, subset
+    return normalTargetRef(frame, subset)
 end
 
 local function normalTargets(scope)
     local targets = {}
     if not State.asset then return targets end
-    local frame, subset = normalSelectedTarget()
-    if not frame then return targets end
+    local selected = normalSelectedTarget()
+    if not selected then return targets end
     if scope == 'subset' then
-        targets[1] = {frame = frame, subset = subset}
+        targets[1] = selected
         return targets
     end
-    local firstFrame, lastFrame = frame, frame
-    if scope == 'all' then
-        firstFrame, lastFrame = 1, State.asset:getTotalFrame() or 0
-    end
-    for targetFrame = firstFrame, lastFrame do
-        local count = State.asset:getTotalSubset(targetFrame) or 0
-        local firstSubset, lastSubset = 1, count
-        if scope == 'all' and targetFrame == frame then
-            firstSubset, lastSubset = 1, count
-        end
-        for targetSubset = firstSubset, lastSubset do
-            local instance = Model.findInstance(State.project, targetFrame, targetSubset)
-            if instance and not instanceRemoved(instance) and not importedInstance(instance) then
-                targets[#targets + 1] = {frame = targetFrame, subset = targetSubset}
-            end
+    local firstFrame = scope == 'all' and 1 or selected.destinationFrame
+    local lastFrame = scope == 'all' and math.huge or selected.destinationFrame
+    for _, instance in ipairs(State.project.instances or {}) do
+        local targetFrame = tonumber(instance.frame) or 0
+        local targetSubset = instanceSubset(instance)
+        if targetFrame >= firstFrame and targetFrame <= lastFrame and
+                not instanceRemoved(instance) and targetSubset and
+                normalTargetRef(targetFrame, targetSubset) then
+            targets[#targets + 1] = normalTargetRef(targetFrame, targetSubset)
         end
     end
+    table.sort(targets, function(left, right)
+        if left.destinationFrame == right.destinationFrame then
+            return left.destinationSubset < right.destinationSubset
+        end
+        return left.destinationFrame < right.destinationFrame
+    end)
     return targets
 end
 
-local function appendNormalEdits(edits)
+local function appendNormalEdits(edits, target)
     local normals = normalState()
     for _, edit in ipairs(edits or {}) do
-        normals.edits[NormalOps.key(edit.frame, edit.subset, edit.vertex)] = {
-            frame = edit.frame, subset = edit.subset, vertex = edit.vertex,
+        local destinationFrame = target.destinationFrame or edit.frame
+        local destinationSubset = target.destinationSubset or edit.subset
+        normals.edits[NormalOps.key(destinationFrame, destinationSubset, edit.vertex)] = {
+            frame = destinationFrame, subset = destinationSubset, vertex = edit.vertex,
+            sourcePath = target.sourcePath,
+            sourceFrame = target.sourceFrame,
+            sourceSubset = target.sourceSubset,
+            kind = target.kind,
             nx = edit.nx, ny = edit.ny, nz = edit.nz,
         }
     end
@@ -1105,6 +1207,7 @@ local function refreshNormalPreview(before)
     State.normalPageCache = {}
     State.normalGeometryCache = {}
     State.normalCacheVersion = (State.normalCacheVersion or 0) + 1
+    if State.normalViz then State.normalViz.dirty = true end
     State.gizmoDirty = true
     return true
 end
@@ -1129,8 +1232,8 @@ local function applyNormalAction(action, scope, targetFrame, targetSubset)
         State.status = L('mfe_normal_no_target')
         return false
     end
-    local targets = targetFrame and {{frame = targetFrame, subset = targetSubset}} or
-        normalTargets(scope)
+    local targets = targetFrame and {normalTargetRef(targetFrame, targetSubset)} or normalTargets(scope)
+    if targets[1] == nil then targets = {} end
     if #targets == 0 then
         State.status = L('mfe_normal_no_target')
         return false
@@ -1139,11 +1242,11 @@ local function applyNormalAction(action, scope, targetFrame, targetSubset)
     local changed = 0
     for _, target in ipairs(targets) do
         local ok, edits, count = dpCall(function()
-            return NormalOps.applySubset(State.asset, target.frame, target.subset,
+            return NormalOps.applySubset(target.asset, target.sourceFrame, target.sourceSubset,
                 normalState(), action)
         end)
         if not ok then return false end
-        appendNormalEdits(edits)
+        appendNormalEdits(edits, target)
         changed = changed + count
     end
     if changed == 0 then
@@ -1157,17 +1260,17 @@ local function applyNormalAction(action, scope, targetFrame, targetSubset)
     return true
 end
 
-local function normalPageData(frame, subset, page)
-    local key = NormalOps.key(frame, subset, page)
+local function normalPageData(target, page)
+    local key = NormalOps.key(target.destinationFrame, target.destinationSubset, page)
     local cached = State.normalPageCache[key]
     if cached and cached.version == State.normalCacheVersion then return cached end
-    local count = State.asset:getTotalVertex(frame, subset) or 0
+    local count = target.asset:getTotalVertex(target.sourceFrame, target.sourceSubset) or 0
     local first = (page - 1) * 100 + 1
     local last = math.min(count, first + 99)
     local values = {}
     if first <= last then
         local ok, loaded = dpCall(function()
-            return State.asset:getVertex(frame, subset, first, last - first + 1)
+            return target.asset:getVertex(target.sourceFrame, target.sourceSubset, first, last - first + 1)
         end)
         if ok and loaded then
             values = count == 1 and {loaded} or loaded
@@ -1179,33 +1282,37 @@ local function normalPageData(frame, subset, page)
     return cached
 end
 
-local function normalGeometryData(frame, subset)
-    local key = NormalOps.key(frame, subset, 0)
+local function normalGeometryData(target)
+    local key = NormalOps.key(target.destinationFrame, target.destinationSubset, 0)
     local cached = State.normalGeometryCache[key]
     if cached and cached.version == State.normalCacheVersion then return cached.values end
     local ok, values = dpCall(function()
-        return NormalOps.geometry(State.asset, frame, subset)
+        return NormalOps.geometry(target.asset, target.sourceFrame, target.sourceSubset)
     end)
     if not ok then values = {} end
     State.normalGeometryCache[key] = {version = State.normalCacheVersion, values = values}
     return values
 end
 
-local function commitNormalVertex(frame, subset, vertex, value)
+local function commitNormalVertex(target, vertex, value)
     local before = Model.copy(State.project)
     local normals = normalState()
-    normals.edits[NormalOps.key(frame, subset, vertex)] = {
-        frame = frame, subset = subset, vertex = vertex,
+    normals.edits[NormalOps.key(target.destinationFrame, target.destinationSubset, vertex)] = {
+        frame = target.destinationFrame, subset = target.destinationSubset, vertex = vertex,
+        sourcePath = target.sourcePath,
+        sourceFrame = target.sourceFrame,
+        sourceSubset = target.sourceSubset,
+        kind = target.kind,
         nx = value.nx, ny = value.ny, nz = value.nz,
     }
     local ok, current = dpCall(function()
-        return State.asset:getVertex(frame, subset, vertex)
+        return target.asset:getVertex(target.sourceFrame, target.sourceSubset, vertex)
     end)
     if not ok then return false end
     if not current then return false end
     current.nx, current.ny, current.nz = value.nx, value.ny, value.nz
     local written = dpCall(function()
-        return State.asset:setVertex(frame, subset, vertex, current)
+        return target.asset:setVertex(target.sourceFrame, target.sourceSubset, vertex, current)
     end)
     if not written then return false end
     if not refreshNormalPreview(before) then return false end
@@ -1214,20 +1321,20 @@ local function commitNormalVertex(frame, subset, vertex, value)
     return true
 end
 
-local function flipNormalVertex(frame, subset, vertex, value)
-    return commitNormalVertex(frame, subset, vertex, {
+local function flipNormalVertex(target, vertex, value)
+    return commitNormalVertex(target, vertex, {
         nx = -(value.nx or 0), ny = -(value.ny or 0), nz = -(value.nz or 0),
     })
 end
 
-local function applyNormalVertex(frame, subset, vertex)
+local function applyNormalVertex(target, vertex)
     local before = Model.copy(State.project)
     local ok, edit = dpCall(function()
-        return NormalOps.applyVertex(State.asset, frame, subset, vertex, normalState())
+        return NormalOps.applyVertex(target.asset, target.sourceFrame, target.sourceSubset, vertex, normalState())
     end)
     if not ok then return false end
     if not edit then return false end
-    appendNormalEdits({edit})
+    appendNormalEdits({edit}, target)
     if not refreshNormalPreview(before) then return false end
     History.commit(State.history, before)
     State.modified = true
@@ -1244,6 +1351,26 @@ local function normalStatusText(value, geometry)
         if dot <= 0 then return L('normal_status_flipped'), {r = 1, g = 0.3, b = 0.3, a = 1} end
     end
     return L('normal_status_ok'), {r = 0.3, g = 1, b = 0.3, a = 1}
+end
+
+local function updateNormalVisualization(visible, hasNormals)
+    if not visible or not State.asset or not hasNormals then
+        NormalVisual.destroy(State, dpCall)
+        return
+    end
+    if State.normalViz and not State.normalViz.dirty then return end
+    NormalVisual.rebuild(State, {
+        project = State.project,
+        hasNormals = hasNormals,
+        normalOps = NormalOps,
+        targetRef = normalTargetRef,
+        instanceSubset = instanceSubset,
+        instanceRenderable = instanceViewportRenderable,
+        sourceBoundsForInstance = sourceBoundsForInstance,
+        effectiveInstanceTransform = effectiveInstanceTransform,
+        transformPoint = transformPoint,
+        dpCall = dpCall,
+    })
 end
 
 local function applyTransform()
@@ -1291,11 +1418,12 @@ local function setInstanceVisible(frame, subset, visible)
     local before = Model.copy(State.project)
     instance.visible = visible
     local entry = State.previewInstances[Model.instanceKey(frame, subset)]
-    if entry and entry.object then entry.object.visible = instanceRenderable(instance) end
+    if entry and entry.object then entry.object.visible = instanceViewportRenderable(instance) end
     History.commit(State.history, before)
     State.modified = true
     State.markerDirty = true
     State.gizmoDirty = true
+    if State.normalViz then State.normalViz.dirty = true end
     showSelectedMarker()
     return true
 end
@@ -1307,11 +1435,12 @@ local function setInstanceRemoved(frame, subset, removed)
     local before = Model.copy(State.project)
     instance.removed = removed
     local entry = State.previewInstances[Model.instanceKey(frame, subset)]
-    if entry and entry.object then entry.object.visible = instanceRenderable(instance) end
+    if entry and entry.object then entry.object.visible = instanceViewportRenderable(instance) end
     History.commit(State.history, before)
     State.modified = true
     State.markerDirty = true
     State.gizmoDirty = true
+    if State.normalViz then State.normalViz.dirty = true end
     showSelectedMarker()
     if removed and State.project.selectedFrame == frame and State.project.selectedSubset == subset and
             State.project.subsetScope == 'current' then
@@ -1453,7 +1582,7 @@ local function updateBinary()
             return false, L('mfe_load_failed')
         end
         Operations.applyAll(working, State.project.operations)
-        applyProjectNormals(working)
+        applyProjectNormals(working, State.project.sourcePath, 'base')
         local baseFrameCount = working:getTotalFrame() or 0
         for frame = 1, baseFrameCount do
             local reordered, reorderError = reorderBaseFrameInBinary(working, frame)
@@ -1471,6 +1600,7 @@ local function updateBinary()
                     if not sourceLoaded then
                         return false, L('mfe_import_failed') .. ': ' .. origin.path
                     end
+                    applyProjectNormalMode(source)
                     sourceCache[origin.path] = source
                 end
                 if importedMeshInstance(instance) then
@@ -1569,6 +1699,7 @@ local function updateBinary()
                 end
                 copied = copied - 1
             end
+            applyNormalEditsToDestination(working, instance, copied)
         end
 
         for _, instance in ipairs(State.project.instances or {}) do
@@ -2189,7 +2320,9 @@ local function showFrameWorktree()
 end
 
 local function showNormalSubsetWorktree(frame, subset, hasNormals, normals)
-    local count = State.asset:getTotalVertex(frame, subset) or 0
+    local target = normalTargetRef(frame, subset)
+    if not target then return end
+    local count = target.asset:getTotalVertex(target.sourceFrame, target.sourceSubset) or 0
     if count <= 0 then return end
     local label = string.format('%s %d (%d)', L('normal_subset_label'), subset, count)
     if not tImGui.TreeNodeEx(label .. '##mfeNormalSubset' .. frame .. '_' .. subset, 0) then return end
@@ -2226,8 +2359,8 @@ local function showNormalSubsetWorktree(frame, subset, hasNormals, normals)
         tImGui.TextDisabled(string.format(L('normal_page_fmt'), page, totalPages, first, last, count))
     end
     State.normalPages[pageKey] = page
-    local pageData = normalPageData(frame, subset, page)
-    local geometry = normalGeometryData(frame, subset)
+    local pageData = normalPageData(target, page)
+    local geometry = normalGeometryData(target)
     tImGui.BeginDisabled(not hasNormals)
     if tImGui.BeginTable('mfeNormalVertexTable' .. frame .. '_' .. subset, 5,
             tImGui.Flags('ImGuiTableFlags_Borders', 'ImGuiTableFlags_RowBg', 'ImGuiTableFlags_ScrollY'),
@@ -2260,14 +2393,14 @@ local function showNormalSubsetWorktree(frame, subset, hasNormals, normals)
             tImGui.PopStyleColor()
             tImGui.SameLine()
             if tImGui.SmallButton(L('mfe_normal_flip_short') .. '##mfeNormalFlip' .. frame .. '_' .. subset .. '_' .. vertex) then
-                flipNormalVertex(frame, subset, vertex, value)
+                flipNormalVertex(target, vertex, value)
             end
             tImGui.SameLine()
             if tImGui.SmallButton(L('normal_apply_short') .. '##mfeNormalApply' .. frame .. '_' .. subset .. '_' .. vertex) then
-                applyNormalVertex(frame, subset, vertex)
+                applyNormalVertex(target, vertex)
             end
             if changedX or changedY or changedZ then
-                commitNormalVertex(frame, subset, vertex, {
+                commitNormalVertex(target, vertex, {
                     nx = changedX and nx or value.nx,
                     ny = changedY and ny or value.ny,
                     nz = changedZ and nz or value.nz,
@@ -2282,8 +2415,13 @@ local function showNormalSubsetWorktree(frame, subset, hasNormals, normals)
 end
 
 local function showNormalWorktree()
-    if not openWorktree('normals', L('mfe_normals_worktree') .. '##mfeNormalsWorktree') then return end
+    local isOpen = openWorktree('normals', L('mfe_normals_worktree') .. '##mfeNormalsWorktree')
+    if not isOpen then
+        if State.openWorktree ~= 'normals' then NormalVisual.destroy(State, dpCall) end
+        return
+    end
     if not State.asset then
+        NormalVisual.destroy(State, dpCall)
         tImGui.TextWrapped(L('mfe_empty_project_help'))
         tImGui.TreePop()
         return
@@ -2291,8 +2429,9 @@ local function showNormalWorktree()
     local normals = normalState()
     local hasNormals = normalHasNormals()
     local frame = math.max(1, tonumber(State.project.selectedFrame) or 1)
-    local frameCount = State.asset:getTotalFrame() or 0
+    local frameCount = projectFrameCount()
     local hasText = hasNormals and L('mfe_normals_yes') or L('mfe_normals_no')
+    updateNormalVisualization(true, hasNormals)
     tImGui.Text(string.format(L('mfe_has_normals'), hasText))
     tImGui.BeginDisabled(hasPendingTransform())
     tImGui.BeginDisabled(normals.mode == 'remove')
@@ -2324,10 +2463,17 @@ local function showNormalWorktree()
         tImGui.TreePop()
         return
     end
-    local subsetCount = State.asset:getTotalSubset(frame) or 0
-    for subset = 1, subsetCount do
-        local instance = Model.findInstance(State.project, frame, subset)
-        if instance and not instanceRemoved(instance) and not importedInstance(instance) then
+    local subsets = {}
+    for _, instance in ipairs(State.project.instances or {}) do
+        if instance.frame == frame and not instanceRemoved(instance) then
+            subsets[instanceSubset(instance)] = true
+        end
+    end
+    local subsetList = {}
+    for subset in pairs(subsets) do subsetList[#subsetList + 1] = subset end
+    table.sort(subsetList)
+    for _, subset in ipairs(subsetList) do
+        if normalTargetRef(frame, subset) then
             showNormalSubsetWorktree(frame, subset, hasNormals, normals)
         end
     end
@@ -2517,7 +2663,10 @@ function onInitScene()
         normalPageCache = {},
         normalGeometryCache = {},
         normalCacheVersion = 0,
+        normalViz = {objects = {}, dirty = true},
         sourceHasNormals = false,
+        externalSourceHasNormals = {},
+        externalPreviewPaths = {},
         openWorktree = 'transform',
         gizmoEntry = {},
         gizmoDirty = false,

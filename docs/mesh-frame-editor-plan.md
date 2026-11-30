@@ -190,6 +190,11 @@ centro.
 Quando apenas o frame atual estiver selecionado, o comportamento continua
 usando o centro combinado dos subsets desse frame como pivô da operação local.
 
+A prévia, o AABB, o picking e as linhas de normais devem usar a mesma ordem de
+transformação do renderizador: escala, rotacao em Z, rotacao em Y e rotacao em
+X. Isso evita que uma instância com rotações combinadas apareça em um ponto
+enquanto seu gizmo, bounds ou normais apareçam em outro.
+
 O frame visualizado é apenas o contexto de prévia; ele não altera sozinho o
 escopo da operação. Uma operação aplicada a vários frames deve entrar no
 histórico como uma única ação de Undo/Redo.
@@ -491,7 +496,11 @@ Primeira entrega do worktree `Normals`: mostra `Has normals`, permite adicionar
 ou remover normais, edita a tabela por paginas de 100 vertices e oferece
 `Flip`/`Apply method` para o subset selecionado, para todos os subsets do frame
 ou para todos os frames. As acoes em lote percorrem todos os vertices do alvo;
-a pagina visivel e apenas uma forma de limitar o custo da GUI.
+a pagina visivel e apenas uma forma de limitar o custo da GUI. O alvo e a
+composicao logica do projeto: subsets importados e frames adicionados nao sao
+separados da mesh base nas operacoes de frame/all frames. As normais sao
+visualizadas na viewport com segmentos sobre os vertices/faces, seguindo as
+transformacoes da instancia.
 
 ## 10. Carregar, combinar e exportar mesh
 
@@ -598,6 +607,7 @@ editor/mesh_frame_gizmo.lua        # gizmos por modo de transformação
 editor/mesh_frame_view.lua         # câmera, picking, gizmos e viewport
 editor/mesh_frame_import.lua       # mesh base, frame/subset e materiais
 editor/mesh_frame_normals.lua      # leitura paginada e operações de normais
+editor/mesh_frame_normal_visual.lua # linhas de normais na viewport
 ```
 
 Reuso recomendado:
