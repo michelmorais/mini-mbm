@@ -476,11 +476,12 @@ local function updateSelectionMarkers()
     local selectedInstance = subsetSelectionActive() and
         Model.findInstance(State.project, State.project.selectedFrame, State.project.selectedSubset)
     local selectedBounds = subsetSelectionActive() and selectedInstance and
-        instanceBounds(selectedInstance) or transformedFrameBounds(State.project.selectedFrame)
+        selectedInstance.enabled ~= false and instanceBounds(selectedInstance) or
+        transformedFrameBounds(State.project.selectedFrame)
     local hoveredInstance = State.hoveredSubset and
         Model.findInstance(State.project, State.project.selectedFrame, State.hoveredSubset)
     local hoveredBounds = State.hoveredFrame and transformedFrameBounds(State.project.selectedFrame) or
-        hoveredInstance and instanceBounds(hoveredInstance) or nil
+        hoveredInstance and hoveredInstance.enabled ~= false and instanceBounds(hoveredInstance) or nil
     local function updateMarker(marker, bounds, visible)
         if not marker then return end
         marker.visible = visible and bounds ~= nil
@@ -742,6 +743,92 @@ local function applyTransform()
     State.gizmoDirty = true
     resetTransformDraft()
     applyDraftToPreview()
+    return true
+end
+
+local function setInstanceEnabled(frame, subset, enabled)
+    if hasPendingTransform() then return false end
+    local instance = Model.findInstance(State.project, frame, subset)
+    if not instance or instance.enabled == enabled then return false end
+    local before = Model.copy(State.project)
+    instance.enabled = enabled
+    local entry = State.previewInstances[Model.instanceKey(frame, subset)]
+    if entry and entry.object then entry.object.visible = enabled end
+    History.commit(State.history, before)
+    State.modified = true
+    State.markerDirty = true
+    State.gizmoDirty = true
+    State.status = enabled and L('mfe_subset_restored') or L('mfe_subset_removed')
+    return true
+end
+
+local function updateBinary()
+    if not State.asset or State.project.sourcePath == '' then
+        State.status = L('mfe_update_binary_failed') .. ': ' .. L('mfe_no_source')
+        return false
+    end
+    local outputPath = mbm.saveFile('mesh-frame-updated.msh', 'msh')
+    if not outputPath or outputPath == '' then return false end
+
+    local before = Model.copy(State.project)
+    local working = meshDebug:new()
+    local callOk, saved, errorMessage = dpCall(function()
+        if not working:load(State.project.sourcePath) then
+            return false, L('mfe_load_failed')
+        end
+        Operations.applyAll(working, State.project.operations)
+        for _, instance in ipairs(State.project.instances or {}) do
+            if instance.enabled ~= false and not Operations.isIdentity(instance.transform) then
+                local transform = Operations.copyTransform(instance.transform)
+                transform.frame = instance.frame
+                transform.subset = instance.subset
+                Operations.apply(working, 'combined', transform)
+            end
+        end
+
+        local removed = {}
+        for _, instance in ipairs(State.project.instances or {}) do
+            if instance.enabled == false then
+                removed[#removed + 1] = {frame = instance.frame, subset = instance.subset}
+            end
+        end
+        table.sort(removed, function(left, right)
+            if left.frame == right.frame then return left.subset > right.subset end
+            return left.frame > right.frame
+        end)
+        for _, target in ipairs(removed) do
+            if target.frame <= working:getTotalFrame() and
+                    target.subset <= working:getTotalSubset(target.frame) then
+                working:removeSubset(target.frame, target.subset)
+            end
+        end
+        for frame = working:getTotalFrame(), 1, -1 do
+            if working:getTotalSubset(frame) == 0 then working:removeFrame(frame) end
+        end
+        if working:getTotalFrame() == 0 then
+            return false, L('mfe_update_binary_failed')
+        end
+        return working:save(outputPath, false, false, true)
+    end)
+    working:destroy()
+    if not callOk or not saved then
+        State.status = L('mfe_update_binary_failed') .. ': ' .. tostring(errorMessage or saved or '')
+        return false
+    end
+
+    State.project.sourcePath = outputPath
+    State.project.operations = {}
+    State.project.instances = {}
+    local loaded, loadError = loadSource(outputPath, true, true, false)
+    if not loaded then
+        State.project = before
+        reloadProjectAsset()
+        State.status = L('mfe_update_binary_failed') .. ': ' .. tostring(loadError)
+        return false
+    end
+    History.commit(State.history, before)
+    State.modified = true
+    State.status = L('mfe_binary_updated') .. ': ' .. tUtil.getShortName(outputPath)
     return true
 end
 
@@ -1103,6 +1190,38 @@ local function gizmoBoundsAndTransform()
     return transformedFrameBounds(State.project.selectedFrame), Operations.newTransform()
 end
 
+local function showFrameSubsetList()
+    if not State.asset then return end
+    local frameCount = State.asset:getTotalFrame() or 0
+    tImGui.BeginDisabled(hasPendingTransform())
+    for frame = 1, frameCount do
+        local frameLabel = string.format(L('mfe_frame_label'), frame) .. '##mfeFrameNode' .. frame
+        if tImGui.TreeNodeEx(frameLabel, 0) then
+            local subsetCount = State.asset:getTotalSubset(frame) or 0
+            for subset = 1, subsetCount do
+                local instance = Model.findInstance(State.project, frame, subset)
+                local removed = instance and instance.enabled == false
+                local label = string.format(L('mfe_subset_label'), subset)
+                if removed then label = label .. ' [' .. L('mfe_subset_removed') .. ']' end
+                label = label .. '##mfeSubsetNode' .. frame .. '_' .. subset
+                if tImGui.Selectable(label, State.project.selectedFrame == frame and
+                        State.project.selectedSubset == subset) then
+                    State.project.selectedFrame = frame
+                    State.project.selectedSubset = subset
+                    selectionChanged()
+                end
+                tImGui.SameLine()
+                local actionLabel = removed and L('mfe_restore_subset') or L('mfe_remove_subset')
+                if tImGui.SmallButton(actionLabel .. '##mfeSubsetAction' .. frame .. '_' .. subset) then
+                    setInstanceEnabled(frame, subset, removed)
+                end
+            end
+            tImGui.TreePop()
+        end
+    end
+    tImGui.EndDisabled()
+end
+
 local function updateTransformGizmo()
     if not State.gizmoDirty then return end
     State.gizmoDirty = false
@@ -1132,6 +1251,10 @@ local function showOperationsPanel()
         if tImGui.Button(L('mfe_new_project') .. '##mfeNew') then newProject() end
         tImGui.SameLine()
         if tImGui.Button(L('mfe_import_mesh') .. '##mfeImport') then importMesh() end
+        tImGui.BeginDisabled(not State.asset or hasPendingTransform())
+        if tImGui.Button(L('mfe_update_binary') .. '##mfeUpdateBinary') then updateBinary() end
+        tImGui.EndDisabled()
+        tImGui.TextDisabled(L('mfe_update_binary_hint'))
 
         tImGui.Separator()
         tImGui.Text(L('mfe_source'))
@@ -1160,6 +1283,7 @@ local function showOperationsPanel()
                 tImGui.Text(string.format(L('mfe_subset_count_fmt'), subsetCount))
             end
             tImGui.Text(string.format(L('mfe_instance_count_fmt'), #(State.project.instances or {})))
+            showFrameSubsetList()
         end
 
         tImGui.Separator()
