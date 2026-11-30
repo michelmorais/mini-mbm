@@ -910,7 +910,7 @@ local function resetCameraView()
     applyCamera()
 end
 
-local function installPreview(path, asset, temporaryPath, fitCamera)
+local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath, fitCamera)
     destroyPreview()
     State.asset = asset
     State.previewPath = temporaryPath
@@ -923,21 +923,21 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
     local frameCount = asset:getTotalFrame() or 0
     Model.syncInstances(State.project, frameCount, function(frame)
         return asset:getTotalSubset(frame) or 0
-    end, path)
+    end, sourcePath)
     State.previewInstances = {}
     State.previewInstanceList = {}
     local loadedPreviewCount = 0
     print(string.format('[mesh_frame_editor] installing %d project instance(s), base frame count %d',
         #(State.project.instances or {}), frameCount))
     for _, instance in ipairs(State.project.instances or {}) do
-        local previewPath = path
+        local instancePreviewPath = previewAssetPath
         local origin = instance.origin
         local sourceFrame = origin and origin.group == 'base' and origin.frame or instanceFrame(instance)
         local sourceSubset = origin and origin.group == 'base' and origin.subset or instanceSubset(instance)
         local sourceAsset = asset
         if importedInstance(instance) then
             local sourcePath = instance.origin.path
-            previewPath = sourcePath
+            instancePreviewPath = sourcePath
             sourceFrame = instance.origin.frame
             sourceSubset = instance.origin.subset
             sourceAsset = State.externalAssets[sourcePath]
@@ -969,7 +969,7 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
                     State.externalPreviewPaths[sourcePath] = externalPreview
                 end
             end
-            previewPath = State.externalPreviewPaths[sourcePath] or sourcePath
+            instancePreviewPath = State.externalPreviewPaths[sourcePath] or sourcePath
             State.externalInstanceBounds[Model.instanceKey(instanceFrame(instance), instanceSubset(instance))] =
                 boundsOfAsset(sourceAsset, sourceFrame, sourceSubset)
         end
@@ -978,11 +978,11 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
             local preview = mesh:new('3d')
             previewObjects[preview] = true
             local callOk, loaded = dpCall(function()
-                return meshDebug:loadMeshPreview(preview, previewPath, sourceFrame, sourceSubset)
+                return meshDebug:loadMeshPreview(preview, instancePreviewPath, sourceFrame, sourceSubset)
             end)
             if not callOk or not loaded then
                 local message = string.format('%s (frame %d, subset %d, path %s)',
-                    L('mfe_preview_failed'), sourceFrame, sourceSubset, tostring(previewPath))
+                    L('mfe_preview_failed'), sourceFrame, sourceSubset, tostring(instancePreviewPath))
                 setStatus(message, true)
                 print('[mesh_frame_editor] ' .. State.status)
                 destroyPreview()
@@ -997,9 +997,9 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
             State.previewInstances[key] = entry
             State.previewInstanceList[#State.previewInstanceList + 1] = entry
             loadedPreviewCount = loadedPreviewCount + 1
-            local originGroup = instance.origin and instance.origin.group or 'legacy'
+            local originGroup = instance.origin and instance.origin.group or 'external'
             print(string.format('[mesh_frame_editor] preview group %s destination frame %d subset %d <- %s frame %d subset %d',
-                tostring(originGroup), instanceFrame(instance), instanceSubset(instance), tostring(previewPath),
+                tostring(originGroup), instanceFrame(instance), instanceSubset(instance), tostring(instancePreviewPath),
                 sourceFrame, sourceSubset))
         end
     end
@@ -1036,10 +1036,11 @@ saveAssetPreview = function(asset)
 end
 
 local function loadSource(path, resetSelection, resetOperations, fitCamera)
-    local directory = path:match('^(.*)[/\\]')
+    local sourcePath = path
+    local directory = sourcePath:match('^(.*)[/\\]')
     if directory then mbm.addPath(directory) end
     local asset = meshDebug:new()
-    local loaded, loadError = dpCall(function() return asset:load(path) end)
+    local loaded, loadError = dpCall(function() return asset:load(sourcePath) end)
     if not loaded then
         return false, tostring(loadError or L('mfe_load_failed'))
     end
@@ -1057,18 +1058,18 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
         return false, tostring(applyError or L('mfe_load_failed'))
     end
     local sourceInfoOk, sourceInfo = dpCall(function()
-        return meshDebug:getInfo(path)
+        return meshDebug:getInfo(sourcePath)
     end)
     State.sourceHasNormals = sourceInfoOk and sourceInfo and sourceInfo.hasNormal == true or false
     local normalsApplied, normalsError = dpCall(function()
-        applyProjectNormals(asset, path, 'base')
+        applyProjectNormals(asset, sourcePath, 'base')
         return true
     end)
     if not normalsApplied then
         asset = nil
         return false, tostring(normalsError or L('mfe_load_failed'))
     end
-    local previewPath = path
+    local previewPath = sourcePath
     local temporaryPath
     if #(State.project.operations or {}) > 0 or normalPreviewChanged() then
         previewPath, applyError = saveAssetPreview(asset)
@@ -1078,13 +1079,13 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
         end
         temporaryPath = previewPath
     end
-    local previewOk, previewError = installPreview(previewPath, asset, temporaryPath, fitCamera ~= false)
+    local previewOk, previewError = installPreview(sourcePath, previewPath, asset, temporaryPath, fitCamera ~= false)
     if not previewOk then
         if temporaryPath then os.remove(temporaryPath) end
         asset = nil
         return false, previewError
     end
-    State.project.sourcePath = path
+    State.project.sourcePath = sourcePath
     if resetSelection then
         State.project.selectedFrame = 1
         State.project.selectedSubset = 1
@@ -1092,7 +1093,7 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
     normalizeSelection()
     resetTransformDraft()
     State.modified = true
-    State.status = L('mfe_mesh_loaded') .. ': ' .. tUtil.getShortName(path)
+    State.status = L('mfe_mesh_loaded') .. ': ' .. tUtil.getShortName(sourcePath)
     return true
 end
 

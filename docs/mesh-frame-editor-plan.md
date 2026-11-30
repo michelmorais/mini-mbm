@@ -575,6 +575,10 @@ com `instance.frame`/`instance.subset` no lugar de `instance.destination` devem
 ser rejeitados. Para os testes, crie um projeto novo e adicione novamente as
 meshes, frames e subsets necessarios.
 
+`project.sourcePath` e `origin.path` devem sempre apontar para arquivos MSH
+reais escolhidos pelo usuario. Arquivos `_mesh_frame_preview.msh` em `/tmp`
+sao apenas previews internos e nunca podem ser persistidos no projeto.
+
 Visibilidade e remocao sao estados independentes da instancia. `visible` controla
 somente a exibicao no editor; `removed` controla o estado logico de remocao, o
 botao `X`/`+` e a omissao durante o `Update Binary`. Assim, desmarcar `Visible`
