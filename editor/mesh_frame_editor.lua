@@ -2395,6 +2395,8 @@ end
 local function createPrimitive()
     if hasPendingTransform() then return false end
     if State.primitive.kind ~= PrimitiveOps.KIND_CUBE and
+            State.primitive.kind ~= PrimitiveOps.KIND_CYLINDER and
+            State.primitive.kind ~= PrimitiveOps.KIND_CONE and
             State.primitive.kind ~= PrimitiveOps.KIND_PLANE then
         State.status = L('mfe_primitive_pending')
         return false
@@ -2452,6 +2454,22 @@ local function showPrimitiveWorktree()
         if changedWidth then State.primitive.width = width end
         if changedHeight then State.primitive.height = height end
         if changedDepth then State.primitive.depth = depth end
+    elseif State.primitive.kind == PrimitiveOps.KIND_CYLINDER or
+            State.primitive.kind == PrimitiveOps.KIND_CONE then
+        tImGui.PushItemWidth(140)
+        local changedRadius, radius = tImGui.DragFloat(L('mfe_primitive_radius') .. '##mfePrimitiveRadius',
+            State.primitive.radius or 50, 1, 0.001, 0, '%.2f', 0)
+        local changedHeight, height = tImGui.DragFloat(L('mfe_primitive_height') .. '##mfePrimitiveHeight',
+            State.primitive.height or 100, 1, 0.001, 0, '%.2f', 0)
+        local changedSegments, segments = tImGui.InputInt(L('mfe_primitive_segments') .. '##mfePrimitiveSegments',
+            State.primitive.segments or 24, 1, 4, 0)
+        local cap = tImGui.Checkbox(L('mfe_primitive_cap') .. '##mfePrimitiveCap',
+            State.primitive.cap ~= false)
+        tImGui.PopItemWidth()
+        if changedRadius then State.primitive.radius = radius end
+        if changedHeight then State.primitive.height = height end
+        if changedSegments then State.primitive.segments = math.max(3, math.min(256, segments)) end
+        if cap ~= (State.primitive.cap ~= false) then State.primitive.cap = cap end
     elseif State.primitive.kind == PrimitiveOps.KIND_PLANE then
         tImGui.PushItemWidth(140)
         local changedWidth, width = tImGui.DragFloat(L('mfe_primitive_width') .. '##mfePrimitiveWidth',
@@ -2463,6 +2481,8 @@ local function showPrimitiveWorktree()
         if changedHeight then State.primitive.height = height end
     end
     local supported = State.primitive.kind == PrimitiveOps.KIND_CUBE or
+        State.primitive.kind == PrimitiveOps.KIND_CYLINDER or
+        State.primitive.kind == PrimitiveOps.KIND_CONE or
         State.primitive.kind == PrimitiveOps.KIND_PLANE
     tImGui.BeginDisabled(hasPendingTransform() or not supported)
     if tImGui.Button(L('mfe_create_primitive')) then createPrimitive() end

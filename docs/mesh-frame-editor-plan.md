@@ -803,7 +803,9 @@ decisão explícita:
 
 - plano e cubo; **primeira fatia concluida neste milestone**, com definicao
   parametrica, UVs em `[0, 1]`, normais e preview reconstruido em memoria;
-- cilindro e cone;
+- cilindro e cone; **segunda fatia concluida neste milestone**, com raio,
+  altura, segmentos, tampas opcionais, UV lateral e preview reconstruido em
+  memoria;
 - esfera, meia esfera e calota;
 - pirâmide;
 - toro;

@@ -25,6 +25,8 @@
 local M = {}
 
 M.KIND_CUBE = 1
+M.KIND_CYLINDER = 3
+M.KIND_CONE = 4
 M.KIND_PLANE = 6
 
 local function number(value, fallback, minimum)
@@ -33,8 +35,23 @@ local function number(value, fallback, minimum)
     return value
 end
 
+local function integer(value, fallback, minimum, maximum)
+    value = math.floor(number(value, fallback, minimum) + 0.5)
+    if maximum then value = math.min(maximum, value) end
+    return value
+end
+
 function M.definition(kind, values)
     values = values or {}
+    if kind == M.KIND_CYLINDER or kind == M.KIND_CONE then
+        return {
+            kind = kind,
+            radius = number(values.radius, 50, 0.001),
+            height = number(values.height, 100, 0.001),
+            segments = integer(values.segments, 24, 3, 256),
+            cap = values.cap ~= false,
+        }
+    end
     if kind == M.KIND_PLANE then
         return {
             kind = M.KIND_PLANE,
@@ -105,12 +122,86 @@ local function cube(definition)
     return vertices, indices
 end
 
+local function addTriangle(indices, first, second, third)
+    indices[#indices + 1] = first
+    indices[#indices + 1] = second
+    indices[#indices + 1] = third
+end
+
+local function addCylinderCap(vertices, indices, radius, y, segments, top)
+    local center = #vertices + 1
+    vertices[center] = uvPoint(0, y, 0, 0.5, 0.5)
+    local ring = {}
+    for index = 0, segments do
+        local angle = (index / segments) * math.pi * 2
+        local x, z = math.cos(angle) * radius, math.sin(angle) * radius
+        ring[index] = #vertices + 1
+        vertices[ring[index]] = uvPoint(x, y, z, 0.5 + x / (radius * 2), 0.5 + z / (radius * 2))
+    end
+    for index = 0, segments - 1 do
+        if top then
+            addTriangle(indices, center, ring[index + 1], ring[index])
+        else
+            addTriangle(indices, center, ring[index], ring[index + 1])
+        end
+    end
+end
+
+local function cylinder(definition)
+    local radius, halfHeight, segments = definition.radius, definition.height * 0.5, definition.segments
+    local vertices, indices = {}, {}
+    local side = {}
+    for index = 0, segments do
+        local angle = (index / segments) * math.pi * 2
+        local x, z = math.cos(angle) * radius, math.sin(angle) * radius
+        local u = index / segments
+        side[index] = {bottom = #vertices + 1, top = #vertices + 2}
+        vertices[#vertices + 1] = uvPoint(x, -halfHeight, z, u, 1)
+        vertices[#vertices + 1] = uvPoint(x, halfHeight, z, u, 0)
+    end
+    for index = 0, segments - 1 do
+        local current, nextSide = side[index], side[index + 1]
+        addTriangle(indices, current.bottom, current.top, nextSide.top)
+        addTriangle(indices, current.bottom, nextSide.top, nextSide.bottom)
+    end
+    if definition.cap then
+        addCylinderCap(vertices, indices, radius, -halfHeight, segments, false)
+        addCylinderCap(vertices, indices, radius, halfHeight, segments, true)
+    end
+    return vertices, indices
+end
+
+local function cone(definition)
+    local radius, halfHeight, segments = definition.radius, definition.height * 0.5, definition.segments
+    local vertices, indices = {}, {}
+    local bottom = {}
+    for index = 0, segments do
+        local angle = (index / segments) * math.pi * 2
+        local x, z = math.cos(angle) * radius, math.sin(angle) * radius
+        bottom[index] = #vertices + 1
+        vertices[bottom[index]] = uvPoint(x, -halfHeight, z, index / segments, 1)
+    end
+    local apex = #vertices + 1
+    vertices[apex] = uvPoint(0, halfHeight, 0, 0.5, 0)
+    for index = 0, segments - 1 do
+        addTriangle(indices, bottom[index], apex, bottom[index + 1])
+    end
+    if definition.cap then
+        addCylinderCap(vertices, indices, radius, -halfHeight, segments, false)
+    end
+    return vertices, indices
+end
+
 function M.build(factory, definition)
     assert(type(factory) == 'function', 'mesh_frame_primitive_factory_missing')
     definition = M.definition(definition and definition.kind, definition)
     local vertices, indices
     if definition.kind == M.KIND_PLANE then
         vertices, indices = plane(definition)
+    elseif definition.kind == M.KIND_CYLINDER then
+        vertices, indices = cylinder(definition)
+    elseif definition.kind == M.KIND_CONE then
+        vertices, indices = cone(definition)
     else
         vertices, indices = cube(definition)
     end
