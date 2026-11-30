@@ -659,7 +659,9 @@ decisão explícita:
 - implementar New/Open/Save/Save As;
 - criar modelo de projeto, validação e paths relativos;
 - implementar Undo/Redo;
-- carregar uma mesh base e criar suas instâncias por frame/subset.
+- carregar uma mesh base e criar suas instâncias por frame/subset; **concluído
+  neste milestone**, com uma instância Lua estática por par e estado persistido
+  no projeto.
 
 ### Fase 2 - viewport e transformação
 

@@ -36,6 +36,55 @@ end
 
 M.copy = copy
 
+function M.instanceKey(frame, subset)
+    return tostring(frame) .. ':' .. tostring(subset)
+end
+
+function M.newInstance(frame, subset)
+    return {
+        frame = frame,
+        subset = subset,
+        enabled = true,
+        transform = {
+            rx = 0, ry = 0, rz = 0,
+            sx = 1, sy = 1, sz = 1,
+            dx = 0, dy = 0, dz = 0,
+        },
+    }
+end
+
+function M.findInstance(project, frame, subset)
+    local key = M.instanceKey(frame, subset)
+    for _, instance in ipairs(project.instances or {}) do
+        if M.instanceKey(instance.frame, instance.subset) == key then return instance end
+    end
+    return nil
+end
+
+function M.syncInstances(project, frameCount, subsetCounts)
+    project.instances = project.instances or {}
+    local known = {}
+    for _, instance in ipairs(project.instances) do
+        if type(instance.frame) == 'number' and type(instance.subset) == 'number' then
+            if instance.enabled == nil then instance.enabled = true end
+            if not instance.transform then instance.transform = M.newInstance(instance.frame, instance.subset).transform end
+            known[M.instanceKey(instance.frame, instance.subset)] = true
+        end
+    end
+    for frame = 1, frameCount do
+        local subsetCount = type(subsetCounts) == 'function' and subsetCounts(frame) or
+            (subsetCounts and subsetCounts[frame]) or 0
+        for subset = 1, subsetCount do
+            local key = M.instanceKey(frame, subset)
+            if not known[key] then
+                project.instances[#project.instances + 1] = M.newInstance(frame, subset)
+                known[key] = true
+            end
+        end
+    end
+    return project.instances
+end
+
 function M.new()
     return {
         schema = M.SCHEMA,
@@ -44,6 +93,7 @@ function M.new()
         sourcePath = '',
         operations = {},
         frames = {},
+        instances = {},
         selectedFrame = 0,
         selectedSubset = 0,
         frameScope = 'all',
@@ -91,6 +141,24 @@ function M.validate(project)
     assert(type(project.sourcePath) == 'string', 'mesh_frame_invalid_source')
     if project.operations then assert(type(project.operations) == 'table', 'mesh_frame_invalid_operations') end
     assert(type(project.frames) == 'table', 'mesh_frame_invalid_frames')
+    if project.instances then
+        assert(type(project.instances) == 'table', 'mesh_frame_invalid_instances')
+        for _, instance in ipairs(project.instances) do
+            assert(type(instance) == 'table', 'mesh_frame_invalid_instance')
+            assert(type(instance.frame) == 'number' and instance.frame >= 1,
+                'mesh_frame_invalid_instance_source')
+            assert(type(instance.subset) == 'number' and instance.subset >= 1,
+                'mesh_frame_invalid_instance_source')
+            if instance.enabled ~= nil then assert(type(instance.enabled) == 'boolean',
+                'mesh_frame_invalid_instance_enabled') end
+            local transform = instance.transform
+            if transform then
+                validateVector(transform, {'rx', 'ry', 'rz', 'sx', 'sy', 'sz', 'dx', 'dy', 'dz'})
+                assert(transform.sx > 0 and transform.sy > 0 and transform.sz > 0,
+                    'mesh_frame_invalid_instance_scale')
+            end
+        end
+    end
     assert(type(project.selectedFrame) == 'number' and project.selectedFrame >= 0,
         'mesh_frame_invalid_selection')
     assert(type(project.selectedSubset) == 'number' and project.selectedSubset >= 0,

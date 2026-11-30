@@ -80,35 +80,53 @@ local function rotatePoint(x, y, z, rx, ry, rz)
     return x, y, z
 end
 
-local function draftPreviewPosition()
-    local transform = State.transform
-    local bounds = State.bounds
+local frameBounds
+
+local function transformPosition(bounds, transform)
     if not bounds then return transform.dx, transform.dy, transform.dz end
     local centerX = (bounds.minX + bounds.maxX) * 0.5
     local centerY = (bounds.minY + bounds.maxY) * 0.5
     local centerZ = (bounds.minZ + bounds.maxZ) * 0.5
     local rotatedX, rotatedY, rotatedZ = rotatePoint(centerX, centerY, centerZ,
         math.rad(transform.rx), math.rad(transform.ry), math.rad(transform.rz))
-    -- MeshDebug applies rotation around the geometry center, then scale around the
-    -- mesh origin, then translation. This offset makes the renderable preview match
-    -- that order while keeping the selected center fixed during rotation.
     return centerX * transform.sx - rotatedX * transform.sx + transform.dx,
         centerY * transform.sy - rotatedY * transform.sy + transform.dy,
         centerZ * transform.sz - rotatedZ * transform.sz + transform.dz
 end
 
+local function composeTransforms(base, delta)
+    return {
+        rx = (base.rx or 0) + delta.rx,
+        ry = (base.ry or 0) + delta.ry,
+        rz = (base.rz or 0) + delta.rz,
+        sx = (base.sx or 1) * delta.sx,
+        sy = (base.sy or 1) * delta.sy,
+        sz = (base.sz or 1) * delta.sz,
+        dx = (base.dx or 0) + delta.dx,
+        dy = (base.dy or 0) + delta.dy,
+        dz = (base.dz or 0) + delta.dz,
+    }
+end
+
+local function applyPreviewTransform(preview, bounds, transform)
+    if not preview then return end
+    preview:setAngle(math.rad(transform.rx or 0), math.rad(transform.ry or 0), math.rad(transform.rz or 0))
+    preview:setScale(transform.sx or 1, transform.sy or 1, transform.sz or 1)
+    local x, y, z = transformPosition(bounds, transform)
+    preview:setPos(x, y, z)
+end
+
 local function applyDraftToPreview()
-    if not State.preview then return end
-    if State.project.frameScope ~= 'all' or State.project.subsetScope ~= 'all' then
-        State.preview:setAngle(0, 0, 0)
-        State.preview:setScale(1, 1, 1)
-        State.preview:setPos(0, 0, 0)
-        return
+    for _, entry in ipairs(State.previewInstanceList or {}) do
+        local instanceTransform = entry.instance.transform or Operations.newTransform()
+        local transform = instanceTransform
+        if State.project.frameScope == 'all' and State.project.subsetScope == 'all' and
+                not Operations.isIdentity(State.transform) then
+            transform = composeTransforms(instanceTransform, State.transform)
+        end
+        local bounds = frameBounds(entry.instance.frame).subsets[entry.instance.subset]
+        applyPreviewTransform(entry.object, bounds, transform)
     end
-    local transform = State.transform
-    State.preview:setAngle(math.rad(transform.rx), math.rad(transform.ry), math.rad(transform.rz))
-    State.preview:setScale(transform.sx, transform.sy, transform.sz)
-    State.preview:setPos(draftPreviewPosition())
 end
 
 local function ensureLightOrbit()
@@ -155,11 +173,14 @@ local function createAxisLines()
 end
 
 local function destroyPreview()
-    if State.preview then
-        dpCall(function() meshDebug:loadMeshPreview(State.preview, nil) end)
-        State.preview:destroy()
+    for _, entry in ipairs(State.previewInstanceList or {}) do
+        if entry.object then
+            dpCall(function() meshDebug:loadMeshPreview(entry.object, nil) end)
+            entry.object:destroy()
+        end
     end
-    State.preview = nil
+    State.previewInstances = {}
+    State.previewInstanceList = {}
     State.asset = nil
     State.bounds = nil
     State.assetBounds = nil
@@ -241,7 +262,7 @@ local function finalizeBounds(bounds)
     return bounds
 end
 
-local function frameBounds(frame)
+frameBounds = function(frame)
     if not State.asset then return nil end
     State.frameBoundsCache = State.frameBoundsCache or {}
     if State.frameBoundsCache[frame] then return State.frameBoundsCache[frame] end
@@ -550,19 +571,37 @@ end
 
 local function installPreview(path, asset, temporaryPath, fitCamera)
     destroyPreview()
-    local preview = mesh:new('3d')
-    local ok, errorMessage = dpCall(function() return meshDebug:loadMeshPreview(preview, path) end)
-    if not ok or not errorMessage then
-        preview:destroy()
-        return false, L('mfe_preview_failed')
-    end
-    preview:setPos(0, 0, 0)
-    State.preview = preview
     State.asset = asset
     State.previewPath = temporaryPath
     State.frameBoundsCache = {}
     State.assetBounds = cacheAllFrameBounds()
+    local frameCount = asset:getTotalFrame() or 0
+    Model.syncInstances(State.project, frameCount, function(frame)
+        return asset:getTotalSubset(frame) or 0
+    end)
+    State.previewInstances = {}
+    State.previewInstanceList = {}
+    for _, instance in ipairs(State.project.instances or {}) do
+        local subsetCount = asset:getTotalSubset(instance.frame) or 0
+        if instance.frame <= frameCount and instance.subset <= subsetCount then
+            local preview = mesh:new('3d')
+            local ok = dpCall(function()
+                return meshDebug:loadMeshPreview(preview, path, instance.frame, instance.subset)
+            end)
+            if not ok then
+                preview:destroy()
+                destroyPreview()
+                return false, L('mfe_preview_failed')
+            end
+            preview.visible = instance.enabled ~= false
+            local entry = {object = preview, instance = instance}
+            local key = Model.instanceKey(instance.frame, instance.subset)
+            State.previewInstances[key] = entry
+            State.previewInstanceList[#State.previewInstanceList + 1] = entry
+        end
+    end
     normalizeSelection()
+    applyDraftToPreview()
     State.gizmoDirty = true
     if fitCamera then fitCameraToAsset(asset) end
     return true
@@ -587,7 +626,10 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
     if not loaded then
         return false, tostring(loadError or L('mfe_load_failed'))
     end
-    if resetOperations then State.project.operations = {} end
+    if resetOperations then
+        State.project.operations = {}
+        State.project.instances = {}
+    end
     local applied, applyError = dpCall(function()
         Operations.applyAll(asset, State.project.operations)
         return true
@@ -1079,6 +1121,7 @@ local function showOperationsPanel()
                 local subsetCount = State.asset:getTotalSubset(math.max(1, State.project.selectedFrame)) or 0
                 tImGui.Text(string.format(L('mfe_subset_count_fmt'), subsetCount))
             end
+            tImGui.Text(string.format(L('mfe_instance_count_fmt'), #(State.project.instances or {})))
         end
 
         tImGui.Separator()
@@ -1189,6 +1232,8 @@ function onInitScene()
         selectedMarker = nil,
         hoverMarker = nil,
         markerDirty = true,
+        previewInstances = {},
+        previewInstanceList = {},
     }
     createAxisLines()
     createSelectionMarkers()
