@@ -39,6 +39,12 @@ memória e só seja persistida quando o usuário escolher salvar ou exportar.
 - O novo editor terá criação de primitivas 3D e geração de UVs.
 - O novo editor poderá carregar uma mesh base, criar uma mesh própria ou
   adicionar geometria como frame/subset.
+- A mesh base autoritativa continuará em `meshDebug`; a viewport usará uma
+  instância estática `mesh:new('3d')` por frame/subset.
+- `Apply Transform` confirmará transformações no projeto; `Atualizar binário`
+  será responsável por materializá-las no MSH final.
+- Subsets removidos permanecerão no projeto como instâncias desabilitadas e
+  poderão ser restaurados antes da atualização do binário.
 - O editor terá projetos com criar, carregar, salvar, desfazer e refazer.
 - A viewport permitirá transformação e rotação diretamente sobre a mesh.
 - A disposição visual seguirá o MeshDebug: operações à esquerda, câmera no
@@ -191,6 +197,11 @@ de render ainda exigir um caminho, esse arquivo poderá existir como cache
 interno, invisível ao usuário e recriado somente quando a geometria mudar; ele
 não será o mecanismo de persistência, nem interromperá o fluxo de edição.
 
+O preview principal do novo editor seguirá outro modelo: cada frame/subset terá
+uma instância renderizável independente. A transformação durante o arraste
+será aplicada à instância Lua com `setPos`, `setAngle` e `setScale`, sem editar
+vértices a cada movimento.
+
 ## 6. Projetos, histórico e persistência
 
 ### Menu File
@@ -223,6 +234,90 @@ O projeto deve conter, no mínimo:
 
 O carregamento deve validar o schema, migrar versões conhecidas e rejeitar
 projetos incompletos sem substituir o projeto atual.
+
+### Instâncias renderizáveis por frame/subset
+
+Ao carregar uma mesh base, o editor deve criar uma instância Lua de mesh para
+cada combinação `frame/subset` do asset. Todas as instâncias podem existir em
+memória, mas somente o frame visualizado precisa ficar habilitado para
+renderização, salvo quando o editor estiver em um modo explícito de prévia de
+animação.
+
+Cada instância deve manter, no mínimo:
+
+- origem (`frame` e `subset` do asset base, ou origem de uma importação externa);
+- estado `enabled`, sem remover imediatamente a entrada do projeto;
+- posição, rotação, escala e pivô da edição;
+- referência ao objeto `mesh:new('3d')` usado somente para a prévia;
+- textura, UV, normais, índices e material necessários para desenhar o subset.
+
+As instâncias de preview são representações estáticas. Elas não carregam
+animações esqueléticas, articuladas ou faciais. Esses dados continuam somente
+no asset autoritativo mantido pelo `meshDebug` e serão preservados na geração do
+MSH final.
+
+Não será necessário um identificador estável exposto ao usuário para cada
+subset. Subsets da mesh base são referenciados por `frame/subset` enquanto o
+binário base não for atualizado; entradas importadas mantêm sua origem e sua
+posição na lista do projeto. O projeto deve, entretanto, validar que a mesh
+base carregada ainda corresponde à origem esperada antes de reaplicar essas
+referências.
+
+### Preview de um frame/subset
+
+`meshDebug:loadMeshPreview` deve aceitar índices opcionais:
+
+```lua
+meshDebug:loadMeshPreview(mesh, path, index_frame, index_subset)
+```
+
+- sem os dois índices: mantém o comportamento atual e carrega a mesh inteira;
+- com os dois índices: carrega somente o frame/subset solicitado como uma
+  representação estática de preview;
+- os índices seguem a convenção Lua 1-based;
+- `path == nil` continua liberando o preview atual;
+- o preview específico deve preservar geometria, UV, normais, índices,
+  textura e material, mas não deve carregar os dados de animação do asset.
+
+Essa extensão deve ser implementada na ponte editor-only de
+`src/lua-wrap/render-table/mesh-debug-lua.cpp` e no acesso interno de preview.
+O carregamento específico deve ocorrer em memória ou em um recurso privado de
+preview; não deve gerar um MSH temporário para cada arraste.
+
+### Remoção e restauração de subsets
+
+Remover um subset no projeto não altera imediatamente o binário base:
+
+- a entrada permanece na lista do projeto;
+- sua instância renderizável fica `enabled = false`;
+- ela deixa de aparecer na viewport;
+- a seleção da entrada mostra o botão `Restaurar`;
+- restaurar reativa a mesma instância e preserva sua transformação anterior.
+
+Subsets importados externamente seguem a mesma regra de edição e Undo/Redo,
+mas sua origem deve ser mantida no projeto para que possam ser reconstruídos.
+
+### Atualizar binário
+
+O botão `Atualizar binário` ficará no início do painel, antes dos worktrees. Ele
+é a operação que materializa o projeto em um novo asset:
+
+1. cria ou atualiza um `meshDebug` autoritativo;
+2. percorre os frames e subsets ativos do projeto;
+3. aplica posição, rotação e escala na geometria correspondente;
+4. omite subsets marcados como removidos;
+5. inclui subsets importados ou criados no projeto;
+6. preserva animações esqueléticas, articuladas e faciais do asset base;
+7. salva o novo MSH;
+8. recria a lista de previews por frame/subset a partir do novo binário.
+
+Salvar o projeto não atualiza o binário. Atualizar o binário estabelece uma nova
+base; portanto, um subset removido antes dessa operação só poderá ser restaurado
+depois se o binário original tiver sido preservado ou se o usuário utilizar
+Undo/backup do projeto.
+
+No novo modelo, `Apply Transform` confirma a transformação da instância no
+projeto. O bake definitivo dos vértices ocorre somente em `Atualizar binário`.
 
 ### Undo/Redo
 
@@ -382,12 +477,13 @@ MeshDebug.
 
 Ao carregar um MSH, o editor deve:
 
-1. criar um snapshot editável do asset;
-2. preservar todos os frames e subsets por padrão;
-3. preservar materiais, texturas, UVs, normais, índices e metadados suportados;
-4. selecionar um frame/subset inicial de forma previsível;
-5. ajustar a câmera aos bounds da mesh;
-6. indicar claramente alterações não salvas.
+1. manter o asset autoritativo em `meshDebug`;
+2. criar uma instância de preview para cada frame/subset;
+3. preservar materiais, texturas, UVs, normais e índices das instâncias;
+4. manter animações e metadados especiais somente no asset autoritativo;
+5. selecionar um frame/subset inicial de forma previsível;
+6. ajustar a câmera aos bounds da mesh;
+7. indicar claramente alterações não salvas.
 
 ### Adicionar como frame ou subset
 
@@ -407,7 +503,7 @@ editor deve apresentar o motivo e não alterar o projeto.
 
 ### Exportação
 
-- Exportação explícita para MSH v11.
+- `Atualizar binário`/exportação explícita para MSH v11.
 - Opção para manter texturas por caminho relativo.
 - Preparação/recalculo de normais e tangentes somente quando solicitado ou
   necessário para garantir um asset válido.
@@ -453,6 +549,13 @@ Toda chamada protegida deve passar pelo wrapper `dpCall`, e nenhum trabalho
 caro deve ser repetido enquanto o editor estiver ocioso. Geração de geometria,
 recalculo de normais, cópia de snapshots, upload de buffers e validações globais
 devem ser acionados por dirty flags, alterações de entrada ou ações explícitas.
+
+O ciclo de preview deve separar explicitamente:
+
+- asset autoritativo `meshDebug`, que mantém a estrutura completa;
+- instâncias `mesh:new('3d')`, que desenham um frame/subset estático;
+- estado de projeto, que mantém transformações, remoções e importações;
+- atualização do binário, que converte o estado de projeto em geometria final.
 
 ## 12. Registro no build e nos launchers
 
@@ -540,7 +643,9 @@ decisão explícita:
 - fechar nome, atalho e extensão do projeto;
 - inventariar exatamente todos os controles dos worktrees Frame, Transform e
   Normal;
-- provar preview de um `meshDebug` editável sem exigir salvamento manual;
+- estender e provar `loadMeshPreview(mesh, path, frame, subset)`;
+- provar a criação de uma instância estática por frame/subset sem carregar as
+  animações do asset autoritativo;
 - definir o contrato de picking e o que é mesh/frame/subset selecionável;
 - criar fixtures pequenas para cada primitiva e cada UV seam.
 
@@ -553,22 +658,24 @@ decisão explícita:
 - implementar New/Open/Save/Save As;
 - criar modelo de projeto, validação e paths relativos;
 - implementar Undo/Redo;
-- carregar e visualizar uma mesh base.
+- carregar uma mesh base e criar suas instâncias por frame/subset.
 
 ### Fase 2 - viewport e transformação
 
 - câmera orbit/pan/zoom e fit bounds;
 - seleção por hover/click;
 - gizmo de translação/rotação/escala;
-- transformação de mesh, frame e subset;
+- transformação independente das instâncias de mesh por frame/subset;
 - commit no mouse-up, cancelamento por Escape e histórico;
-- wireframe e destaque do alvo.
+- cubos translúcidos e destaque do alvo.
 
 ### Fase 3 - frames, subsets e importação
 
 - lista de frames/subsets;
 - adicionar/remover/reordenar/mesclar;
 - importar frame/subset;
+- restaurar subset removido enquanto o binário base não for atualizado;
+- atualizar o binário e reconstruir as instâncias de preview;
 - preservar materiais, UVs e skinning compatível;
 - exportar MSH de um projeto.
 
@@ -682,20 +789,21 @@ O MVP será considerado funcional quando:
 
 ## 16. Riscos e dúvidas em aberto
 
-1. **Preview em memória:** o fluxo atual de algumas prévias usa MSH temporário.
-   O spike da Fase 0 precisa decidir entre uma API de preview em memória e um
-   cache temporário interno.
-2. **Modelo de projeto:** ainda é necessário confirmar se o projeto será um
-   snapshot completo ou se também guardará referência opcional à mesh original.
+1. **Extração de subset para preview:** `loadMeshPreview` atualmente recebe
+   somente um caminho e carrega a mesh inteira. A nova assinatura precisa
+   extrair um frame/subset estático sem perder UV, normais, índices, textura e
+   material.
+2. **Divergência da mesh base:** o projeto precisa detectar quando o caminho ou
+   conteúdo do binário base mudou antes de reaplicar referências `frame/subset`.
 3. **Topologia do bevel:** bevel de cubo/plane é viável no MVP; bevel arbitrário
    por aresta exige definir uma representação topológica mais geral.
 4. **Piramide e UV:** deve ser escolhida a política padrão entre projeção por
    face e atlas planificado.
 5. **Calota:** é necessário confirmar se calota significa uma faixa esférica
    arbitrária ou somente um corte a partir do polo.
-6. **Meshes esqueléticas:** transformações inteiras, frames importados e
-   subsets rígidos precisam manter as restrições de skeleton/weights já
-   existentes.
+6. **Meshes esqueléticas:** o preview de cada subset será estático e não
+   carregará o esqueleto; a atualização do binário, entretanto, deve preservar
+   skeleton, weights, animações e demais dados autoritativos.
 7. **Materiais por primitiva:** decidir se uma primitiva nasce com um material
    único ou se o usuário pode criar subsets por face desde o primeiro passo.
 8. **Padrão de seleção:** confirmar se o clique em uma face deve selecionar o
@@ -713,7 +821,7 @@ Antes de iniciar código de produção, a próxima rodada deve fechar os itens 1
 - uma tabela de contrato de cada primitiva e UV;
 - fixtures de exportação/reload;
 - o inventário final dos controles a retirar do MeshDebug;
-- a decisão documentada sobre preview em memória;
+- a decisão documentada sobre a extração de preview por frame/subset;
 - a matriz de launcher/build por plataforma, incluindo CMake, Linux, macOS,
   Windows e a decisão para Android/iOS.
 
