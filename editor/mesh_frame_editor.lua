@@ -378,6 +378,20 @@ local function createSelectionMarkers()
     State.hoverMarker = createMarker('mesh_frame_hover_bounds', {1, 0.75, 0.1, 0.2}, 6)
 end
 
+local function showSelectedMarker()
+    State.selectedMarkerRemaining = 5
+    State.markerDirty = true
+end
+
+local function updateSelectedMarkerLifetime(delta)
+    if not State.selectedMarkerRemaining or State.selectedMarkerRemaining <= 0 then return end
+    State.selectedMarkerRemaining = State.selectedMarkerRemaining - math.max(delta or 0, 0)
+    if State.selectedMarkerRemaining <= 0 then
+        State.selectedMarkerRemaining = 0
+        if State.selectedMarker then State.selectedMarker.visible = false end
+    end
+end
+
 local function transformPoint(bounds, x, y, z, transform)
     local rotatedX, rotatedY, rotatedZ = rotatePoint(x, y, z,
         math.rad(transform.rx or 0), math.rad(transform.ry or 0), math.rad(transform.rz or 0))
@@ -487,7 +501,7 @@ local function updateSelectionMarkers()
         marker.visible = visible and bounds ~= nil
         if marker.visible then applyMarkerTransform(marker, bounds) end
     end
-    updateMarker(State.selectedMarker, selectedBounds, true)
+    updateMarker(State.selectedMarker, selectedBounds, State.selectedMarkerRemaining > 0)
     local hoverIsDifferentSubset = subsetSelectionActive() and State.hoveredSubset ~= nil and
         State.hoveredSubset ~= State.project.selectedSubset
     local hoverIsDifferentFrame = not subsetSelectionActive() and State.hoveredFrame and
@@ -642,6 +656,7 @@ local function installPreview(path, asset, temporaryPath, fitCamera)
     end
     normalizeSelection()
     applyDraftToPreview()
+    showSelectedMarker()
     State.gizmoDirty = true
     if fitCamera then fitCameraToAsset(asset) end
     return true
@@ -741,6 +756,7 @@ local function applyTransform()
     State.modified = true
     State.status = L('mfe_transform_applied')
     State.gizmoDirty = true
+    showSelectedMarker()
     resetTransformDraft()
     applyDraftToPreview()
     return true
@@ -758,6 +774,7 @@ local function setInstanceEnabled(frame, subset, enabled)
     State.modified = true
     State.markerDirty = true
     State.gizmoDirty = true
+    showSelectedMarker()
     State.status = enabled and L('mfe_subset_restored') or L('mfe_subset_removed')
     return true
 end
@@ -1036,6 +1053,7 @@ local function selectionChanged()
     applyDraftToPreview()
     State.gizmoDirty = true
     State.markerDirty = true
+    showSelectedMarker()
     State.modified = true
 end
 
@@ -1412,6 +1430,7 @@ function onInitScene()
         selectedMarker = nil,
         hoverMarker = nil,
         markerDirty = true,
+        selectedMarkerRemaining = 0,
         previewInstances = {},
         previewInstanceList = {},
     }
@@ -1431,6 +1450,7 @@ function onLoop(delta)
     showCameraPanel()
     showLightPanel()
     updateTransformGizmo()
+    updateSelectedMarkerLifetime(delta)
     updateSelectionMarkers()
     tUtil.showOverlayMessage()
 end
@@ -1483,10 +1503,11 @@ function onTouchMove(key, x, y)
                     firstValue, secondValue, thirdValue)
             elseif State.transformMode == 'rotation' then
                 local field = firstValue == 'x' and 'rx' or firstValue == 'y' and 'ry' or 'rz'
+                local rotationDelta = firstValue == 'y' and -secondValue or secondValue
                 State.transform.rx = initial.rx
                 State.transform.ry = initial.ry
                 State.transform.rz = initial.rz
-                State.transform[field] = initial[field] + secondValue
+                State.transform[field] = initial[field] + rotationDelta
             elseif State.transformMode == 'scale' then
                 local field = firstValue == 'x' and 'sx' or firstValue == 'y' and 'sy' or 'sz'
                 State.transform.sx = initial.sx
@@ -1532,10 +1553,14 @@ function onTouchUp(key, x, y)
     end
     if State.drag and State.drag.kind == 'camera' and key == 0 and
             not State.drag.moved and State.drag.pickSubset then
+        showSelectedMarker()
         if State.project.selectedSubset ~= State.drag.pickSubset then
             State.project.selectedSubset = State.drag.pickSubset
             selectionChanged()
         end
+    elseif State.drag and State.drag.kind == 'camera' and key == 0 and
+            not State.drag.moved and (State.hoveredSubset or State.hoveredFrame) then
+        showSelectedMarker()
     end
     State.drag = nil
 end
