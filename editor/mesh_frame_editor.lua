@@ -34,6 +34,7 @@ local History = require 'mesh_frame_history'
 local ProjectIO = require 'mesh_frame_io'
 local Operations = require 'mesh_frame_operations'
 local FrameGizmo = require 'mesh_frame_gizmo'
+local NormalOps = require 'mesh_frame_normals'
 
 local function instanceSubset(instance)
     return Model.subsetIndex(instance and instance.subset)
@@ -88,6 +89,33 @@ end
 
 local function copyColor(color)
     return {r = color.r, g = color.g, b = color.b, a = color.a or 1}
+end
+
+local function normalState()
+    return Model.ensureNormals(State.project)
+end
+
+local function applyProjectNormals(asset)
+    local normals = normalState()
+    if normals.mode == 'add' then
+        asset:addNormals()
+    elseif normals.mode == 'remove' then
+        asset:removeNormals()
+    end
+    if normals.mode ~= 'remove' then
+        for _, edit in pairs(normals.edits) do
+            local vertex = asset:getVertex(edit.frame, edit.subset, edit.vertex)
+            if vertex then
+                vertex.nx, vertex.ny, vertex.nz = edit.nx, edit.ny, edit.nz
+                asset:setVertex(edit.frame, edit.subset, edit.vertex, vertex)
+            end
+        end
+    end
+end
+
+local function normalPreviewChanged()
+    local normals = normalState()
+    return normals.mode ~= 'source' or next(normals.edits) ~= nil
 end
 
 local function copyDirection(direction)
@@ -942,6 +970,7 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
     end
     if resetOperations then
         State.project.operations = {}
+        State.project.normals = Model.newNormals()
         State.project.instances = {}
     end
     local applied, applyError = dpCall(function()
@@ -952,9 +981,21 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
         asset = nil
         return false, tostring(applyError or L('mfe_load_failed'))
     end
+    local sourceInfoOk, sourceInfo = dpCall(function()
+        return meshDebug:getInfo(path)
+    end)
+    State.sourceHasNormals = sourceInfoOk and sourceInfo and sourceInfo.hasNormal == true or false
+    local normalsApplied, normalsError = dpCall(function()
+        applyProjectNormals(asset)
+        return true
+    end)
+    if not normalsApplied then
+        asset = nil
+        return false, tostring(normalsError or L('mfe_load_failed'))
+    end
     local previewPath = path
     local temporaryPath
-    if #(State.project.operations or {}) > 0 then
+    if #(State.project.operations or {}) > 0 or normalPreviewChanged() then
         previewPath, applyError = saveAssetPreview(asset)
         if not previewPath then
             asset = nil
@@ -991,6 +1032,218 @@ local function reloadProjectAsset()
         return false
     end
     return true
+end
+
+local function normalHasNormals()
+    local normals = normalState()
+    if normals.mode == 'remove' then return false end
+    if normals.mode == 'add' or next(normals.edits) ~= nil then return true end
+    return State.sourceHasNormals == true
+end
+
+local function normalSelectedTarget()
+    if not State.asset then return nil end
+    local frame = tonumber(State.project.selectedFrame) or 0
+    local subset = tonumber(State.project.selectedSubset) or 0
+    if frame < 1 or subset < 1 then return nil end
+    local instance = Model.findInstance(State.project, frame, subset)
+    if not instance or instanceRemoved(instance) or importedInstance(instance) then return nil end
+    local totalFrame = State.asset:getTotalFrame() or 0
+    local totalSubset = frame <= totalFrame and State.asset:getTotalSubset(frame) or 0
+    if subset > totalSubset then return nil end
+    return frame, subset
+end
+
+local function normalTargets(scope)
+    local targets = {}
+    if not State.asset then return targets end
+    local frame, subset = normalSelectedTarget()
+    if not frame then return targets end
+    if scope == 'subset' then
+        targets[1] = {frame = frame, subset = subset}
+        return targets
+    end
+    local firstFrame, lastFrame = frame, frame
+    if scope == 'all' then
+        firstFrame, lastFrame = 1, State.asset:getTotalFrame() or 0
+    end
+    for targetFrame = firstFrame, lastFrame do
+        local count = State.asset:getTotalSubset(targetFrame) or 0
+        local firstSubset, lastSubset = 1, count
+        if scope == 'all' and targetFrame == frame then
+            firstSubset, lastSubset = 1, count
+        end
+        for targetSubset = firstSubset, lastSubset do
+            local instance = Model.findInstance(State.project, targetFrame, targetSubset)
+            if instance and not instanceRemoved(instance) and not importedInstance(instance) then
+                targets[#targets + 1] = {frame = targetFrame, subset = targetSubset}
+            end
+        end
+    end
+    return targets
+end
+
+local function appendNormalEdits(edits)
+    local normals = normalState()
+    for _, edit in ipairs(edits or {}) do
+        normals.edits[NormalOps.key(edit.frame, edit.subset, edit.vertex)] = {
+            frame = edit.frame, subset = edit.subset, vertex = edit.vertex,
+            nx = edit.nx, ny = edit.ny, nz = edit.nz,
+        }
+    end
+end
+
+local function refreshNormalPreview(before)
+    local loaded, loadError = reloadProjectAsset()
+    if not loaded then
+        State.project = before
+        reloadProjectAsset()
+        State.status = L('mfe_transform_failed') .. ': ' .. tostring(loadError or '')
+        return false
+    end
+    State.normalPages = {}
+    State.normalPageCache = {}
+    State.normalGeometryCache = {}
+    State.normalCacheVersion = (State.normalCacheVersion or 0) + 1
+    State.gizmoDirty = true
+    return true
+end
+
+local function setNormalMode(mode)
+    if hasPendingTransform() then return false end
+    local normals = normalState()
+    if normals.mode == mode then return false end
+    local before = Model.copy(State.project)
+    normals.mode = mode
+    normals.edits = {}
+    if not refreshNormalPreview(before) then return false end
+    History.commit(State.history, before)
+    State.modified = true
+    State.status = mode == 'remove' and L('remove_normals') or L('add_normals')
+    return true
+end
+
+local function applyNormalAction(action, scope, targetFrame, targetSubset)
+    if hasPendingTransform() then return false end
+    if not normalHasNormals() then
+        State.status = L('mfe_normal_no_target')
+        return false
+    end
+    local targets = targetFrame and {{frame = targetFrame, subset = targetSubset}} or
+        normalTargets(scope)
+    if #targets == 0 then
+        State.status = L('mfe_normal_no_target')
+        return false
+    end
+    local before = Model.copy(State.project)
+    local changed = 0
+    for _, target in ipairs(targets) do
+        local ok, edits, count = dpCall(function()
+            return NormalOps.applySubset(State.asset, target.frame, target.subset,
+                normalState(), action)
+        end)
+        if not ok then return false end
+        appendNormalEdits(edits)
+        changed = changed + count
+    end
+    if changed == 0 then
+        State.status = string.format(L('mfe_normal_changed_fmt'), 0)
+        return false
+    end
+    if not refreshNormalPreview(before) then return false end
+    History.commit(State.history, before)
+    State.modified = true
+    State.status = string.format(L('mfe_normal_changed_fmt'), changed)
+    return true
+end
+
+local function normalPageData(frame, subset, page)
+    local key = NormalOps.key(frame, subset, page)
+    local cached = State.normalPageCache[key]
+    if cached and cached.version == State.normalCacheVersion then return cached end
+    local count = State.asset:getTotalVertex(frame, subset) or 0
+    local first = (page - 1) * 100 + 1
+    local last = math.min(count, first + 99)
+    local values = {}
+    if first <= last then
+        local ok, loaded = dpCall(function()
+            return State.asset:getVertex(frame, subset, first, last - first + 1)
+        end)
+        if ok and loaded then
+            values = count == 1 and {loaded} or loaded
+        end
+    end
+    cached = {version = State.normalCacheVersion, count = count, first = first,
+        last = last, values = values}
+    State.normalPageCache[key] = cached
+    return cached
+end
+
+local function normalGeometryData(frame, subset)
+    local key = NormalOps.key(frame, subset, 0)
+    local cached = State.normalGeometryCache[key]
+    if cached and cached.version == State.normalCacheVersion then return cached.values end
+    local ok, values = dpCall(function()
+        return NormalOps.geometry(State.asset, frame, subset)
+    end)
+    if not ok then values = {} end
+    State.normalGeometryCache[key] = {version = State.normalCacheVersion, values = values}
+    return values
+end
+
+local function commitNormalVertex(frame, subset, vertex, value)
+    local before = Model.copy(State.project)
+    local normals = normalState()
+    normals.edits[NormalOps.key(frame, subset, vertex)] = {
+        frame = frame, subset = subset, vertex = vertex,
+        nx = value.nx, ny = value.ny, nz = value.nz,
+    }
+    local ok, current = dpCall(function()
+        return State.asset:getVertex(frame, subset, vertex)
+    end)
+    if not ok then return false end
+    if not current then return false end
+    current.nx, current.ny, current.nz = value.nx, value.ny, value.nz
+    local written = dpCall(function()
+        return State.asset:setVertex(frame, subset, vertex, current)
+    end)
+    if not written then return false end
+    if not refreshNormalPreview(before) then return false end
+    History.commit(State.history, before)
+    State.modified = true
+    return true
+end
+
+local function flipNormalVertex(frame, subset, vertex, value)
+    return commitNormalVertex(frame, subset, vertex, {
+        nx = -(value.nx or 0), ny = -(value.ny or 0), nz = -(value.nz or 0),
+    })
+end
+
+local function applyNormalVertex(frame, subset, vertex)
+    local before = Model.copy(State.project)
+    local ok, edit = dpCall(function()
+        return NormalOps.applyVertex(State.asset, frame, subset, vertex, normalState())
+    end)
+    if not ok then return false end
+    if not edit then return false end
+    appendNormalEdits({edit})
+    if not refreshNormalPreview(before) then return false end
+    History.commit(State.history, before)
+    State.modified = true
+    return true
+end
+
+local function normalStatusText(value, geometry)
+    local nx, ny, nz = value.nx or 0, value.ny or 0, value.nz or 0
+    local length = math.sqrt(nx * nx + ny * ny + nz * nz)
+    if length <= 1e-8 then return L('normal_status_zero'), {r = 0.65, g = 0.65, b = 0.65, a = 1} end
+    if geometry then
+        local dot = (nx / length) * geometry.x + (ny / length) * geometry.y +
+            (nz / length) * geometry.z
+        if dot <= 0 then return L('normal_status_flipped'), {r = 1, g = 0.3, b = 0.3, a = 1} end
+    end
+    return L('normal_status_ok'), {r = 0.3, g = 1, b = 0.3, a = 1}
 end
 
 local function applyTransform()
@@ -1173,6 +1426,7 @@ end
 local function hasPendingBinaryUpdate()
     if not State.asset or State.project.sourcePath == '' then return false end
     if #(State.project.operations or {}) > 0 then return true end
+    if normalPreviewChanged() then return true end
     for _, instance in ipairs(State.project.instances or {}) do
         if instanceRemoved(instance) or not Operations.isIdentity(instance.transform or Operations.newTransform()) then
             return true
@@ -1199,6 +1453,7 @@ local function updateBinary()
             return false, L('mfe_load_failed')
         end
         Operations.applyAll(working, State.project.operations)
+        applyProjectNormals(working)
         local baseFrameCount = working:getTotalFrame() or 0
         for frame = 1, baseFrameCount do
             local reordered, reorderError = reorderBaseFrameInBinary(working, frame)
@@ -1667,6 +1922,9 @@ end
 
 local function selectionChanged()
     normalizeSelection()
+    State.normalPages = {}
+    State.normalPageCache = {}
+    State.normalGeometryCache = {}
     resetTransformDraft()
     applyDraftToPreview()
     State.gizmoDirty = true
@@ -1930,6 +2188,171 @@ local function showFrameWorktree()
     tImGui.TreePop()
 end
 
+local function showNormalSubsetWorktree(frame, subset, hasNormals, normals)
+    local count = State.asset:getTotalVertex(frame, subset) or 0
+    if count <= 0 then return end
+    local label = string.format('%s %d (%d)', L('normal_subset_label'), subset, count)
+    if not tImGui.TreeNodeEx(label .. '##mfeNormalSubset' .. frame .. '_' .. subset, 0) then return end
+
+    tImGui.BeginDisabled(not hasNormals or hasPendingTransform())
+    if tImGui.Button(L('normal_flip_all') .. '##mfeNormalFlipAll' .. frame .. '_' .. subset) then
+        applyNormalAction('flip', 'subset', frame, subset)
+    end
+    tImGui.SameLine()
+    if tImGui.Button(L('normal_apply_all') .. '##mfeNormalApplyAll' .. frame .. '_' .. subset) then
+        applyNormalAction('apply', 'subset', frame, subset)
+    end
+    tImGui.EndDisabled()
+
+    local pageKey = NormalOps.key(frame, subset, 0)
+    local page = State.normalPages[pageKey] or 1
+    local totalPages = math.max(1, math.ceil(count / 100))
+    page = math.max(1, math.min(page, totalPages))
+    if totalPages > 1 then
+        tImGui.BeginDisabled(page <= 1)
+        if tImGui.Button(L('normal_page_previous') .. '##mfeNormalPrevious' .. frame .. '_' .. subset) then
+            page = page - 1
+        end
+        tImGui.EndDisabled()
+        tImGui.SameLine()
+        tImGui.BeginDisabled(page >= totalPages)
+        if tImGui.Button(L('normal_page_next') .. '##mfeNormalNext' .. frame .. '_' .. subset) then
+            page = page + 1
+        end
+        tImGui.EndDisabled()
+        tImGui.SameLine()
+        local first = (page - 1) * 100 + 1
+        local last = math.min(count, first + 99)
+        tImGui.TextDisabled(string.format(L('normal_page_fmt'), page, totalPages, first, last, count))
+    end
+    State.normalPages[pageKey] = page
+    local pageData = normalPageData(frame, subset, page)
+    local geometry = normalGeometryData(frame, subset)
+    tImGui.BeginDisabled(not hasNormals)
+    if tImGui.BeginTable('mfeNormalVertexTable' .. frame .. '_' .. subset, 5,
+            tImGui.Flags('ImGuiTableFlags_Borders', 'ImGuiTableFlags_RowBg', 'ImGuiTableFlags_ScrollY'),
+            {x = 0, y = math.min(#pageData.values * 24 + 30, 260)}) then
+        tImGui.TableSetupColumn(L('normal_col_idx'), tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 30)
+        tImGui.TableSetupColumn('NX', tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 56)
+        tImGui.TableSetupColumn('NY', tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 56)
+        tImGui.TableSetupColumn('NZ', tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 56)
+        tImGui.TableSetupColumn(L('normal_col_status'))
+        tImGui.TableHeadersRow()
+        tImGui.PushItemWidth(52)
+        for offset, value in ipairs(pageData.values) do
+            local vertex = pageData.first + offset - 1
+            tImGui.TableNextRow()
+            tImGui.TableSetColumnIndex(0)
+            tImGui.Text(tostring(vertex))
+            tImGui.TableSetColumnIndex(1)
+            local changedX, nx = tImGui.DragFloat('##mfeNormalX' .. frame .. '_' .. subset .. '_' .. vertex,
+                value.nx or 0, 0.01, 0, 0, '%.3f')
+            tImGui.TableSetColumnIndex(2)
+            local changedY, ny = tImGui.DragFloat('##mfeNormalY' .. frame .. '_' .. subset .. '_' .. vertex,
+                value.ny or 0, 0.01, 0, 0, '%.3f')
+            tImGui.TableSetColumnIndex(3)
+            local changedZ, nz = tImGui.DragFloat('##mfeNormalZ' .. frame .. '_' .. subset .. '_' .. vertex,
+                value.nz or 0, 0.01, 0, 0, '%.3f')
+            tImGui.TableSetColumnIndex(4)
+            local status, statusColor = normalStatusText(value, geometry[vertex])
+            tImGui.PushStyleColor('ImGuiCol_Text', statusColor)
+            tImGui.Text(status)
+            tImGui.PopStyleColor()
+            tImGui.SameLine()
+            if tImGui.SmallButton(L('mfe_normal_flip_short') .. '##mfeNormalFlip' .. frame .. '_' .. subset .. '_' .. vertex) then
+                flipNormalVertex(frame, subset, vertex, value)
+            end
+            tImGui.SameLine()
+            if tImGui.SmallButton(L('normal_apply_short') .. '##mfeNormalApply' .. frame .. '_' .. subset .. '_' .. vertex) then
+                applyNormalVertex(frame, subset, vertex)
+            end
+            if changedX or changedY or changedZ then
+                commitNormalVertex(frame, subset, vertex, {
+                    nx = changedX and nx or value.nx,
+                    ny = changedY and ny or value.ny,
+                    nz = changedZ and nz or value.nz,
+                })
+            end
+        end
+        tImGui.PopItemWidth()
+        tImGui.EndTable()
+    end
+    tImGui.EndDisabled()
+    tImGui.TreePop()
+end
+
+local function showNormalWorktree()
+    if not openWorktree('normals', L('mfe_normals_worktree') .. '##mfeNormalsWorktree') then return end
+    if not State.asset then
+        tImGui.TextWrapped(L('mfe_empty_project_help'))
+        tImGui.TreePop()
+        return
+    end
+    local normals = normalState()
+    local hasNormals = normalHasNormals()
+    local frame = math.max(1, tonumber(State.project.selectedFrame) or 1)
+    local frameCount = State.asset:getTotalFrame() or 0
+    local hasText = hasNormals and L('mfe_normals_yes') or L('mfe_normals_no')
+    tImGui.Text(string.format(L('mfe_has_normals'), hasText))
+    tImGui.BeginDisabled(hasPendingTransform())
+    tImGui.BeginDisabled(normals.mode == 'remove')
+    if tImGui.Button(L('remove_normals') .. '##mfeRemoveNormals') then setNormalMode('remove') end
+    tImGui.EndDisabled()
+    tImGui.SameLine()
+    tImGui.BeginDisabled(normals.mode == 'add' and hasNormals)
+    if tImGui.Button(L('add_normals') .. '##mfeAddNormals') then setNormalMode('add') end
+    tImGui.EndDisabled()
+    tImGui.EndDisabled()
+    tImGui.Separator()
+    tImGui.Text(L('normal_method'))
+    tImGui.PushItemWidth(220)
+    local changed, method = tImGui.Combo('##mfeNormalMethod', normals.normalMethod,
+        {L('normal_method_repair'), L('normal_method_uniform'), L('normal_method_surfaces')})
+    tImGui.PopItemWidth()
+    if changed then normals.normalMethod = method; State.modified = true end
+    if normals.normalMethod == 3 then
+        tImGui.PushItemWidth(140)
+        changed, normals.normalSurfaceAngle = tImGui.DragFloat(
+            L('normal_surface_angle') .. '##mfeNormalSurfaceAngle', normals.normalSurfaceAngle, 1, 1, 89, '%.1f')
+        tImGui.PopItemWidth()
+        if changed then State.modified = true end
+    end
+    tImGui.TextWrapped(L('mfe_normal_frame_scope_hint'))
+    tImGui.TextWrapped(L('mfe_normal_table_hint'))
+    if frame > frameCount then
+        tImGui.TextWrapped(L('mfe_normal_no_target'))
+        tImGui.TreePop()
+        return
+    end
+    local subsetCount = State.asset:getTotalSubset(frame) or 0
+    for subset = 1, subsetCount do
+        local instance = Model.findInstance(State.project, frame, subset)
+        if instance and not instanceRemoved(instance) and not importedInstance(instance) then
+            showNormalSubsetWorktree(frame, subset, hasNormals, normals)
+        end
+    end
+    tImGui.Separator()
+    tImGui.BeginDisabled(not hasNormals or hasPendingTransform())
+    if tImGui.Button(L('mfe_normal_flip_frame') .. '##mfeFlipNormalFrame') then
+        applyNormalAction('flip', 'frame')
+    end
+    tImGui.SameLine()
+    if tImGui.Button(L('mfe_normal_flip_all_frames') .. '##mfeFlipNormalAll') then
+        applyNormalAction('flip', 'all')
+    end
+    tImGui.SameLine()
+    if tImGui.Button(L('mfe_normal_apply_frame') .. '##mfeApplyNormalFrame') then
+        applyNormalAction('apply', 'frame')
+    end
+    tImGui.EndDisabled()
+    tImGui.BeginDisabled(not hasNormals or hasPendingTransform())
+    if tImGui.Button(L('mfe_normal_apply_all_frames') .. '##mfeApplyNormalAll') then
+        applyNormalAction('apply', 'all')
+    end
+    tImGui.EndDisabled()
+    tImGui.TreePop()
+end
+
 local function updateTransformGizmo()
     if not State.gizmoDirty then return end
     State.gizmoDirty = false
@@ -1991,6 +2414,7 @@ local function showOperationsPanel()
         tImGui.Separator()
         showTransformWorktree()
         showFrameWorktree()
+        showNormalWorktree()
         showPrimitiveWorktree()
 
         tImGui.Separator()
@@ -2089,6 +2513,11 @@ function onInitScene()
         treeOpenAlways = tImGui.Flags('ImGuiCond_Always'),
         transform = Operations.newTransform(),
         transformMode = 'position',
+        normalPages = {},
+        normalPageCache = {},
+        normalGeometryCache = {},
+        normalCacheVersion = 0,
+        sourceHasNormals = false,
         openWorktree = 'transform',
         gizmoEntry = {},
         gizmoDirty = false,

@@ -43,8 +43,9 @@ memória e só seja persistida quando o usuário escolher salvar ou exportar.
   instância estática `mesh:new('3d')` por frame/subset.
 - `Apply Transform` confirmará transformações no projeto; `Atualizar binário`
   será responsável por materializá-las no MSH final.
-- Subsets removidos permanecerão no projeto como instâncias desabilitadas e
-  poderão ser restaurados antes da atualização do binário.
+- Subsets removidos permanecerão no projeto como instâncias marcadas com
+  `removed = true` e poderão ser restaurados antes da atualização do binário;
+  `visible` continua sendo um estado independente de renderização.
 - O editor terá projetos com criar, carregar, salvar, desfazer e refazer.
 - A viewport permitirá transformação e rotação diretamente sobre a mesh.
 - A disposição visual seguirá o MeshDebug: operações à esquerda, câmera no
@@ -260,7 +261,8 @@ animação.
 Cada instância deve manter, no mínimo:
 
 - origem (`frame` e `subset` do asset base, ou origem de uma importação externa);
-- estado `enabled`, sem remover imediatamente a entrada do projeto;
+- estados independentes `visible` e `removed`, sem remover imediatamente a
+  entrada do projeto;
 - posição, rotação, escala e pivô da edição;
 - referência ao objeto `mesh:new('3d')` usado somente para a prévia;
 - textura, UV, normais, índices e material necessários para desenhar o subset.
@@ -303,9 +305,9 @@ preview; não deve gerar um MSH temporário para cada arraste.
 Remover um subset no projeto não altera imediatamente o binário base:
 
 - a entrada permanece na lista do projeto;
-- sua instância renderizável fica `enabled = false`;
+- sua instância fica `removed = true` e deixa de ser renderizada;
 - ela deixa de aparecer na viewport;
-- a seleção da entrada mostra o botão `Restaurar`;
+- a linha mostra o botão `+` em vermelho para restauração;
 - restaurar reativa a mesma instância e preserva sua transformação anterior.
 
 Subsets importados externamente seguem a mesma regra de edição e Undo/Redo,
@@ -485,6 +487,12 @@ Migrar o fluxo individual de normais:
 As operações de normais para todas as meshes continuam na Bulk Window do
 MeshDebug.
 
+Primeira entrega do worktree `Normals`: mostra `Has normals`, permite adicionar
+ou remover normais, edita a tabela por paginas de 100 vertices e oferece
+`Flip`/`Apply method` para o subset selecionado, para todos os subsets do frame
+ou para todos os frames. As acoes em lote percorrem todos os vertices do alvo;
+a pagina visivel e apenas uma forma de limitar o custo da GUI.
+
 ## 10. Carregar, combinar e exportar mesh
 
 ### Mesh base
@@ -589,6 +597,7 @@ editor/mesh_frame_operations.lua   # extrusão, revolução, bevel e transforms
 editor/mesh_frame_gizmo.lua        # gizmos por modo de transformação
 editor/mesh_frame_view.lua         # câmera, picking, gizmos e viewport
 editor/mesh_frame_import.lua       # mesh base, frame/subset e materiais
+editor/mesh_frame_normals.lua      # leitura paginada e operações de normais
 ```
 
 Reuso recomendado:
@@ -747,8 +756,10 @@ decisão explícita:
 
 ### Fase 4 - normais e materiais
 
-- editor de normais;
-- flip/recompute/review;
+- editor de normais; **primeira entrega concluida neste milestone**;
+- flip/recompute por subset, frame e todos os frames; **concluido neste
+  milestone**;
+- review e visualizacao de normais;
 - visualização de normais;
 - atualização de tangentes e caches quando necessário;
 - edição básica de texturas e slots de material.

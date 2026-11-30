@@ -57,6 +57,28 @@ function M.setSubsetOrder(instance, order)
     return instance
 end
 
+function M.newNormals()
+    return {
+        mode = 'source',
+        normalMethod = 1,
+        normalSurfaceAngle = 25,
+        edits = {},
+    }
+end
+
+function M.ensureNormals(project)
+    if type(project.normals) ~= 'table' then project.normals = M.newNormals() end
+    local normals = project.normals
+    if normals.mode ~= 'source' and normals.mode ~= 'add' and normals.mode ~= 'remove' then
+        normals.mode = 'source'
+    end
+    if normals.normalMethod ~= 2 and normals.normalMethod ~= 3 then normals.normalMethod = 1 end
+    if type(normals.normalSurfaceAngle) ~= 'number' then normals.normalSurfaceAngle = 25 end
+    normals.normalSurfaceAngle = math.max(1, math.min(89, normals.normalSurfaceAngle))
+    if type(normals.edits) ~= 'table' then normals.edits = {} end
+    return normals
+end
+
 function M.instanceKey(frame, subset)
     return keyPart(frame) .. ':' .. keyPart(M.subsetIndex(subset))
 end
@@ -172,6 +194,7 @@ function M.new()
         name = 'Untitled Mesh Frame Project',
         sourcePath = '',
         operations = {},
+        normals = M.newNormals(),
         frames = {},
         instances = {},
         selectedFrame = 0,
@@ -220,6 +243,17 @@ function M.validate(project)
     assert(type(project.name) == 'string' and project.name ~= '', 'mesh_frame_invalid_name')
     assert(type(project.sourcePath) == 'string', 'mesh_frame_invalid_source')
     if project.operations then assert(type(project.operations) == 'table', 'mesh_frame_invalid_operations') end
+    if project.normals then
+        assert(type(project.normals) == 'table', 'mesh_frame_invalid_normals')
+        assert(project.normals.mode == 'source' or project.normals.mode == 'add' or
+            project.normals.mode == 'remove', 'mesh_frame_invalid_normals')
+        assert(project.normals.normalMethod == 1 or project.normals.normalMethod == 2 or
+            project.normals.normalMethod == 3, 'mesh_frame_invalid_normals')
+        assert(type(project.normals.normalSurfaceAngle) == 'number' and
+            project.normals.normalSurfaceAngle >= 1 and project.normals.normalSurfaceAngle <= 89,
+            'mesh_frame_invalid_normals')
+        assert(type(project.normals.edits) == 'table', 'mesh_frame_invalid_normals')
+    end
     assert(type(project.frames) == 'table', 'mesh_frame_invalid_frames')
     if project.instances then
         assert(type(project.instances) == 'table', 'mesh_frame_invalid_instances')
