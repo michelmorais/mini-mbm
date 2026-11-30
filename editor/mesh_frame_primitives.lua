@@ -111,6 +111,13 @@ function M.definition(kind, values)
         width = number(values.width, 100, 0.001),
         height = number(values.height, 100, 0.001),
         depth = number(values.depth, 100, 0.001),
+        bevel = values.bevel == true,
+        bevelWidth = number(values.bevelWidth, 1, 0.001),
+        bevelRounded = values.bevelRounded == true,
+        bevelSegments = integer(values.bevelSegments, 4, 2, 8),
+        bevelFront = values.bevelFront ~= false,
+        bevelBack = values.bevelBack ~= false,
+        bevelCorners = values.bevelCorners ~= false,
     }
 end
 
@@ -179,6 +186,205 @@ local function addTriangle(indices, first, second, third)
     indices[#indices + 1] = first
     indices[#indices + 1] = second
     indices[#indices + 1] = third
+end
+
+local function addTrianglePoints(vertices, indices, first, second, third)
+    local index = #vertices + 1
+    vertices[index], vertices[index + 1], vertices[index + 2] = first, second, third
+    addTriangle(indices, index, index + 1, index + 2)
+end
+
+local function normalize2(x, y)
+    local length = math.sqrt(x * x + y * y)
+    if length < 0.000000001 then return 0, 0 end
+    return x / length, y / length
+end
+
+local function cubeLoop(halfWidth, halfHeight, radius, cornerSegments)
+    local points = {}
+    if cornerSegments <= 0 or radius <= 0 then
+        local corners = {
+            {-halfWidth, -halfHeight, -1, -1},
+            {halfWidth, -halfHeight, 1, -1},
+            {halfWidth, halfHeight, 1, 1},
+            {-halfWidth, halfHeight, -1, 1},
+        }
+        for _, corner in ipairs(corners) do
+            local nx, ny = normalize2(corner[3], corner[4])
+            points[#points + 1] = {x = corner[1], y = corner[2], nx = nx, ny = ny}
+        end
+    else
+        local corners = {
+            {halfWidth - radius, -halfHeight + radius, -math.pi * 0.5, 0},
+            {halfWidth - radius, halfHeight - radius, 0, math.pi * 0.5},
+            {-halfWidth + radius, halfHeight - radius, math.pi * 0.5, math.pi},
+            {-halfWidth + radius, -halfHeight + radius, math.pi, math.pi * 1.5},
+        }
+        for _, corner in ipairs(corners) do
+            for step = 0, cornerSegments do
+                local t = step / cornerSegments
+                local currentAngle = corner[3] + (corner[4] - corner[3]) * t
+                local nx, ny = math.cos(currentAngle), math.sin(currentAngle)
+                points[#points + 1] = {
+                    x = corner[1] + radius * nx,
+                    y = corner[2] + radius * ny,
+                    nx = nx,
+                    ny = ny,
+                }
+            end
+        end
+    end
+    local perimeter = 0
+    for index, point in ipairs(points) do
+        local nextPoint = points[index == #points and 1 or index + 1]
+        perimeter = perimeter + math.sqrt((nextPoint.x - point.x) ^ 2 + (nextPoint.y - point.y) ^ 2)
+    end
+    local walked = 0
+    for index, point in ipairs(points) do
+        point.u = perimeter > 0 and walked / perimeter or 0
+        local nextPoint = points[index == #points and 1 or index + 1]
+        walked = walked + math.sqrt((nextPoint.x - point.x) ^ 2 + (nextPoint.y - point.y) ^ 2)
+    end
+    return points
+end
+
+local function cubeHasBevel(definition)
+    return definition.bevel and (definition.bevelFront or definition.bevelBack or definition.bevelCorners)
+end
+
+local function cubeBevelWidth(definition)
+    local halfWidth, halfHeight, halfDepth = definition.width * 0.5,
+        definition.height * 0.5, definition.depth * 0.5
+    return math.min(definition.bevelWidth, halfWidth * 0.49, halfHeight * 0.49, halfDepth * 0.49)
+end
+
+local function cubeRing(halfWidth, halfHeight, radius, cornerSegments, z)
+    local ring = cubeLoop(halfWidth, halfHeight, radius, cornerSegments)
+    for _, point in ipairs(ring) do point.z = z end
+    return ring
+end
+
+local function cubeEdgeSteps(definition, enabled)
+    if not enabled then return 0 end
+    return definition.bevelRounded and definition.bevelSegments or 1
+end
+
+local function cubeProfile(definition, face, halfWidth, halfHeight, halfDepth, bevelWidth,
+        cornerSegments, edgeSteps)
+    local rings = {}
+    if edgeSteps == 0 then
+        rings[1] = cubeRing(halfWidth, halfHeight,
+            cornerSegments > 0 and bevelWidth or 0, cornerSegments, face * halfDepth)
+        return rings
+    end
+    for step = 0, edgeSteps do
+        local t = step / edgeSteps
+        local angle = math.pi * 0.5 * t
+        local horizontal = definition.bevelRounded and math.sin(angle) or t
+        local vertical = definition.bevelRounded and 1 - math.cos(angle) or t
+        local ringWidth = halfWidth - bevelWidth + bevelWidth * horizontal
+        local ringHeight = halfHeight - bevelWidth + bevelWidth * horizontal
+        local z = face > 0 and halfDepth - bevelWidth * vertical or
+            -halfDepth + bevelWidth * vertical
+        rings[#rings + 1] = cubeRing(ringWidth, ringHeight,
+            cornerSegments > 0 and bevelWidth or 0, cornerSegments, z)
+    end
+    return rings
+end
+
+local function cubeFacePoint(point, z, halfWidth, halfHeight, normalZ, back)
+    local u = back and 0.5 - point.x / (halfWidth * 2) or 0.5 + point.x / (halfWidth * 2)
+    local v = 0.5 - point.y / (halfHeight * 2)
+    return normalPoint(point.x, point.y, z, u, v, 0, 0, normalZ)
+end
+
+local function cubeBevelPoint(point, z, face, step, steps, rounded)
+    local angle = math.pi * 0.5 * step / steps
+    local horizontal = rounded and math.sin(angle) or step / steps
+    local normalZ = face > 0 and math.cos(angle) or -math.cos(angle)
+    return normalPoint(point.x, point.y, z, point.u, horizontal,
+        point.nx * horizontal, point.ny * horizontal, normalZ)
+end
+
+local function cubeSidePoint(point, z, halfDepth)
+    return normalPoint(point.x, point.y, z, point.u, 0.5 + z / (halfDepth * 2),
+        point.nx, point.ny, 0)
+end
+
+local function addCubeFace(vertices, indices, ring, z, halfWidth, halfHeight, normalZ, back)
+    local center = normalPoint(0, 0, z, 0.5, 0.5, 0, 0, normalZ)
+    for index, point in ipairs(ring) do
+        local nextPoint = ring[index == #ring and 1 or index + 1]
+        local first = cubeFacePoint(point, z, halfWidth, halfHeight, normalZ, back)
+        local second = cubeFacePoint(nextPoint, z, halfWidth, halfHeight, normalZ, back)
+        if back then
+            addTrianglePoints(vertices, indices, center, second, first)
+        else
+            addTrianglePoints(vertices, indices, center, first, second)
+        end
+    end
+end
+
+local function addCubeFrontBevel(vertices, indices, current, nextRing, face, step, steps, rounded)
+    for index, point in ipairs(current) do
+        local nextIndex = index == #current and 1 or index + 1
+        local nextPoint = current[nextIndex]
+        local nextRingPoint = nextRing[index]
+        local nextRingNextPoint = nextRing[nextIndex]
+        local first = cubeBevelPoint(point, point.z, face, step - 1, steps, rounded)
+        local second = cubeBevelPoint(nextRingPoint, nextRingPoint.z, face, step, steps, rounded)
+        local third = cubeBevelPoint(nextRingNextPoint, nextRingNextPoint.z, face, step, steps, rounded)
+        local fourth = cubeBevelPoint(nextPoint, nextPoint.z, face, step - 1, steps, rounded)
+        if face > 0 then
+            addTrianglePoints(vertices, indices, first, second, third)
+            addTrianglePoints(vertices, indices, first, third, fourth)
+        else
+            addTrianglePoints(vertices, indices, first, fourth, third)
+            addTrianglePoints(vertices, indices, first, third, second)
+        end
+    end
+end
+
+local function addCubeSideWalls(vertices, indices, front, back, halfDepth)
+    for index, point in ipairs(front) do
+        local nextIndex = index == #front and 1 or index + 1
+        local nextPoint = front[nextIndex]
+        local backPoint = back[index]
+        local backNextPoint = back[nextIndex]
+        local first = cubeSidePoint(point, point.z, halfDepth)
+        local second = cubeSidePoint(backPoint, backPoint.z, halfDepth)
+        local third = cubeSidePoint(backNextPoint, backNextPoint.z, halfDepth)
+        local fourth = cubeSidePoint(nextPoint, nextPoint.z, halfDepth)
+        addTrianglePoints(vertices, indices, first, second, third)
+        addTrianglePoints(vertices, indices, first, third, fourth)
+    end
+end
+
+local function beveledCube(definition)
+    local halfWidth, halfHeight, halfDepth = definition.width * 0.5,
+        definition.height * 0.5, definition.depth * 0.5
+    local bevelWidth = cubeBevelWidth(definition)
+    local cornerSegments = definition.bevelCorners and
+        (definition.bevelRounded and definition.bevelSegments or 1) or 0
+    local frontSteps = cubeEdgeSteps(definition, definition.bevelFront)
+    local backSteps = cubeEdgeSteps(definition, definition.bevelBack)
+    local front = cubeProfile(definition, 1, halfWidth, halfHeight, halfDepth,
+        bevelWidth, cornerSegments, frontSteps)
+    local back = cubeProfile(definition, -1, halfWidth, halfHeight, halfDepth,
+        bevelWidth, cornerSegments, backSteps)
+    local vertices, indices = {}, {}
+    addCubeFace(vertices, indices, front[1], front[1][1].z, halfWidth, halfHeight, 1, false)
+    addCubeFace(vertices, indices, back[1], back[1][1].z, halfWidth, halfHeight, -1, true)
+    for step = 1, frontSteps do
+        addCubeFrontBevel(vertices, indices, front[step], front[step + 1], 1, step,
+            frontSteps, definition.bevelRounded)
+    end
+    for step = 1, backSteps do
+        addCubeFrontBevel(vertices, indices, back[step], back[step + 1], -1, step,
+            backSteps, definition.bevelRounded)
+    end
+    addCubeSideWalls(vertices, indices, front[#front], back[#back], halfDepth)
+    return vertices, indices
 end
 
 local function addCylinderCap(vertices, indices, radius, y, segments, top)
@@ -355,11 +561,25 @@ local function sphericalSurface(definition)
     return vertices, indices
 end
 
+local function cubeCounts(definition)
+    if not cubeHasBevel(definition) then return 24, 12 end
+    local cornerSegments = definition.bevelCorners and
+        (definition.bevelRounded and definition.bevelSegments or 1) or 0
+    local points = cornerSegments > 0 and 4 * (cornerSegments + 1) or 4
+    local frontSteps = cubeEdgeSteps(definition, definition.bevelFront)
+    local backSteps = cubeEdgeSteps(definition, definition.bevelBack)
+    local edgeSteps = frontSteps + backSteps
+    return points * (12 + 6 * edgeSteps), points * (4 + 2 * edgeSteps)
+end
+
 function M.vertexCount(definition)
     definition = M.definition(definition and definition.kind, definition)
     if definition.kind ~= M.KIND_SPHERE and definition.kind ~= M.KIND_HEMISPHERE then
         if definition.kind == M.KIND_PLANE then return 4 end
-        if definition.kind == M.KIND_CUBE then return 24 end
+        if definition.kind == M.KIND_CUBE then
+            local vertices = cubeCounts(definition)
+            return vertices
+        end
         if definition.kind == M.KIND_CYLINDER then
             return (definition.segments + 1) * 2 +
                 (definition.cap and (definition.segments + 2) * 2 or 0)
@@ -384,7 +604,11 @@ function M.triangleCount(definition)
             (isPole(definition.angleEnd) and 1 or 0)
         return definition.segments * (definition.rings * 2 - poles)
     end
-    if definition.kind == M.KIND_PLANE or definition.kind == M.KIND_CUBE then return 2 * (definition.kind == M.KIND_CUBE and 6 or 1) end
+    if definition.kind == M.KIND_PLANE then return 2 end
+    if definition.kind == M.KIND_CUBE then
+        local _, triangles = cubeCounts(definition)
+        return triangles
+    end
     if definition.kind == M.KIND_CYLINDER then
         return definition.segments * 2 + (definition.cap and definition.segments * 2 or 0)
     end
@@ -412,6 +636,8 @@ function M.generate(definition)
     local vertices, indices
     if definition.kind == M.KIND_PLANE then
         vertices, indices = plane(definition)
+    elseif definition.kind == M.KIND_CUBE and cubeHasBevel(definition) then
+        vertices, indices = beveledCube(definition)
     elseif definition.kind == M.KIND_CYLINDER then
         vertices, indices = cylinder(definition)
     elseif definition.kind == M.KIND_CONE then

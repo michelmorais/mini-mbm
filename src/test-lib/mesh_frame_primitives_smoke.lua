@@ -91,6 +91,10 @@ end
 function onInitScene()
     local ok, errorMessage = pcall(function()
         checkEstimate(Primitives.KIND_CUBE, {width = 20, height = 30, depth = 40}, 24, 12)
+        checkEstimate(Primitives.KIND_CUBE,
+            {width = 100, height = 80, depth = 60, bevel = true, bevelWidth = 8,
+             bevelRounded = true, bevelSegments = 4, bevelFront = true, bevelBack = true,
+             bevelCorners = true}, 1200, 400)
         checkEstimate(Primitives.KIND_PLANE, {width = 20, height = 30}, 4, 2)
         checkEstimate(Primitives.KIND_CYLINDER,
             {radius = 20, height = 40, segments = 12, cap = true}, 54, 48)
@@ -123,6 +127,13 @@ function onInitScene()
         local openPyramid = Primitives.definition(Primitives.KIND_PYRAMID,
             {radius = 20, height = 40, sides = 3, cap = false})
         checkGeometry(openPyramid, 9, 3)
+
+        local beveledCube = Primitives.definition(Primitives.KIND_CUBE,
+            {width = 100, height = 80, depth = 60, bevel = true, bevelWidth = 8,
+             bevelRounded = true, bevelSegments = 4, bevelFront = true, bevelBack = true,
+             bevelCorners = true})
+        checkGeometry(beveledCube, 1200, 400)
+        checkBuild(beveledCube, 1200, 400)
 
         local oversized = Primitives.estimate(Primitives.definition(Primitives.KIND_HEMISPHERE,
             {angleStart = -45, angleEnd = 45, segments = 255, rings = 255}))

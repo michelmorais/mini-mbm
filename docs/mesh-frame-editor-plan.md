@@ -397,7 +397,8 @@ O Image Mesh Editor deve ser usado como referência para:
 Isso não significa importar a semântica de regiões e mapas de altura para o
 novo editor. A primeira entrega deve priorizar:
 
-- bevel de cubo, com largura, segmentos, arredondamento e seleção de faces;
+- bevel de cubo, com largura, bordas frente/topo, verso/base, quinas laterais,
+  arredondamento e de 2 a 8 segmentos de curva;
 - perfil de borda de plano, caso o plano seja convertido em uma superfície com
   espessura;
 - UVs de frente, costas e laterais sem sobreposição acidental.
@@ -808,9 +809,10 @@ decisão explícita:
   memoria;
 - esfera, meia esfera e calota; **terceira fatia concluida neste milestone**, com esfera parametrica, calota por faixa angular, seam UV duplicada, normais radiais e limite de vertices validado;
 - pirâmide; **quarta fatia concluida neste milestone**, com base regular parametrica, UV planar na tampa, UVs laterais por face e normais planas;
+- bevel/chamfer de cubo; **quinta fatia concluida neste milestone**, com largura, bordas frente/topo, verso/base, quinas laterais e arredondamento de 2 a 8 segmentos;
 - toro;
 - UV mapping, seams, flips, escalas e diagnósticos de sobreposição;
-- bevel/chamfer de cubo e borda de plano.
+- borda de plano, caso o plano seja convertido em uma superfície com espessura.
 
 Nesta primeira fatia, a definicao da primitiva e persistida dentro da instancia
 do projeto. O preview MSH temporario e gerado somente durante a sessao e nunca
@@ -866,7 +868,7 @@ O MVP será considerado funcional quando:
 ### Testes puros Lua
 
 - contagem de vértices/índices por primitiva;
-- geracao de esfera, calota e piramide: `src/test-lib/mesh_frame_primitives_smoke.lua` cobre contagem, UVs, seams, winding, normais, roundtrip MSH e limite de vertices;
+- geracao de esfera, calota, piramide e cubo chanfrado: `src/test-lib/mesh_frame_primitives_smoke.lua` cobre contagem, UVs, seams, winding, normais, roundtrip MSH e limite de vertices;
 - winding e orientação das normais;
 - UVs em faixa e costuras duplicadas;
 - esfera/calota sem triângulos inválidos;

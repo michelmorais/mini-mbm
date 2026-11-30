@@ -2457,6 +2457,38 @@ local function showPrimitiveWorktree()
         if changedWidth then State.primitive.width = width end
         if changedHeight then State.primitive.height = height end
         if changedDepth then State.primitive.depth = depth end
+        local bevel = tImGui.Checkbox(L('mfe_cube_bevel') .. '##mfeCubeBevel',
+            State.primitive.bevel == true)
+        if bevel ~= (State.primitive.bevel == true) then State.primitive.bevel = bevel end
+        if State.primitive.bevel then
+            local maximum = math.max(0.001, math.min(width, height, depth) * 0.49)
+            local changedBevelWidth, bevelWidth = tImGui.DragFloat(
+                L('mfe_cube_bevel_width') .. '##mfeCubeBevelWidth',
+                State.primitive.bevelWidth or 1, 0.1, 0.001, maximum, '%.2f', 0)
+            if changedBevelWidth then
+                State.primitive.bevelWidth = math.max(0.001, math.min(maximum, bevelWidth))
+            end
+            local rounded = tImGui.Checkbox(L('mfe_cube_bevel_rounded') .. '##mfeCubeBevelRounded',
+                State.primitive.bevelRounded == true)
+            if rounded ~= (State.primitive.bevelRounded == true) then
+                State.primitive.bevelRounded = rounded
+            end
+            if State.primitive.bevelRounded then
+                local changedSegments, segments = tImGui.SliderInt(
+                    L('mfe_cube_bevel_segments') .. '##mfeCubeBevelSegments',
+                    State.primitive.bevelSegments or 4, 2, 8)
+                if changedSegments then State.primitive.bevelSegments = segments end
+            end
+            State.primitive.bevelFront = tImGui.Checkbox(
+                L('mfe_cube_bevel_front') .. '##mfeCubeBevelFront',
+                State.primitive.bevelFront ~= false)
+            State.primitive.bevelBack = tImGui.Checkbox(
+                L('mfe_cube_bevel_back') .. '##mfeCubeBevelBack',
+                State.primitive.bevelBack ~= false)
+            State.primitive.bevelCorners = tImGui.Checkbox(
+                L('mfe_cube_bevel_corners') .. '##mfeCubeBevelCorners',
+                State.primitive.bevelCorners ~= false)
+        end
     elseif State.primitive.kind == PrimitiveOps.KIND_CYLINDER or
             State.primitive.kind == PrimitiveOps.KIND_CONE then
         tImGui.PushItemWidth(140)
@@ -3059,8 +3091,10 @@ function onInitScene()
         showOrigin = true,
         primitive = {
             kind = 1, target = 1, width = 100, height = 100, depth = 100,
-            radius = 50, height = 100, segments = 24, rings = 16, sides = 4,
-            angleStart = 0, angleEnd = 90,
+            radius = 50, segments = 24, rings = 16, sides = 4,
+            angleStart = 0, angleEnd = 90, bevel = false, bevelWidth = 1,
+            bevelRounded = false, bevelSegments = 4,
+            bevelFront = true, bevelBack = true, bevelCorners = true,
         },
         treeOpenAlways = tImGui.Flags('ImGuiCond_Always'),
         transform = Operations.newTransform(),
