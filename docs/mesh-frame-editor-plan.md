@@ -711,6 +711,8 @@ decisão explícita:
 
 - lista de frames/subsets;
 - adicionar/remover/reordenar/mesclar;
+- reordenação de subset no projeto com histórico e aplicação equivalente no
+  `Update Binary`; **concluído neste milestone**;
 - importar frame/subset;
 - restaurar subset removido enquanto o binário base não for atualizado;
 - atualizar o binário e reconstruir as instâncias de preview;

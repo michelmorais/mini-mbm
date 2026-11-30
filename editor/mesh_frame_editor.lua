@@ -996,11 +996,83 @@ local function setInstanceEnabled(frame, subset, enabled)
     return true
 end
 
+local function moveSelectedSubsetUp()
+    if hasPendingTransform() then return false end
+    local frame = tonumber(State.project.selectedFrame) or 0
+    local subset = tonumber(State.project.selectedSubset) or 0
+    if frame < 1 or subset <= 1 then return false end
+    local current = Model.findInstance(State.project, frame, subset)
+    local previous = Model.findInstance(State.project, frame, subset - 1)
+    if not current or not previous then return false end
+
+    local before = Model.copy(State.project)
+    current.subset, previous.subset = previous.subset, current.subset
+    State.project.selectedSubset = subset - 1
+    local loaded, loadError = reloadProjectAsset()
+    if not loaded then
+        State.project = before
+        reloadProjectAsset()
+        State.status = L('mfe_transform_failed') .. ': ' .. tostring(loadError or '')
+        return false
+    end
+    History.commit(State.history, before)
+    State.modified = true
+    State.gizmoDirty = true
+    showSelectedMarker()
+    State.status = L('mfe_subset_moved')
+    return true
+end
+
+local function destinationSubset(instance)
+    local target = 0
+    for _, candidate in ipairs(State.project.instances or {}) do
+        if candidate.frame == instance.frame and candidate.enabled ~= false and
+                candidate.subset <= instance.subset then
+            target = target + 1
+        end
+    end
+    return target
+end
+
+local function reorderBaseFrameInBinary(working, frame)
+    local entries = {}
+    for _, instance in ipairs(State.project.instances or {}) do
+        local origin = instance.origin
+        if instance.frame == frame and origin and origin.group == 'base' then
+            entries[#entries + 1] = instance
+        end
+    end
+    table.sort(entries, function(left, right) return left.subset < right.subset end)
+    if #entries < 2 then return true end
+
+    local order = {}
+    local total = working:getTotalSubset(frame) or 0
+    for subset = 1, total do order[subset] = subset end
+    for target, instance in ipairs(entries) do
+        local desired = instance.origin.subset
+        local current
+        for position, sourceSubset in ipairs(order) do
+            if sourceSubset == desired then current = position; break end
+        end
+        if not current then return false, L('mfe_import_failed') end
+        while current > target do
+            if not working:moveSubsetUp(frame, current) then return false, L('mfe_import_failed') end
+            order[current], order[current - 1] = order[current - 1], order[current]
+            current = current - 1
+        end
+    end
+    return true
+end
+
 local function hasPendingBinaryUpdate()
     if not State.asset or State.project.sourcePath == '' then return false end
     if #(State.project.operations or {}) > 0 then return true end
     for _, instance in ipairs(State.project.instances or {}) do
         if instance.enabled == false or not Operations.isIdentity(instance.transform or Operations.newTransform()) then
+            return true
+        end
+        if instance.origin and instance.origin.group == 'base' and
+                instance.origin.subset ~= instance.subset then
             return true
         end
     end
@@ -1022,6 +1094,11 @@ local function updateBinary()
             return false, L('mfe_load_failed')
         end
         Operations.applyAll(working, State.project.operations)
+        local baseFrameCount = working:getTotalFrame() or 0
+        for frame = 1, baseFrameCount do
+            local reordered, reorderError = reorderBaseFrameInBinary(working, frame)
+            if not reordered then return false, reorderError or L('mfe_import_failed') end
+        end
         local sourceCache = {}
         local meshGroups = {}
         for _, instance in ipairs(State.project.instances or {}) do
@@ -1063,16 +1140,6 @@ local function updateBinary()
                 end
             end
         end
-        for _, instance in ipairs(State.project.instances or {}) do
-            if not importedInstance(instance) and instance.enabled ~= false and
-                    not Operations.isIdentity(instance.transform) then
-                local transform = Operations.copyTransform(instance.transform)
-                transform.frame = instance.frame
-                transform.subset = instance.subset
-                Operations.apply(working, transform)
-            end
-        end
-
         local removed = {}
         for _, instance in ipairs(State.project.instances or {}) do
             if instance.enabled == false then
@@ -1104,25 +1171,48 @@ local function updateBinary()
         if working:getTotalFrame() == 0 then
             return false, L('mfe_update_binary_failed')
         end
+
+        local importedSubsetInstances = {}
+        for _, instance in ipairs(State.project.instances or {}) do
+            if importedInstance(instance) and not importedMeshInstance(instance) and
+                    instance.enabled ~= false then
+                importedSubsetInstances[#importedSubsetInstances + 1] = instance
+            end
+        end
+        table.sort(importedSubsetInstances, function(left, right)
+            if left.frame == right.frame then return left.subset < right.subset end
+            return left.frame < right.frame
+        end)
+        for _, instance in ipairs(importedSubsetInstances) do
+            local origin = instance.origin
+            local source = sourceCache[origin.path]
+            if instance.frame > working:getTotalFrame() then
+                return false, L('mfe_import_failed') .. ': ' .. L('mfe_invalid_destination_frame')
+            end
+            local copied, copyError = working:copySubsetFrom(instance.frame, source,
+                origin.frame, origin.subset)
+            if not copied or copied == 0 or copied == 4294967295 then
+                copied, copyError = working:copySubsetFromUnskinned(instance.frame, source,
+                    origin.frame, origin.subset)
+            end
+            if not copied or copied == 0 or copied == 4294967295 then
+                return false, L('mfe_import_failed') .. ': ' .. tostring(copyError or origin.path)
+            end
+            local targetSubset = destinationSubset(instance)
+            while copied > targetSubset do
+                if not working:moveSubsetUp(instance.frame, copied) then
+                    return false, L('mfe_import_failed')
+                end
+                copied = copied - 1
+            end
+        end
+
         for _, instance in ipairs(State.project.instances or {}) do
             if importedInstance(instance) and instance.enabled ~= false then
                 local origin = instance.origin
-                local source = sourceCache[origin.path]
-                if instance.frame > working:getTotalFrame() then
-                    return false, L('mfe_import_failed') .. ': ' .. L('mfe_invalid_destination_frame')
-                end
-                local copied = instance.subset
-                local copyError
-                if not importedMeshInstance(instance) then
-                    copied = working:copySubsetFrom(instance.frame, source,
-                        origin.frame, origin.subset)
-                    if not copied or copied == 0 or copied == 4294967295 then
-                        copied, copyError = working:copySubsetFromUnskinned(instance.frame, source,
-                        origin.frame, origin.subset)
-                    end
-                end
+                local copied = destinationSubset(instance)
                 if not copied or copied == 0 or copied == 4294967295 then
-                    return false, L('mfe_import_failed') .. ': ' .. tostring(copyError or origin.path)
+                    return false, L('mfe_import_failed') .. ': ' .. tostring(origin.path)
                 end
                 if not Operations.isIdentity(instance.transform) then
                     local transform = Operations.copyTransform(instance.transform)
@@ -1130,6 +1220,15 @@ local function updateBinary()
                     transform.subset = copied
                     Operations.apply(working, transform)
                 end
+            end
+        end
+        for _, instance in ipairs(State.project.instances or {}) do
+            if not importedInstance(instance) and instance.enabled ~= false and
+                    not Operations.isIdentity(instance.transform) then
+                local transform = Operations.copyTransform(instance.transform)
+                transform.frame = instance.frame
+                transform.subset = destinationSubset(instance)
+                Operations.apply(working, transform)
             end
         end
         return working:save(outputPath, false, false, true)
@@ -1653,6 +1752,12 @@ local function showFrameSubsetList()
                     State.project.selectedSubset = subset
                     selectionChanged()
                 end
+                tImGui.SameLine()
+                tImGui.BeginDisabled(subset <= 1)
+                if tImGui.SmallButton(L('move_subset_up') .. '##mfeSubsetUp' .. frame .. '_' .. subset) then
+                    moveSelectedSubsetUp()
+                end
+                tImGui.EndDisabled()
                 tImGui.SameLine()
                 local actionLabel = removed and L('mfe_restore_subset') or L('mfe_remove_subset')
                 if tImGui.SmallButton(actionLabel .. '##mfeSubsetAction' .. frame .. '_' .. subset) then
