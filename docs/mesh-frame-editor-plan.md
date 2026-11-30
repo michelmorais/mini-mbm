@@ -643,9 +643,10 @@ decisão explícita:
 - fechar nome, atalho e extensão do projeto;
 - inventariar exatamente todos os controles dos worktrees Frame, Transform e
   Normal;
-- estender e provar `loadMeshPreview(mesh, path, frame, subset)`;
+- estender e provar `loadMeshPreview(mesh, path, frame, subset)`; **concluído
+  neste milestone**;
 - provar a criação de uma instância estática por frame/subset sem carregar as
-  animações do asset autoritativo;
+  animações do asset autoritativo; **concluído no nível da API C++/Lua**;
 - definir o contrato de picking e o que é mesh/frame/subset selecionável;
 - criar fixtures pequenas para cada primitiva e cada UV seam.
 
@@ -789,10 +790,10 @@ O MVP será considerado funcional quando:
 
 ## 16. Riscos e dúvidas em aberto
 
-1. **Extração de subset para preview:** `loadMeshPreview` atualmente recebe
-   somente um caminho e carrega a mesh inteira. A nova assinatura precisa
-   extrair um frame/subset estático sem perder UV, normais, índices, textura e
-   material.
+1. **Extração de subset para preview:** resolvido no primeiro spike. A nova
+   assinatura aceita índices Lua 1-based, extrai um frame/subset estático e
+   compacta UV, normais, índices, textura e slots de material. A integração
+   visual do editor ainda será feita na Fase 1/2.
 2. **Divergência da mesh base:** o projeto precisa detectar quando o caminho ou
    conteúdo do binário base mudou antes de reaplicar referências `frame/subset`.
 3. **Topologia do bevel:** bevel de cubo/plane é viável no MVP; bevel arbitrário
@@ -811,17 +812,17 @@ O MVP será considerado funcional quando:
 9. **Revolução/extrusão:** definir o conjunto mínimo de edição de perfil e se o
    perfil será salvo como dado paramétrico ou somente como geometria gerada.
 
-## 17. Handoff para implementação
+## 17. Handoff para a próxima fase
 
-Antes de iniciar código de produção, a próxima rodada deve fechar os itens 1,
-2, 4, 5, 7 e 8 acima e produzir:
+Com o spike de preview concluído, a próxima rodada deve fechar os itens 2, 4,
+5, 7 e 8 acima e produzir:
 
 - um mockup do layout;
 - um exemplo de projeto mínimo;
 - uma tabela de contrato de cada primitiva e UV;
 - fixtures de exportação/reload;
 - o inventário final dos controles a retirar do MeshDebug;
-- a decisão documentada sobre a extração de preview por frame/subset;
+- a integração do preview por frame/subset ao modelo de instâncias do editor;
 - a matriz de launcher/build por plataforma, incluindo CMake, Linux, macOS,
   Windows e a decisão para Android/iOS.
 

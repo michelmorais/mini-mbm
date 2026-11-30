@@ -145,6 +145,21 @@ namespace mbm
         return object.finishLoad(fileName);
     }
 
+    bool MESH_EDITOR_ACCESS::loadPreview(MESH &object, const char *fileName,
+                                         const uint32_t frameIndex, const uint32_t subsetIndex)
+    {
+        object.release();
+        if (!fileName)
+            return true;
+        auto candidate = MESH_MANAGER::getInstance()->loadUncachedPreviewSubset(
+            fileName, &object, frameIndex, subsetIndex);
+        if (!candidate)
+            return false;
+        object.editorPreviewMesh = std::move(candidate);
+        object.mesh = object.editorPreviewMesh.get();
+        return object.finishLoad(fileName);
+    }
+
     bool MESH::load(const char *fileName)
     {
         if (this->mesh)

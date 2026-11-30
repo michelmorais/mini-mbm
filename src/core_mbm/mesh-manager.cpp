@@ -14137,6 +14137,104 @@ namespace mbm
         return this->loadV11(fileNamePath);
     }
 
+    bool MESH_MBM::loadPreviewSubset(const char *fileNamePath, RENDERIZABLE * /*renderizable*/,
+                                     const uint32_t frameIndex, const uint32_t subsetIndex)
+    {
+        MESH_LOAD_INTERMEDIATE_V11 intermediate;
+        std::string error;
+        const std::string resolvedPath = util::resolveFilePath(fileNamePath);
+        if (!parse_v11_intermediate(resolvedPath.c_str(), intermediate, error))
+            return log_util::onFailed(nullptr, __FILE__, __LINE__, "%s [%s]", error.c_str(), fileNamePath);
+        if (frameIndex >= intermediate.frames.size())
+            return log_util::onFailed(nullptr, __FILE__, __LINE__,
+                                      "preview frame index %u is out of range [%s]",
+                                      frameIndex + 1, fileNamePath);
+
+        IntermediateFrameV11 &sourceFrame = intermediate.frames[frameIndex];
+        if (subsetIndex >= sourceFrame.subsets.size())
+            return log_util::onFailed(nullptr, __FILE__, __LINE__,
+                                      "preview subset index %u is out of range for frame %u [%s]",
+                                      subsetIndex + 1, frameIndex + 1, fileNamePath);
+
+        const IntermediateSubsetV11 &sourceSubset = sourceFrame.subsets[subsetIndex];
+        const int32_t vertexStart = sourceSubset.vertexStart;
+        const int32_t vertexCount = sourceSubset.vertexCount;
+        const int32_t indexStart = sourceSubset.indexStart;
+        const int32_t indexCount = sourceSubset.indexCount;
+        if (vertexStart < 0 || vertexCount < 0 ||
+            static_cast<uint64_t>(vertexStart) + static_cast<uint64_t>(vertexCount) > sourceFrame.vertexCount)
+            return log_util::onFailed(nullptr, __FILE__, __LINE__,
+                                      "preview subset vertex range is invalid [%s]", fileNamePath);
+        if (indexStart < 0 || indexCount < 0 ||
+            static_cast<uint64_t>(indexStart) + static_cast<uint64_t>(indexCount) > sourceFrame.indexCount)
+            return log_util::onFailed(nullptr, __FILE__, __LINE__,
+                                      "preview subset index range is invalid [%s]", fileNamePath);
+
+        IntermediateFrameV11 previewFrame;
+        previewFrame.vertexCount = static_cast<uint32_t>(vertexCount);
+        previewFrame.hasNormal = sourceFrame.hasNormal;
+        previewFrame.hasUv = sourceFrame.hasUv;
+        previewFrame.position = std::make_unique<VEC3[]>(previewFrame.vertexCount);
+        std::copy_n(sourceFrame.position.get() + vertexStart, previewFrame.vertexCount,
+                    previewFrame.position.get());
+        if (previewFrame.hasNormal && sourceFrame.normal)
+        {
+            previewFrame.normal = std::make_unique<VEC3[]>(previewFrame.vertexCount);
+            std::copy_n(sourceFrame.normal.get() + vertexStart, previewFrame.vertexCount,
+                        previewFrame.normal.get());
+        }
+        if (previewFrame.hasUv && sourceFrame.uv)
+        {
+            previewFrame.uv = std::make_unique<VEC2[]>(previewFrame.vertexCount);
+            std::copy_n(sourceFrame.uv.get() + vertexStart, previewFrame.vertexCount,
+                        previewFrame.uv.get());
+        }
+
+        previewFrame.indexCount = static_cast<uint32_t>(indexCount);
+        if (previewFrame.indexCount > 0)
+        {
+            if (!sourceFrame.index)
+                return log_util::onFailed(nullptr, __FILE__, __LINE__,
+                                          "preview subset has no source index buffer [%s]", fileNamePath);
+            previewFrame.index = std::make_unique<uint16_t[]>(previewFrame.indexCount);
+            for (uint32_t index = 0; index < previewFrame.indexCount; ++index)
+            {
+                const uint16_t sourceIndex = sourceFrame.index[indexStart + index];
+                if (sourceIndex < static_cast<uint32_t>(vertexStart) ||
+                    sourceIndex >= static_cast<uint32_t>(vertexStart + vertexCount))
+                    return log_util::onFailed(nullptr, __FILE__, __LINE__,
+                                              "preview subset index references a different vertex range [%s]",
+                                              fileNamePath);
+                previewFrame.index[index] = static_cast<uint16_t>(sourceIndex - vertexStart);
+            }
+        }
+
+        IntermediateSubsetV11 previewSubset = sourceSubset;
+        previewSubset.vertexStart = 0;
+        previewSubset.indexStart = 0;
+        previewFrame.subsets.push_back(std::move(previewSubset));
+
+        intermediate.frames.clear();
+        intermediate.frames.push_back(std::move(previewFrame));
+
+        // A preview is deliberately static. The authoring MeshDebug asset remains the source of
+        // truth for skeletal, articulated, facial and frame-animation payloads.
+        intermediate.infoPhysics.release();
+        intermediate.infoAnimation.release();
+        intermediate.autoplayAnimation = {};
+        intermediate.articulatedParts.clear();
+        intermediate.articulatedClips.clear();
+        intermediate.canonicalSkeleton = {};
+        intermediate.canonicalWeights = {};
+        intermediate.canonicalAnimations = {};
+        intermediate.canonicalSockets = {};
+        intermediate.facialAsset = {};
+        intermediate.normalMapFrames.clear();
+        intermediate.normalMapMaterials.clear();
+
+        return this->finishLoadFromIntermediate(intermediate, fileNamePath);
+    }
+
     // Main-thread-only GPU-finish half of loading a v11 mesh (async loading). Consumes
     // the pure-CPU MESH_LOAD_INTERMEDIATE_V11 that parse_v11_intermediate produced (on the calling
     // thread for loadV11, on a worker thread for loadAsync) and does everything that touches the GPU
@@ -14451,6 +14549,17 @@ namespace mbm
     {
         std::unique_ptr<MESH_MBM> mesh(new MESH_MBM());
         if (!mesh->load(fileName, renderizable))
+            return nullptr;
+        return mesh;
+    }
+
+    std::unique_ptr<MESH_MBM> MESH_MANAGER::loadUncachedPreviewSubset(const char *fileName,
+                                                                       RENDERIZABLE *renderizable,
+                                                                       const uint32_t frameIndex,
+                                                                       const uint32_t subsetIndex)
+    {
+        std::unique_ptr<MESH_MBM> mesh(new MESH_MBM());
+        if (!mesh->loadPreviewSubset(fileName, renderizable, frameIndex, subsetIndex))
             return nullptr;
         return mesh;
     }

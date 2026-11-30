@@ -2270,6 +2270,14 @@ restoration. This operation belongs to the `meshDebug` factory table, not to
 `mesh` objects or the public C++ `MESH` API. Normal `mesh:load` retains the shared
 cache behavior and the usual skeletal initialization path.
 
+`meshDebug:loadMeshPreview(mesh, path, index_frame, index_subset)` is the static
+preview form. Both indices are required together and are one-based. The runtime
+loads only that frame/subset, compacting its vertices, indices, normals, UVs and
+material texture slots into one renderable subset. Skeletal, articulated, facial
+and frame-animation payloads are intentionally omitted; the original MeshDebug
+asset remains authoritative for those data. The function returns `false` when the
+source or indices are invalid. Passing only one index is a Lua argument error.
+
 
 The editor-only `meshDebug` object exposes Mesh V11 authoring operations.
 

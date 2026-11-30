@@ -62,6 +62,7 @@ namespace mbm
     class RENDERIZABLE_TO_TARGET;
     class SHADER;
     class MESH_MBM;
+    class MESH_EDITOR_ACCESS;
     class ARTICULATED_ANIMATION_PLAYER;
     class SKELETAL_ANIMATION_PLAYER;
     struct IMAGE_RESOURCE;
@@ -918,12 +919,17 @@ namespace mbm
         API_IMPL const util::DYNAMIC_SHAPE* getInfoShape()const;
         
       private:
+        friend class MESH_EDITOR_ACCESS;
         MESH_MBM();
         bool buildArticulatedTransformMatrix(const ARTICULATED_ANIMATION_PLAYER &player,
                                              const uint32_t frameIndex, const uint32_t subsetIndex,
                                              MATRIX *out) const noexcept;
         bool load(const char *fileNamePath);
         bool load(const char *fileNamePath, RENDERIZABLE *renderizable);
+        // Builds a static one-frame/one-subset runtime preview. The source file remains the
+        // authoritative asset; animation, skeleton, articulated and facial payloads are omitted.
+        bool loadPreviewSubset(const char *fileNamePath, RENDERIZABLE *renderizable,
+                               uint32_t frameIndex, uint32_t subsetIndex);
         // Reads the v11 section/TLV format. This is the only mesh format - it backs
         // load()/MESH_MANAGER::load() directly.
         bool loadV11(const char *fileNamePath);
@@ -1059,6 +1065,12 @@ namespace mbm
     {
       private:
         static MESH_MANAGER *instanceMeshManager;
+        friend class MESH_EDITOR_ACCESS;
+
+        std::unique_ptr<MESH_MBM> loadUncachedPreviewSubset(const char *fileName,
+                                                            RENDERIZABLE *renderizable,
+                                                            uint32_t frameIndex,
+                                                            uint32_t subsetIndex);
 
       public:
 

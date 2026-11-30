@@ -4980,7 +4980,23 @@ namespace mbm
     int onLoadMeshPreviewMeshDebugLua(lua_State *lua)
     {
         MESH *object = getMeshFromRawTable(lua, 1, 2);
+        luaL_argcheck(lua, lua_gettop(lua) <= 5, 5, "expected mesh, path, optional frame and subset");
         const char *path = luaL_optstring(lua, 3, nullptr);
+        const bool hasFrame = lua_gettop(lua) >= 4 && !lua_isnil(lua, 4);
+        const bool hasSubset = lua_gettop(lua) >= 5 && !lua_isnil(lua, 5);
+        if (hasFrame != hasSubset)
+            return luaL_error(lua, "frame and subset must be provided together");
+        if (hasFrame)
+        {
+            luaL_argcheck(lua, path != nullptr, 3, "path is required for a frame/subset preview");
+            const lua_Integer frame = luaL_checkinteger(lua, 4);
+            const lua_Integer subset = luaL_checkinteger(lua, 5);
+            luaL_argcheck(lua, frame > 0, 4, "frame index must be one-based");
+            luaL_argcheck(lua, subset > 0, 5, "subset index must be one-based");
+            lua_pushboolean(lua, MESH_EDITOR_ACCESS::loadPreview(
+                *object, path, static_cast<uint32_t>(frame - 1), static_cast<uint32_t>(subset - 1)));
+            return 1;
+        }
         lua_pushboolean(lua, MESH_EDITOR_ACCESS::loadPreview(*object, path));
         return 1;
     }
