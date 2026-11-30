@@ -108,7 +108,12 @@ end
 function M.build(factory, definition)
     assert(type(factory) == 'function', 'mesh_frame_primitive_factory_missing')
     definition = M.definition(definition and definition.kind, definition)
-    local vertices, indices = definition.kind == M.KIND_PLANE and plane(definition) or cube(definition)
+    local vertices, indices
+    if definition.kind == M.KIND_PLANE then
+        vertices, indices = plane(definition)
+    else
+        vertices, indices = cube(definition)
+    end
     local asset = factory()
     assert(asset:addFrame(3), 'mesh_frame_primitive_frame_failed')
     local subset = asset:addSubSet(1)
