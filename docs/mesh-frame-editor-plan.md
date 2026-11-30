@@ -801,13 +801,19 @@ decisão explícita:
 
 ### Fase 5 - primitivas e UVs
 
-- plano e cubo;
+- plano e cubo; **primeira fatia concluida neste milestone**, com definicao
+  parametrica, UVs em `[0, 1]`, normais e preview reconstruido em memoria;
 - cilindro e cone;
 - esfera, meia esfera e calota;
 - pirâmide;
 - toro;
 - UV mapping, seams, flips, escalas e diagnósticos de sobreposição;
 - bevel/chamfer de cubo e borda de plano.
+
+Nesta primeira fatia, a definicao da primitiva e persistida dentro da instancia
+do projeto. O preview MSH temporario e gerado somente durante a sessao e nunca
+e usado como `origin.path`. A exportacao da primitiva para o `Update Binary`
+sera habilitada apenas quando a etapa de combinacao da geometria estiver pronta.
 
 ### Fase 6 - revolução e extrusão
 

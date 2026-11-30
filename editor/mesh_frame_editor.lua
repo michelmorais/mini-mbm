@@ -36,6 +36,7 @@ local Operations = require 'mesh_frame_operations'
 local FrameGizmo = require 'mesh_frame_gizmo'
 local NormalOps = require 'mesh_frame_normals'
 local NormalVisual = require 'mesh_frame_normal_visual'
+local PrimitiveOps = require 'mesh_frame_primitives'
 local State
 
 local function instanceSubset(instance)
@@ -64,6 +65,10 @@ end
 
 local function instanceRenderable(instance)
     return instanceVisible(instance) and not instanceRemoved(instance)
+end
+
+local function primitiveInstance(instance)
+    return instance and instance.origin and instance.origin.group == 'primitive'
 end
 
 local function instanceViewportRenderable(instance)
@@ -312,6 +317,13 @@ local function destroyPreview()
     for _, path in pairs(State.externalPreviewPaths or {}) do os.remove(path) end
     State.externalPreviewPaths = {}
     State.externalSourceHasNormals = {}
+    for _, path in pairs(State.primitivePreviewPaths or {}) do
+        dpCall(function() meshDebug:fakeRelease(path) end)
+        os.remove(path)
+    end
+    State.primitiveAssets = {}
+    State.primitiveInstanceBounds = {}
+    State.primitivePreviewPaths = {}
     State.hoveredSubset = nil
     State.hoveredFrame = false
     State.tableHoverFrame = nil
@@ -400,9 +412,14 @@ frameBounds = function(frame)
     if frame > baseFrameCount then
         local result = {subsets = {}, all = nil}
         for _, instance in ipairs(State.project.instances or {}) do
-            if instanceFrame(instance) == frame and importedInstance(instance) then
+            if instanceFrame(instance) == frame and
+                    (importedInstance(instance) or primitiveInstance(instance)) then
                 local bounds = State.externalInstanceBounds and
                     State.externalInstanceBounds[Model.instanceKey(instanceFrame(instance), instanceSubset(instance))]
+                if primitiveInstance(instance) then
+                    bounds = State.primitiveInstanceBounds and
+                        State.primitiveInstanceBounds[Model.instanceKey(instanceFrame(instance), instanceSubset(instance))]
+                end
                 if bounds then
                     result.subsets[instanceSubset(instance)] = bounds
                     result.all = mergeBounds(result.all, bounds)
@@ -467,8 +484,10 @@ local function projectFrameSubsetCount(frame)
     local count = 0
     local baseFrameCount = State.asset and (State.asset:getTotalFrame() or 0) or 0
     if State.asset and frame <= baseFrameCount then count = State.asset:getTotalSubset(frame) or 0 end
-    for _, instance in ipairs(importedInstancesForFrame(frame)) do
-        count = math.max(count, instanceSubset(instance))
+    for _, instance in ipairs(State.project.instances or {}) do
+        if (importedInstance(instance) or primitiveInstance(instance)) and instanceFrame(instance) == frame then
+            count = math.max(count, instanceSubset(instance))
+        end
     end
     return count
 end
@@ -486,6 +505,10 @@ sourceBoundsForInstance = function(instance)
     if importedInstance(instance) then
         return State.externalInstanceBounds and
             State.externalInstanceBounds[Model.instanceKey(instanceFrame(instance), instanceSubset(instance))]
+    end
+    if primitiveInstance(instance) then
+        return State.primitiveInstanceBounds and
+            State.primitiveInstanceBounds[Model.instanceKey(instanceFrame(instance), instanceSubset(instance))]
     end
     local origin = instance.origin
     local sourceFrame = origin and origin.group == 'base' and origin.frame or instanceFrame(instance)
@@ -910,6 +933,20 @@ local function resetCameraView()
     applyCamera()
 end
 
+local function buildPrimitivePreview(instance)
+    local key = Model.instanceKey(instanceFrame(instance), instanceSubset(instance))
+    local asset, buildError = dpCall(function()
+        return PrimitiveOps.build(function() return meshDebug:new() end, instance.primitive)
+    end)
+    if not asset then return nil, tostring(buildError or L('mfe_preview_failed')) end
+    local path, saveError = saveAssetPreview(asset)
+    if not path then return nil, tostring(saveError or L('mfe_preview_failed')) end
+    State.primitiveAssets[key] = asset
+    State.primitivePreviewPaths[key] = path
+    State.primitiveInstanceBounds[key] = boundsOfAsset(asset, 1, 1)
+    return asset, path
+end
+
 local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath, fitCamera)
     destroyPreview()
     State.asset = asset
@@ -919,6 +956,9 @@ local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath
     State.externalInstanceBounds = {}
     State.externalPreviewPaths = {}
     State.externalSourceHasNormals = {}
+    State.primitiveAssets = {}
+    State.primitiveInstanceBounds = {}
+    State.primitivePreviewPaths = {}
     State.assetBounds = cacheAllFrameBounds()
     local frameCount = asset:getTotalFrame() or 0
     Model.syncInstances(State.project, frameCount, function(frame)
@@ -935,7 +975,16 @@ local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath
         local sourceFrame = origin and origin.group == 'base' and origin.frame or instanceFrame(instance)
         local sourceSubset = origin and origin.group == 'base' and origin.subset or instanceSubset(instance)
         local sourceAsset = asset
-        if importedInstance(instance) then
+        if primitiveInstance(instance) then
+            sourceFrame, sourceSubset = 1, 1
+            sourceAsset, instancePreviewPath = buildPrimitivePreview(instance)
+            if not sourceAsset then
+                local message = L('mfe_preview_failed')
+                setStatus(message, true)
+                destroyPreview()
+                return false, message
+            end
+        elseif importedInstance(instance) then
             local sourcePath = instance.origin.path
             instancePreviewPath = sourcePath
             sourceFrame = instance.origin.frame
@@ -1004,6 +1053,9 @@ local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath
         end
     end
     for _, bounds in pairs(State.externalInstanceBounds) do
+        State.assetBounds = mergeBounds(State.assetBounds, bounds)
+    end
+    for _, bounds in pairs(State.primitiveInstanceBounds) do
         State.assetBounds = mergeBounds(State.assetBounds, bounds)
     end
     State.assetBounds = finalizeBounds(State.assetBounds)
@@ -1114,6 +1166,7 @@ local function normalTargetRef(frame, subset)
     if not State.asset or frame < 1 or subset < 1 then return nil end
     local instance = Model.findInstance(State.project, frame, subset)
     if not instance or instanceRemoved(instance) then return nil end
+    if primitiveInstance(instance) then return nil end
     local origin = instance.origin
     if importedInstance(instance) then
         local sourcePath = origin and origin.path
@@ -1619,6 +1672,7 @@ local function hasPendingBinaryUpdate()
     if #(State.project.operations or {}) > 0 then return true end
     if normalPreviewChanged() then return true end
     for _, instance in ipairs(State.project.instances or {}) do
+        if primitiveInstance(instance) and not instanceRemoved(instance) then return true end
         if instanceRemoved(instance) or not Operations.isIdentity(instance.transform or Operations.newTransform()) then
             return true
         end
@@ -1633,6 +1687,12 @@ local function updateBinary()
     if not State.asset or State.project.sourcePath == '' then
         State.status = L('mfe_update_binary_failed') .. ': ' .. L('mfe_no_source')
         return false
+    end
+    for _, instance in ipairs(State.project.instances or {}) do
+        if primitiveInstance(instance) and not instanceRemoved(instance) then
+            State.status = L('mfe_primitive_binary_pending')
+            return false
+        end
     end
     local outputPath = mbm.saveFile('mesh-frame-updated.msh', 'msh')
     if not outputPath or outputPath == '' then return false end
@@ -2199,6 +2259,42 @@ local function showSelectionContext()
     tImGui.PopItemWidth()
 end
 
+local function createPrimitive()
+    if hasPendingTransform() then return false end
+    if not State.asset then
+        setWarningStatus(L('mfe_import_failed') .. ': ' .. L('mfe_no_source'))
+        return false
+    end
+    if State.primitive.kind ~= PrimitiveOps.KIND_CUBE and
+            State.primitive.kind ~= PrimitiveOps.KIND_PLANE then
+        State.status = L('mfe_primitive_pending')
+        return false
+    end
+    local targetIsFrame = State.primitive.target == 1
+    local targetFrame = targetIsFrame and projectFrameCount() + 1 or
+        math.max(1, State.project.selectedFrame or 1)
+    local targetSubset = targetIsFrame and 1 or projectFrameSubsetCount(targetFrame) + 1
+    local definition = PrimitiveOps.definition(State.primitive.kind, State.primitive)
+    local instance = Model.newPrimitiveInstance(targetFrame, targetSubset, definition)
+    local before = Model.copy(State.project)
+    State.project.instances[#State.project.instances + 1] = instance
+    State.project.selectedFrame = targetFrame
+    State.project.selectedSubset = targetSubset
+    local loaded, loadError = reloadProjectAsset()
+    if not loaded then
+        State.project = before
+        reloadProjectAsset()
+        State.status = L('mfe_preview_failed') .. ': ' .. tostring(loadError or '')
+        return false
+    end
+    History.commit(State.history, before)
+    State.modified = true
+    State.status = L('mfe_primitive_created')
+    showSelectedMarker()
+    State.gizmoDirty = true
+    return true
+end
+
 local function showPrimitiveWorktree()
     if not openWorktree('primitive', L('mfe_add_primitive') .. '##mfePrimitiveWorktree') then return end
     tImGui.Text(L('mfe_primitive_type'))
@@ -2215,10 +2311,34 @@ local function showPrimitiveWorktree()
     })
     if changedTarget then State.primitive.target = target end
     tImGui.PopItemWidth()
-    tImGui.BeginDisabled(true)
-    tImGui.Button(L('mfe_create_primitive'))
+    if State.primitive.kind == PrimitiveOps.KIND_CUBE then
+        tImGui.PushItemWidth(140)
+        local changedWidth, width = tImGui.DragFloat(L('mfe_primitive_width') .. '##mfePrimitiveWidth',
+            State.primitive.width, 1, 0.001, 0, '%.2f', 0)
+        local changedHeight, height = tImGui.DragFloat(L('mfe_primitive_height') .. '##mfePrimitiveHeight',
+            State.primitive.height, 1, 0.001, 0, '%.2f', 0)
+        local changedDepth, depth = tImGui.DragFloat(L('mfe_primitive_depth') .. '##mfePrimitiveDepth',
+            State.primitive.depth, 1, 0.001, 0, '%.2f', 0)
+        tImGui.PopItemWidth()
+        if changedWidth then State.primitive.width = width end
+        if changedHeight then State.primitive.height = height end
+        if changedDepth then State.primitive.depth = depth end
+    elseif State.primitive.kind == PrimitiveOps.KIND_PLANE then
+        tImGui.PushItemWidth(140)
+        local changedWidth, width = tImGui.DragFloat(L('mfe_primitive_width') .. '##mfePrimitiveWidth',
+            State.primitive.width, 1, 0.001, 0, '%.2f', 0)
+        local changedHeight, height = tImGui.DragFloat(L('mfe_primitive_height') .. '##mfePrimitiveHeight',
+            State.primitive.height, 1, 0.001, 0, '%.2f', 0)
+        tImGui.PopItemWidth()
+        if changedWidth then State.primitive.width = width end
+        if changedHeight then State.primitive.height = height end
+    end
+    local supported = State.primitive.kind == PrimitiveOps.KIND_CUBE or
+        State.primitive.kind == PrimitiveOps.KIND_PLANE
+    tImGui.BeginDisabled(not State.asset or hasPendingTransform() or not supported)
+    if tImGui.Button(L('mfe_create_primitive')) then createPrimitive() end
     tImGui.EndDisabled()
-    tImGui.TextDisabled(L('mfe_primitive_pending'))
+    if not supported then tImGui.TextDisabled(L('mfe_primitive_pending')) end
     tImGui.TreePop()
 end
 
@@ -2735,7 +2855,7 @@ function onInitScene()
         modified = false,
         status = L('mfe_welcome'),
         showOrigin = true,
-        primitive = {kind = 1, target = 1},
+        primitive = {kind = 1, target = 1, width = 100, height = 100, depth = 100},
         treeOpenAlways = tImGui.Flags('ImGuiCond_Always'),
         transform = Operations.newTransform(),
         transformMode = 'position',
@@ -2747,6 +2867,9 @@ function onInitScene()
         sourceHasNormals = false,
         externalSourceHasNormals = {},
         externalPreviewPaths = {},
+        primitiveAssets = {},
+        primitiveInstanceBounds = {},
+        primitivePreviewPaths = {},
         openWorktree = 'transform',
         gizmoEntry = {},
         gizmoDirty = false,

@@ -135,6 +135,13 @@ function M.newImportedInstance(frame, subset, path, sourceFrame, sourceSubset)
     return instance
 end
 
+function M.newPrimitiveInstance(frame, subset, definition)
+    local instance = M.newInstance(frame, subset)
+    instance.origin = {group = 'primitive', frame = 1, subset = 1}
+    instance.primitive = copy(definition)
+    return instance
+end
+
 function M.setBaseOrigin(instance, path, group)
     local destination = M.ensureDestination(instance)
     instance.origin = {
@@ -297,12 +304,17 @@ function M.validate(project)
             if instance.origin then
                 assert(type(instance.origin) == 'table', 'mesh_frame_invalid_instance_origin')
                 assert(instance.origin.kind == nil, 'mesh_frame_legacy_origin')
-                assert(type(instance.origin.path) == 'string' and instance.origin.path ~= '',
-                    'mesh_frame_invalid_instance_origin')
                 assert(type(instance.origin.frame) == 'number' and instance.origin.frame >= 1,
                     'mesh_frame_invalid_instance_origin')
                 assert(type(instance.origin.subset) == 'number' and instance.origin.subset >= 1,
                     'mesh_frame_invalid_instance_origin')
+                if instance.origin.group == 'primitive' then
+                    assert(type(instance.primitive) == 'table' and type(instance.primitive.kind) == 'number',
+                        'mesh_frame_invalid_primitive')
+                else
+                    assert(type(instance.origin.path) == 'string' and instance.origin.path ~= '',
+                        'mesh_frame_invalid_instance_origin')
+                end
                 if instance.origin.group ~= nil then
                     assert(type(instance.origin.group) == 'string',
                         'mesh_frame_invalid_instance_origin')
