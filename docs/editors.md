@@ -14,13 +14,14 @@ engine's normal `--scene` option.
 | Editor | Script | Shortcut | Documentation | Coverage |
 |---|---|---|---|---|
 | Asset Packager | `asset_packager.lua` | `asset_packager` | This inventory | Inventory only |
+| Attachments Editor | `attachments_editor.lua` | `attachments_editor` | [Attachments constraints](attachments-constraints.md) | Guide |
 | Facial Rig Editor | `facial_rig_editor.lua` | `facial_rig_editor` | [Facial Rig Editor](facial-rig-editor.md) | Guide |
 | Font Maker | `font_maker.lua` | `font_maker` | This inventory | Inventory only |
 | GUI Editor | `gui_editor.lua` | `gui_editor` | This inventory | Inventory only |
 | Image Mesh Editor | `image_mesh_editor.lua` | `imesh` | [Image Mesh Editor](image-mesh-editor.md) | Guide |
 | Interaction Animation Editor | `interaction_animation_editor.lua` | `interaction_animation_editor` | [Interaction Animation Editor](interaction-animation-editor.md) | Guide |
 | Mesh Debug | `mesh_debug.lua` | `mesh_debug` | [Mesh Simplification](mesh-simplification.md), [Mesh Audit](mesh-audit.md), [Mesh Debug capture](mesh-debug-auto-capture.md) | Related guides |
-| Mesh Frame Editor | `mesh_frame_editor.lua` | `mesh_frame_editor` | [Mesh Frame Editor plan](mesh-frame-editor-plan.md) | Initial project shell |
+| Mesh Frame Editor | `mesh_frame_editor.lua` | `mesh_frame_editor` | [Mesh Frame Editor plan](mesh-frame-editor-plan.md) | Plan + primitive milestone |
 | Articulated Mesh Editor | `mesh_maker_articulated.lua` | `mesh_articulated` | [Articulated Mesh Editor](articulated-mesh-editor.md) | Guide |
 | Mesh Texture Paint Editor | `mesh_texture_paint_editor.lua` | `mesh_texture_paint_editor` | [Mesh Texture Paint Editor](mesh-texture-paint-editor.md) | Guide |
 | Mesh-to-Sprite Editor | `mesh_to_sprite_editor.lua` | `mesh_to_sprite_editor` | [Mesh-to-Sprite Editor](mesh-to-sprite-editor.md) | Guide |

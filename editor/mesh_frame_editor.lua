@@ -2397,7 +2397,9 @@ local function createPrimitive()
     if State.primitive.kind ~= PrimitiveOps.KIND_CUBE and
             State.primitive.kind ~= PrimitiveOps.KIND_CYLINDER and
             State.primitive.kind ~= PrimitiveOps.KIND_CONE and
-            State.primitive.kind ~= PrimitiveOps.KIND_PLANE then
+            State.primitive.kind ~= PrimitiveOps.KIND_PLANE and
+            State.primitive.kind ~= PrimitiveOps.KIND_SPHERE and
+            State.primitive.kind ~= PrimitiveOps.KIND_HEMISPHERE then
         State.status = L('mfe_primitive_pending')
         return false
     end
@@ -2433,7 +2435,7 @@ local function showPrimitiveWorktree()
     local changedKind, kind = tImGui.Combo('##mfePrimitiveType', State.primitive.kind, {
         L('mfe_primitive_cube'), L('mfe_primitive_sphere'), L('mfe_primitive_cylinder'),
         L('mfe_primitive_cone'), L('mfe_primitive_pyramid'), L('mfe_primitive_plane'),
-        L('mfe_primitive_torus'),
+        L('mfe_primitive_torus'), L('mfe_primitive_hemisphere'),
     })
     if changedKind then State.primitive.kind = kind end
     tImGui.Text(L('mfe_primitive_target'))
@@ -2470,6 +2472,29 @@ local function showPrimitiveWorktree()
         if changedHeight then State.primitive.height = height end
         if changedSegments then State.primitive.segments = math.max(3, math.min(256, segments)) end
         if cap ~= (State.primitive.cap ~= false) then State.primitive.cap = cap end
+    elseif State.primitive.kind == PrimitiveOps.KIND_SPHERE or
+            State.primitive.kind == PrimitiveOps.KIND_HEMISPHERE then
+        tImGui.PushItemWidth(140)
+        local changedRadius, radius = tImGui.DragFloat(L('mfe_primitive_radius') .. '##mfePrimitiveRadius',
+            State.primitive.radius or 50, 1, 0.001, 0, '%.2f', 0)
+        local changedSegments, segments = tImGui.InputInt(L('mfe_primitive_segments') .. '##mfePrimitiveSegments',
+            State.primitive.segments or 24, 1, 4, 0)
+        local changedRings, rings = tImGui.InputInt(L('mfe_primitive_rings') .. '##mfePrimitiveRings',
+            State.primitive.rings or 16, 1, 4, 0)
+        if State.primitive.kind == PrimitiveOps.KIND_HEMISPHERE then
+            local changedStart, startAngle = tImGui.DragFloat(
+                L('mfe_primitive_angle_start') .. '##mfePrimitiveAngleStart',
+                State.primitive.angleStart or 0, 1, -90, 90, '%.1f', 0)
+            local changedEnd, endAngle = tImGui.DragFloat(
+                L('mfe_primitive_angle_end') .. '##mfePrimitiveAngleEnd',
+                State.primitive.angleEnd or 90, 1, -90, 90, '%.1f', 0)
+            if changedStart then State.primitive.angleStart = startAngle end
+            if changedEnd then State.primitive.angleEnd = endAngle end
+        end
+        tImGui.PopItemWidth()
+        if changedRadius then State.primitive.radius = radius end
+        if changedSegments then State.primitive.segments = math.max(3, math.min(255, segments)) end
+        if changedRings then State.primitive.rings = math.max(2, math.min(255, rings)) end
     elseif State.primitive.kind == PrimitiveOps.KIND_PLANE then
         tImGui.PushItemWidth(140)
         local changedWidth, width = tImGui.DragFloat(L('mfe_primitive_width') .. '##mfePrimitiveWidth',
@@ -2483,8 +2508,20 @@ local function showPrimitiveWorktree()
     local supported = State.primitive.kind == PrimitiveOps.KIND_CUBE or
         State.primitive.kind == PrimitiveOps.KIND_CYLINDER or
         State.primitive.kind == PrimitiveOps.KIND_CONE or
-        State.primitive.kind == PrimitiveOps.KIND_PLANE
-    tImGui.BeginDisabled(hasPendingTransform() or not supported)
+        State.primitive.kind == PrimitiveOps.KIND_PLANE or
+        State.primitive.kind == PrimitiveOps.KIND_SPHERE or
+        State.primitive.kind == PrimitiveOps.KIND_HEMISPHERE
+    local estimate = supported and PrimitiveOps.estimate(State.primitive) or nil
+    if estimate and (State.primitive.kind == PrimitiveOps.KIND_SPHERE or
+            State.primitive.kind == PrimitiveOps.KIND_HEMISPHERE) then
+        tImGui.TextDisabled(string.format(L('mfe_primitive_cost_fmt'), estimate.vertices,
+            estimate.triangles))
+        if not estimate.withinLimit then
+            tImGui.TextColored({r = 1, g = 0.55, b = 0.15, a = 1}, L('mfe_primitive_vertex_limit'))
+        end
+    end
+    tImGui.BeginDisabled(hasPendingTransform() or not supported or
+        (estimate and not estimate.withinLimit))
     if tImGui.Button(L('mfe_create_primitive')) then createPrimitive() end
     tImGui.EndDisabled()
     if not supported then tImGui.TextDisabled(L('mfe_primitive_pending')) end
@@ -3004,7 +3041,10 @@ function onInitScene()
         modified = false,
         status = L('mfe_welcome'),
         showOrigin = true,
-        primitive = {kind = 1, target = 1, width = 100, height = 100, depth = 100},
+        primitive = {
+            kind = 1, target = 1, width = 100, height = 100, depth = 100,
+            radius = 50, segments = 24, rings = 16, angleStart = 0, angleEnd = 90,
+        },
         treeOpenAlways = tImGui.Flags('ImGuiCond_Always'),
         transform = Operations.newTransform(),
         transformMode = 'position',

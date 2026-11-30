@@ -25,9 +25,16 @@
 local M = {}
 
 M.KIND_CUBE = 1
+M.KIND_SPHERE = 2
 M.KIND_CYLINDER = 3
 M.KIND_CONE = 4
+M.KIND_PYRAMID = 5
 M.KIND_PLANE = 6
+M.KIND_TORUS = 7
+M.KIND_HEMISPHERE = 8
+M.KIND_CAP = M.KIND_HEMISPHERE
+
+M.MAX_VERTICES = 65535
 
 local function number(value, fallback, minimum)
     value = tonumber(value) or fallback
@@ -41,8 +48,39 @@ local function integer(value, fallback, minimum, maximum)
     return value
 end
 
+local function angle(value, fallback)
+    value = tonumber(value) or fallback
+    if value ~= value or math.abs(value) == math.huge then value = fallback end
+    return math.max(-90, math.min(90, value))
+end
+
+local function isPole(value)
+    return math.abs(math.abs(value) - 90) < 0.000001
+end
+
+local function sphericalAngles(kind, values)
+    local startAngle = kind == M.KIND_SPHERE and -90 or angle(values.angleStart, 0)
+    local endAngle = kind == M.KIND_SPHERE and 90 or angle(values.angleEnd, 90)
+    if startAngle > endAngle then startAngle, endAngle = endAngle, startAngle end
+    if endAngle - startAngle < 0.001 then
+        if endAngle < 90 then endAngle = endAngle + 0.001 else startAngle = startAngle - 0.001 end
+    end
+    return startAngle, endAngle
+end
+
 function M.definition(kind, values)
     values = values or {}
+    if kind == M.KIND_SPHERE or kind == M.KIND_HEMISPHERE then
+        local startAngle, endAngle = sphericalAngles(kind, values)
+        return {
+            kind = kind,
+            radius = number(values.radius, 50, 0.001),
+            segments = integer(values.segments, 24, 3, 255),
+            rings = integer(values.rings, 16, 2, 255),
+            angleStart = startAngle,
+            angleEnd = endAngle,
+        }
+    end
     if kind == M.KIND_CYLINDER or kind == M.KIND_CONE then
         return {
             kind = kind,
@@ -80,6 +118,12 @@ end
 
 local function uvPoint(x, y, z, u, v)
     return {x = x, y = y, z = z, u = u, v = v}
+end
+
+local function normalPoint(x, y, z, u, v, nx, ny, nz)
+    local point = uvPoint(x, y, z, u, v)
+    point.nx, point.ny, point.nz = nx, ny, nz
+    return point
 end
 
 local function plane(definition)
@@ -192,8 +236,113 @@ local function cone(definition)
     return vertices, indices
 end
 
-function M.build(factory, definition)
-    assert(type(factory) == 'function', 'mesh_frame_primitive_factory_missing')
+local function sphereVertex(vertices, row, index, definition, latitude, segment)
+    local latitudeRadians = math.rad(latitude)
+    local longitude = (segment / definition.segments) * math.pi * 2
+    local cosLatitude = math.cos(latitudeRadians)
+    local sinLatitude = math.sin(latitudeRadians)
+    local nx = cosLatitude * math.cos(longitude)
+    local ny = sinLatitude
+    local nz = cosLatitude * math.sin(longitude)
+    local u = segment / definition.segments
+    local v = 1 - (latitude - definition.angleStart) /
+        (definition.angleEnd - definition.angleStart)
+    local point = normalPoint(definition.radius * nx, definition.radius * ny,
+        definition.radius * nz, u, v, nx, ny, nz)
+    row[index] = #vertices + 1
+    vertices[#vertices + 1] = point
+end
+
+local function sphericalSurface(definition)
+    local vertices, indices, rows = {}, {}, {}
+    local segments, rings = definition.segments, definition.rings
+    local startAngle, endAngle = definition.angleStart, definition.angleEnd
+    for ring = 0, rings do
+        local latitude = startAngle + (endAngle - startAngle) * ring / rings
+        local row = {}
+        if ring == 0 and isPole(latitude) then
+            local ny = latitude < 0 and -1 or 1
+            row.pole = true
+            row[0] = #vertices + 1
+            vertices[#vertices + 1] = normalPoint(0, definition.radius * ny, 0, 0.5,
+                ring == 0 and 1 or 0, 0, ny, 0)
+        elseif ring == rings and isPole(latitude) then
+            local ny = latitude < 0 and -1 or 1
+            row.pole = true
+            row[0] = #vertices + 1
+            vertices[#vertices + 1] = normalPoint(0, definition.radius * ny, 0, 0.5,
+                ring == 0 and 1 or 0, 0, ny, 0)
+        else
+            for segment = 0, segments do
+                sphereVertex(vertices, row, segment, definition, latitude, segment)
+            end
+        end
+        rows[ring] = row
+    end
+
+    for ring = 0, rings - 1 do
+        local lower, upper = rows[ring], rows[ring + 1]
+        for segment = 0, segments - 1 do
+            if lower.pole then
+                addTriangle(indices, lower[0], upper[segment], upper[segment + 1])
+            elseif upper.pole then
+                addTriangle(indices, lower[segment], upper[0], lower[segment + 1])
+            else
+                addTriangle(indices, lower[segment], upper[segment], upper[segment + 1])
+                addTriangle(indices, lower[segment], upper[segment + 1], lower[segment + 1])
+            end
+        end
+    end
+    return vertices, indices
+end
+
+function M.vertexCount(definition)
+    definition = M.definition(definition and definition.kind, definition)
+    if definition.kind ~= M.KIND_SPHERE and definition.kind ~= M.KIND_HEMISPHERE then
+        if definition.kind == M.KIND_PLANE then return 4 end
+        if definition.kind == M.KIND_CUBE then return 24 end
+        if definition.kind == M.KIND_CYLINDER then
+            return (definition.segments + 1) * 2 +
+                (definition.cap and (definition.segments + 2) * 2 or 0)
+        end
+        if definition.kind == M.KIND_CONE then
+            return definition.segments + 2 + (definition.cap and definition.segments + 2 or 0)
+        end
+        return 0
+    end
+    local poles = (isPole(definition.angleStart) and 1 or 0) +
+        (isPole(definition.angleEnd) and 1 or 0)
+    return (definition.rings + 1 - poles) * (definition.segments + 1) + poles
+end
+
+function M.triangleCount(definition)
+    definition = M.definition(definition and definition.kind, definition)
+    if definition.kind == M.KIND_SPHERE or definition.kind == M.KIND_HEMISPHERE then
+        local poles = (isPole(definition.angleStart) and 1 or 0) +
+            (isPole(definition.angleEnd) and 1 or 0)
+        return definition.segments * (definition.rings * 2 - poles)
+    end
+    if definition.kind == M.KIND_PLANE or definition.kind == M.KIND_CUBE then return 2 * (definition.kind == M.KIND_CUBE and 6 or 1) end
+    if definition.kind == M.KIND_CYLINDER then
+        return definition.segments * 2 + (definition.cap and definition.segments * 2 or 0)
+    end
+    if definition.kind == M.KIND_CONE then
+        return definition.segments + (definition.cap and definition.segments or 0)
+    end
+    return 0
+end
+
+function M.estimate(definition)
+    definition = M.definition(definition and definition.kind, definition)
+    local vertices = M.vertexCount(definition)
+    return {
+        vertices = vertices,
+        triangles = M.triangleCount(definition),
+        withinLimit = vertices <= M.MAX_VERTICES,
+    }
+end
+
+function M.generate(definition)
     definition = M.definition(definition and definition.kind, definition)
     local vertices, indices
     if definition.kind == M.KIND_PLANE then
@@ -202,9 +351,18 @@ function M.build(factory, definition)
         vertices, indices = cylinder(definition)
     elseif definition.kind == M.KIND_CONE then
         vertices, indices = cone(definition)
+    elseif definition.kind == M.KIND_SPHERE or definition.kind == M.KIND_HEMISPHERE then
+        vertices, indices = sphericalSurface(definition)
     else
         vertices, indices = cube(definition)
     end
+    return vertices, indices, definition
+end
+
+function M.build(factory, definition)
+    assert(type(factory) == 'function', 'mesh_frame_primitive_factory_missing')
+    local vertices, indices = M.generate(definition)
+    assert(#vertices <= M.MAX_VERTICES, 'mesh_frame_primitive_vertex_limit')
     local asset = factory()
     assert(asset:addFrame(3), 'mesh_frame_primitive_frame_failed')
     local subset = asset:addSubSet(1)
@@ -214,6 +372,9 @@ function M.build(factory, definition)
     asset:setType('mesh')
     asset:setModeDraw('TRIANGLES')
     asset:addNormals()
+    for index, vertex in ipairs(vertices) do
+        if vertex.nx then asset:setVertex(1, subset, index, vertex) end
+    end
     return asset
 end
 

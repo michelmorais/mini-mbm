@@ -12,8 +12,8 @@ meshes. A janela **Bulk Window / Apply All** permanece nele, incluindo as
 operações em lote de transformação, frame, UV, material, shader, física e
 normais.
 
-Este documento é um plano de discovery e implementação; não altera ainda o
-código dos editores.
+Este documento é o plano de discovery e implementação do editor. As fases
+concluídas abaixo refletem o estado atual do código e dos testes.
 
 ## 2. Problema e resultado esperado
 
@@ -806,7 +806,7 @@ decisão explícita:
 - cilindro e cone; **segunda fatia concluida neste milestone**, com raio,
   altura, segmentos, tampas opcionais, UV lateral e preview reconstruido em
   memoria;
-- esfera, meia esfera e calota;
+- esfera, meia esfera e calota; **terceira fatia concluida neste milestone**, com esfera parametrica, calota por faixa angular, seam UV duplicada, normais radiais e limite de vertices validado;
 - pirâmide;
 - toro;
 - UV mapping, seams, flips, escalas e diagnósticos de sobreposição;
@@ -866,6 +866,7 @@ O MVP será considerado funcional quando:
 ### Testes puros Lua
 
 - contagem de vértices/índices por primitiva;
+- geracao de esfera e calota: `src/test-lib/mesh_frame_primitives_smoke.lua` cobre contagem, UVs, seams, winding, normais, roundtrip MSH e limite de vertices;
 - winding e orientação das normais;
 - UVs em faixa e costuras duplicadas;
 - esfera/calota sem triângulos inválidos;
@@ -919,8 +920,9 @@ O MVP será considerado funcional quando:
    por aresta exige definir uma representação topológica mais geral.
 4. **Piramide e UV:** deve ser escolhida a política padrão entre projeção por
    face e atlas planificado.
-5. **Calota:** é necessário confirmar se calota significa uma faixa esférica
-   arbitrária ou somente um corte a partir do polo.
+5. **Calota:** resolvido nesta fatia como uma faixa esférica arbitrária entre
+   dois ângulos de latitude; os valores `0..90` representam a meia esfera
+   superior e outras faixas podem ser usadas para calotas parciais.
 6. **Meshes esqueléticas:** o preview de cada subset será estático e não
    carregará o esqueleto; a atualização do binário, entretanto, deve preservar
    skeleton, weights, animações e demais dados autoritativos.
