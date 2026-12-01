@@ -598,8 +598,17 @@ frame atual ou a todos os frames. A configuracao e persistida por instancia de
 destino em `project.uv.edits["frame:subset"]`, sem alterar a origem da mesh.
 Os modos iniciais sao manter UV existente, planar XY, cilindrico no eixo Y,
 esferico e toroidal. Escala, deslocamento, rotacao em graus e inversao de U/V
-sao aplicados em uma acao explicita e a previsualizacao e reconstruida somente
-quando o usuario confirma.
+sao aplicados em uma acao explicita quando o modo de autoria normal esta ativo;
+a previsualizacao em tempo real e descrita abaixo.
+
+O worktree tambem oferece `Preview only`. Enquanto ativo, somente o subset
+selecionado do frame atual fica visivel e um pixel shader inline transforma as
+UVs atuais em tempo real com escala, deslocamento, rotacao e inversao. Essas
+alteracoes sao uniforms do objeto `mesh:new('3d')` ja usado pela viewport; elas
+nao geram um novo MSH em `/tmp`, nao entram no historico e sao descartadas ao
+fechar o worktree. Os modos de projecao (planar, cilindrico, esferico e
+toroidal) continuam sendo aplicados pela acao `Apply`, pois alteram os dados de
+UV da mesh.
 
 As UVs editadas sao aplicadas tanto a meshes-base quanto a subsets importados e
 primitivas. O `Update Binary` aplica as mesmas edicoes antes de salvar o MSH;
@@ -655,6 +664,7 @@ editor/mesh_frame_io.lua           # criar/carregar/salvar projeto
 editor/mesh_frame_history.lua      # Undo/Redo transacional
 editor/mesh_frame_primitives.lua   # cubo, esfera, cilindro, cone, etc.
 editor/mesh_frame_uv.lua           # projeções, seams e regras de UV
+editor/mesh_frame_uv_preview.lua   # shader inline para preview realtime de UV
 editor/mesh_frame_textures.lua     # sobrescritas de texturas por instancia
 editor/mesh_frame_operations.lua   # extrusão, revolução, bevel e transforms
 editor/mesh_frame_gizmo.lua        # gizmos por modo de transformação

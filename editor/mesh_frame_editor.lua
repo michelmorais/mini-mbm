@@ -38,6 +38,7 @@ local NormalOps = require 'mesh_frame_normals'
 local NormalVisual = require 'mesh_frame_normal_visual'
 local PrimitiveOps = require 'mesh_frame_primitives'
 local UVOps = require 'mesh_frame_uv'
+local UVPreview = require 'mesh_frame_uv_preview'
 local TextureOps = require 'mesh_frame_textures'
 local State
 
@@ -399,7 +400,54 @@ local function applyDraftToPreview()
         applyPreviewTransform(entry.object, bounds, transform)
         entry.object.visible = instanceViewportRenderable(entry.instance)
     end
+    if State.uvPreviewOnly then State.uvPreviewDirty = true end
     if State.normalViz then State.normalViz.dirty = true end
+end
+
+local function applyUvPreviewRuntime()
+    if not State.uvPreviewDirty then return end
+    State.uvPreviewDirty = false
+
+    local targetKey = State.uvPreviewOnly and State.uvDraftKey or nil
+    local failed = false
+    for _, entry in ipairs(State.previewInstanceList or {}) do
+        local key = Model.instanceKey(instanceFrame(entry.instance), instanceSubset(entry.instance))
+        local isTarget = targetKey ~= nil and key == targetKey
+        local shouldPreview = isTarget and instanceViewportRenderable(entry.instance) or false
+
+        if shouldPreview then
+            if not entry.uvPreviewActive then
+                entry.uvPreviewShader = UVPreview.load(entry.object, State.uvDraft, dpCall)
+                entry.uvPreviewActive = entry.uvPreviewShader ~= nil
+            elseif not UVPreview.set(entry.uvPreviewShader, State.uvDraft, dpCall) then
+                entry.uvPreviewActive = false
+                entry.uvPreviewShader = nil
+            end
+            if not entry.uvPreviewActive then
+                failed = true
+                UVPreview.clear(entry.object, dpCall)
+            end
+        elseif entry.uvPreviewActive then
+            if not UVPreview.clear(entry.object, dpCall) then failed = true end
+            entry.uvPreviewActive = false
+            entry.uvPreviewShader = nil
+        end
+
+        if State.uvPreviewOnly then
+            -- Preview only isolates the selected subset of the current frame.
+            -- Other frame/subset previews remain available for normal editing
+            -- as soon as the flag is disabled.
+            entry.object.visible = shouldPreview and not failed
+        else
+            entry.object.visible = instanceViewportRenderable(entry.instance)
+        end
+
+    end
+    if failed then
+        State.uvPreviewOnly = false
+        State.status = L('mfe_uv_preview_failed')
+        setStatus(State.status, true)
+    end
 end
 
 local function ensureLightOrbit()
@@ -1272,7 +1320,10 @@ local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath
             -- alwaysRender enables rendering in the engine; set visible after it
             -- so a soft-removed instance remains hidden after a preview reload.
             preview.visible = instanceViewportRenderable(instance)
-            local entry = {object = preview, instance = instance}
+            local entry = {
+                object = preview,
+                instance = instance,
+            }
             local key = Model.instanceKey(instanceFrame(instance), instanceSubset(instance))
             State.previewInstances[key] = entry
             State.previewInstanceList[#State.previewInstanceList + 1] = entry
@@ -1301,6 +1352,7 @@ local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath
     end
     normalizeSelection()
     applyDraftToPreview()
+    State.uvPreviewDirty = State.uvPreviewOnly == true
     showSelectedMarker()
     State.gizmoDirty = true
     if fitCamera then fitCameraToAsset(asset) end
@@ -2244,6 +2296,8 @@ local function restoreProject(project)
 end
 
 local function newProject()
+    State.uvPreviewOnly = false
+    State.uvPreviewDirty = false
     destroyPreview()
     State.project = Model.new()
     State.history = History.new()
@@ -2277,6 +2331,8 @@ local function openProject(path)
         State.status = L('mfe_project_load_failed') .. ': ' .. tostring(project)
         return false
     end
+    State.uvPreviewOnly = false
+    State.uvPreviewDirty = false
     destroyPreview()
     State.project = project
     Model.ensureSelection(State.project)
@@ -2525,6 +2581,10 @@ local function openWorktree(key, label)
     local isOpen = tImGui.TreeNodeEx(label, 0)
     if tImGui.IsItemClicked() then
         local nextWorktree = wantOpen and nil or key
+        if State.openWorktree == 'uv' and nextWorktree ~= 'uv' then
+            State.uvPreviewOnly = false
+            State.uvPreviewDirty = true
+        end
         if nextWorktree == 'transform' then
             normalizeSelection()
             resetTransformDraft()
@@ -2549,6 +2609,7 @@ local function selectionChanged()
     State.normalGeometryCache = {}
     resetTransformDraft()
     applyDraftToPreview()
+    if State.uvPreviewOnly then State.uvPreviewDirty = true end
     State.gizmoDirty = true
     State.markerDirty = true
     showSelectedMarker()
@@ -3501,6 +3562,10 @@ local function showUvWorktree()
     end
     local target = normalSelectedTarget()
     if not target then
+        if State.uvPreviewOnly then
+            State.uvPreviewOnly = false
+            State.uvPreviewDirty = true
+        end
         tImGui.TextWrapped(L('mfe_uv_no_target'))
         tImGui.TreePop()
         return
@@ -3510,10 +3575,17 @@ local function showUvWorktree()
         local saved = uvState().edits[targetKey]
         State.uvDraft = saved and UVOps.copy(saved) or UVOps.new()
         State.uvDraftKey = targetKey
+        State.uvPreviewDirty = true
     end
     local hasUvs = UVOps.hasUvs(target.asset, target.sourceFrame, target.sourceSubset)
     tImGui.Text(string.format(L('mfe_uv_has'), hasUvs and L('mfe_uv_yes') or L('mfe_uv_no')))
     local draft = State.uvDraft
+    local previewOnly = tImGui.Checkbox(L('mfe_uv_preview_only') .. '##mfeUvPreviewOnly', State.uvPreviewOnly)
+    if previewOnly ~= State.uvPreviewOnly then
+        State.uvPreviewOnly = previewOnly
+        State.uvPreviewDirty = true
+    end
+    tImGui.TextDisabled(L('mfe_uv_preview_shader_hint'))
     tImGui.PushItemWidth(180)
     local mappings = {
         L('mfe_uv_mapping_existing'), L('mfe_uv_mapping_planar'),
@@ -3526,21 +3598,22 @@ local function showUvWorktree()
     local changed, value = tImGui.Combo(L('mfe_uv_mapping') .. '##mfeUvMapping', mappingIndex, mappings)
     if changed then
         draft.mapping = ({'existing', 'planar', 'cylindrical', 'spherical', 'toroidal'})[value]
+        State.uvPreviewDirty = true
     end
     local changedScaleU, scaleU = tImGui.DragFloat(L('mfe_uv_scale_u') .. '##mfeUvScaleU', draft.scaleU, 0.01, 0.001, 100, '%.3f')
     local changedScaleV, scaleV = tImGui.DragFloat(L('mfe_uv_scale_v') .. '##mfeUvScaleV', draft.scaleV, 0.01, 0.001, 100, '%.3f')
     local changedOffsetU, offsetU = tImGui.DragFloat(L('mfe_uv_offset_u') .. '##mfeUvOffsetU', draft.offsetU, 0.01, 0, 0, '%.3f')
     local changedOffsetV, offsetV = tImGui.DragFloat(L('mfe_uv_offset_v') .. '##mfeUvOffsetV', draft.offsetV, 0.01, 0, 0, '%.3f')
     local changedRotation, rotation = tImGui.DragFloat(L('mfe_uv_rotation') .. '##mfeUvRotation', draft.rotation, 1, -360, 360, '%.1f')
-    if changedScaleU then draft.scaleU = math.max(0.001, scaleU) end
-    if changedScaleV then draft.scaleV = math.max(0.001, scaleV) end
-    if changedOffsetU then draft.offsetU = offsetU end
-    if changedOffsetV then draft.offsetV = offsetV end
-    if changedRotation then draft.rotation = rotation end
+    if changedScaleU then draft.scaleU = math.max(0.001, scaleU); State.uvPreviewDirty = true end
+    if changedScaleV then draft.scaleV = math.max(0.001, scaleV); State.uvPreviewDirty = true end
+    if changedOffsetU then draft.offsetU = offsetU; State.uvPreviewDirty = true end
+    if changedOffsetV then draft.offsetV = offsetV; State.uvPreviewDirty = true end
+    if changedRotation then draft.rotation = rotation; State.uvPreviewDirty = true end
     local flipU = tImGui.Checkbox(L('mfe_uv_flip_u') .. '##mfeUvFlipU', draft.flipU)
     local flipV = tImGui.Checkbox(L('mfe_uv_flip_v') .. '##mfeUvFlipV', draft.flipV)
-    if flipU ~= draft.flipU then draft.flipU = flipU end
-    if flipV ~= draft.flipV then draft.flipV = flipV end
+    if flipU ~= draft.flipU then draft.flipU = flipU; State.uvPreviewDirty = true end
+    if flipV ~= draft.flipV then draft.flipV = flipV; State.uvPreviewDirty = true end
     tImGui.PopItemWidth()
 
     local disabled = hasPendingTransform()
@@ -3550,7 +3623,10 @@ local function showUvWorktree()
     if tImGui.Button(L('mfe_uv_apply_frame') .. '##mfeUvApplyFrame') then applyUvAction('frame') end
     if tImGui.Button(L('mfe_uv_apply_all') .. '##mfeUvApplyAll') then applyUvAction('all') end
     tImGui.SameLine()
-    if tImGui.Button(L('mfe_uv_reset') .. '##mfeUvReset') then State.uvDraft = UVOps.new() end
+    if tImGui.Button(L('mfe_uv_reset') .. '##mfeUvReset') then
+        State.uvDraft = UVOps.new()
+        State.uvPreviewDirty = true
+    end
     tImGui.EndDisabled()
     if disabled then tImGui.TextDisabled(L('mfe_selection_locked_hint')) end
     tImGui.TreePop()
@@ -3935,6 +4011,8 @@ function onInitScene()
         normalViz = {objects = {}, dirty = true},
         uvDraft = UVOps.new(),
         uvDraftKey = nil,
+        uvPreviewOnly = false,
+        uvPreviewDirty = false,
         textureDraft = {role = 'primary', filename = ''},
         textureDraftTargetKey = nil,
         textureTarget = {stage = 0, frame = 0, subset = 0},
@@ -3983,6 +4061,7 @@ function onLoop(delta)
     showCameraPanel()
     showLightPanel()
     updateTransformGizmo()
+    applyUvPreviewRuntime()
     updateSelectedMarkerLifetime(delta)
     updateSelectionMarkers()
     tUtil.showOverlayMessage()
