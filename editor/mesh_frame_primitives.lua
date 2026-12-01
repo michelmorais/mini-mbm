@@ -94,6 +94,7 @@ function M.definition(kind, values)
             segments = integer(values.segments, 24, 3, 256),
             cap = values.cap ~= false,
             bevel = kind == M.KIND_CYLINDER and values.bevel == true,
+            bevelInward = values.bevelInward == true,
             bevelWidth = number(values.bevelWidth, math.min(radius, height) * 0.1, 0.001),
             bevelRounded = values.bevelRounded == true,
             bevelSegments = integer(values.bevelSegments, 3, 1, 8),
@@ -109,33 +110,50 @@ function M.definition(kind, values)
         }
     end
     if kind == M.KIND_CAPSULE then
+        local radius = number(values.capsuleRadius or values.radius, 30, 0.001)
+        local height = number(values.capsuleHeight or values.height, 120, 0.001)
         return {
             kind = M.KIND_CAPSULE,
-            radius = number(values.radius, 30, 0.001),
-            height = number(values.height, 120, 0.001),
+            radius = radius,
+            height = math.max(height, radius * 2),
             segments = integer(values.segments, 24, 3, 255),
             rings = integer(values.rings, 12, 2, 128),
         }
     end
     if kind == M.KIND_FRUSTUM then
+        local radius = number(values.radius, 50, 0.001)
+        local topRadius = number(values.topRadius, 25, 0.001)
+        local height = number(values.height, 100, 0.001)
         return {
             kind = M.KIND_FRUSTUM,
-            radius = number(values.radius, 50, 0.001),
-            topRadius = number(values.topRadius, 25, 0.001),
-            height = number(values.height, 100, 0.001),
+            radius = radius,
+            topRadius = topRadius,
+            height = height,
             segments = integer(values.segments, 24, 3, 256),
             cap = values.cap ~= false,
+            bevel = values.bevel == true,
+            bevelInward = values.bevelInward == true,
+            bevelWidth = number(values.bevelWidth, math.min(radius, topRadius, height) * 0.1, 0.001),
+            bevelRounded = values.bevelRounded == true,
+            bevelSegments = integer(values.bevelSegments, 3, 1, 8),
         }
     end
     if kind == M.KIND_TUBE then
         local outerRadius = number(values.outerRadius, 50, 0.001)
+        local innerRadius = math.min(number(values.innerRadius, 25, 0.001), outerRadius * 0.99)
+        local height = number(values.height, 100, 0.001)
         return {
             kind = M.KIND_TUBE,
             outerRadius = outerRadius,
-            innerRadius = math.min(number(values.innerRadius, 25, 0.001), outerRadius * 0.99),
-            height = number(values.height, 100, 0.001),
+            innerRadius = innerRadius,
+            height = height,
             segments = integer(values.segments, 24, 3, 256),
             cap = values.cap ~= false,
+            bevel = values.bevel == true,
+            bevelInward = values.bevelInward == true,
+            bevelWidth = number(values.bevelWidth, math.min(outerRadius - innerRadius, height) * 0.1, 0.001),
+            bevelRounded = values.bevelRounded == true,
+            bevelSegments = integer(values.bevelSegments, 3, 1, 8),
         }
     end
     if kind == M.KIND_PYRAMID then
@@ -160,6 +178,7 @@ function M.definition(kind, values)
         height = number(values.height, 100, 0.001),
         depth = number(values.depth, 100, 0.001),
         bevel = values.bevel == true,
+        bevelInward = values.bevelInward == true,
         bevelWidth = number(values.bevelWidth, 1, 0.001),
         bevelRounded = values.bevelRounded == true,
         bevelSegments = integer(values.bevelSegments, 4, 2, 8),
@@ -234,6 +253,21 @@ local function addTriangle(indices, first, second, third)
     indices[#indices + 1] = first
     indices[#indices + 1] = second
     indices[#indices + 1] = third
+end
+
+local function addRadialTriangle(vertices, indices, first, second, third, outward)
+    local a, b, c = vertices[first], vertices[second], vertices[third]
+    local abx, aby, abz = b.x - a.x, b.y - a.y, b.z - a.z
+    local acx, acy, acz = c.x - a.x, c.y - a.y, c.z - a.z
+    local nx = aby * acz - abz * acy
+    local nz = abx * acy - aby * acx
+    local radialX = (a.x + b.x + c.x) / 3
+    local radialZ = (a.z + b.z + c.z) / 3
+    local dot = nx * radialX + nz * radialZ
+    if (outward and dot < 0) or (not outward and dot > 0) then
+        second, third = third, second
+    end
+    addTriangle(indices, first, second, third)
 end
 
 local function addTrianglePoints(vertices, indices, first, second, third)
@@ -328,11 +362,17 @@ local function cubeProfile(definition, face, halfWidth, halfHeight, halfDepth, b
     for step = 0, edgeSteps do
         local t = step / edgeSteps
         local angle = math.pi * 0.5 * t
-        local horizontal = definition.bevelRounded and math.sin(angle) or t
-        local vertical = definition.bevelRounded and 1 - math.cos(angle) or t
+        local horizontal, vertical
+        if definition.bevelRounded and definition.bevelInward then
+            horizontal, vertical = 1 - math.cos(angle), math.sin(angle)
+        else
+            horizontal = definition.bevelRounded and math.sin(angle) or t
+            vertical = definition.bevelRounded and 1 - math.cos(angle) or t
+        end
         local ringWidth = halfWidth - bevelWidth + bevelWidth * horizontal
         local ringHeight = halfHeight - bevelWidth + bevelWidth * horizontal
-        local z = face > 0 and halfDepth - bevelWidth * vertical or
+        local z
+        z = face > 0 and halfDepth - bevelWidth * vertical or
             -halfDepth + bevelWidth * vertical
         rings[#rings + 1] = cubeRing(ringWidth, ringHeight,
             cornerSegments > 0 and bevelWidth or 0, cornerSegments, z)
@@ -454,6 +494,40 @@ local function addCylinderCap(vertices, indices, radius, y, segments, top)
     end
 end
 
+local function bevelStepCount(definition)
+    if not definition.bevel then return 0 end
+    return definition.bevelRounded and definition.bevelSegments or 1
+end
+
+local function bevelSurfacePoint(base, width, t, rounded, inward, top, inner)
+    if not rounded then
+        local radius
+        if top then
+            radius = inner and base + width * t or base - width * t
+        else
+            radius = inner and base + width * (1 - t) or base - width * (1 - t)
+        end
+        return radius, t
+    end
+    local angle = t * math.pi * 0.5
+    local sine, cosine = math.sin(angle), math.cos(angle)
+    local radial, vertical
+    if top then
+        radial = inward and sine or cosine
+        vertical = inward and (1 - cosine) or sine
+    else
+        radial = inward and (1 - cosine) or sine
+        vertical = inward and sine or (1 - cosine)
+    end
+    local radius
+    if top and inward then
+        radius = inner and base + width * radial or base - width * radial
+    else
+        radius = inner and base + width - width * radial or base - width + width * radial
+    end
+    return radius, vertical
+end
+
 local function cylinder(definition)
     local radius, halfHeight, segments = definition.radius, definition.height * 0.5, definition.segments
     local vertices, indices = {}, {}
@@ -462,36 +536,23 @@ local function cylinder(definition)
     if definition.bevel then
         bevelWidth = math.min(definition.bevelWidth, radius * 0.49, halfHeight * 0.98)
     end
-    local profileCount = definition.bevel and
-        (definition.bevelRounded and definition.bevelSegments or 1) or 0
+    local profileCount = bevelStepCount(definition)
     local function addProfilePoint(profileRadius, y)
         profile[#profile + 1] = {radius = profileRadius, y = y}
     end
     if profileCount > 0 then
         for step = 0, profileCount do
             local t = step / profileCount
-            local radiusOffset, heightOffset
-            if definition.bevelRounded then
-                local arc = t * math.pi * 0.5
-                radiusOffset, heightOffset = math.sin(arc), 1 - math.cos(arc)
-            else
-                radiusOffset, heightOffset = t, t
-            end
-            addProfilePoint(radius - bevelWidth + bevelWidth * radiusOffset,
-                -halfHeight + bevelWidth * heightOffset)
+            local profileRadius, heightOffset = bevelSurfacePoint(radius, bevelWidth, t,
+                definition.bevelRounded, definition.bevelInward, false, false)
+            addProfilePoint(profileRadius, -halfHeight + bevelWidth * heightOffset)
         end
         addProfilePoint(radius, halfHeight - bevelWidth)
         for step = 1, profileCount do
             local t = step / profileCount
-            local radiusOffset, heightOffset
-            if definition.bevelRounded then
-                local arc = t * math.pi * 0.5
-                radiusOffset, heightOffset = math.sin(arc), 1 - math.cos(arc)
-            else
-                radiusOffset, heightOffset = t, t
-            end
-            addProfilePoint(radius - bevelWidth * radiusOffset,
-                halfHeight - bevelWidth + bevelWidth * heightOffset)
+            local profileRadius, heightOffset = bevelSurfacePoint(radius, bevelWidth, t,
+                definition.bevelRounded, definition.bevelInward, true, false)
+            addProfilePoint(profileRadius, halfHeight - bevelWidth + bevelWidth * heightOffset)
         end
     else
         addProfilePoint(radius, -halfHeight)
@@ -512,8 +573,10 @@ local function cylinder(definition)
     for rowIndex = 1, #rows - 1 do
         local current, nextRow = rows[rowIndex], rows[rowIndex + 1]
         for index = 0, segments - 1 do
-            addTriangle(indices, current[index], nextRow[index + 1], current[index + 1])
-            addTriangle(indices, current[index], nextRow[index], nextRow[index + 1])
+            addRadialTriangle(vertices, indices, current[index], nextRow[index + 1],
+                current[index + 1], true)
+            addRadialTriangle(vertices, indices, current[index], nextRow[index],
+                nextRow[index + 1], true)
         end
     end
     if definition.cap then
@@ -548,11 +611,32 @@ end
 local function frustum(definition)
     local halfHeight, segments = definition.height * 0.5, definition.segments
     local vertices, indices = {}, {}
-    local rows = {}
-    for rowIndex, yAndRadius in ipairs({
-        {y = -halfHeight, radius = definition.radius},
-        {y = halfHeight, radius = definition.topRadius},
-    }) do
+    local rows, profile = {}, {}
+    local bevelSteps = bevelStepCount(definition)
+    local bevelWidth = bevelSteps > 0 and math.min(definition.bevelWidth,
+        definition.radius * 0.49, definition.topRadius * 0.49, halfHeight * 0.98) or 0
+    local function addProfilePoint(radius, y)
+        profile[#profile + 1] = {radius = radius, y = y}
+    end
+    if bevelSteps > 0 then
+        for step = 0, bevelSteps do
+            local t = step / bevelSteps
+            local profileRadius, heightOffset = bevelSurfacePoint(definition.radius, bevelWidth,
+                t, definition.bevelRounded, definition.bevelInward, false, false)
+            addProfilePoint(profileRadius, -halfHeight + bevelWidth * heightOffset)
+        end
+        addProfilePoint(definition.topRadius, halfHeight - bevelWidth)
+        for step = 1, bevelSteps do
+            local t = step / bevelSteps
+            local profileRadius, heightOffset = bevelSurfacePoint(definition.topRadius,
+                bevelWidth, t, definition.bevelRounded, definition.bevelInward, true, false)
+            addProfilePoint(profileRadius, halfHeight - bevelWidth + bevelWidth * heightOffset)
+        end
+    else
+        addProfilePoint(definition.radius, -halfHeight)
+        addProfilePoint(definition.topRadius, halfHeight)
+    end
+    for rowIndex, yAndRadius in ipairs(profile) do
         local row = {}
         for index = 0, segments do
             local angle = (index / segments) * math.pi * 2
@@ -564,13 +648,18 @@ local function frustum(definition)
         end
         rows[rowIndex] = row
     end
-    for index = 0, segments - 1 do
-        addTriangle(indices, rows[1][index], rows[2][index], rows[2][index + 1])
-        addTriangle(indices, rows[1][index], rows[2][index + 1], rows[1][index + 1])
+    for rowIndex = 1, #rows - 1 do
+        local current, nextRow = rows[rowIndex], rows[rowIndex + 1]
+        for index = 0, segments - 1 do
+            addRadialTriangle(vertices, indices, current[index], nextRow[index + 1],
+                current[index + 1], true)
+            addRadialTriangle(vertices, indices, current[index], nextRow[index],
+                nextRow[index + 1], true)
+        end
     end
     if definition.cap then
-        addCylinderCap(vertices, indices, definition.radius, -halfHeight, segments, false)
-        addCylinderCap(vertices, indices, definition.topRadius, halfHeight, segments, true)
+        addCylinderCap(vertices, indices, profile[1].radius, -halfHeight, segments, false)
+        addCylinderCap(vertices, indices, profile[#profile].radius, halfHeight, segments, true)
     end
     return vertices, indices
 end
@@ -672,32 +761,88 @@ local function tube(definition)
     local halfHeight, segments = definition.height * 0.5, definition.segments
     local outerRadius, innerRadius = definition.outerRadius, definition.innerRadius
     local vertices, indices = {}, {}
-    local outerRows, innerRows = {}, {}
-    for index = 0, segments do
-        local angle = (index / segments) * math.pi * 2
-        local cosAngle, sinAngle = math.cos(angle), math.sin(angle)
-        outerRows[index] = {bottom = #vertices + 1, top = #vertices + 2}
-        vertices[#vertices + 1] = uvPoint(outerRadius * cosAngle, -halfHeight, outerRadius * sinAngle,
-            index / segments, 1)
-        vertices[#vertices + 1] = uvPoint(outerRadius * cosAngle, halfHeight, outerRadius * sinAngle,
-            index / segments, 0)
-        innerRows[index] = {bottom = #vertices + 1, top = #vertices + 2}
-        vertices[#vertices + 1] = uvPoint(innerRadius * cosAngle, -halfHeight, innerRadius * sinAngle,
-            1 - index / segments, 1)
-        vertices[#vertices + 1] = uvPoint(innerRadius * cosAngle, halfHeight, innerRadius * sinAngle,
-            1 - index / segments, 0)
+    local bevelSteps = bevelStepCount(definition)
+    local bevelWidth = bevelSteps > 0 and math.min(definition.bevelWidth,
+        (outerRadius - innerRadius) * 0.49, halfHeight * 0.98) or 0
+    local outerProfile, innerProfile = {}, {}
+    local function addProfilePoint(profile, radius, y)
+        profile[#profile + 1] = {radius = radius, y = y}
     end
-    for index = 0, segments - 1 do
-        local outer, nextOuter = outerRows[index], outerRows[index + 1]
-        addTriangle(indices, outer.bottom, nextOuter.top, nextOuter.bottom)
-        addTriangle(indices, outer.bottom, outer.top, nextOuter.top)
-        local inner, nextInner = innerRows[index], innerRows[index + 1]
-        addTriangle(indices, inner.bottom, nextInner.bottom, nextInner.top)
-        addTriangle(indices, inner.bottom, nextInner.top, inner.top)
+    if bevelSteps > 0 then
+        for step = 0, bevelSteps do
+            local t = step / bevelSteps
+            local outerRadiusAtProfile, heightOffset = bevelSurfacePoint(outerRadius,
+                bevelWidth, t, definition.bevelRounded, definition.bevelInward, false, false)
+            local innerRadiusAtProfile = bevelSurfacePoint(innerRadius, bevelWidth, t,
+                definition.bevelRounded, definition.bevelInward, false, true)
+            addProfilePoint(outerProfile, outerRadiusAtProfile,
+                -halfHeight + bevelWidth * heightOffset)
+            addProfilePoint(innerProfile, innerRadiusAtProfile,
+                -halfHeight + bevelWidth * heightOffset)
+        end
+        addProfilePoint(outerProfile, outerRadius, halfHeight - bevelWidth)
+        addProfilePoint(innerProfile, innerRadius, halfHeight - bevelWidth)
+        for step = 1, bevelSteps do
+            local t = step / bevelSteps
+            local outerRadiusAtProfile, heightOffset = bevelSurfacePoint(outerRadius,
+                bevelWidth, t, definition.bevelRounded, definition.bevelInward, true, false)
+            local innerRadiusAtProfile = bevelSurfacePoint(innerRadius, bevelWidth, t,
+                definition.bevelRounded, definition.bevelInward, true, true)
+            addProfilePoint(outerProfile, outerRadiusAtProfile,
+                halfHeight - bevelWidth + bevelWidth * heightOffset)
+            addProfilePoint(innerProfile, innerRadiusAtProfile,
+                halfHeight - bevelWidth + bevelWidth * heightOffset)
+        end
+    else
+        addProfilePoint(outerProfile, outerRadius, -halfHeight)
+        addProfilePoint(outerProfile, outerRadius, halfHeight)
+        addProfilePoint(innerProfile, innerRadius, -halfHeight)
+        addProfilePoint(innerProfile, innerRadius, halfHeight)
+    end
+    local outerRows, innerRows = {}, {}
+    for rowIndex, profilePoint in ipairs(outerProfile) do
+        local row = {}
+        for index = 0, segments do
+            local angle = (index / segments) * math.pi * 2
+            local cosAngle, sinAngle = math.cos(angle), math.sin(angle)
+            row[index] = #vertices + 1
+            vertices[#vertices + 1] = uvPoint(profilePoint.radius * cosAngle, profilePoint.y,
+                profilePoint.radius * sinAngle, index / segments,
+                1 - (profilePoint.y + halfHeight) / (halfHeight * 2))
+        end
+        outerRows[rowIndex] = row
+    end
+    for rowIndex, profilePoint in ipairs(innerProfile) do
+        local row = {}
+        for index = 0, segments do
+            local angle = (index / segments) * math.pi * 2
+            local cosAngle, sinAngle = math.cos(angle), math.sin(angle)
+            row[index] = #vertices + 1
+            vertices[#vertices + 1] = uvPoint(profilePoint.radius * cosAngle, profilePoint.y,
+                profilePoint.radius * sinAngle, 1 - index / segments,
+                1 - (profilePoint.y + halfHeight) / (halfHeight * 2))
+        end
+        innerRows[rowIndex] = row
+    end
+    for rowIndex = 1, #outerRows - 1 do
+        local outer, nextOuter = outerRows[rowIndex], outerRows[rowIndex + 1]
+        local inner, nextInner = innerRows[rowIndex], innerRows[rowIndex + 1]
+        for index = 0, segments - 1 do
+            addRadialTriangle(vertices, indices, outer[index], nextOuter[index + 1],
+                outer[index + 1], true)
+            addRadialTriangle(vertices, indices, outer[index], nextOuter[index],
+                nextOuter[index + 1], true)
+            addRadialTriangle(vertices, indices, inner[index], nextInner[index + 1],
+                nextInner[index], false)
+            addRadialTriangle(vertices, indices, inner[index], inner[index + 1],
+                nextInner[index + 1], false)
+        end
     end
     if definition.cap then
-        addTubeCap(vertices, indices, outerRadius, innerRadius, -halfHeight, segments, false)
-        addTubeCap(vertices, indices, outerRadius, innerRadius, halfHeight, segments, true)
+        addTubeCap(vertices, indices, outerProfile[1].radius, innerProfile[1].radius,
+            -halfHeight, segments, false)
+        addTubeCap(vertices, indices, outerProfile[#outerProfile].radius,
+            innerProfile[#innerProfile].radius, halfHeight, segments, true)
     end
     return vertices, indices
 end
@@ -880,11 +1025,13 @@ function M.vertexCount(definition)
             return (definition.majorSegments + 1) * (definition.minorRings + 1)
         end
         if definition.kind == M.KIND_FRUSTUM then
-            return (definition.segments + 1) * 2 +
+            local profileRows = bevelStepCount(definition) * 2 + 2
+            return (definition.segments + 1) * profileRows +
                 (definition.cap and (definition.segments + 2) * 2 or 0)
         end
         if definition.kind == M.KIND_TUBE then
-            return (definition.segments + 1) * 4 +
+            local profileRows = bevelStepCount(definition) * 2 + 2
+            return (definition.segments + 1) * profileRows * 2 +
                 (definition.cap and (definition.segments + 1) * 4 or 0)
         end
         if definition.kind == M.KIND_CAPSULE then
@@ -928,10 +1075,14 @@ function M.triangleCount(definition)
         return definition.majorSegments * definition.minorRings * 2
     end
     if definition.kind == M.KIND_FRUSTUM then
-        return definition.segments * 2 + (definition.cap and definition.segments * 2 or 0)
+        local profileRows = bevelStepCount(definition) * 2 + 2
+        return definition.segments * (profileRows - 1) * 2 +
+            (definition.cap and definition.segments * 2 or 0)
     end
     if definition.kind == M.KIND_TUBE then
-        return definition.segments * 4 + (definition.cap and definition.segments * 4 or 0)
+        local profileRows = bevelStepCount(definition) * 2 + 2
+        return definition.segments * (profileRows - 1) * 4 +
+            (definition.cap and definition.segments * 4 or 0)
     end
     if definition.kind == M.KIND_CAPSULE then
         local halfBody = math.max(definition.height * 0.5 - definition.radius, 0)

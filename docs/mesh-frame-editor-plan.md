@@ -816,6 +816,10 @@ decisão explícita:
   resolucoes independentes, UV parametrica e normais coerentes;
 - capsula, tronco de cone e tubo; **quarta fatia concluida neste milestone**,
   incluindo raio interno/externo e tampas anulares opcionais no tubo;
+- direcao do chanfro; **incremento concluido neste milestone**, com a opcao
+  `bevelInward` compartilhada entre cubo, cilindro, tronco de cone e tubo;
+  desabilitada, ela preserva o chanfro externo; habilitada, gera o perfil
+  interno/concavo;
 - UV mapping, seams, flips, escalas e diagnósticos de sobreposição;
 - borda de plano, caso o plano seja convertido em uma superfície com espessura.
 

@@ -2564,6 +2564,11 @@ local function showPrimitiveWorktree()
                     State.primitive.bevelSegments or 4, 2, 8)
                 if changedSegments then State.primitive.bevelSegments = segments; parametersChanged = true end
             end
+            local bevelInward = tImGui.Checkbox(L('mfe_bevel_inward') .. '##mfeCubeBevelInward',
+                State.primitive.bevelInward == true)
+            if bevelInward ~= (State.primitive.bevelInward == true) then
+                State.primitive.bevelInward = bevelInward; parametersChanged = true
+            end
             local bevelFront = tImGui.Checkbox(
                 L('mfe_cube_bevel_front') .. '##mfeCubeBevelFront',
                 State.primitive.bevelFront ~= false)
@@ -2627,6 +2632,11 @@ local function showPrimitiveWorktree()
                         parametersChanged = true
                     end
                 end
+                local bevelInward = tImGui.Checkbox(L('mfe_bevel_inward') .. '##mfeCylinderBevelInward',
+                    State.primitive.bevelInward == true)
+                if bevelInward ~= (State.primitive.bevelInward == true) then
+                    State.primitive.bevelInward = bevelInward; parametersChanged = true
+                end
             end
         end
         tImGui.PopItemWidth()
@@ -2660,18 +2670,18 @@ local function showPrimitiveWorktree()
     elseif State.primitive.kind == PrimitiveOps.KIND_CAPSULE then
         tImGui.PushItemWidth(140)
         local changedRadius, radius = tImGui.DragFloat(
-            L('mfe_primitive_radius') .. '##mfeCapsuleRadius', State.primitive.radius or 30,
+            L('mfe_primitive_radius') .. '##mfeCapsuleRadius', State.primitive.capsuleRadius or 30,
             1, 0.001, 0, '%.2f', 0)
         local changedHeight, height = tImGui.DragFloat(
-            L('mfe_primitive_height') .. '##mfeCapsuleHeight', State.primitive.height or 120,
+            L('mfe_primitive_height') .. '##mfeCapsuleHeight', State.primitive.capsuleHeight or 120,
             1, 0.001, 0, '%.2f', 0)
         local changedSegments, segments = tImGui.InputInt(
             L('mfe_primitive_segments') .. '##mfeCapsuleSegments', State.primitive.segments or 24, 1, 4, 0)
         local changedRings, rings = tImGui.InputInt(
             L('mfe_primitive_rings') .. '##mfeCapsuleRings', State.primitive.rings or 12, 1, 4, 0)
         tImGui.PopItemWidth()
-        if changedRadius then State.primitive.radius = radius; parametersChanged = true end
-        if changedHeight then State.primitive.height = height; parametersChanged = true end
+        if changedRadius then State.primitive.capsuleRadius = radius; parametersChanged = true end
+        if changedHeight then State.primitive.capsuleHeight = height; parametersChanged = true end
         if changedSegments then State.primitive.segments = math.max(3, math.min(255, segments)); parametersChanged = true end
         if changedRings then State.primitive.rings = math.max(2, math.min(128, rings)); parametersChanged = true end
     elseif State.primitive.kind == PrimitiveOps.KIND_PYRAMID then
@@ -2728,6 +2738,39 @@ local function showPrimitiveWorktree()
         local changedSegments, segments = tImGui.InputInt(
             L('mfe_primitive_segments') .. '##mfeFrustumSegments', State.primitive.segments or 24, 1, 4, 0)
         local cap = tImGui.Checkbox(L('mfe_primitive_cap') .. '##mfeFrustumCap', State.primitive.cap ~= false)
+        local bevel = tImGui.Checkbox(L('mfe_frustum_bevel') .. '##mfeFrustumBevel',
+            State.primitive.bevel == true)
+        if bevel ~= (State.primitive.bevel == true) then
+            State.primitive.bevel = bevel; parametersChanged = true
+        end
+        if State.primitive.bevel then
+            local maximum = math.max(0.001, math.min(radius, topRadius, height) * 0.49)
+            local changedBevelWidth, bevelWidth = tImGui.DragFloat(
+                L('mfe_frustum_bevel_width') .. '##mfeFrustumBevelWidth',
+                State.primitive.bevelWidth or 1, 0.1, 0.001, maximum, '%.2f', 0)
+            if changedBevelWidth then
+                State.primitive.bevelWidth = math.max(0.001, math.min(maximum, bevelWidth))
+                parametersChanged = true
+            end
+            local rounded = tImGui.Checkbox(L('mfe_frustum_bevel_rounded') .. '##mfeFrustumBevelRounded',
+                State.primitive.bevelRounded == true)
+            if rounded ~= (State.primitive.bevelRounded == true) then
+                State.primitive.bevelRounded = rounded; parametersChanged = true
+            end
+            if State.primitive.bevelRounded then
+                local changedBevelSegments, bevelSegments = tImGui.SliderInt(
+                    L('mfe_frustum_bevel_segments') .. '##mfeFrustumBevelSegments',
+                    State.primitive.bevelSegments or 3, 1, 8)
+                if changedBevelSegments then
+                    State.primitive.bevelSegments = bevelSegments; parametersChanged = true
+                end
+            end
+            local bevelInward = tImGui.Checkbox(L('mfe_bevel_inward') .. '##mfeFrustumBevelInward',
+                State.primitive.bevelInward == true)
+            if bevelInward ~= (State.primitive.bevelInward == true) then
+                State.primitive.bevelInward = bevelInward; parametersChanged = true
+            end
+        end
         tImGui.PopItemWidth()
         if changedRadius then State.primitive.radius = radius; parametersChanged = true end
         if changedTopRadius then State.primitive.topRadius = topRadius; parametersChanged = true end
@@ -2748,6 +2791,39 @@ local function showPrimitiveWorktree()
         local changedSegments, segments = tImGui.InputInt(
             L('mfe_primitive_segments') .. '##mfeTubeSegments', State.primitive.segments or 24, 1, 4, 0)
         local cap = tImGui.Checkbox(L('mfe_primitive_cap') .. '##mfeTubeCap', State.primitive.cap ~= false)
+        local bevel = tImGui.Checkbox(L('mfe_tube_bevel') .. '##mfeTubeBevel',
+            State.primitive.bevel == true)
+        if bevel ~= (State.primitive.bevel == true) then
+            State.primitive.bevel = bevel; parametersChanged = true
+        end
+        if State.primitive.bevel then
+            local maximum = math.max(0.001, math.min(outerRadius - innerRadius, height) * 0.49)
+            local changedBevelWidth, bevelWidth = tImGui.DragFloat(
+                L('mfe_tube_bevel_width') .. '##mfeTubeBevelWidth',
+                State.primitive.bevelWidth or 1, 0.1, 0.001, maximum, '%.2f', 0)
+            if changedBevelWidth then
+                State.primitive.bevelWidth = math.max(0.001, math.min(maximum, bevelWidth))
+                parametersChanged = true
+            end
+            local rounded = tImGui.Checkbox(L('mfe_tube_bevel_rounded') .. '##mfeTubeBevelRounded',
+                State.primitive.bevelRounded == true)
+            if rounded ~= (State.primitive.bevelRounded == true) then
+                State.primitive.bevelRounded = rounded; parametersChanged = true
+            end
+            if State.primitive.bevelRounded then
+                local changedBevelSegments, bevelSegments = tImGui.SliderInt(
+                    L('mfe_tube_bevel_segments') .. '##mfeTubeBevelSegments',
+                    State.primitive.bevelSegments or 3, 1, 8)
+                if changedBevelSegments then
+                    State.primitive.bevelSegments = bevelSegments; parametersChanged = true
+                end
+            end
+            local bevelInward = tImGui.Checkbox(L('mfe_bevel_inward') .. '##mfeTubeBevelInward',
+                State.primitive.bevelInward == true)
+            if bevelInward ~= (State.primitive.bevelInward == true) then
+                State.primitive.bevelInward = bevelInward; parametersChanged = true
+            end
+        end
         tImGui.PopItemWidth()
         if changedOuter then State.primitive.outerRadius = outerRadius; parametersChanged = true end
         if changedInner then State.primitive.innerRadius = innerRadius; parametersChanged = true end
@@ -3320,8 +3396,9 @@ function onInitScene()
             radius = 50, segments = 24, rings = 16, sides = 4,
             majorRadius = 75, minorRadius = 20, majorSegments = 32, minorRings = 16,
             topRadius = 25, outerRadius = 50, innerRadius = 25,
+            capsuleRadius = 30, capsuleHeight = 120,
             angleStart = 0, angleEnd = 90, bevel = false, bevelWidth = 1,
-            bevelRounded = false, bevelSegments = 4,
+            bevelRounded = false, bevelSegments = 4, bevelInward = false,
             bevelFront = true, bevelBack = true, bevelCorners = true,
             preview = false,
         },
