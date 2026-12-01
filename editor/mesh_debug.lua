@@ -360,11 +360,23 @@ local function cloneMaterialTable(mat)
     }
 end
 
+local DEFAULT_MESH_DEBUG_LIGHT_DIRECTION = {x = -0.373, y = -0.635, z = -0.677}
+local meshDebugLightDirectionInitialized = false
+
+local function initializeMeshDebugLightDirection()
+    if meshDebugLightDirectionInitialized then return end
+    local direction = DEFAULT_MESH_DEBUG_LIGHT_DIRECTION
+    local applied = dpCall(function()
+        return mbm.setDirectionalLightDirection('3d', direction.x, direction.y, direction.z)
+    end)
+    if applied then meshDebugLightDirectionInitialized = true end
+end
+
 local function cloneLightState(state)
     local directionalDirection = {
-        x = (state and state.directionalDirection and state.directionalDirection.x) or 0,
-        y = (state and state.directionalDirection and state.directionalDirection.y) or -0.70710677,
-        z = (state and state.directionalDirection and state.directionalDirection.z) or -0.70710677,
+        x = (state and state.directionalDirection and state.directionalDirection.x) or DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.x,
+        y = (state and state.directionalDirection and state.directionalDirection.y) or DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.y,
+        z = (state and state.directionalDirection and state.directionalDirection.z) or DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.z,
     }
     return {
         enabled = state and state.enabled or false,
@@ -405,11 +417,16 @@ local function isSameMaterial(a, b)
 end
 
 local function getEditorLightState(target)
+    if target == '3d' then initializeMeshDebugLightDirection() end
     local ok, state = dpCall(function() return mbm.getLightState(target) end)
     if ok and type(state) == 'table' then
         state.ambientColor = makeColorRGBA(state.ambientColor, {r = 0.2, g = 0.2, b = 0.2, a = 1})
         state.directionalColor = makeColorRGBA(state.directionalColor, {r = 1, g = 1, b = 1, a = 1})
-        state.directionalDirection = state.directionalDirection or {x = 0, y = -0.70710677, z = -0.70710677}
+        state.directionalDirection = state.directionalDirection or {
+            x = DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.x,
+            y = DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.y,
+            z = DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.z,
+        }
         state.pointColor = makeColorRGBA(state.pointColor, {r = 1, g = 1, b = 1, a = 1})
         state.pointPosition = state.pointPosition or {x = 0, y = 0, z = 128}
         state.pointRadius = state.pointRadius or 512
@@ -419,7 +436,11 @@ local function getEditorLightState(target)
         enabled = false,
         ambientColor = {r = 0.2, g = 0.2, b = 0.2, a = 1},
         directionalColor = {r = 1, g = 1, b = 1, a = 1},
-        directionalDirection = {x = 0, y = -0.70710677, z = -0.70710677},
+        directionalDirection = {
+            x = DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.x,
+            y = DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.y,
+            z = DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.z,
+        },
         pointColor = {r = 1, g = 1, b = 1, a = 1},
         pointPosition = {x = 0, y = 0, z = 128},
         pointRadius = 512,
@@ -551,6 +572,7 @@ local function setMeshDebugCameraMode3d(enabled)
     originLine3dZ.visible = bCameraMode3D and bShowOrigin3d
     if changed and bCameraMode3D then
         ensureEditorLightingEnabled('3d')
+        initializeMeshDebugLightDirection()
     end
 end
 
@@ -658,6 +680,13 @@ local function showEditorLightPanel(target, idSuffix)
 
     if tImGui.Button(tLang.L('reset_light') .. '##lightReset' .. idSuffix) then
         dpCall(function() mbm.resetLight(target) end)
+        dpCall(function() mbm.setLightEnabled(target, true) end)
+        if target == '3d' then
+            local direction = DEFAULT_MESH_DEBUG_LIGHT_DIRECTION
+            dpCall(function()
+                return mbm.setDirectionalLightDirection(target, direction.x, direction.y, direction.z)
+            end)
+        end
         getEditorLightUi(target, true)
     end
 

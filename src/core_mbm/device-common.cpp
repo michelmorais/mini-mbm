@@ -275,7 +275,7 @@ namespace mbm
         {
             const float length = direction.length();
             if (length <= 0.000001f)
-                return VEC3(0.0f, -0.70710677f, -0.70710677f);
+                return VEC3(-0.373f, -0.635f, -0.677f);
             return direction / length;
         }
 
