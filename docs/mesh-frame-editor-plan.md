@@ -814,6 +814,8 @@ decisão explícita:
 - bevel/chamfer de cubo; **quinta fatia concluida neste milestone**, com largura, bordas frente/topo, verso/base, quinas laterais e arredondamento de 2 a 8 segmentos;
 - toro; **terceira fatia concluida neste milestone**, com raios maior/menor,
   resolucoes independentes, UV parametrica e normais coerentes;
+- capsula, tronco de cone e tubo; **quarta fatia concluida neste milestone**,
+  incluindo raio interno/externo e tampas anulares opcionais no tubo;
 - UV mapping, seams, flips, escalas e diagnósticos de sobreposição;
 - borda de plano, caso o plano seja convertido em uma superfície com espessura.
 

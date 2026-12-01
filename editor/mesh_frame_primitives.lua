@@ -33,6 +33,9 @@ M.KIND_PLANE = 6
 M.KIND_TORUS = 7
 M.KIND_HEMISPHERE = 8
 M.KIND_CAP = M.KIND_HEMISPHERE
+M.KIND_CAPSULE = 9
+M.KIND_FRUSTUM = 10
+M.KIND_TUBE = 11
 
 M.MAX_VERTICES = 65535
 
@@ -103,6 +106,36 @@ function M.definition(kind, values)
             minorRadius = number(values.minorRadius, 20, 0.001),
             majorSegments = integer(values.majorSegments, 32, 3, 255),
             minorRings = integer(values.minorRings, 16, 3, 255),
+        }
+    end
+    if kind == M.KIND_CAPSULE then
+        return {
+            kind = M.KIND_CAPSULE,
+            radius = number(values.radius, 30, 0.001),
+            height = number(values.height, 120, 0.001),
+            segments = integer(values.segments, 24, 3, 255),
+            rings = integer(values.rings, 12, 2, 128),
+        }
+    end
+    if kind == M.KIND_FRUSTUM then
+        return {
+            kind = M.KIND_FRUSTUM,
+            radius = number(values.radius, 50, 0.001),
+            topRadius = number(values.topRadius, 25, 0.001),
+            height = number(values.height, 100, 0.001),
+            segments = integer(values.segments, 24, 3, 256),
+            cap = values.cap ~= false,
+        }
+    end
+    if kind == M.KIND_TUBE then
+        local outerRadius = number(values.outerRadius, 50, 0.001)
+        return {
+            kind = M.KIND_TUBE,
+            outerRadius = outerRadius,
+            innerRadius = math.min(number(values.innerRadius, 25, 0.001), outerRadius * 0.99),
+            height = number(values.height, 100, 0.001),
+            segments = integer(values.segments, 24, 3, 256),
+            cap = values.cap ~= false,
         }
     end
     if kind == M.KIND_PYRAMID then
@@ -512,6 +545,163 @@ local function cone(definition)
     return vertices, indices
 end
 
+local function frustum(definition)
+    local halfHeight, segments = definition.height * 0.5, definition.segments
+    local vertices, indices = {}, {}
+    local rows = {}
+    for rowIndex, yAndRadius in ipairs({
+        {y = -halfHeight, radius = definition.radius},
+        {y = halfHeight, radius = definition.topRadius},
+    }) do
+        local row = {}
+        for index = 0, segments do
+            local angle = (index / segments) * math.pi * 2
+            row[index] = #vertices + 1
+            vertices[#vertices + 1] = uvPoint(
+                math.cos(angle) * yAndRadius.radius, yAndRadius.y,
+                math.sin(angle) * yAndRadius.radius, index / segments,
+                rowIndex == 1 and 1 or 0)
+        end
+        rows[rowIndex] = row
+    end
+    for index = 0, segments - 1 do
+        addTriangle(indices, rows[1][index], rows[2][index], rows[2][index + 1])
+        addTriangle(indices, rows[1][index], rows[2][index + 1], rows[1][index + 1])
+    end
+    if definition.cap then
+        addCylinderCap(vertices, indices, definition.radius, -halfHeight, segments, false)
+        addCylinderCap(vertices, indices, definition.topRadius, halfHeight, segments, true)
+    end
+    return vertices, indices
+end
+
+local function addCapsuleRing(vertices, row, radius, centerY, latitude, segments, v)
+    local latitudeRadians = math.rad(latitude)
+    local cosLatitude, sinLatitude = math.cos(latitudeRadians), math.sin(latitudeRadians)
+    for segment = 0, segments do
+        local longitude = (segment / segments) * math.pi * 2
+        local cosLongitude, sinLongitude = math.cos(longitude), math.sin(longitude)
+        local nx, ny, nz = cosLatitude * cosLongitude, sinLatitude, cosLatitude * sinLongitude
+        row[segment] = #vertices + 1
+        vertices[#vertices + 1] = normalPoint(
+            radius * nx, centerY + radius * sinLatitude, radius * nz,
+            segment / segments, v, nx, ny, nz)
+    end
+end
+
+local function capsule(definition)
+    local radius, segments, rings = definition.radius, definition.segments, definition.rings
+    local halfBody = math.max(definition.height * 0.5 - radius, 0)
+    local bottomY, topY = -halfBody - radius, halfBody + radius
+    local vertices, indices, rows = {}, {}, {}
+    local function addPole(y, ny, v)
+        rows[#rows + 1] = {pole = #vertices + 1}
+        vertices[#vertices + 1] = normalPoint(0, y, 0, 0.5, v, 0, ny, 0)
+    end
+    local function rowV(y)
+        return 1 - (y - bottomY) / math.max(topY - bottomY, 0.001)
+    end
+    addPole(bottomY, -1, 1)
+    for ring = 1, rings do
+        local latitude = -90 + 90 * ring / rings
+        local centerY = -halfBody
+        local y = centerY + radius * math.sin(math.rad(latitude))
+        local row = {}
+        addCapsuleRing(vertices, row, radius, centerY, latitude, segments, rowV(y))
+        rows[#rows + 1] = row
+    end
+    if halfBody > 0 then
+        local row = {}
+        addCapsuleRing(vertices, row, radius, halfBody, 0, segments, rowV(halfBody))
+        rows[#rows + 1] = row
+    end
+    for ring = 1, rings - 1 do
+        local latitude = 90 * ring / rings
+        local centerY = halfBody
+        local y = centerY + radius * math.sin(math.rad(latitude))
+        local row = {}
+        addCapsuleRing(vertices, row, radius, centerY, latitude, segments, rowV(y))
+        rows[#rows + 1] = row
+    end
+    addPole(topY, 1, 0)
+    for rowIndex = 1, #rows - 1 do
+        local lower, upper = rows[rowIndex], rows[rowIndex + 1]
+        if lower.pole then
+            for segment = 0, segments - 1 do
+                addTriangle(indices, lower.pole, upper[segment], upper[segment + 1])
+            end
+        elseif upper.pole then
+            for segment = 0, segments - 1 do
+                addTriangle(indices, lower[segment], upper.pole, lower[segment + 1])
+            end
+        else
+            for segment = 0, segments - 1 do
+                addTriangle(indices, lower[segment], upper[segment], upper[segment + 1])
+                addTriangle(indices, lower[segment], upper[segment + 1], lower[segment + 1])
+            end
+        end
+    end
+    return vertices, indices
+end
+
+local function addTubeCap(vertices, indices, outerRadius, innerRadius, y, segments, top)
+    local outer, inner = {}, {}
+    for index = 0, segments do
+        local angle = (index / segments) * math.pi * 2
+        local cosAngle, sinAngle = math.cos(angle), math.sin(angle)
+        outer[index] = #vertices + 1
+        vertices[#vertices + 1] = uvPoint(outerRadius * cosAngle, y, outerRadius * sinAngle,
+            0.5 + cosAngle * 0.5, 0.5 + sinAngle * 0.5)
+        inner[index] = #vertices + 1
+        vertices[#vertices + 1] = uvPoint(innerRadius * cosAngle, y, innerRadius * sinAngle,
+            0.5 + cosAngle * innerRadius / (outerRadius * 2),
+            0.5 + sinAngle * innerRadius / (outerRadius * 2))
+    end
+    for index = 0, segments - 1 do
+        if top then
+            addTriangle(indices, outer[index], inner[index], inner[index + 1])
+            addTriangle(indices, outer[index], inner[index + 1], outer[index + 1])
+        else
+            addTriangle(indices, outer[index], inner[index + 1], inner[index])
+            addTriangle(indices, outer[index], outer[index + 1], inner[index + 1])
+        end
+    end
+end
+
+local function tube(definition)
+    local halfHeight, segments = definition.height * 0.5, definition.segments
+    local outerRadius, innerRadius = definition.outerRadius, definition.innerRadius
+    local vertices, indices = {}, {}
+    local outerRows, innerRows = {}, {}
+    for index = 0, segments do
+        local angle = (index / segments) * math.pi * 2
+        local cosAngle, sinAngle = math.cos(angle), math.sin(angle)
+        outerRows[index] = {bottom = #vertices + 1, top = #vertices + 2}
+        vertices[#vertices + 1] = uvPoint(outerRadius * cosAngle, -halfHeight, outerRadius * sinAngle,
+            index / segments, 1)
+        vertices[#vertices + 1] = uvPoint(outerRadius * cosAngle, halfHeight, outerRadius * sinAngle,
+            index / segments, 0)
+        innerRows[index] = {bottom = #vertices + 1, top = #vertices + 2}
+        vertices[#vertices + 1] = uvPoint(innerRadius * cosAngle, -halfHeight, innerRadius * sinAngle,
+            1 - index / segments, 1)
+        vertices[#vertices + 1] = uvPoint(innerRadius * cosAngle, halfHeight, innerRadius * sinAngle,
+            1 - index / segments, 0)
+    end
+    for index = 0, segments - 1 do
+        local outer, nextOuter = outerRows[index], outerRows[index + 1]
+        addTriangle(indices, outer.bottom, nextOuter.top, nextOuter.bottom)
+        addTriangle(indices, outer.bottom, outer.top, nextOuter.top)
+        local inner, nextInner = innerRows[index], innerRows[index + 1]
+        addTriangle(indices, inner.bottom, nextInner.bottom, nextInner.top)
+        addTriangle(indices, inner.bottom, nextInner.top, inner.top)
+    end
+    if definition.cap then
+        addTubeCap(vertices, indices, outerRadius, innerRadius, -halfHeight, segments, false)
+        addTubeCap(vertices, indices, outerRadius, innerRadius, halfHeight, segments, true)
+    end
+    return vertices, indices
+end
+
 local function torus(definition)
     local majorRadius, minorRadius = definition.majorRadius, definition.minorRadius
     local majorSegments, minorRings = definition.majorSegments, definition.minorRings
@@ -689,6 +879,19 @@ function M.vertexCount(definition)
         if definition.kind == M.KIND_TORUS then
             return (definition.majorSegments + 1) * (definition.minorRings + 1)
         end
+        if definition.kind == M.KIND_FRUSTUM then
+            return (definition.segments + 1) * 2 +
+                (definition.cap and (definition.segments + 2) * 2 or 0)
+        end
+        if definition.kind == M.KIND_TUBE then
+            return (definition.segments + 1) * 4 +
+                (definition.cap and (definition.segments + 1) * 4 or 0)
+        end
+        if definition.kind == M.KIND_CAPSULE then
+            local halfBody = math.max(definition.height * 0.5 - definition.radius, 0)
+            local regularRows = definition.rings * 2 - 1 + (halfBody > 0 and 1 or 0)
+            return regularRows * (definition.segments + 1) + 2
+        end
         return 0
     end
     local poles = (isPole(definition.angleStart) and 1 or 0) +
@@ -724,6 +927,17 @@ function M.triangleCount(definition)
     if definition.kind == M.KIND_TORUS then
         return definition.majorSegments * definition.minorRings * 2
     end
+    if definition.kind == M.KIND_FRUSTUM then
+        return definition.segments * 2 + (definition.cap and definition.segments * 2 or 0)
+    end
+    if definition.kind == M.KIND_TUBE then
+        return definition.segments * 4 + (definition.cap and definition.segments * 4 or 0)
+    end
+    if definition.kind == M.KIND_CAPSULE then
+        local halfBody = math.max(definition.height * 0.5 - definition.radius, 0)
+        local regularRows = definition.rings * 2 - 1 + (halfBody > 0 and 1 or 0)
+        return definition.segments * regularRows * 2
+    end
     return 0
 end
 
@@ -752,6 +966,12 @@ function M.generate(definition)
         vertices, indices = pyramid(definition)
     elseif definition.kind == M.KIND_TORUS then
         vertices, indices = torus(definition)
+    elseif definition.kind == M.KIND_FRUSTUM then
+        vertices, indices = frustum(definition)
+    elseif definition.kind == M.KIND_TUBE then
+        vertices, indices = tube(definition)
+    elseif definition.kind == M.KIND_CAPSULE then
+        vertices, indices = capsule(definition)
     elseif definition.kind == M.KIND_SPHERE or definition.kind == M.KIND_HEMISPHERE then
         vertices, indices = sphericalSurface(definition)
     else

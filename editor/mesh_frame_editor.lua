@@ -2457,7 +2457,10 @@ local function createPrimitive()
             State.primitive.kind ~= PrimitiveOps.KIND_SPHERE and
             State.primitive.kind ~= PrimitiveOps.KIND_HEMISPHERE and
             State.primitive.kind ~= PrimitiveOps.KIND_PYRAMID and
-            State.primitive.kind ~= PrimitiveOps.KIND_TORUS then
+            State.primitive.kind ~= PrimitiveOps.KIND_TORUS and
+            State.primitive.kind ~= PrimitiveOps.KIND_CAPSULE and
+            State.primitive.kind ~= PrimitiveOps.KIND_FRUSTUM and
+            State.primitive.kind ~= PrimitiveOps.KIND_TUBE then
         State.status = L('mfe_primitive_pending')
         return false
     end
@@ -2516,7 +2519,8 @@ local function showPrimitiveWorktree()
     local changedKind, kind = tImGui.Combo('##mfePrimitiveType', State.primitive.kind, {
         L('mfe_primitive_cube'), L('mfe_primitive_sphere'), L('mfe_primitive_cylinder'),
         L('mfe_primitive_cone'), L('mfe_primitive_pyramid'), L('mfe_primitive_plane'),
-        L('mfe_primitive_torus'), L('mfe_primitive_hemisphere'),
+        L('mfe_primitive_torus'), L('mfe_primitive_hemisphere'), L('mfe_primitive_capsule'),
+        L('mfe_primitive_frustum'), L('mfe_primitive_tube'),
     })
     if changedKind then State.primitive.kind = kind; parametersChanged = true end
     tImGui.PopItemWidth()
@@ -2653,6 +2657,23 @@ local function showPrimitiveWorktree()
         if changedRadius then State.primitive.radius = radius; parametersChanged = true end
         if changedSegments then State.primitive.segments = math.max(3, math.min(255, segments)); parametersChanged = true end
         if changedRings then State.primitive.rings = math.max(2, math.min(255, rings)); parametersChanged = true end
+    elseif State.primitive.kind == PrimitiveOps.KIND_CAPSULE then
+        tImGui.PushItemWidth(140)
+        local changedRadius, radius = tImGui.DragFloat(
+            L('mfe_primitive_radius') .. '##mfeCapsuleRadius', State.primitive.radius or 30,
+            1, 0.001, 0, '%.2f', 0)
+        local changedHeight, height = tImGui.DragFloat(
+            L('mfe_primitive_height') .. '##mfeCapsuleHeight', State.primitive.height or 120,
+            1, 0.001, 0, '%.2f', 0)
+        local changedSegments, segments = tImGui.InputInt(
+            L('mfe_primitive_segments') .. '##mfeCapsuleSegments', State.primitive.segments or 24, 1, 4, 0)
+        local changedRings, rings = tImGui.InputInt(
+            L('mfe_primitive_rings') .. '##mfeCapsuleRings', State.primitive.rings or 12, 1, 4, 0)
+        tImGui.PopItemWidth()
+        if changedRadius then State.primitive.radius = radius; parametersChanged = true end
+        if changedHeight then State.primitive.height = height; parametersChanged = true end
+        if changedSegments then State.primitive.segments = math.max(3, math.min(255, segments)); parametersChanged = true end
+        if changedRings then State.primitive.rings = math.max(2, math.min(128, rings)); parametersChanged = true end
     elseif State.primitive.kind == PrimitiveOps.KIND_PYRAMID then
         tImGui.PushItemWidth(140)
         local changedRadius, radius = tImGui.DragFloat(L('mfe_primitive_radius') .. '##mfePrimitiveRadius',
@@ -2693,6 +2714,46 @@ local function showPrimitiveWorktree()
             State.primitive.minorRings = math.max(3, math.min(255, minorRings))
             parametersChanged = true
         end
+    elseif State.primitive.kind == PrimitiveOps.KIND_FRUSTUM then
+        tImGui.PushItemWidth(140)
+        local changedRadius, radius = tImGui.DragFloat(
+            L('mfe_primitive_radius') .. '##mfeFrustumRadius', State.primitive.radius or 50,
+            1, 0.001, 0, '%.2f', 0)
+        local changedTopRadius, topRadius = tImGui.DragFloat(
+            L('mfe_primitive_top_radius') .. '##mfeFrustumTopRadius', State.primitive.topRadius or 25,
+            1, 0.001, 0, '%.2f', 0)
+        local changedHeight, height = tImGui.DragFloat(
+            L('mfe_primitive_height') .. '##mfeFrustumHeight', State.primitive.height or 100,
+            1, 0.001, 0, '%.2f', 0)
+        local changedSegments, segments = tImGui.InputInt(
+            L('mfe_primitive_segments') .. '##mfeFrustumSegments', State.primitive.segments or 24, 1, 4, 0)
+        local cap = tImGui.Checkbox(L('mfe_primitive_cap') .. '##mfeFrustumCap', State.primitive.cap ~= false)
+        tImGui.PopItemWidth()
+        if changedRadius then State.primitive.radius = radius; parametersChanged = true end
+        if changedTopRadius then State.primitive.topRadius = topRadius; parametersChanged = true end
+        if changedHeight then State.primitive.height = height; parametersChanged = true end
+        if changedSegments then State.primitive.segments = math.max(3, math.min(256, segments)); parametersChanged = true end
+        if cap ~= (State.primitive.cap ~= false) then State.primitive.cap = cap; parametersChanged = true end
+    elseif State.primitive.kind == PrimitiveOps.KIND_TUBE then
+        tImGui.PushItemWidth(140)
+        local changedOuter, outerRadius = tImGui.DragFloat(
+            L('mfe_primitive_outer_radius') .. '##mfeTubeOuterRadius', State.primitive.outerRadius or 50,
+            1, 0.001, 0, '%.2f', 0)
+        local changedInner, innerRadius = tImGui.DragFloat(
+            L('mfe_primitive_inner_radius') .. '##mfeTubeInnerRadius', State.primitive.innerRadius or 25,
+            1, 0.001, 0, '%.2f', 0)
+        local changedHeight, height = tImGui.DragFloat(
+            L('mfe_primitive_height') .. '##mfeTubeHeight', State.primitive.height or 100,
+            1, 0.001, 0, '%.2f', 0)
+        local changedSegments, segments = tImGui.InputInt(
+            L('mfe_primitive_segments') .. '##mfeTubeSegments', State.primitive.segments or 24, 1, 4, 0)
+        local cap = tImGui.Checkbox(L('mfe_primitive_cap') .. '##mfeTubeCap', State.primitive.cap ~= false)
+        tImGui.PopItemWidth()
+        if changedOuter then State.primitive.outerRadius = outerRadius; parametersChanged = true end
+        if changedInner then State.primitive.innerRadius = innerRadius; parametersChanged = true end
+        if changedHeight then State.primitive.height = height; parametersChanged = true end
+        if changedSegments then State.primitive.segments = math.max(3, math.min(256, segments)); parametersChanged = true end
+        if cap ~= (State.primitive.cap ~= false) then State.primitive.cap = cap; parametersChanged = true end
     elseif State.primitive.kind == PrimitiveOps.KIND_PLANE then
         tImGui.PushItemWidth(140)
         local changedWidth, width = tImGui.DragFloat(L('mfe_primitive_width') .. '##mfePrimitiveWidth',
@@ -2710,7 +2771,10 @@ local function showPrimitiveWorktree()
         State.primitive.kind == PrimitiveOps.KIND_SPHERE or
         State.primitive.kind == PrimitiveOps.KIND_HEMISPHERE or
         State.primitive.kind == PrimitiveOps.KIND_PYRAMID or
-        State.primitive.kind == PrimitiveOps.KIND_TORUS
+        State.primitive.kind == PrimitiveOps.KIND_TORUS or
+        State.primitive.kind == PrimitiveOps.KIND_CAPSULE or
+        State.primitive.kind == PrimitiveOps.KIND_FRUSTUM or
+        State.primitive.kind == PrimitiveOps.KIND_TUBE
     local estimate = supported and PrimitiveOps.estimate(State.primitive) or nil
     if estimate then
         tImGui.TextDisabled(string.format(L('mfe_primitive_cost_fmt'), estimate.vertices,
@@ -3255,6 +3319,7 @@ function onInitScene()
             kind = 1, target = 1, width = 100, height = 100, depth = 100,
             radius = 50, segments = 24, rings = 16, sides = 4,
             majorRadius = 75, minorRadius = 20, majorSegments = 32, minorRings = 16,
+            topRadius = 25, outerRadius = 50, innerRadius = 25,
             angleStart = 0, angleEnd = 90, bevel = false, bevelWidth = 1,
             bevelRounded = false, bevelSegments = 4,
             bevelFront = true, bevelBack = true, bevelCorners = true,
