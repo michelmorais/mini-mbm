@@ -804,6 +804,9 @@ decisão explícita:
 
 - plano e cubo; **primeira fatia concluida neste milestone**, com definicao
   parametrica, UVs em `[0, 1]`, normais e preview reconstruido em memoria;
+- formas do plano; **incremento concluido neste milestone**, com retangulo,
+  circulo por triangulacao radial, subdivisoes X/Y no retangulo e `Editar
+  pontos` no preview para mover os vertices antes da criacao;
 - cilindro e cone; **segunda fatia concluida neste milestone**, com raio,
   altura, segmentos, tampas opcionais, UV lateral e preview reconstruido em
   memoria;

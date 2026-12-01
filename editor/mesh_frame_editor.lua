@@ -82,6 +82,7 @@ local axisY
 local axisZ
 local previewObjects = {}
 local rebuildPrimitiveDraftPreview
+local rebuildPrimitivePointHandles
 
 -- pcall wrapper that prints the error on failure, then returns all values normally
 local function setStatus(message, warning)
@@ -225,8 +226,21 @@ local importedInstance
 local sourceBoundsForInstance
 local saveAssetPreview
 
+local function destroyPrimitivePointHandles()
+    if not State then return end
+    for _, handle in pairs(State.primitivePointHandles or {}) do
+        if type(handle) == 'table' then
+            for _, object in pairs(handle) do pcall(function() object:destroy() end) end
+        else
+            pcall(function() handle:destroy() end)
+        end
+    end
+    State.primitivePointHandles = {}
+end
+
 local function destroyPrimitiveDraftPreview()
     if not State then return end
+    destroyPrimitivePointHandles()
     local preview = State.primitiveDraftPreview
     if preview then
         dpCall(function() meshDebug:loadMeshPreview(preview, nil) end)
@@ -239,6 +253,35 @@ local function destroyPrimitiveDraftPreview()
     State.primitiveDraftPreview = nil
     State.primitiveDraftPath = nil
     State.primitiveDraftActive = false
+end
+
+rebuildPrimitivePointHandles = function(definition)
+    destroyPrimitivePointHandles()
+    if not State or not State.primitive.preview or not State.primitive.editPoints or
+            State.primitive.kind ~= PrimitiveOps.KIND_PLANE then return end
+    local points = definition and definition.points or {}
+    if #points == 0 then return end
+    local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+    for _, point in ipairs(points) do
+        minX, minY = math.min(minX, point.x), math.min(minY, point.y)
+        maxX, maxY = math.max(maxX, point.x), math.max(maxY, point.y)
+    end
+    local size = math.max(maxX - minX, maxY - minY, 1) * 0.035
+    for index, point in ipairs(points) do
+        local horizontal = line:new('3d', 0, 0, 0)
+        horizontal:add({-size, 0, 0, size, 0, 0})
+        horizontal.alwaysOnTop = true
+        horizontal:setColor(1, 0.85, 0.1, 1)
+        horizontal:setPos(point.x, point.y, 0)
+        horizontal.visible = true
+        local vertical = line:new('3d', 0, 0, 0)
+        vertical:add({0, -size, 0, 0, size, 0})
+        vertical.alwaysOnTop = true
+        vertical:setColor(1, 0.85, 0.1, 1)
+        vertical:setPos(point.x, point.y, 0)
+        vertical.visible = true
+        State.primitivePointHandles[index] = {horizontal, vertical}
+    end
 end
 local reloadProjectAsset
 
@@ -959,6 +1002,38 @@ local function pickFrameAt(x, y)
     return bounds and rayBoundsDistance(ox, oy, oz, dx, dy, dz, bounds) ~= nil or false
 end
 
+local function primitivePlanePointAt(x, y)
+    local ok, ox, oy, oz, dx, dy, dz = dpCall(mbm.getPickRay, x, y)
+    if not ok or math.abs(dz) < 1e-8 then return nil end
+    local distance = -oz / dz
+    if distance < 0 then return nil end
+    return ox + dx * distance, oy + dy * distance
+end
+
+local function pickPrimitivePoint(x, y)
+    if not State.primitive.preview or not State.primitive.editPoints or
+            State.primitive.kind ~= PrimitiveOps.KIND_PLANE then return nil end
+    local planeX, planeY = primitivePlanePointAt(x, y)
+    if not planeX then return nil end
+    local definition = PrimitiveOps.definition(State.primitive.kind, State.primitive)
+    local points = definition.points or {}
+    local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+    for _, point in ipairs(points) do
+        minX, minY = math.min(minX, point.x), math.min(minY, point.y)
+        maxX, maxY = math.max(maxX, point.x), math.max(maxY, point.y)
+    end
+    local threshold = math.max(maxX - minX, maxY - minY, 1) * 0.06
+    local picked, bestDistance = nil, math.huge
+    for index, point in ipairs(points) do
+        local dx, dy = planeX - point.x, planeY - point.y
+        local distance = dx * dx + dy * dy
+        if distance < threshold * threshold and distance < bestDistance then
+            picked, bestDistance = index, distance
+        end
+    end
+    return picked
+end
+
 local function updateHoveredSubset(x, y)
     if hasPendingTransform() then
         if State.hoveredSubset ~= State.project.selectedSubset then
@@ -1236,6 +1311,7 @@ rebuildPrimitiveDraftPreview = function()
     State.primitiveDraftPreview = preview
     State.primitiveDraftPath = path
     State.primitiveDraftActive = true
+    rebuildPrimitivePointHandles(definition)
     return true
 end
 
@@ -2484,6 +2560,7 @@ local function createPrimitive()
     History.commit(State.history, before)
     State.modified = true
     State.primitive.preview = false
+    State.primitive.editPoints = false
     destroyPrimitiveDraftPreview()
     State.status = L('mfe_primitive_created')
     showSelectedMarker()
@@ -2494,6 +2571,7 @@ end
 local function showPrimitiveWorktree()
     if not openWorktree('primitive', L('mfe_add_primitive') .. '##mfePrimitiveWorktree') then
         State.primitive.preview = false
+        State.primitive.editPoints = false
         destroyPrimitiveDraftPreview()
         return
     end
@@ -2511,7 +2589,10 @@ local function showPrimitiveWorktree()
     if previewEnabled ~= (State.primitive.preview == true) then
         State.primitive.preview = previewEnabled
         previewToggledOn = previewEnabled
-        if not previewEnabled then destroyPrimitiveDraftPreview() end
+        if not previewEnabled then
+            State.primitive.editPoints = false
+            destroyPrimitiveDraftPreview()
+        end
     end
 
     tImGui.Text(L('mfe_primitive_type'))
@@ -2522,7 +2603,12 @@ local function showPrimitiveWorktree()
         L('mfe_primitive_torus'), L('mfe_primitive_hemisphere'), L('mfe_primitive_capsule'),
         L('mfe_primitive_frustum'), L('mfe_primitive_tube'),
     })
-    if changedKind then State.primitive.kind = kind; parametersChanged = true end
+    if changedKind then
+        State.primitive.kind = kind
+        State.primitive.planePoints = nil
+        State.primitive.editPoints = false
+        parametersChanged = true
+    end
     tImGui.PopItemWidth()
     if State.primitive.kind == PrimitiveOps.KIND_CUBE then
         tImGui.PushItemWidth(140)
@@ -2832,13 +2918,62 @@ local function showPrimitiveWorktree()
         if cap ~= (State.primitive.cap ~= false) then State.primitive.cap = cap; parametersChanged = true end
     elseif State.primitive.kind == PrimitiveOps.KIND_PLANE then
         tImGui.PushItemWidth(140)
-        local changedWidth, width = tImGui.DragFloat(L('mfe_primitive_width') .. '##mfePrimitiveWidth',
-            State.primitive.width, 1, 0.001, 0, '%.2f', 0)
-        local changedHeight, height = tImGui.DragFloat(L('mfe_primitive_height') .. '##mfePrimitiveHeight',
-            State.primitive.height, 1, 0.001, 0, '%.2f', 0)
+        local shape = State.primitive.planeShape == 'circle' and 2 or 1
+        local changedShape, newShape = tImGui.Combo(L('mfe_plane_shape') .. '##mfePlaneShape', shape,
+            {L('mfe_plane_rectangle'), L('mfe_plane_circle')})
+        if changedShape then
+            State.primitive.planeShape = newShape == 2 and 'circle' or 'rectangle'
+            State.primitive.planePoints = nil
+            parametersChanged = true
+        end
+        local changedWidth, width, changedHeight, height
+        local changedRadius, radius, changedSegments, segments
+        if State.primitive.planeShape == 'circle' then
+            changedRadius, radius = tImGui.DragFloat(
+                L('mfe_primitive_radius') .. '##mfePlaneRadius', State.primitive.planeRadius or 50,
+                1, 0.001, 0, '%.2f', 0)
+            changedSegments, segments = tImGui.InputInt(
+                L('mfe_primitive_segments') .. '##mfePlaneSegments', State.primitive.planeSegments or 32,
+                1, 4, 0)
+        else
+            changedWidth, width = tImGui.DragFloat(L('mfe_primitive_width') .. '##mfePrimitiveWidth',
+                State.primitive.width, 1, 0.001, 0, '%.2f', 0)
+            changedHeight, height = tImGui.DragFloat(L('mfe_primitive_height') .. '##mfePrimitiveHeight',
+                State.primitive.height, 1, 0.001, 0, '%.2f', 0)
+            local changedSegmentsX, segmentsX = tImGui.InputInt(
+                L('mfe_primitive_segments_x') .. '##mfePlaneSegmentsX',
+                State.primitive.planeSegmentsX or 1, 1, 4, 0)
+            local changedSegmentsY, segmentsY = tImGui.InputInt(
+                L('mfe_primitive_segments_y') .. '##mfePlaneSegmentsY',
+                State.primitive.planeSegmentsY or 1, 1, 4, 0)
+            if changedSegmentsX then
+                State.primitive.planeSegmentsX = math.max(1, math.min(64, segmentsX))
+                State.primitive.planePoints = nil
+                parametersChanged = true
+            end
+            if changedSegmentsY then
+                State.primitive.planeSegmentsY = math.max(1, math.min(64, segmentsY))
+                State.primitive.planePoints = nil
+                parametersChanged = true
+            end
+        end
         tImGui.PopItemWidth()
-        if changedWidth then State.primitive.width = width; parametersChanged = true end
-        if changedHeight then State.primitive.height = height; parametersChanged = true end
+        if changedWidth then State.primitive.width = width; State.primitive.planePoints = nil; parametersChanged = true end
+        if changedHeight then State.primitive.height = height; State.primitive.planePoints = nil; parametersChanged = true end
+        if changedRadius then State.primitive.planeRadius = radius; State.primitive.planePoints = nil; parametersChanged = true end
+        if changedSegments then
+            State.primitive.planeSegments = math.max(3, math.min(256, segments))
+            State.primitive.planePoints = nil
+            parametersChanged = true
+        end
+        if State.primitive.preview then
+            local editPoints = tImGui.Checkbox(L('mfe_plane_edit_points') .. '##mfePlaneEditPoints',
+                State.primitive.editPoints == true)
+            if editPoints ~= (State.primitive.editPoints == true) then
+                State.primitive.editPoints = editPoints
+                parametersChanged = true
+            end
+        end
     end
     local supported = State.primitive.kind == PrimitiveOps.KIND_CUBE or
         State.primitive.kind == PrimitiveOps.KIND_CYLINDER or
@@ -3397,6 +3532,9 @@ function onInitScene()
             majorRadius = 75, minorRadius = 20, majorSegments = 32, minorRings = 16,
             topRadius = 25, outerRadius = 50, innerRadius = 25,
             capsuleRadius = 30, capsuleHeight = 120,
+            planeShape = 'rectangle', planeRadius = 50, planeSegments = 32,
+            planeSegmentsX = 1, planeSegmentsY = 1,
+            planePoints = nil, editPoints = false,
             angleStart = 0, angleEnd = 90, bevel = false, bevelWidth = 1,
             bevelRounded = false, bevelSegments = 4, bevelInward = false,
             bevelFront = true, bevelBack = true, bevelCorners = true,
@@ -3419,6 +3557,7 @@ function onInitScene()
         primitiveDraftPreview = nil,
         primitiveDraftPath = nil,
         primitiveDraftActive = false,
+        primitivePointHandles = {},
         openWorktree = 'transform',
         gizmoEntry = {},
         gizmoDirty = false,
@@ -3467,6 +3606,18 @@ function onTouchDown(key, x, y)
     State.mouseX, State.mouseY = x, y
     if tImGui.IsAnyWindowHovered() then return end
     if key ~= 0 and key ~= 1 then return end
+    if key == 0 and State.openWorktree == 'primitive' then
+        local pointIndex = pickPrimitivePoint(x, y)
+        if pointIndex then
+            local definition = PrimitiveOps.definition(State.primitive.kind, State.primitive)
+            State.primitive.planePoints = Model.copy(definition.points)
+            State.drag = {
+                kind = 'primitive_point', button = key, pointIndex = pointIndex,
+                initialPoints = Model.copy(State.primitive.planePoints),
+            }
+            return
+        end
+    end
     if key == 0 and State.asset and State.openWorktree == 'transform' then
         local axis = FrameGizmo.hitTest(State.gizmoEntry, State.transformMode, x, y)
         if axis and FrameGizmo.beginDrag(State.gizmoEntry, State.transformMode, axis, x, y, State.transform) then
@@ -3494,6 +3645,15 @@ end
 
 function onTouchMove(key, x, y)
     State.mouseX, State.mouseY = x, y
+    if State.drag and State.drag.kind == 'primitive_point' then
+        local pointX, pointY = primitivePlanePointAt(x, y)
+        local point = State.primitive.planePoints and State.primitive.planePoints[State.drag.pointIndex]
+        if pointX and point then
+            point.x, point.y = pointX, pointY
+            rebuildPrimitiveDraftPreview()
+        end
+        return
+    end
     if not State.drag or State.drag.kind ~= 'transform_gizmo' then
         updateHoveredSubset(x, y)
     end
@@ -3554,6 +3714,10 @@ end
 
 function onTouchUp(key, x, y)
     State.mouseX, State.mouseY = x, y
+    if State.drag and State.drag.kind == 'primitive_point' then
+        State.drag = nil
+        return
+    end
     if State.drag and State.drag.kind == 'transform_gizmo' then
         State.drag = nil
         State.gizmoDirty = true
@@ -3598,6 +3762,12 @@ function onTouchZoom(zoom)
 end
 
 function onKeyDown(key)
+    if key == mbm.getKeyCode('ESC') and State.drag and State.drag.kind == 'primitive_point' then
+        State.primitive.planePoints = State.drag.initialPoints
+        State.drag = nil
+        rebuildPrimitiveDraftPreview()
+        return
+    end
     if key == mbm.getKeyCode('ESC') and State.drag and State.drag.kind == 'transform_gizmo' then
         State.transform = State.drag.initialTransform
         State.drag = nil

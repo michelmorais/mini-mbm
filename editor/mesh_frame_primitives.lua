@@ -51,6 +51,44 @@ local function integer(value, fallback, minimum, maximum)
     return value
 end
 
+local function copyPlanePoints(points)
+    if type(points) ~= 'table' then return nil end
+    local result = {}
+    for index, point in ipairs(points) do
+        if type(point) == 'table' then
+            result[#result + 1] = {
+                x = number(point.x, 0),
+                y = number(point.y, 0),
+            }
+        end
+    end
+    return #result > 0 and result or nil
+end
+
+local function defaultRectanglePoints(width, height, segmentsX, segmentsY)
+    local halfWidth, halfHeight = width * 0.5, height * 0.5
+    local points = {}
+    for row = 0, segmentsY do
+        local y = -halfHeight + height * row / segmentsY
+        for column = 0, segmentsX do
+            points[#points + 1] = {
+                x = -halfWidth + width * column / segmentsX,
+                y = y,
+            }
+        end
+    end
+    return points
+end
+
+local function defaultCirclePoints(radius, segments)
+    local points = {{x = 0, y = 0}}
+    for index = 0, segments - 1 do
+        local angle = index / segments * math.pi * 2
+        points[#points + 1] = {x = math.cos(angle) * radius, y = math.sin(angle) * radius}
+    end
+    return points
+end
+
 local function angle(value, fallback)
     value = tonumber(value) or fallback
     if value ~= value or math.abs(value) == math.huge then value = fallback end
@@ -166,10 +204,29 @@ function M.definition(kind, values)
         }
     end
     if kind == M.KIND_PLANE then
+        local shape = values.planeShape == 'circle' and 'circle' or 'rectangle'
+        local width = number(values.width, 100, 0.001)
+        local height = number(values.height, 100, 0.001)
+        local radius = number(values.planeRadius or values.radius, 50, 0.001)
+        local segments = integer(values.planeSegments or values.segments, 32, 3, 256)
+        local segmentsX = integer(values.planeSegmentsX, 1, 1, 64)
+        local segmentsY = integer(values.planeSegmentsY, 1, 1, 64)
+        local points = copyPlanePoints(values.planePoints or values.points)
+        if shape == 'circle' then
+            if not points or #points < 4 then points = defaultCirclePoints(radius, segments) end
+        elseif not points or #points < 4 then
+            points = defaultRectanglePoints(width, height, segmentsX, segmentsY)
+        end
         return {
             kind = M.KIND_PLANE,
-            width = number(values.width, 100, 0.001),
-            height = number(values.height, 100, 0.001),
+            planeShape = shape,
+            width = width,
+            height = height,
+            planeRadius = radius,
+            planeSegments = segments,
+            planeSegmentsX = segmentsX,
+            planeSegmentsY = segmentsY,
+            points = points,
         }
     end
     return {
@@ -210,13 +267,47 @@ local function normalPoint(x, y, z, u, v, nx, ny, nz)
 end
 
 local function plane(definition)
-    local halfWidth, halfHeight = definition.width * 0.5, definition.height * 0.5
-    return {
-        uvPoint(-halfWidth, -halfHeight, 0, 0, 1),
-        uvPoint(halfWidth, -halfHeight, 0, 1, 1),
-        uvPoint(halfWidth, halfHeight, 0, 1, 0),
-        uvPoint(-halfWidth, halfHeight, 0, 0, 0),
-    }, {1, 2, 3, 1, 3, 4}
+    local points = definition.points
+    local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+    for _, point in ipairs(points) do
+        minX, minY = math.min(minX, point.x), math.min(minY, point.y)
+        maxX, maxY = math.max(maxX, point.x), math.max(maxY, point.y)
+    end
+    local width = math.max(maxX - minX, 0.001)
+    local height = math.max(maxY - minY, 0.001)
+    local vertices = {}
+    for _, point in ipairs(points) do
+        vertices[#vertices + 1] = uvPoint(point.x, point.y, 0,
+            (point.x - minX) / width, 1 - (point.y - minY) / height)
+    end
+    local indices = {}
+    if definition.planeShape == 'circle' then
+        for index = 2, #points - 1 do
+            indices[#indices + 1] = 1
+            indices[#indices + 1] = index
+            indices[#indices + 1] = index + 1
+        end
+        indices[#indices + 1] = 1
+        indices[#indices + 1] = #points
+        indices[#indices + 1] = 2
+    else
+        local columns = definition.planeSegmentsX + 1
+        for row = 0, definition.planeSegmentsY - 1 do
+            for column = 0, definition.planeSegmentsX - 1 do
+                local first = row * columns + column + 1
+                local second = first + 1
+                local third = first + columns + 1
+                local fourth = first + columns
+                indices[#indices + 1] = first
+                indices[#indices + 1] = second
+                indices[#indices + 1] = third
+                indices[#indices + 1] = first
+                indices[#indices + 1] = third
+                indices[#indices + 1] = fourth
+            end
+        end
+    end
+    return vertices, indices
 end
 
 local function cube(definition)
@@ -1003,7 +1094,7 @@ end
 function M.vertexCount(definition)
     definition = M.definition(definition and definition.kind, definition)
     if definition.kind ~= M.KIND_SPHERE and definition.kind ~= M.KIND_HEMISPHERE then
-        if definition.kind == M.KIND_PLANE then return 4 end
+        if definition.kind == M.KIND_PLANE then return #definition.points end
         if definition.kind == M.KIND_CUBE then
             local vertices = cubeCounts(definition)
             return vertices
@@ -1053,7 +1144,10 @@ function M.triangleCount(definition)
             (isPole(definition.angleEnd) and 1 or 0)
         return definition.segments * (definition.rings * 2 - poles)
     end
-    if definition.kind == M.KIND_PLANE then return 2 end
+    if definition.kind == M.KIND_PLANE then
+        return definition.planeShape == 'circle' and #definition.points - 1 or
+            definition.planeSegmentsX * definition.planeSegmentsY * 2
+    end
     if definition.kind == M.KIND_CUBE then
         local _, triangles = cubeCounts(definition)
         return triangles
