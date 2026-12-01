@@ -81,6 +81,7 @@ local axisX
 local axisY
 local axisZ
 local previewObjects = {}
+local rebuildPrimitiveDraftPreview
 
 -- pcall wrapper that prints the error on failure, then returns all values normally
 local function setStatus(message, warning)
@@ -223,6 +224,22 @@ local finalizeBounds
 local importedInstance
 local sourceBoundsForInstance
 local saveAssetPreview
+
+local function destroyPrimitiveDraftPreview()
+    if not State then return end
+    local preview = State.primitiveDraftPreview
+    if preview then
+        dpCall(function() meshDebug:loadMeshPreview(preview, nil) end)
+        pcall(function() preview:destroy() end)
+    end
+    if State.primitiveDraftPath then
+        dpCall(function() meshDebug:fakeRelease(State.primitiveDraftPath) end)
+        os.remove(State.primitiveDraftPath)
+    end
+    State.primitiveDraftPreview = nil
+    State.primitiveDraftPath = nil
+    State.primitiveDraftActive = false
+end
 local reloadProjectAsset
 
 local function transformPosition(bounds, transform)
@@ -317,6 +334,7 @@ local function createAxisLines()
 end
 
 local function destroyPreview()
+    destroyPrimitiveDraftPreview()
     NormalVisual.destroy(State, dpCall)
     local objects = {}
     for object in pairs(previewObjects) do objects[#objects + 1] = object end
@@ -1181,6 +1199,44 @@ saveAssetPreview = function(asset)
     end
     dpCall(function() meshDebug:fakeRelease(path) end)
     return path
+end
+
+rebuildPrimitiveDraftPreview = function()
+    if not State or not State.primitive.preview then
+        destroyPrimitiveDraftPreview()
+        return true
+    end
+    local definition = PrimitiveOps.definition(State.primitive.kind, State.primitive)
+    local buildOk, asset, buildError = dpCall(function()
+        return PrimitiveOps.build(function() return meshDebug:new() end, definition)
+    end)
+    if not buildOk or not asset then
+        destroyPrimitiveDraftPreview()
+        return false, tostring(buildError or asset or L('mfe_preview_failed'))
+    end
+    local path, saveError = saveAssetPreview(asset)
+    if not path then
+        destroyPrimitiveDraftPreview()
+        return false, tostring(saveError or L('mfe_preview_failed'))
+    end
+    local preview = mesh:new('3d')
+    local loadedOk, loaded = dpCall(function()
+        return meshDebug:loadMeshPreview(preview, path, 1, 1)
+    end)
+    if not loadedOk or not loaded then
+        dpCall(function() meshDebug:loadMeshPreview(preview, nil) end)
+        pcall(function() preview:destroy() end)
+        dpCall(function() meshDebug:fakeRelease(path) end)
+        os.remove(path)
+        return false, L('mfe_preview_failed')
+    end
+    preview.alwaysRender = true
+    preview.visible = true
+    destroyPrimitiveDraftPreview()
+    State.primitiveDraftPreview = preview
+    State.primitiveDraftPath = path
+    State.primitiveDraftActive = true
+    return true
 end
 
 local function loadSource(path, resetSelection, resetOperations, fitCamera)
@@ -2424,6 +2480,8 @@ local function createPrimitive()
     end
     History.commit(State.history, before)
     State.modified = true
+    State.primitive.preview = false
+    destroyPrimitiveDraftPreview()
     State.status = L('mfe_primitive_created')
     showSelectedMarker()
     State.gizmoDirty = true
@@ -2431,7 +2489,28 @@ local function createPrimitive()
 end
 
 local function showPrimitiveWorktree()
-    if not openWorktree('primitive', L('mfe_add_primitive') .. '##mfePrimitiveWorktree') then return end
+    if not openWorktree('primitive', L('mfe_add_primitive') .. '##mfePrimitiveWorktree') then
+        State.primitive.preview = false
+        destroyPrimitiveDraftPreview()
+        return
+    end
+    local parametersChanged = false
+    local previewToggledOn = false
+    tImGui.Text(L('mfe_primitive_target'))
+    local target = State.primitive.target == 2 and 2 or 1
+    target = tImGui.RadioButton(L('mfe_target_frame') .. '##mfePrimitiveTargetFrame', target, 1)
+    tImGui.SameLine()
+    target = tImGui.RadioButton(L('mfe_target_subset') .. '##mfePrimitiveTargetSubset', target, 2)
+    if target ~= State.primitive.target then State.primitive.target = target end
+
+    local previewEnabled = tImGui.Checkbox(L('mfe_primitive_preview') .. '##mfePrimitivePreview',
+        State.primitive.preview == true)
+    if previewEnabled ~= (State.primitive.preview == true) then
+        State.primitive.preview = previewEnabled
+        previewToggledOn = previewEnabled
+        if not previewEnabled then destroyPrimitiveDraftPreview() end
+    end
+
     tImGui.Text(L('mfe_primitive_type'))
     tImGui.PushItemWidth(190)
     local changedKind, kind = tImGui.Combo('##mfePrimitiveType', State.primitive.kind, {
@@ -2439,12 +2518,7 @@ local function showPrimitiveWorktree()
         L('mfe_primitive_cone'), L('mfe_primitive_pyramid'), L('mfe_primitive_plane'),
         L('mfe_primitive_torus'), L('mfe_primitive_hemisphere'),
     })
-    if changedKind then State.primitive.kind = kind end
-    tImGui.Text(L('mfe_primitive_target'))
-    local changedTarget, target = tImGui.Combo('##mfePrimitiveTarget', State.primitive.target, {
-        L('mfe_target_frame'), L('mfe_target_subset'),
-    })
-    if changedTarget then State.primitive.target = target end
+    if changedKind then State.primitive.kind = kind; parametersChanged = true end
     tImGui.PopItemWidth()
     if State.primitive.kind == PrimitiveOps.KIND_CUBE then
         tImGui.PushItemWidth(140)
@@ -2455,12 +2529,15 @@ local function showPrimitiveWorktree()
         local changedDepth, depth = tImGui.DragFloat(L('mfe_primitive_depth') .. '##mfePrimitiveDepth',
             State.primitive.depth, 1, 0.001, 0, '%.2f', 0)
         tImGui.PopItemWidth()
-        if changedWidth then State.primitive.width = width end
-        if changedHeight then State.primitive.height = height end
-        if changedDepth then State.primitive.depth = depth end
+        if changedWidth then State.primitive.width = width; parametersChanged = true end
+        if changedHeight then State.primitive.height = height; parametersChanged = true end
+        if changedDepth then State.primitive.depth = depth; parametersChanged = true end
         local bevel = tImGui.Checkbox(L('mfe_cube_bevel') .. '##mfeCubeBevel',
             State.primitive.bevel == true)
-        if bevel ~= (State.primitive.bevel == true) then State.primitive.bevel = bevel end
+        if bevel ~= (State.primitive.bevel == true) then
+            State.primitive.bevel = bevel
+            parametersChanged = true
+        end
         if State.primitive.bevel then
             tImGui.PushItemWidth(140)
             local maximum = math.max(0.001, math.min(width, height, depth) * 0.49)
@@ -2469,27 +2546,38 @@ local function showPrimitiveWorktree()
                 State.primitive.bevelWidth or 1, 0.1, 0.001, maximum, '%.2f', 0)
             if changedBevelWidth then
                 State.primitive.bevelWidth = math.max(0.001, math.min(maximum, bevelWidth))
+                parametersChanged = true
             end
             local rounded = tImGui.Checkbox(L('mfe_cube_bevel_rounded') .. '##mfeCubeBevelRounded',
                 State.primitive.bevelRounded == true)
             if rounded ~= (State.primitive.bevelRounded == true) then
                 State.primitive.bevelRounded = rounded
+                parametersChanged = true
             end
             if State.primitive.bevelRounded then
                 local changedSegments, segments = tImGui.SliderInt(
                     L('mfe_cube_bevel_segments') .. '##mfeCubeBevelSegments',
                     State.primitive.bevelSegments or 4, 2, 8)
-                if changedSegments then State.primitive.bevelSegments = segments end
+                if changedSegments then State.primitive.bevelSegments = segments; parametersChanged = true end
             end
-            State.primitive.bevelFront = tImGui.Checkbox(
+            local bevelFront = tImGui.Checkbox(
                 L('mfe_cube_bevel_front') .. '##mfeCubeBevelFront',
                 State.primitive.bevelFront ~= false)
-            State.primitive.bevelBack = tImGui.Checkbox(
+            local bevelBack = tImGui.Checkbox(
                 L('mfe_cube_bevel_back') .. '##mfeCubeBevelBack',
                 State.primitive.bevelBack ~= false)
-            State.primitive.bevelCorners = tImGui.Checkbox(
+            local bevelCorners = tImGui.Checkbox(
                 L('mfe_cube_bevel_corners') .. '##mfeCubeBevelCorners',
                 State.primitive.bevelCorners ~= false)
+            if bevelFront ~= (State.primitive.bevelFront ~= false) then
+                State.primitive.bevelFront = bevelFront; parametersChanged = true
+            end
+            if bevelBack ~= (State.primitive.bevelBack ~= false) then
+                State.primitive.bevelBack = bevelBack; parametersChanged = true
+            end
+            if bevelCorners ~= (State.primitive.bevelCorners ~= false) then
+                State.primitive.bevelCorners = bevelCorners; parametersChanged = true
+            end
             tImGui.PopItemWidth()
         end
     elseif State.primitive.kind == PrimitiveOps.KIND_CYLINDER or
@@ -2506,7 +2594,10 @@ local function showPrimitiveWorktree()
         if State.primitive.kind == PrimitiveOps.KIND_CYLINDER then
             local bevel = tImGui.Checkbox(L('mfe_cylinder_bevel') .. '##mfeCylinderBevel',
                 State.primitive.bevel == true)
-            if bevel ~= (State.primitive.bevel == true) then State.primitive.bevel = bevel end
+            if bevel ~= (State.primitive.bevel == true) then
+                State.primitive.bevel = bevel
+                parametersChanged = true
+            end
             if State.primitive.bevel then
                 local maximum = math.max(0.001, math.min(radius, height) * 0.49)
                 local changedBevelWidth, bevelWidth = tImGui.DragFloat(
@@ -2514,26 +2605,31 @@ local function showPrimitiveWorktree()
                     State.primitive.bevelWidth or 1, 0.1, 0.001, maximum, '%.2f', 0)
                 if changedBevelWidth then
                     State.primitive.bevelWidth = math.max(0.001, math.min(maximum, bevelWidth))
+                    parametersChanged = true
                 end
                 local rounded = tImGui.Checkbox(
                     L('mfe_cylinder_bevel_rounded') .. '##mfeCylinderBevelRounded',
                     State.primitive.bevelRounded == true)
                 if rounded ~= (State.primitive.bevelRounded == true) then
                     State.primitive.bevelRounded = rounded
+                    parametersChanged = true
                 end
                 if State.primitive.bevelRounded then
                     local changedBevelSegments, bevelSegments = tImGui.SliderInt(
                         L('mfe_cylinder_bevel_segments') .. '##mfeCylinderBevelSegments',
                         State.primitive.bevelSegments or 3, 1, 8)
-                    if changedBevelSegments then State.primitive.bevelSegments = bevelSegments end
+                    if changedBevelSegments then
+                        State.primitive.bevelSegments = bevelSegments
+                        parametersChanged = true
+                    end
                 end
             end
         end
         tImGui.PopItemWidth()
-        if changedRadius then State.primitive.radius = radius end
-        if changedHeight then State.primitive.height = height end
-        if changedSegments then State.primitive.segments = math.max(3, math.min(256, segments)) end
-        if cap ~= (State.primitive.cap ~= false) then State.primitive.cap = cap end
+        if changedRadius then State.primitive.radius = radius; parametersChanged = true end
+        if changedHeight then State.primitive.height = height; parametersChanged = true end
+        if changedSegments then State.primitive.segments = math.max(3, math.min(256, segments)); parametersChanged = true end
+        if cap ~= (State.primitive.cap ~= false) then State.primitive.cap = cap; parametersChanged = true end
     elseif State.primitive.kind == PrimitiveOps.KIND_SPHERE or
             State.primitive.kind == PrimitiveOps.KIND_HEMISPHERE then
         tImGui.PushItemWidth(140)
@@ -2550,13 +2646,13 @@ local function showPrimitiveWorktree()
             local changedEnd, endAngle = tImGui.DragFloat(
                 L('mfe_primitive_angle_end') .. '##mfePrimitiveAngleEnd',
                 State.primitive.angleEnd or 90, 1, -90, 90, '%.1f', 0)
-            if changedStart then State.primitive.angleStart = startAngle end
-            if changedEnd then State.primitive.angleEnd = endAngle end
+            if changedStart then State.primitive.angleStart = startAngle; parametersChanged = true end
+            if changedEnd then State.primitive.angleEnd = endAngle; parametersChanged = true end
         end
         tImGui.PopItemWidth()
-        if changedRadius then State.primitive.radius = radius end
-        if changedSegments then State.primitive.segments = math.max(3, math.min(255, segments)) end
-        if changedRings then State.primitive.rings = math.max(2, math.min(255, rings)) end
+        if changedRadius then State.primitive.radius = radius; parametersChanged = true end
+        if changedSegments then State.primitive.segments = math.max(3, math.min(255, segments)); parametersChanged = true end
+        if changedRings then State.primitive.rings = math.max(2, math.min(255, rings)); parametersChanged = true end
     elseif State.primitive.kind == PrimitiveOps.KIND_PYRAMID then
         tImGui.PushItemWidth(140)
         local changedRadius, radius = tImGui.DragFloat(L('mfe_primitive_radius') .. '##mfePrimitiveRadius',
@@ -2568,10 +2664,10 @@ local function showPrimitiveWorktree()
         local cap = tImGui.Checkbox(L('mfe_primitive_cap') .. '##mfePrimitiveCap',
             State.primitive.cap ~= false)
         tImGui.PopItemWidth()
-        if changedRadius then State.primitive.radius = radius end
-        if changedHeight then State.primitive.height = height end
-        if changedSides then State.primitive.sides = math.max(3, math.min(256, sides)) end
-        if cap ~= (State.primitive.cap ~= false) then State.primitive.cap = cap end
+        if changedRadius then State.primitive.radius = radius; parametersChanged = true end
+        if changedHeight then State.primitive.height = height; parametersChanged = true end
+        if changedSides then State.primitive.sides = math.max(3, math.min(256, sides)); parametersChanged = true end
+        if cap ~= (State.primitive.cap ~= false) then State.primitive.cap = cap; parametersChanged = true end
     elseif State.primitive.kind == PrimitiveOps.KIND_TORUS then
         tImGui.PushItemWidth(140)
         local changedMajorRadius, majorRadius = tImGui.DragFloat(
@@ -2587,13 +2683,15 @@ local function showPrimitiveWorktree()
             L('mfe_primitive_minor_rings') .. '##mfePrimitiveMinorRings',
             State.primitive.minorRings or 16, 1, 4, 0)
         tImGui.PopItemWidth()
-        if changedMajorRadius then State.primitive.majorRadius = majorRadius end
-        if changedMinorRadius then State.primitive.minorRadius = minorRadius end
+        if changedMajorRadius then State.primitive.majorRadius = majorRadius; parametersChanged = true end
+        if changedMinorRadius then State.primitive.minorRadius = minorRadius; parametersChanged = true end
         if changedMajorSegments then
             State.primitive.majorSegments = math.max(3, math.min(255, majorSegments))
+            parametersChanged = true
         end
         if changedMinorRings then
             State.primitive.minorRings = math.max(3, math.min(255, minorRings))
+            parametersChanged = true
         end
     elseif State.primitive.kind == PrimitiveOps.KIND_PLANE then
         tImGui.PushItemWidth(140)
@@ -2602,8 +2700,8 @@ local function showPrimitiveWorktree()
         local changedHeight, height = tImGui.DragFloat(L('mfe_primitive_height') .. '##mfePrimitiveHeight',
             State.primitive.height, 1, 0.001, 0, '%.2f', 0)
         tImGui.PopItemWidth()
-        if changedWidth then State.primitive.width = width end
-        if changedHeight then State.primitive.height = height end
+        if changedWidth then State.primitive.width = width; parametersChanged = true end
+        if changedHeight then State.primitive.height = height; parametersChanged = true end
     end
     local supported = State.primitive.kind == PrimitiveOps.KIND_CUBE or
         State.primitive.kind == PrimitiveOps.KIND_CYLINDER or
@@ -2626,6 +2724,17 @@ local function showPrimitiveWorktree()
     if tImGui.Button(L('mfe_create_primitive')) then createPrimitive() end
     tImGui.EndDisabled()
     if not supported then tImGui.TextDisabled(L('mfe_primitive_pending')) end
+    if State.primitive.preview and supported and estimate and estimate.withinLimit then
+        if parametersChanged or previewToggledOn or not State.primitiveDraftActive then
+            local previewOk, previewError = rebuildPrimitiveDraftPreview()
+            if not previewOk then
+                setWarningStatus(L('mfe_preview_failed') .. ': ' .. tostring(previewError or ''))
+            end
+        end
+    elseif not State.primitive.preview or not supported then
+        State.primitive.preview = false
+        destroyPrimitiveDraftPreview()
+    end
     tImGui.TreePop()
 end
 
@@ -3149,6 +3258,7 @@ function onInitScene()
             angleStart = 0, angleEnd = 90, bevel = false, bevelWidth = 1,
             bevelRounded = false, bevelSegments = 4,
             bevelFront = true, bevelBack = true, bevelCorners = true,
+            preview = false,
         },
         treeOpenAlways = tImGui.Flags('ImGuiCond_Always'),
         transform = Operations.newTransform(),
@@ -3164,6 +3274,9 @@ function onInitScene()
         primitiveAssets = {},
         primitiveInstanceBounds = {},
         primitivePreviewPaths = {},
+        primitiveDraftPreview = nil,
+        primitiveDraftPath = nil,
+        primitiveDraftActive = false,
         openWorktree = 'transform',
         gizmoEntry = {},
         gizmoDirty = false,

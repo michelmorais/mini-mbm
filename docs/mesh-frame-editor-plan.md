@@ -822,6 +822,12 @@ do projeto. O preview MSH temporario e gerado somente durante a sessao e nunca
 e usado como `origin.path`. A exportacao da primitiva para o `Update Binary`
 sera habilitada apenas quando a etapa de combinacao da geometria estiver pronta.
 
+O worktree tambem possui uma preview temporaria opcional. Quando `Preview only`
+esta habilitado, a primitiva e renderizada diretamente na viewport sem criar uma
+entrada em `instances`. O objeto temporario e reconstruido somente quando um
+parametro geometrico muda, nao entra no projeto nem no historico, e e descartado
+ao desabilitar o flag, confirmar a criacao ou fechar o worktree.
+
 ### Fase 6 - revolução e extrusão
 
 - editor de perfil;
