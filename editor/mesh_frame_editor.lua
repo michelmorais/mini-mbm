@@ -408,11 +408,18 @@ local function applyUvPreviewRuntime()
     if not State.uvPreviewDirty then return end
     State.uvPreviewDirty = false
 
-    local targetKey = State.uvPreviewOnly and State.uvDraftKey or nil
+    local selectedFrame = tonumber(State.project.selectedFrame) or 0
+    local selectedSubset = tonumber(State.project.selectedSubset) or 0
+    local previewFrameScope = State.project.frameScope == 'all' and 'all' or 'current'
+    local previewSubsetScope = State.project.subsetScope == 'all' and 'all' or 'current'
     local failed = false
     for _, entry in ipairs(State.previewInstanceList or {}) do
-        local key = Model.instanceKey(instanceFrame(entry.instance), instanceSubset(entry.instance))
-        local isTarget = targetKey ~= nil and key == targetKey
+        local frame = tonumber(instanceFrame(entry.instance)) or 0
+        local subset = tonumber(instanceSubset(entry.instance)) or 0
+        local key = Model.instanceKey(frame, subset)
+        local frameMatches = previewFrameScope == 'all' or frame == selectedFrame
+        local subsetMatches = previewSubsetScope == 'all' or subset == selectedSubset
+        local isTarget = State.uvPreviewOnly and frameMatches and subsetMatches
         local shouldPreview = isTarget and instanceViewportRenderable(entry.instance) or false
 
         if shouldPreview then
@@ -443,9 +450,9 @@ local function applyUvPreviewRuntime()
         end
 
         if State.uvPreviewOnly then
-            -- Preview only isolates the selected subset of the current frame.
-            -- Other frame/subset previews remain available for normal editing
-            -- as soon as the flag is disabled.
+            -- Preview only follows the same current/all frame and subset
+            -- selection used by the UV actions. The viewport still shows only
+            -- the selected frame, even when the edit scope is all frames.
             entry.object.visible = shouldPreview and not failed
         else
             entry.object.visible = instanceViewportRenderable(entry.instance)
@@ -3539,6 +3546,9 @@ end
 
 local function applyUvAction(scope)
     if hasPendingTransform() then return false end
+    if scope == 'subset' and not subsetSelectionActive() then return false end
+    if scope == 'frame' and State.project.frameScope ~= 'current' then return false end
+    if scope == 'all' and State.project.frameScope ~= 'all' then return false end
     local targets = scope == 'subset' and {normalSelectedTarget()} or normalTargets(scope)
     if not targets[1] then
         State.status = L('mfe_uv_no_target')
@@ -3626,12 +3636,19 @@ local function showUvWorktree()
     tImGui.PopItemWidth()
 
     local disabled = hasPendingTransform()
-    tImGui.BeginDisabled(disabled)
+    local subsetActionDisabled = disabled or not subsetSelectionActive()
+    local frameActionDisabled = disabled or State.project.frameScope ~= 'current'
+    local allFramesActionDisabled = disabled or State.project.frameScope ~= 'all'
+    tImGui.BeginDisabled(subsetActionDisabled)
     if tImGui.Button(L('mfe_uv_apply_subset') .. '##mfeUvApplySubset') then applyUvAction('subset') end
-    tImGui.SameLine()
+    tImGui.EndDisabled()
+    tImGui.BeginDisabled(frameActionDisabled)
     if tImGui.Button(L('mfe_uv_apply_frame') .. '##mfeUvApplyFrame') then applyUvAction('frame') end
+    tImGui.EndDisabled()
+    tImGui.BeginDisabled(allFramesActionDisabled)
     if tImGui.Button(L('mfe_uv_apply_all') .. '##mfeUvApplyAll') then applyUvAction('all') end
-    tImGui.SameLine()
+    tImGui.EndDisabled()
+    tImGui.BeginDisabled(disabled)
     if tImGui.Button(L('mfe_uv_reset') .. '##mfeUvReset') then
         State.uvDraft = UVOps.new()
         State.uvPreviewDirty = true
