@@ -46,7 +46,7 @@ function M.new()
         Ambient = {r = 1, g = 1, b = 1, a = 1},
         Specular = {r = 60 / 255, g = 60 / 255, b = 60 / 255, a = 1},
         Emissive = {r = 0, g = 0, b = 0, a = 1},
-        Power = 0,
+        Power = 1,
     }
 end
 
