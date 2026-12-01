@@ -416,10 +416,19 @@ local function applyUvPreviewRuntime()
         local shouldPreview = isTarget and instanceViewportRenderable(entry.instance) or false
 
         if shouldPreview then
+            -- The preview mesh already contains the committed UV edit. The
+            -- realtime shader must receive only the delta from that committed
+            -- state to the current draft, otherwise the edit is applied twice
+            -- after loading a project or pressing Apply.
+            local committed = uvState().edits[key] or UVOps.new()
+            local previewMatrix = UVOps.relativeAffine(committed, State.uvDraft) or {
+                a11 = 1, a12 = 0, a21 = 0, a22 = 1, b1 = 0, b2 = 0,
+            }
+            local previewOptions = {matrix = previewMatrix}
             if not entry.uvPreviewActive then
-                entry.uvPreviewShader = UVPreview.load(entry.object, State.uvDraft, dpCall)
+                entry.uvPreviewShader = UVPreview.load(entry.object, previewOptions, dpCall)
                 entry.uvPreviewActive = entry.uvPreviewShader ~= nil
-            elseif not UVPreview.set(entry.uvPreviewShader, State.uvDraft, dpCall) then
+            elseif not UVPreview.set(entry.uvPreviewShader, previewOptions, dpCall) then
                 entry.uvPreviewActive = false
                 entry.uvPreviewShader = nil
             end

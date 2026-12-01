@@ -62,6 +62,62 @@ function M.isIdentity(options)
         (options.rotation or 0) == 0 and not options.flipU and not options.flipV
 end
 
+local function transformPoint(x, y, options)
+    if options.flipU then x = 1 - x end
+    if options.flipV then y = 1 - y end
+    x = (x - 0.5) * (options.scaleU or 1) + 0.5
+    y = (y - 0.5) * (options.scaleV or 1) + 0.5
+    local rotation = math.rad(options.rotation or 0)
+    if rotation ~= 0 then
+        local c, s = math.cos(rotation), math.sin(rotation)
+        local centeredX, centeredY = x - 0.5, y - 0.5
+        x = centeredX * c - centeredY * s + 0.5
+        y = centeredX * s + centeredY * c + 0.5
+    end
+    return x + (options.offsetU or 0), y + (options.offsetV or 0)
+end
+
+local function affine(options)
+    local originX, originY = transformPoint(0, 0, options)
+    local xX, xY = transformPoint(1, 0, options)
+    local yX, yY = transformPoint(0, 1, options)
+    return {
+        a11 = xX - originX, a12 = yX - originX,
+        a21 = xY - originY, a22 = yY - originY,
+        b1 = originX, b2 = originY,
+    }
+end
+
+-- Return the exact affine transform that must be applied to UVs already
+-- transformed by `base` in order to produce `desired`. Keeping the complete
+-- matrix is important when scale and rotation are changed together: their
+-- composition cannot always be represented by independent shader controls.
+function M.relativeAffine(base, desired)
+    base = base or M.new()
+    desired = desired or M.new()
+    local source = affine(base)
+    local target = affine(desired)
+    local determinant = source.a11 * source.a22 - source.a12 * source.a21
+    if math.abs(determinant) <= 1e-8 then return nil end
+
+    local inverse11 = source.a22 / determinant
+    local inverse12 = -source.a12 / determinant
+    local inverse21 = -source.a21 / determinant
+    local inverse22 = source.a11 / determinant
+    local relative11 = target.a11 * inverse11 + target.a12 * inverse21
+    local relative12 = target.a11 * inverse12 + target.a12 * inverse22
+    local relative21 = target.a21 * inverse11 + target.a22 * inverse21
+    local relative22 = target.a21 * inverse12 + target.a22 * inverse22
+    local relativeB1 = target.b1 - relative11 * source.b1 - relative12 * source.b2
+    local relativeB2 = target.b2 - relative21 * source.b1 - relative22 * source.b2
+
+    return {
+        a11 = relative11, a12 = relative12,
+        a21 = relative21, a22 = relative22,
+        b1 = relativeB1, b2 = relativeB2,
+    }
+end
+
 local function finite(value)
     return type(value) == 'number' and value == value and math.abs(value) < math.huge
 end

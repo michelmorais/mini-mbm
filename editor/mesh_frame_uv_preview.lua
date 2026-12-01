@@ -35,15 +35,8 @@ fragment float4 frag_main(VOut in [[stage_in]],
     constant float* f [[buffer(2)]])
 {
     float2 uv = in.uv;
-    if (f[5] > 0.5f) uv.x = 1.0f - uv.x;
-    if (f[6] > 0.5f) uv.y = 1.0f - uv.y;
-    uv = (uv - float2(0.5f)) * float2(f[0], f[1]) + float2(0.5f);
-    float c = cos(f[4]);
-    float s = sin(f[4]);
-    float2 centered = uv - float2(0.5f);
-    uv = float2(centered.x * c - centered.y * s,
-                centered.x * s + centered.y * c) + float2(0.5f);
-    uv += float2(f[2], f[3]);
+    uv = float2(uv.x * f[0] + uv.y * f[1] + f[4],
+                uv.x * f[2] + uv.y * f[3] + f[5]);
     return TextureDiffuse.sample(samp, uv);
 }
 ]=]
@@ -54,23 +47,14 @@ Texture2D TextureDiffuse : register(t0);
 SamplerState DiffuseSampler : register(s0);
 cbuffer UvPreviewValues : register(b0)
 {
-    float2 uvScale;
-    float2 uvOffset;
-    float uvRotation;
-    float2 uvFlip;
+    float4 uvMatrix;
+    float2 uvTranslation;
 };
 float4 main(float2 texCoord : TEXCOORD0) : SV_TARGET
 {
     float2 uv = texCoord;
-    if (uvFlip.x > 0.5) uv.x = 1.0 - uv.x;
-    if (uvFlip.y > 0.5) uv.y = 1.0 - uv.y;
-    uv = (uv - float2(0.5, 0.5)) * uvScale + float2(0.5, 0.5);
-    float c = cos(uvRotation);
-    float s = sin(uvRotation);
-    float2 centered = uv - float2(0.5, 0.5);
-    uv = float2(centered.x * c - centered.y * s,
-                centered.x * s + centered.y * c) + float2(0.5, 0.5);
-    uv += uvOffset;
+    uv = float2(uv.x * uvMatrix.x + uv.y * uvMatrix.y + uvTranslation.x,
+                uv.x * uvMatrix.z + uv.y * uvMatrix.w + uvTranslation.y);
     return TextureDiffuse.Sample(DiffuseSampler, uv);
 }
 ]]
@@ -78,22 +62,13 @@ float4 main(float2 texCoord : TEXCOORD0) : SV_TARGET
     if mbm.get('USE_DIRECTX9') then
         return [[
 sampler2D TextureDiffuse : register(s0);
-float2 uvScale;
-float2 uvOffset;
-float uvRotation;
-float2 uvFlip;
+float4 uvMatrix;
+float2 uvTranslation;
 float4 main(float2 texCoord : TEXCOORD0) : COLOR0
 {
     float2 uv = texCoord;
-    if (uvFlip.x > 0.5) uv.x = 1.0 - uv.x;
-    if (uvFlip.y > 0.5) uv.y = 1.0 - uv.y;
-    uv = (uv - float2(0.5, 0.5)) * uvScale + float2(0.5, 0.5);
-    float c = cos(uvRotation);
-    float s = sin(uvRotation);
-    float2 centered = uv - float2(0.5, 0.5);
-    uv = float2(centered.x * c - centered.y * s,
-                centered.x * s + centered.y * c) + float2(0.5, 0.5);
-    uv += uvOffset;
+    uv = float2(uv.x * uvMatrix.x + uv.y * uvMatrix.y + uvTranslation.x,
+                uv.x * uvMatrix.z + uv.y * uvMatrix.w + uvTranslation.y);
     return tex2D(TextureDiffuse, uv);
 }
 ]]
@@ -101,23 +76,14 @@ float4 main(float2 texCoord : TEXCOORD0) : COLOR0
     return [[
 precision mediump float;
 uniform sampler2D TextureDiffuse;
-uniform vec2 uvScale;
-uniform vec2 uvOffset;
-uniform float uvRotation;
-uniform vec2 uvFlip;
+uniform vec4 uvMatrix;
+uniform vec2 uvTranslation;
 varying vec2 vTexCoord;
 void main()
 {
     vec2 uv = vTexCoord;
-    if (uvFlip.x > 0.5) uv.x = 1.0 - uv.x;
-    if (uvFlip.y > 0.5) uv.y = 1.0 - uv.y;
-    uv = (uv - vec2(0.5)) * uvScale + vec2(0.5);
-    float c = cos(uvRotation);
-    float s = sin(uvRotation);
-    vec2 centered = uv - vec2(0.5);
-    uv = vec2(centered.x * c - centered.y * s,
-              centered.x * s + centered.y * c) + vec2(0.5);
-    uv += uvOffset;
+    uv = vec2(uv.x * uvMatrix.x + uv.y * uvMatrix.y + uvTranslation.x,
+              uv.x * uvMatrix.z + uv.y * uvMatrix.w + uvTranslation.y);
     gl_FragColor = texture2D(TextureDiffuse, uv);
 }
 ]]
@@ -130,15 +96,13 @@ function M.ensure(dpCall)
             name = M.NAME,
             code = shaderCode(),
             var = {
-                uvScale = {1, 1}, uvOffset = {0, 0}, uvRotation = {0}, uvFlip = {0, 0},
+                uvMatrix = {1, 0, 0, 1}, uvTranslation = {0, 0},
             },
             min = {
-                uvScale = {0.001, 0.001}, uvOffset = {-100, -100}, uvRotation = {-math.pi * 2},
-                uvFlip = {0, 0},
+                uvMatrix = {-100, -100, -100, -100}, uvTranslation = {-100, -100},
             },
             max = {
-                uvScale = {100, 100}, uvOffset = {100, 100}, uvRotation = {math.pi * 2},
-                uvFlip = {1, 1},
+                uvMatrix = {100, 100, 100, 100}, uvTranslation = {100, 100},
             },
         })
     end)
@@ -146,27 +110,28 @@ function M.ensure(dpCall)
 end
 
 local function values(options)
+    local matrix = options.matrix or {}
     return {
-        scaleU = options.scaleU or 1,
-        scaleV = options.scaleV or 1,
-        offsetU = options.offsetU or 0,
-        offsetV = options.offsetV or 0,
-        rotation = math.rad(options.rotation or 0),
-        flipU = options.flipU and 1 or 0,
-        flipV = options.flipV and 1 or 0,
+        a11 = matrix.a11 or 1,
+        a12 = matrix.a12 or 0,
+        a21 = matrix.a21 or 0,
+        a22 = matrix.a22 or 1,
+        b1 = matrix.b1 or 0,
+        b2 = matrix.b2 or 0,
     }
 end
 
 function M.set(shader, options, dpCall)
     local value = values(options or {})
-    local ok = dpCall(function()
-        shader:setPSall('uvScale', value.scaleU, value.scaleV)
-        shader:setPSall('uvOffset', value.offsetU, value.offsetV)
-        shader:setPSall('uvRotation', value.rotation)
-        shader:setPSall('uvFlip', value.flipU, value.flipV)
-        return true
+    local ok, uploaded = dpCall(function()
+        local matrixOk = shader:setPSall('uvMatrix', value.a11, value.a12, value.a21, value.a22)
+        local translationOk = shader:setPSall('uvTranslation', value.b1, value.b2)
+        return matrixOk ~= false and translationOk ~= false
     end)
-    return ok == true
+    if ok and uploaded ~= true then
+        print('[mesh_frame_editor] UV preview uniform upload returned false')
+    end
+    return ok and uploaded == true
 end
 
 function M.load(object, options, dpCall)
