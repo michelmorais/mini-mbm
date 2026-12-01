@@ -618,9 +618,51 @@ renderizable; optional `x`, `y`, `z` or `center` fields can offset the complete 
 | `obj:forceEndAnimFx` | `()` | — | Immediately stop the current shader animation effect |
 | `obj:setTexture` | `(textureName: string)` | bool | Replace the object's texture at runtime. `textureName` can also be a solid-color shorthand `"#RRGGBB"`/`"#RRGGBBAA"` hex string (alpha-last, e.g. `"#FF0000FF"` for opaque red) instead of a file path — generates a small solid-color texture on the fly |
 | `obj:setColor` | `(r, g, b, a?)` | bool | Tint the object (0.0-1.0 per channel, not 0-255). Same underlying binding as `setTexture` (dispatches on argument type: a string sets a texture, numbers set a solid tint) — passing >1 values doesn't error, they just clamp/wrap like any float color channel |
-| `obj:getShader` | `()` | table | Get the shader controller. Use `obj:getShader():load(pixelShaderName?, vertexShaderName?)` to apply shaders (returns bool); `:setPS(variableName, values...)` and `:setVS(variableName, values...)` change their uniform values. There are no object methods named `setPixelShader` or `setVertexShader`. |
+| `obj:getShader` | `()` | table | Get the shader controller. Use the shader methods below; there are no object methods named `setPixelShader` or `setVertexShader`. |
 | `obj:setBlend` | `(srcBlend, dstBlend, op?)` | — | Set blend mode using `mbm.*` blend constants |
 | `obj:getBlend` | `()` | srcBlend, dstBlend, op | Get current blend mode |
+
+#### Shader controller methods
+
+The table returned by `obj:getShader()` controls the pixel shader (PS), vertex
+shader (VS), their variables and the shader animation state. Shader variables
+are declared by `mbm.addShader` in `var`, `min` and `max` tables. A variable
+has a current value plus a minimum and maximum range; the range is used by the
+shader animation controls and by editor widgets.
+
+| Method | Signature | Returns | Description |
+|---|---|---|---|
+| `shader:load` | `(pixelShaderName?, vertexShaderName?)` | bool | Apply the named shaders. Pass `nil` for a stage to clear that stage and use the default engine shader. |
+| `shader:setPS` / `shader:setVS` | `(variableName, value1, value2?, value3?, value4?)` | bool | Change only the current value of a PS/VS variable. The variable must exist in the active shader. |
+| `shader:setPSall` / `shader:setVSall` | `(variableName, value1, value2?, value3?, value4?)` | bool | Set the current value, minimum and maximum to the supplied values. Use this when initializing a variable whose complete configuration must be synchronized. |
+| `shader:setPSmin` / `shader:setVSmin` | `(variableName, value1, value2?, value3?, value4?)` | bool | Change only the minimum value/range of a PS/VS variable. |
+| `shader:setPSmax` / `shader:setVSmax` | `(variableName, value1, value2?, value3?, value4?)` | bool | Change only the maximum value/range of a PS/VS variable. |
+| `shader:getPS` / `shader:getVS` | `(variableName)` | value1, value2, value3, value4 | Read the current PS/VS variable values. The number of returned values depends on the variable type. |
+| `shader:getPSmin` / `shader:getVSmin` | `(variableName)` | value1, value2, value3, value4 | Read the configured minimum values. |
+| `shader:getPSmax` / `shader:getVSmax` | `(variableName)` | value1, value2, value3, value4 | Read the configured maximum values. |
+| `shader:getVars` | `()` | pixelVars, vertexVars | Return variable descriptor tables containing `name`, `type`, `value`, `min` and `max`. |
+| `shader:getNames` | `()` | pixelName, vertexName | Return the active shader names, or `nil` for a cleared stage. |
+| `shader:getCode` | `()` | pixelCode, vertexCode | Return the active shader source strings, or `nil` for a cleared stage. |
+| `shader:setPStype` / `shader:setVStype` | `(type)` | bool | Set shader animation type. Accepts a numeric constant or `PAUSED`, `GROWING`, `GROWING_LOOP`, `DECREASING`, `DECREASING_LOOP`, `RECURSIVE` or `RECURSIVE_LOOP`. |
+| `shader:getPStype` / `shader:getVStype` | `()` | name, type | Return the animation type name and numeric value. |
+| `shader:setPStime` / `shader:setVStime` | `(seconds)` | bool | Set the animation duration for the PS/VS variables. |
+| `shader:getPStime` / `shader:getVStime` | `()` | number | Read the PS/VS animation duration. |
+| `shader:setBlendOp` | `(operation)` | — | Set `ADD`, `SUBTRACT`, `REVERSE_SUBTRACT`, `MIN` or `MAX`; numeric values 1-5 are also accepted. |
+| `shader:getBlendOp` | `()` | string | Read the active blend operation. |
+| `shader:getTextureAnimationEffect` / `shader:getTextureStage2` | `()` | string|nil | Read the texture assigned to the shader animation texture stage. |
+
+For example, `setPS` changes only the current value, while `setPSall` keeps
+the current value and the editor/animation range in sync:
+
+```lua
+local shader = object:getShader()
+shader:load('my-effect.ps', nil)
+shader:setPSall('uvScale', 1.0, 1.0)
+shader:setPS('uvScale', 2.0, 1.0) -- changes only the current value
+```
+
+Shader methods raise a Lua error when the requested variable does not exist in
+the active shader; successful setters return `true` unless noted otherwise.
 
 #### Articulated playback (`mesh` and `sprite`)
 

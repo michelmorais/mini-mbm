@@ -4045,6 +4045,13 @@ function onInitScene()
         previewInstances = {},
         previewInstanceList = {},
     }
+    -- Register the realtime UV shader before the first viewport interaction.
+    -- Loading it lazily at checkbox time can race the first mesh shader load
+    -- on some backends, leaving the object invisible until the next uniform
+    -- edit.
+    if not UVPreview.ensure(dpCall) then
+        print('[mesh_frame_editor] failed to register realtime UV preview shader')
+    end
     createAxisLines()
     createSelectionMarkers()
     applyCamera()

@@ -160,22 +160,34 @@ end
 function M.set(shader, options, dpCall)
     local value = values(options or {})
     local ok = dpCall(function()
-        shader:setPS('uvScale', value.scaleU, value.scaleV)
-        shader:setPS('uvOffset', value.offsetU, value.offsetV)
-        shader:setPS('uvRotation', value.rotation)
-        shader:setPS('uvFlip', value.flipU, value.flipV)
+        shader:setPSall('uvScale', value.scaleU, value.scaleV)
+        shader:setPSall('uvOffset', value.offsetU, value.offsetV)
+        shader:setPSall('uvRotation', value.rotation)
+        shader:setPSall('uvFlip', value.flipU, value.flipV)
         return true
     end)
     return ok == true
 end
 
 function M.load(object, options, dpCall)
-    if not M.ensure(dpCall) then return nil end
+    if not M.ensure(dpCall) then
+        print('[mesh_frame_editor] UV preview shader is not registered')
+        return nil
+    end
     local okShader, shader = dpCall(function() return object:getShader() end)
-    if not okShader or not shader then return nil end
+    if not okShader or not shader then
+        print('[mesh_frame_editor] UV preview could not get the mesh shader')
+        return nil
+    end
     local okLoad, loaded = dpCall(function() return shader:load(M.NAME, nil) end)
-    if not okLoad or loaded == false then return nil end
-    if not M.set(shader, options, dpCall) then return nil end
+    if not okLoad or loaded == false then
+        print('[mesh_frame_editor] UV preview shader load returned false')
+        return nil
+    end
+    if not M.set(shader, options, dpCall) then
+        print('[mesh_frame_editor] UV preview uniform upload failed')
+        return nil
+    end
     return shader
 end
 
