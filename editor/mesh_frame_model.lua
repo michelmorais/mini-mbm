@@ -25,7 +25,7 @@
 local M = {}
 
 M.SCHEMA = 'mini-mbm-mesh-frame'
-M.VERSION = 3
+M.VERSION = 4
 
 local function copy(value)
     if type(value) ~= 'table' then return value end
@@ -350,6 +350,15 @@ function M.validate(project)
                 'mesh_frame_invalid_instance_visible') end
             if instance.removed ~= nil then assert(type(instance.removed) == 'boolean',
                 'mesh_frame_invalid_instance_removed') end
+            if instance.textures ~= nil then
+                assert(type(instance.textures) == 'table', 'mesh_frame_invalid_instance_textures')
+                for _, role in ipairs({'primary', 'normal', 'specular', 'emissive', 'mask'}) do
+                    if instance.textures[role] ~= nil then
+                        assert(type(instance.textures[role]) == 'string',
+                            'mesh_frame_invalid_instance_textures')
+                    end
+                end
+            end
             local transform = instance.transform
             if transform then
                 validateVector(transform, {'rx', 'ry', 'rz', 'sx', 'sy', 'sz', 'dx', 'dy', 'dz'})

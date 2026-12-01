@@ -569,7 +569,7 @@ a geometria que deve ser carregada no preview. A mudanca e persistida no
 destino estiver sendo visualizado. O frame de origem deixa de recriar
 automaticamente essa instancia base durante a sincronizacao do projeto.
 
-O schema `mini-mbm-mesh-frame` esta na versao 3 e e estrito durante este branch
+O schema `mini-mbm-mesh-frame` esta na versao 4 e e estrito durante este branch
 de desenvolvimento. Nao ha
 retrocompatibilidade com projetos anteriores: arquivos com outra versao ou
 com `instance.frame`/`instance.subset` no lugar de `instance.destination` devem
@@ -604,6 +604,19 @@ quando o usuario confirma.
 As UVs editadas sao aplicadas tanto a meshes-base quanto a subsets importados e
 primitivas. O `Update Binary` aplica as mesmas edicoes antes de salvar o MSH;
 nenhum arquivo de preview temporario e persistido no projeto.
+
+### Worktree Texture
+
+O worktree `Texture` segue a separacao por instancia do projeto. A textura
+original continua sendo usada quando a instancia nao possui uma sobrescrita.
+Quando o usuario escolhe um arquivo, a sobrescrita e salva em
+`instance.textures` por funcao: `primary`, `normal`, `specular`, `emissive` ou
+`mask`. Uma string vazia representa uma remocao explicita da textura.
+
+As acoes podem atingir o subset atual, o frame atual ou todos os frames. A
+textura e aplicada na previsualizacao da mesh base, de subsets importados e de
+primitivas; o `Update Binary` tambem reaplica as sobrescritas antes da
+persistencia.
 
 O usuário deve poder importar uma mesh ou selecionar outra mesh carregada e
 escolher:
@@ -642,6 +655,7 @@ editor/mesh_frame_io.lua           # criar/carregar/salvar projeto
 editor/mesh_frame_history.lua      # Undo/Redo transacional
 editor/mesh_frame_primitives.lua   # cubo, esfera, cilindro, cone, etc.
 editor/mesh_frame_uv.lua           # projeções, seams e regras de UV
+editor/mesh_frame_textures.lua     # sobrescritas de texturas por instancia
 editor/mesh_frame_operations.lua   # extrusão, revolução, bevel e transforms
 editor/mesh_frame_gizmo.lua        # gizmos por modo de transformação
 editor/mesh_frame_view.lua         # câmera, picking, gizmos e viewport

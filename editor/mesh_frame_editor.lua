@@ -38,6 +38,7 @@ local NormalOps = require 'mesh_frame_normals'
 local NormalVisual = require 'mesh_frame_normal_visual'
 local PrimitiveOps = require 'mesh_frame_primitives'
 local UVOps = require 'mesh_frame_uv'
+local TextureOps = require 'mesh_frame_textures'
 local State
 
 local function instanceSubset(instance)
@@ -203,6 +204,42 @@ end
 
 local function uvPreviewChanged()
     return next(uvState().edits) ~= nil
+end
+
+local function instanceTextureOverrides(instance)
+    return instance and instance.textures or nil
+end
+
+local function applyProjectTextures(asset, sourcePath, kind)
+    for _, instance in ipairs(State.project.instances or {}) do
+        local group = instance.origin and instance.origin.group or 'base'
+        local matchesKind = kind == 'base' and group == 'base' or
+            kind == 'imported' and group ~= 'base' and group ~= 'primitive'
+        local origin = instance.origin
+        if not instanceRemoved(instance) and origin and matchesKind and
+                origin.path == sourcePath and instanceTextureOverrides(instance) then
+            local ok, errorMessage = dpCall(function()
+                return TextureOps.apply(asset, origin.frame, origin.subset, instance.textures)
+            end)
+            if not ok then error(errorMessage) end
+        end
+    end
+end
+
+local function applyPrimitiveProjectTextures(asset, instance)
+    local overrides = instanceTextureOverrides(instance)
+    if not overrides then return end
+    local ok, errorMessage = dpCall(function()
+        return TextureOps.apply(asset, 1, 1, overrides)
+    end)
+    if not ok then error(errorMessage) end
+end
+
+local function texturePreviewChanged()
+    for _, instance in ipairs(State.project.instances or {}) do
+        if instanceTextureOverrides(instance) then return true end
+    end
+    return false
 end
 
 local function applyNormalEditsToDestination(asset, instance, destinationSubset)
@@ -1128,6 +1165,7 @@ local function buildPrimitivePreview(instance)
     if not buildOk or not asset then return nil, tostring(buildError or asset or L('mfe_preview_failed')) end
     applyPrimitiveProjectNormals(asset, instance)
     applyPrimitiveProjectUvs(asset, instance)
+    applyPrimitiveProjectTextures(asset, instance)
     local path, saveError = saveAssetPreview(asset)
     if not path then return nil, tostring(saveError or L('mfe_preview_failed')) end
     State.primitiveAssets[key] = asset
@@ -1200,7 +1238,8 @@ local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath
                 State.externalSourceHasNormals[sourcePath] = infoOk and info and info.hasNormal == true or false
                 applyProjectNormals(sourceAsset, sourcePath, 'imported')
                 applyProjectUvs(sourceAsset, sourcePath, 'imported')
-                if normalPreviewChanged() or uvPreviewChanged() then
+                applyProjectTextures(sourceAsset, sourcePath, 'imported')
+                if normalPreviewChanged() or uvPreviewChanged() or texturePreviewChanged() then
                     local externalPreview, previewError = saveAssetPreview(sourceAsset)
                     if not externalPreview then
                         setStatus(L('mfe_preview_failed') .. ': ' .. tostring(previewError or sourcePath), true)
@@ -1392,9 +1431,18 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
         asset = nil
         return false, tostring(uvsError or L('mfe_load_failed'))
     end
+    local texturesApplied, texturesError = dpCall(function()
+        applyProjectTextures(asset, sourcePath, 'base')
+        return true
+    end)
+    if not texturesApplied then
+        asset = nil
+        return false, tostring(texturesError or L('mfe_load_failed'))
+    end
     local previewPath = sourcePath
     local temporaryPath
-    if #(State.project.operations or {}) > 0 or normalPreviewChanged() or uvPreviewChanged() then
+    if #(State.project.operations or {}) > 0 or normalPreviewChanged() or uvPreviewChanged() or
+            texturePreviewChanged() then
         previewPath, applyError = saveAssetPreview(asset)
         if not previewPath then
             asset = nil
@@ -1977,6 +2025,7 @@ local function hasPendingBinaryUpdate()
     if #(State.project.operations or {}) > 0 then return true end
     if normalPreviewChanged() then return true end
     if uvPreviewChanged() then return true end
+    if texturePreviewChanged() then return true end
     for _, instance in ipairs(State.project.instances or {}) do
         if primitiveInstance(instance) and not instanceRemoved(instance) then return true end
         if instanceRemoved(instance) or not Operations.isIdentity(instance.transform or Operations.newTransform()) then
@@ -2012,6 +2061,7 @@ local function updateBinary()
         Operations.applyAll(working, State.project.operations)
         applyProjectNormals(working, State.project.sourcePath, 'base')
         applyProjectUvs(working, State.project.sourcePath, 'base')
+        applyProjectTextures(working, State.project.sourcePath, 'base')
         local baseFrameCount = working:getTotalFrame() or 0
         for frame = 1, baseFrameCount do
             local reordered, reorderError = reorderBaseFrameInBinary(working, frame)
@@ -2031,6 +2081,7 @@ local function updateBinary()
                     end
                     applyProjectNormalMode(source)
                     applyProjectUvs(source, origin.path, 'imported')
+                    applyProjectTextures(source, origin.path, 'imported')
                     sourceCache[origin.path] = source
                 end
                 if importedMeshInstance(instance) then
@@ -3505,6 +3556,201 @@ local function showUvWorktree()
     tImGui.TreePop()
 end
 
+local function textureTargetsFromControls()
+    local targets = {}
+    local targetFrame = State.textureTarget.frame
+    local targetSubset = State.textureTarget.subset
+    for _, instance in ipairs(State.project.instances or {}) do
+        local frame = instanceFrame(instance)
+        local subset = instanceSubset(instance)
+        if not instanceRemoved(instance) and (targetFrame == 0 or frame == targetFrame) and
+                (targetSubset == 0 or subset == targetSubset) then
+            local target = normalTargetRef(frame, subset)
+            if target then targets[#targets + 1] = target end
+        end
+    end
+    table.sort(targets, function(left, right)
+        if left.destinationFrame == right.destinationFrame then
+            return left.destinationSubset < right.destinationSubset
+        end
+        return left.destinationFrame < right.destinationFrame
+    end)
+    return targets
+end
+
+local function textureReferenceTarget()
+    return textureTargetsFromControls()[1]
+end
+
+local function currentTextureForTarget(target, role)
+    local overrides = instanceTextureOverrides(target.instance)
+    if overrides and overrides[role] ~= nil then return overrides[role] end
+    local ok, value = dpCall(function()
+        return TextureOps.read(target.asset, target.sourceFrame, target.sourceSubset, role)
+    end)
+    return ok and value or ''
+end
+
+local function textureValueForTargets(targets, role)
+    if #targets == 0 then return '', false end
+    local first = currentTextureForTarget(targets[1], role)
+    for index = 2, #targets do
+        if currentTextureForTarget(targets[index], role) ~= first then return '', true end
+    end
+    return first, false
+end
+
+local function applyTextureAction(clear)
+    if hasPendingTransform() then return false end
+    if State.textureTarget.stage ~= 0 then
+        State.status = L('mfe_texture_stage_unavailable')
+        return false
+    end
+    local targets = textureTargetsFromControls()
+    if #targets == 0 then
+        State.status = L('mfe_texture_no_target')
+        return false
+    end
+    local value = clear and '' or (State.textureDraft.filename or '')
+    if not clear and value == '' then
+        setWarningStatus(L('mfe_texture_no_filename'))
+        return false
+    end
+    local before = Model.copy(State.project)
+    local role = State.textureDraft.role
+    for _, target in ipairs(targets) do
+        target.instance.textures = target.instance.textures or {}
+        target.instance.textures[role] = value
+    end
+    local loaded, loadError = reloadProjectAsset()
+    if not loaded then
+        State.project = before
+        reloadProjectAsset()
+        State.status = L('mfe_transform_failed') .. ': ' .. tostring(loadError or '')
+        return false
+    end
+    History.commit(State.history, before)
+    State.modified = true
+    State.status = string.format(L(clear and 'mfe_texture_cleared_fmt' or 'mfe_texture_set_fmt'),
+        role, #targets)
+    return true
+end
+
+local function showTextureWorktree()
+    if not openWorktree('texture', L('mfe_texture_worktree') .. '##mfeTextureWorktree') then return end
+    if not State.asset then
+        tImGui.TextWrapped(L('mfe_empty_project_help'))
+        tImGui.TreePop()
+        return
+    end
+    local target = normalSelectedTarget()
+    if not target then
+        tImGui.TextWrapped(L('mfe_texture_no_target'))
+        tImGui.TreePop()
+        return
+    end
+    local stageOptions = {L('mfe_texture_stage_primary'), L('mfe_texture_stage_fx')}
+    tImGui.PushItemWidth(190)
+    local changedStage, stage = tImGui.Combo(L('mfe_texture_stage') .. '##mfeTextureStage',
+        State.textureTarget.stage + 1, stageOptions)
+    if changedStage then State.textureTarget.stage = stage - 1 end
+
+    local frameItems = {L('mfe_texture_target_all')}
+    for frame = 1, projectFrameCount() do frameItems[#frameItems + 1] = tostring(frame) end
+    local changedFrame, frameValue = tImGui.Combo(L('mfe_texture_target_frame') .. '##mfeTextureTargetFrame',
+        State.textureTarget.frame + 1, frameItems)
+    if changedFrame then
+        State.textureTarget.frame = frameValue - 1
+        local maxSubset = State.textureTarget.frame > 0 and
+            projectFrameSubsetCount(State.textureTarget.frame) or 0
+        if State.textureTarget.subset > maxSubset then State.textureTarget.subset = 0 end
+    end
+    local subsetItems = {L('mfe_texture_target_all')}
+    local maxSubset = State.textureTarget.frame > 0 and
+        projectFrameSubsetCount(State.textureTarget.frame) or 0
+    if State.textureTarget.frame == 0 then
+        for _, instance in ipairs(State.project.instances or {}) do
+            if not instanceRemoved(instance) then
+                maxSubset = math.max(maxSubset, instanceSubset(instance) or 0)
+            end
+        end
+    end
+    for subset = 1, maxSubset do subsetItems[#subsetItems + 1] = tostring(subset) end
+    local changedSubset, subsetValue = tImGui.Combo(L('mfe_texture_target_subset') .. '##mfeTextureTargetSubset',
+        State.textureTarget.subset + 1, subsetItems)
+    if changedSubset then State.textureTarget.subset = subsetValue - 1 end
+    tImGui.PopItemWidth()
+
+    local roleNames = {
+        L('mfe_texture_role_primary'), L('mfe_texture_role_normal'),
+        L('mfe_texture_role_specular'), L('mfe_texture_role_emissive'),
+        L('mfe_texture_role_mask'),
+    }
+    local roles = TextureOps.ROLES
+    local roleIndex = 1
+    for index, role in ipairs(roles) do
+        if role == State.textureDraft.role then roleIndex = index; break end
+    end
+    local targets = textureTargetsFromControls()
+    local targetSignature = tostring(State.textureTarget.stage) .. ':' ..
+        tostring(State.textureTarget.frame) .. ':' .. tostring(State.textureTarget.subset)
+    local targetChanged = State.textureDraftTargetKey ~= targetSignature
+    local changedRole
+    local current = textureValueForTargets(targets, State.textureDraft.role)
+    tImGui.Text(L('mfe_texture_role'))
+    if tImGui.BeginTable('mfeTextureRoleTable', 3,
+            tImGui.Flags('ImGuiTableFlags_Borders', 'ImGuiTableFlags_RowBg')) then
+        tImGui.TableSetupColumn(L('select'), tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 55)
+        tImGui.TableSetupColumn(L('mfe_texture_role'), tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 100)
+        tImGui.TableSetupColumn(L('mfe_texture_current'))
+        tImGui.TableHeadersRow()
+        for index, role in ipairs(roles) do
+            tImGui.TableNextRow()
+            tImGui.TableSetColumnIndex(0)
+            roleIndex = tImGui.RadioButton('##mfeTextureRole' .. index, roleIndex, index)
+            tImGui.TableSetColumnIndex(1)
+            tImGui.Text(roleNames[index])
+            tImGui.TableSetColumnIndex(2)
+            local value, varies = textureValueForTargets(targets, role)
+            local display = varies and L('mfe_texture_varies') or
+                (value ~= '' and tUtil.getShortName(value) or L('mfe_texture_none'))
+            tImGui.TextDisabled(display)
+        end
+        tImGui.EndTable()
+    end
+    changedRole = roles[roleIndex] ~= State.textureDraft.role
+    if changedRole then
+        State.textureDraft.role = roles[roleIndex] or 'primary'
+        current = textureValueForTargets(targets, State.textureDraft.role)
+    end
+    if targetChanged or changedRole then
+        State.textureDraftTargetKey = targetSignature
+        State.textureDraft.filename = current
+    end
+    tImGui.PushItemWidth(220)
+    local changedFilename, filename = tImGui.InputText(L('mfe_texture_filename') .. '##mfeTextureFilename',
+        State.textureDraft.filename or '', 512, 0)
+    if changedFilename and filename ~= nil then State.textureDraft.filename = filename end
+    tImGui.SameLine()
+    if tImGui.Button(L('mfe_texture_browse') .. '##mfeTextureBrowse') then
+        local picked = mbm.openFile(State.project.sourcePath or '',
+            table.unpack(tUtil.supported_images or {'png', 'jpg', 'bmp', 'tga'}))
+        if type(picked) == 'table' then picked = picked[1] end
+        if picked and picked ~= '' then State.textureDraft.filename = picked end
+    end
+    tImGui.PopItemWidth()
+
+    local disabled = State.textureTarget.stage ~= 0 or hasPendingTransform() or #targets == 0
+    tImGui.BeginDisabled(disabled)
+    if tImGui.Button(L('mfe_texture_set') .. '##mfeTextureSet') then applyTextureAction(false) end
+    tImGui.SameLine()
+    if tImGui.Button(L('mfe_texture_clear_action') .. '##mfeTextureClearAction') then applyTextureAction(true) end
+    tImGui.EndDisabled()
+    if State.textureTarget.stage ~= 0 then tImGui.TextDisabled(L('mfe_texture_stage_unavailable')) end
+    if #targets == 0 then tImGui.TextDisabled(L('mfe_texture_no_target')) end
+    tImGui.TreePop()
+end
+
 local function updateTransformGizmo()
     if not State.gizmoDirty then return end
     State.gizmoDirty = false
@@ -3568,6 +3814,7 @@ local function showOperationsPanel()
         showFrameWorktree()
         showNormalWorktree()
         showUvWorktree()
+        showTextureWorktree()
         showPrimitiveWorktree()
 
         tImGui.Separator()
@@ -3575,6 +3822,7 @@ local function showOperationsPanel()
         tImGui.BulletText(L('mfe_frame_pending'))
         tImGui.BulletText(L('mfe_normals_pending'))
         tImGui.BulletText(L('mfe_uv_pending'))
+        tImGui.BulletText(L('mfe_texture_pending'))
         tImGui.TextWrapped(State.status)
     end
     tImGui.End()
@@ -3687,6 +3935,9 @@ function onInitScene()
         normalViz = {objects = {}, dirty = true},
         uvDraft = UVOps.new(),
         uvDraftKey = nil,
+        textureDraft = {role = 'primary', filename = ''},
+        textureDraftTargetKey = nil,
+        textureTarget = {stage = 0, frame = 0, subset = 0},
         sourceHasNormals = false,
         externalSourceHasNormals = {},
         externalPreviewPaths = {},
