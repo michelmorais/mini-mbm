@@ -273,6 +273,15 @@ local function applyPrimitiveProjectTextures(asset, instance)
     if not ok then error(errorMessage) end
 end
 
+local function configurePrimitivePreviewRenderState(asset, definition)
+    local revolution = definition and definition.revolution
+    if not revolution or revolution.enabled ~= true then return end
+    -- A revolution can be inspected from either side while it is being edited.
+    -- Keep the generated winding and normals intact, but do not hide the inner
+    -- surface of a temporary preview through the default back-face culling.
+    dpCall(function() asset:setModeCullFace('FRONT_AND_BACK') end)
+end
+
 local function texturePreviewChanged()
     for _, instance in ipairs(State.project.instances or {}) do
         if instanceTextureOverrides(instance) then return true end
@@ -1358,6 +1367,7 @@ local function buildPrimitivePreview(instance)
         return PrimitiveOps.build(function() return meshDebug:new() end, instance.primitive)
     end)
     if not buildOk or not asset then return nil, tostring(buildError or asset or L('mfe_preview_failed')) end
+    configurePrimitivePreviewRenderState(asset, instance.primitive)
     applyPrimitiveProjectNormals(asset, instance)
     applyPrimitiveProjectUvs(asset, instance)
     applyPrimitiveProjectTextures(asset, instance)
@@ -1561,6 +1571,7 @@ rebuildPrimitiveDraftPreview = function()
         destroyPrimitiveDraftPreview()
         return false, tostring(buildError or asset or L('mfe_preview_failed'))
     end
+    configurePrimitivePreviewRenderState(asset, definition)
     local previewTexture = ensurePrimitivePreviewTexture()
     if previewTexture then
         local textureCallOk, textureApplied = dpCall(function()

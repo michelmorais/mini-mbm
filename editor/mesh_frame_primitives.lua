@@ -536,6 +536,12 @@ local function planeRevolution(definition)
         centroidX, centroidY = centroidX + point.x, centroidY + point.y
     end
     centroidX, centroidY = centroidX / #points, centroidY / #points
+    local boundaryArea2 = 0
+    for _, edge in ipairs(boundary) do
+        local first, second = points[edge.first], points[edge.second]
+        boundaryArea2 = boundaryArea2 + first.x * second.y - second.x * first.y
+    end
+    local boundaryCounterClockwise = boundaryArea2 >= 0
     local centroidRadial = (centroidX - start.x) * nx + (centroidY - start.y) * ny
     local radialSign = centroidRadial < 0 and -1 or 1
     local angleSpan = math.rad(revolution.angle)
@@ -561,11 +567,11 @@ local function planeRevolution(definition)
     local function edgeOutwardNormal(first, second, angle)
         local edgeX, edgeY = second.x - first.x, second.y - first.y
         local leftX, leftY = -edgeY, edgeX
-        local middleX, middleY = (first.x + second.x) * 0.5, (first.y + second.y) * 0.5
-        local toCenterX, toCenterY = centroidX - middleX, centroidY - middleY
-        local outwardX, outwardY = leftX, leftY
-        if leftX * toCenterX + leftY * toCenterY > 0 then
+        local outwardX, outwardY
+        if boundaryCounterClockwise then
             outwardX, outwardY = -leftX, -leftY
+        else
+            outwardX, outwardY = leftX, leftY
         end
         local axial = outwardX * dx + outwardY * dy
         local radial = outwardX * nx + outwardY * ny
