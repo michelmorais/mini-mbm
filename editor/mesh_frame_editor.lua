@@ -42,6 +42,7 @@ local UVOps = require 'mesh_frame_uv'
 local UVPreview = require 'mesh_frame_uv_preview'
 local TextureOps = require 'mesh_frame_textures'
 local Material = require 'mesh_frame_material'
+local MeshTransform = require 'mesh_debug_transform'
 local State
 
 local function instanceSubset(instance)
@@ -1542,6 +1543,7 @@ local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath
         destroyPreview()
         return false, message
     end
+    State.scaleDraft.selectionKey = nil
     normalizeSelection()
     applyDraftToPreview()
     State.uvPreviewDirty = State.uvPreviewOnly == true
@@ -2089,6 +2091,18 @@ local function applyTransform()
     resetTransformDraft()
     applyDraftToPreview()
     return true
+end
+
+local function transformTargetBounds()
+    local selectedFrame = tonumber(State.project.selectedFrame) or 0
+    if selectedFrame < 1 then return nil end
+    if subsetSelectionActive() then
+        local selectedInstance = Model.findInstance(State.project,
+            selectedFrame, State.project.selectedSubset)
+        if not selectedInstance or not instanceRenderable(selectedInstance) then return nil end
+        return instanceBounds(selectedInstance)
+    end
+    return transformedFrameBounds(selectedFrame)
 end
 
 local function setInstanceVisible(frame, subset, visible)
@@ -2649,6 +2663,7 @@ end
 
 local function restoreProject(project)
     State.project = project
+    State.scaleDraft.selectionKey = nil
     State.materialDraft = Material.copy(projectMaterial())
     State.binaryMaterial = nil
     Model.ensureSelection(State.project)
@@ -2666,6 +2681,7 @@ local function newProject()
     State.uvPreviewDirty = false
     destroyPreview()
     State.project = Model.new()
+    State.scaleDraft.selectionKey = nil
     State.materialDraft = Material.copy(State.project.material)
     State.binaryMaterial = nil
     State.history = History.new()
@@ -2982,6 +2998,7 @@ local function selectionChanged()
     State.normalPageCache = {}
     State.normalGeometryCache = {}
     resetTransformDraft()
+    State.scaleDraft.selectionKey = nil
     applyDraftToPreview()
     if State.uvPreviewOnly then State.uvPreviewDirty = true end
     State.gizmoDirty = true
@@ -3749,6 +3766,89 @@ local function showTransformWorktree()
         if changed then transform.dy = value; draftChanged = true end
         changed, value = tImGui.DragFloat('Z##mfeTransformDz', transform.dz, 1, 0, 0, '%.2f')
         if changed then transform.dz = value; draftChanged = true end
+
+        local targetBounds = transformTargetBounds()
+        local canCenter = targetBounds ~= nil
+        tImGui.BeginDisabled(not canCenter)
+        if tImGui.Button(L('mfe_center_selection') .. '##mfeCenterSelection') then
+            local centerX = (targetBounds.minX + targetBounds.maxX) * 0.5
+            local centerY = (targetBounds.minY + targetBounds.maxY) * 0.5
+            local centerZ = (targetBounds.minZ + targetBounds.maxZ) * 0.5
+            transform.dx = transform.dx - centerX
+            transform.dy = transform.dy - centerY
+            transform.dz = transform.dz - centerZ
+            draftChanged = true
+        end
+        tImGui.EndDisabled()
+        showTooltip(L('mfe_center_selection_help'))
+    end
+    if State.transformMode == 'scale' then
+        local bounds = transformTargetBounds()
+        if bounds then
+            local width = bounds.maxX - bounds.minX
+            local height = bounds.maxY - bounds.minY
+            local depth = bounds.maxZ - bounds.minZ
+            local scaleDraft = State.scaleDraft
+            local selectionKey = string.format('%s:%s:%d:%d',
+                tostring(State.project.frameScope), tostring(State.project.subsetScope),
+                tonumber(State.project.selectedFrame) or 0, tonumber(State.project.selectedSubset) or 0)
+            if scaleDraft.selectionKey ~= selectionKey then
+                scaleDraft.selectionKey = selectionKey
+                scaleDraft.targetWidth = width
+                scaleDraft.targetHeight = height
+                scaleDraft.targetDepth = depth
+            end
+            tImGui.TextWrapped(string.format(L('current_bounds_fmt'), width, height, depth))
+            tImGui.SetNextItemWidth(190)
+            local ratioChanged, ratio = tImGui.Combo(L('transform_keep_ratio') .. '##mfeScaleKeepRatio',
+                scaleDraft.keepRatio or 1,
+                {L('none'), L('width'), L('height'), L('depth')}, -1)
+            if ratioChanged then
+                scaleDraft.keepRatio = ratio
+                MeshTransform.syncRatio(scaleDraft, {width = width, height = height, depth = depth})
+            end
+            local ratioAxis = MeshTransform.ratioAxis(scaleDraft)
+            local function exactScaleRow(axis, field, labelKey, currentSize)
+                tImGui.Text(L(labelKey))
+                tImGui.SameLine()
+                tImGui.SetNextItemWidth(125)
+                local inputChanged, value = tImGui.InputFloat('##mfeExactScale' .. axis,
+                    scaleDraft[field], 1, 10, '%.3f', 0)
+                if inputChanged then
+                    scaleDraft[field] = value
+                    if ratioAxis ~= '' then
+                        MeshTransform.syncRatio(scaleDraft,
+                            {width = width, height = height, depth = depth})
+                    end
+                end
+                tImGui.SameLine()
+                local disabled = (ratioAxis ~= '' and ratioAxis ~= axis) or
+                    scaleDraft[field] <= 0 or currentSize <= 1e-7
+                tImGui.BeginDisabled(disabled)
+                if tImGui.Button(L('apply_btn') .. '##mfeExactScaleApply' .. axis) then
+                    local factor = scaleDraft[field] / currentSize
+                    if ratioAxis ~= '' then
+                        transform.sx = transform.sx * factor
+                        transform.sy = transform.sy * factor
+                        transform.sz = transform.sz * factor
+                    elseif axis == 'X' then
+                        transform.sx = transform.sx * factor
+                    elseif axis == 'Y' then
+                        transform.sy = transform.sy * factor
+                    else
+                        transform.sz = transform.sz * factor
+                    end
+                    draftChanged = true
+                end
+                tImGui.EndDisabled()
+                showTooltip(string.format(L('scale_axis_to'), axis))
+            end
+            exactScaleRow('X', 'targetWidth', 'target_width', width)
+            exactScaleRow('Y', 'targetHeight', 'target_height', height)
+            exactScaleRow('Z', 'targetDepth', 'target_depth', depth)
+        else
+            tImGui.TextDisabled(L('bounds_unavailable'))
+        end
     end
     tImGui.PopItemWidth()
     if draftChanged then
@@ -4628,6 +4728,13 @@ function onInitScene()
         treeOpenAlways = tImGui.Flags('ImGuiCond_Always'),
         transform = Operations.newTransform(),
         transformMode = 'position',
+        scaleDraft = {
+            keepRatio = 1,
+            targetWidth = 0,
+            targetHeight = 0,
+            targetDepth = 0,
+            selectionKey = nil,
+        },
         normalPages = {},
         normalPageCache = {},
         normalGeometryCache = {},

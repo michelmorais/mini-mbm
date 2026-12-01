@@ -443,6 +443,10 @@ booleanas ficam fora do MVP, mas o modelo deve não impedir essa evolução.
 Migrar para o novo editor:
 
 - translação, rotação, escala e centralização;
+- ação `Centralizar selecao` no modo de posição, usando o centro do AABB
+  atualmente selecionado e mantendo a confirmação pendente em `Apply Transform`;
+- escala exata por largura, altura ou profundidade, com opção de manter a
+  proporção e aplicação como transformação pendente;
 - escala por proporção e por dimensões exatas;
 - inversão por eixo;
 - seleção de frame/subset como alvo;
