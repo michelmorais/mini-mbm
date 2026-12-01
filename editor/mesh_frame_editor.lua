@@ -149,6 +149,20 @@ local function L(key)
     return tLang.L(key)
 end
 
+local function debugLog(...)
+    if State and State.debug then print(...) end
+end
+
+local function showTooltip(text)
+    if not tImGui.IsItemHovered(0) then return end
+    if tImGui.BeginTooltip() then
+        tImGui.PushTextWrapPos(420)
+        tImGui.Text(text)
+        tImGui.PopTextWrapPos()
+        tImGui.EndTooltip()
+    end
+end
+
 local function copyColor(color)
     return {r = color.r, g = color.g, b = color.b, a = color.a or 1}
 end
@@ -1416,7 +1430,7 @@ local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath
     State.previewInstances = {}
     State.previewInstanceList = {}
     local loadedPreviewCount = 0
-    print(string.format('[mesh_frame_editor] installing %d project instance(s), base frame count %d',
+    debugLog(string.format('[mesh_frame_editor] installing %d project instance(s), base frame count %d',
         #(State.project.instances or {}), frameCount))
     for _, instance in ipairs(State.project.instances or {}) do
         local instancePreviewPath = previewAssetPath
@@ -1507,7 +1521,7 @@ local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath
             State.previewInstanceList[#State.previewInstanceList + 1] = entry
             loadedPreviewCount = loadedPreviewCount + 1
             local originGroup = instance.origin and instance.origin.group or 'external'
-            print(string.format('[mesh_frame_editor] preview group %s destination frame %d subset %d <- %s frame %d subset %d',
+            debugLog(string.format('[mesh_frame_editor] preview group %s destination frame %d subset %d <- %s frame %d subset %d',
                 tostring(originGroup), instanceFrame(instance), instanceSubset(instance), tostring(instancePreviewPath),
                 sourceFrame, sourceSubset))
         end
@@ -1519,7 +1533,7 @@ local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath
         State.assetBounds = mergeBounds(State.assetBounds, bounds)
     end
     State.assetBounds = finalizeBounds(State.assetBounds)
-    print(string.format('[mesh_frame_editor] loaded %d mesh preview instance(s) from %s',
+    debugLog(string.format('[mesh_frame_editor] loaded %d mesh preview instance(s) from %s',
         loadedPreviewCount, tostring(sourcePath)))
     if frameCount > 0 and loadedPreviewCount == 0 then
         local message = L('mfe_preview_failed') .. ' (no renderable frame/subset instance)'
@@ -2067,7 +2081,7 @@ local function applyTransform()
     History.commit(State.history, before)
     State.modified = true
     State.status = L('mfe_transform_applied')
-    print(string.format('[mesh_frame_editor] applied transform to %d instance(s) frame=%d subset=%d frameScope=%s subsetScope=%s',
+    debugLog(string.format('[mesh_frame_editor] applied transform to %d instance(s) frame=%d subset=%d frameScope=%s subsetScope=%s',
         targetCount, selectedFrame, selectedSubset, tostring(State.project.frameScope),
         tostring(State.project.subsetScope)))
     State.gizmoDirty = true
@@ -2795,7 +2809,7 @@ local function addSubset()
     local sourceFrame = requestedSourceFrame <= frameCount and requestedSourceFrame or 1
     local sourceSubset = math.max(1, State.project.selectedSubset or 1)
     if sourceFrame ~= requestedSourceFrame then
-        print(string.format('[mesh_frame_editor] add subset source frame %d unavailable in %s; using source frame 1 for destination frame %d',
+        debugLog(string.format('[mesh_frame_editor] add subset source frame %d unavailable in %s; using source frame 1 for destination frame %d',
             requestedSourceFrame, tostring(path), targetFrame))
     end
     local subsetCallOk, subsetCount = false, 0
@@ -2832,7 +2846,7 @@ local function addSubset()
     History.commit(State.history, before)
     State.modified = true
     showSelectedMarker()
-    print(string.format('[mesh_frame_editor] added subset destination frame %d subset %d <- %s frame %d subset %d',
+    debugLog(string.format('[mesh_frame_editor] added subset destination frame %d subset %d <- %s frame %d subset %d',
         targetFrame, targetSubset, tostring(path), sourceFrame, sourceSubset))
     State.status = L('mfe_subset_added')
     return true
@@ -2919,6 +2933,9 @@ local function showMainMenu()
     end
     if tImGui.BeginMenu(L('menu_options')) then
         tLang.renderLanguageSubmenu()
+        tImGui.Separator()
+        local debugPressed, debugEnabled = tImGui.MenuItem(L('mfe_debug'), nil, State.debug)
+        if debugPressed then State.debug = debugEnabled end
         tImGui.Separator()
         showBackgroundMenu()
         tImGui.EndMenu()
@@ -3026,15 +3043,15 @@ local function showSelectionContext()
     tImGui.EndDisabled()
 
     if State.project.frameScope == 'all' then
-        tImGui.TextDisabled(L('mfe_all_frames_pivot_hint'))
+        tImGui.TextWrapped(L('mfe_all_frames_pivot_hint'))
     end
     if selectionLocked then
-        tImGui.TextDisabled(L('mfe_selection_locked_hint'))
+        tImGui.TextWrapped(L('mfe_selection_locked_hint'))
     elseif State.project.frameScope == 'current' and State.project.subsetScope == 'all' then
-        tImGui.TextDisabled(L('mfe_current_frame_all_subsets_hint'))
-        tImGui.TextDisabled(L('mfe_subset_picking_disabled_hint'))
+        tImGui.TextWrapped(L('mfe_current_frame_all_subsets_hint'))
+        tImGui.TextWrapped(L('mfe_subset_picking_disabled_hint'))
     elseif not subsetSelectionActive() then
-        tImGui.TextDisabled(L('mfe_subset_picking_disabled_hint'))
+        tImGui.TextWrapped(L('mfe_subset_picking_disabled_hint'))
     end
     tImGui.PopItemWidth()
 end
@@ -3704,8 +3721,8 @@ local function showTransformWorktree()
         State.transformMode = nextMode
         State.gizmoDirty = true
     end
-    tImGui.TextDisabled(L('mfe_transform_target') .. ': ' .. selectionTargetLabel())
-    if not isWholeMeshTarget() then tImGui.TextDisabled(L('mfe_target_preview_hint')) end
+    tImGui.TextWrapped(L('mfe_transform_target') .. ': ' .. selectionTargetLabel())
+    if not isWholeMeshTarget() then tImGui.TextWrapped(L('mfe_target_preview_hint')) end
     tImGui.PushItemWidth(190)
     local changed, value
     if State.transformMode == 'rotation' then
@@ -4003,6 +4020,16 @@ local function showNormalWorktree()
         tImGui.PopItemWidth()
         if changed then State.modified = true end
     end
+    tImGui.BeginDisabled(not hasNormals or hasPendingTransform())
+    if tImGui.Button(L('mfe_normal_apply_all_frames') .. '##mfeApplyNormalAll') then
+        applyNormalAction('apply', 'all')
+    end
+    tImGui.EndDisabled()
+    tImGui.BeginDisabled(not hasNormals or hasPendingTransform())
+    if tImGui.Button(L('mfe_normal_apply_frame') .. '##mfeApplyNormalFrame') then
+        applyNormalAction('apply', 'frame')
+    end
+    tImGui.EndDisabled()
     tImGui.TextWrapped(L('mfe_normal_frame_scope_hint'))
     tImGui.TextWrapped(L('mfe_normal_table_hint'))
     if frame > frameCount then
@@ -4032,15 +4059,6 @@ local function showNormalWorktree()
     tImGui.SameLine()
     if tImGui.Button(L('mfe_normal_flip_all_frames') .. '##mfeFlipNormalAll') then
         applyNormalAction('flip', 'all')
-    end
-    tImGui.SameLine()
-    if tImGui.Button(L('mfe_normal_apply_frame') .. '##mfeApplyNormalFrame') then
-        applyNormalAction('apply', 'frame')
-    end
-    tImGui.EndDisabled()
-    tImGui.BeginDisabled(not hasNormals or hasPendingTransform())
-    if tImGui.Button(L('mfe_normal_apply_all_frames') .. '##mfeApplyNormalAll') then
-        applyNormalAction('apply', 'all')
     end
     tImGui.EndDisabled()
     tImGui.TreePop()
@@ -4102,11 +4120,11 @@ local function showUvWorktree()
     tImGui.Text(string.format(L('mfe_uv_has'), hasUvs and L('mfe_uv_yes') or L('mfe_uv_no')))
     local draft = State.uvDraft
     local previewOnly = tImGui.Checkbox(L('mfe_uv_preview_only') .. '##mfeUvPreviewOnly', State.uvPreviewOnly)
+    showTooltip(L('mfe_uv_preview_shader_hint'))
     if previewOnly ~= State.uvPreviewOnly then
         State.uvPreviewOnly = previewOnly
         State.uvPreviewDirty = true
     end
-    tImGui.TextDisabled(L('mfe_uv_preview_shader_hint'))
     tImGui.PushItemWidth(180)
     local mappings = {
         L('mfe_uv_mapping_existing'), L('mfe_uv_mapping_planar'),
@@ -4464,9 +4482,9 @@ local function showOperationsPanel()
             tImGui.PushStyleColor('ImGuiCol_ButtonHovered', {r = 1, g = 0.60, b = 0.10, a = 1})
         end
         if tImGui.Button(L('mfe_update_binary') .. '##mfeUpdateBinary') then updateBinary() end
+        showTooltip(L('mfe_update_binary_hint'))
         if binaryUpdatePending then tImGui.PopStyleColor(3) end
         tImGui.EndDisabled()
-        tImGui.TextDisabled(L('mfe_update_binary_hint'))
 
         tImGui.Separator()
         tImGui.Text(L('mfe_source'))
@@ -4488,13 +4506,6 @@ local function showOperationsPanel()
         showMaterialWorktree()
         showPrimitiveWorktree()
 
-        tImGui.Separator()
-        tImGui.Text(L('mfe_next_operations'))
-        tImGui.BulletText(L('mfe_frame_pending'))
-        tImGui.BulletText(L('mfe_normals_pending'))
-        tImGui.BulletText(L('mfe_uv_pending'))
-        tImGui.BulletText(L('mfe_texture_pending'))
-        tImGui.BulletText(L('mfe_material_pending'))
         tImGui.TextWrapped(State.status)
     end
     tImGui.End()
@@ -4578,6 +4589,7 @@ function onInitScene()
     camera3d:setFar(9999999)
     State = {
         project = Model.new(),
+        debug = false,
         materialDraft = nil,
         binaryMaterial = nil,
         history = History.new(),
@@ -4586,7 +4598,7 @@ function onInitScene()
         status = L('mfe_welcome'),
         showOrigin = true,
         primitive = {
-            kind = 1, target = 1, width = 100, height = 100, depth = 100,
+            kind = 1, target = 2, width = 100, height = 100, depth = 100,
             radius = 50, segments = 24, rings = 16, sides = 4,
             majorRadius = 75, minorRadius = 20, majorSegments = 32, minorRings = 16,
             topRadius = 25, outerRadius = 50, innerRadius = 25,
