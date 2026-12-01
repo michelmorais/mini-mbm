@@ -807,6 +807,8 @@ decisão explícita:
 - cilindro e cone; **segunda fatia concluida neste milestone**, com raio,
   altura, segmentos, tampas opcionais, UV lateral e preview reconstruido em
   memoria;
+- chanfro do cilindro; **incremento concluido neste milestone**, com chanfro
+  simples ou arredondado nas bordas das tampas;
 - esfera, meia esfera e calota; **terceira fatia concluida neste milestone**, com esfera parametrica, calota por faixa angular, seam UV duplicada, normais radiais e limite de vertices validado;
 - pirâmide; **quarta fatia concluida neste milestone**, com base regular parametrica, UV planar na tampa, UVs laterais por face e normais planas;
 - bevel/chamfer de cubo; **quinta fatia concluida neste milestone**, com largura, bordas frente/topo, verso/base, quinas laterais e arredondamento de 2 a 8 segmentos;

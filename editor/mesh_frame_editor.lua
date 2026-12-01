@@ -2503,6 +2503,32 @@ local function showPrimitiveWorktree()
             State.primitive.segments or 24, 1, 4, 0)
         local cap = tImGui.Checkbox(L('mfe_primitive_cap') .. '##mfePrimitiveCap',
             State.primitive.cap ~= false)
+        if State.primitive.kind == PrimitiveOps.KIND_CYLINDER then
+            local bevel = tImGui.Checkbox(L('mfe_cylinder_bevel') .. '##mfeCylinderBevel',
+                State.primitive.bevel == true)
+            if bevel ~= (State.primitive.bevel == true) then State.primitive.bevel = bevel end
+            if State.primitive.bevel then
+                local maximum = math.max(0.001, math.min(radius, height) * 0.49)
+                local changedBevelWidth, bevelWidth = tImGui.DragFloat(
+                    L('mfe_cylinder_bevel_width') .. '##mfeCylinderBevelWidth',
+                    State.primitive.bevelWidth or 1, 0.1, 0.001, maximum, '%.2f', 0)
+                if changedBevelWidth then
+                    State.primitive.bevelWidth = math.max(0.001, math.min(maximum, bevelWidth))
+                end
+                local rounded = tImGui.Checkbox(
+                    L('mfe_cylinder_bevel_rounded') .. '##mfeCylinderBevelRounded',
+                    State.primitive.bevelRounded == true)
+                if rounded ~= (State.primitive.bevelRounded == true) then
+                    State.primitive.bevelRounded = rounded
+                end
+                if State.primitive.bevelRounded then
+                    local changedBevelSegments, bevelSegments = tImGui.SliderInt(
+                        L('mfe_cylinder_bevel_segments') .. '##mfeCylinderBevelSegments',
+                        State.primitive.bevelSegments or 3, 1, 8)
+                    if changedBevelSegments then State.primitive.bevelSegments = bevelSegments end
+                end
+            end
+        end
         tImGui.PopItemWidth()
         if changedRadius then State.primitive.radius = radius end
         if changedHeight then State.primitive.height = height end
