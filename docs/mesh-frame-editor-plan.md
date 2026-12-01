@@ -637,6 +637,12 @@ O material e persistido no `.mfmesh` e reaplicado tanto aos previews quanto ao
 `Update Binary`, incluindo projetos compostos somente por primitivas. O MSH
 exportado recebe o material global definido pelo projeto.
 
+Quando um projeto vazio recebe sua primeira mesh MSH, Diffuse, Ambient, Specular,
+Emissive e Power sao inicializados a partir do material dessa mesh. Meshes MSH
+adicionadas depois nao substituem o material do projeto. Se o projeto iniciar
+somente com primitivas, o material padrao do editor permanece ativo ate que o
+usuario o altere no worktree `Material`.
+
 O usuário deve poder importar uma mesh ou selecionar outra mesh carregada e
 escolher:
 

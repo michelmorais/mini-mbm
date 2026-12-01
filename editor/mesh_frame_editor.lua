@@ -1642,6 +1642,10 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
     local sourceMaterialOk, sourceMaterial = dpCall(function()
         return asset:getMaterial()
     end)
+    if resetOperations and sourceMaterialOk and sourceMaterial then
+        State.project.material = Material.copy(sourceMaterial)
+        State.materialDraft = Material.copy(State.project.material)
+    end
     local materialChanged = not sourceMaterialOk or
         not Material.equal(projectMaterial(), sourceMaterial)
     applyProjectMaterial(asset)
