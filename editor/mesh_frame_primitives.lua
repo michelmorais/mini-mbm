@@ -536,6 +536,8 @@ local function planeRevolution(definition)
         centroidX, centroidY = centroidX + point.x, centroidY + point.y
     end
     centroidX, centroidY = centroidX / #points, centroidY / #points
+    local centroidRadial = (centroidX - start.x) * nx + (centroidY - start.y) * ny
+    local radialSign = centroidRadial < 0 and -1 or 1
     local angleSpan = math.rad(revolution.angle)
     local vertices, result = {}, {}
     local function transformed(point, angle, u, v, normal)
@@ -614,8 +616,8 @@ local function planeRevolution(definition)
                 end
             end
         end
-        addEndCap(0, -1)
-        addEndCap(angleSpan, 1)
+        addEndCap(0, -radialSign)
+        addEndCap(angleSpan, radialSign)
     end
     return vertices, result
 end

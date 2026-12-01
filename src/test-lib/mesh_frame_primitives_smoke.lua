@@ -80,6 +80,22 @@ local function checkBuild(definition, expectedVertices, expectedTriangles)
     end
 end
 
+local function checkPartialRevolutionCaps(definition, expectedNormal)
+    local vertices, indices = Primitives.generate(definition)
+    local sideTriangles = 4 * definition.revolution.segments * 2
+    for triangle = sideTriangles + 1, #indices / 3 do
+        local offset = (triangle - 1) * 3 + 1
+        local a, b, c = vertices[indices[offset]], vertices[indices[offset + 1]], vertices[indices[offset + 2]]
+        local abx, aby, abz = b.x - a.x, b.y - a.y, b.z - a.z
+        local acx, acy, acz = c.x - a.x, c.y - a.y, c.z - a.z
+        local nx = aby * acz - abz * acy
+        local ny = abz * acx - abx * acz
+        local nz = abx * acy - aby * acx
+        assert(nx * expectedNormal.x + ny * expectedNormal.y + nz * expectedNormal.z > 0,
+            'partial revolution cap winding is inverted')
+    end
+end
+
 local function checkEstimate(kind, values, expectedVertices, expectedTriangles)
     local definition = Primitives.definition(kind, values)
     local estimate = Primitives.estimate(definition)
@@ -96,6 +112,13 @@ function onInitScene()
              bevelRounded = true, bevelSegments = 4, bevelFront = true, bevelBack = true,
              bevelCorners = true}, 1200, 400)
         checkEstimate(Primitives.KIND_PLANE, {width = 20, height = 30}, 4, 2)
+        local partialRevolution = Primitives.definition(Primitives.KIND_PLANE,
+            {width = 20, height = 20, planeSegmentsX = 1, planeSegmentsY = 1,
+             planeRevolution = true, planeRevolutionStart = {x = -20, y = 20},
+             planeRevolutionEnd = {x = 20, y = 20}, planeRevolutionAngle = 180,
+             planeRevolutionSegments = 8})
+        checkGeometry(partialRevolution, 136, 68)
+        checkPartialRevolutionCaps(partialRevolution, {x = 0, y = 0, z = 1})
         checkEstimate(Primitives.KIND_CYLINDER,
             {radius = 20, height = 40, segments = 12, cap = true}, 54, 48)
         checkEstimate(Primitives.KIND_CYLINDER,

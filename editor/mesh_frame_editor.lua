@@ -84,6 +84,7 @@ local camera3d
 local axisX
 local axisY
 local axisZ
+local primitivePreviewTextureName
 local previewObjects = {}
 local rebuildPrimitiveDraftPreview
 local rebuildPrimitivePointHandles
@@ -106,6 +107,41 @@ local function dpCall(fn, ...)
         print('[mesh_frame_editor] ' .. State.status)
     end
     return table.unpack(result, 1, result.n)
+end
+
+local function ensurePrimitivePreviewTexture()
+    if primitivePreviewTextureName and mbm.existTexture(primitivePreviewTextureName) then
+        return primitivePreviewTextureName
+    end
+
+    local width, height, channels = 128, 128, 3
+    local pixels = {}
+    local twoPi = math.pi * 2
+    for y = 0, height - 1 do
+        local v = y / (height - 1)
+        for x = 0, width - 1 do
+            local u = x / (width - 1)
+            local broadBand = 0.5 + 0.5 * math.sin((u * 1.5 + v * 0.8) * twoPi)
+            local fineBand = 0.5 + 0.5 * math.sin((u * 7.0 - v * 5.0) * twoPi)
+            local checker = ((math.floor(u * 8) + math.floor(v * 8)) % 2 == 0) and 1 or -1
+            local value = 0.48 + 0.14 * (1 - v) + 0.045 * broadBand +
+                0.018 * fineBand + 0.012 * checker
+            value = math.max(0, math.min(1, value))
+            pixels[#pixels + 1] = math.floor(value * 255 + 0.5)
+            pixels[#pixels + 1] = math.floor(value * 247 + 0.5)
+            pixels[#pixels + 1] = math.floor(value * 232 + 0.5)
+        end
+    end
+
+    local created, textureName = dpCall(function()
+        return mbm.createTexture(pixels, width, height, channels, 'mesh_frame_primitive_clay_preview')
+    end)
+    if created and type(textureName) == 'string' and textureName ~= '' then
+        primitivePreviewTextureName = textureName
+        return primitivePreviewTextureName
+    end
+    print('[mesh_frame_editor] could not create primitive preview texture')
+    return nil
 end
 
 local function L(key)
@@ -1524,6 +1560,15 @@ rebuildPrimitiveDraftPreview = function()
     if not buildOk or not asset then
         destroyPrimitiveDraftPreview()
         return false, tostring(buildError or asset or L('mfe_preview_failed'))
+    end
+    local previewTexture = ensurePrimitivePreviewTexture()
+    if previewTexture then
+        local textureCallOk, textureApplied = dpCall(function()
+            return asset:setTexture(1, 1, previewTexture)
+        end)
+        if not textureCallOk or textureApplied == false then
+            print('[mesh_frame_editor] could not apply primitive preview texture')
+        end
     end
     local path, saveError = saveAssetPreview(asset)
     if not path then
@@ -4250,7 +4295,7 @@ local function showLightPanel()
             light.enabled = true
             light.ambient = {r = 0.18, g = 0.18, b = 0.22, a = 1}
             light.directional = {r = 1, g = 0.96, b = 0.9, a = 1}
-            light.direction = {x = 0.35, y = -0.75, z = 0.45}
+            light.direction = {x = -0.88, y = -0.22, z = -0.43}
             light.orbit = tUtil.orbitFromDir(light.direction)
             applyLighting()
         end
