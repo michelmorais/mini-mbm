@@ -250,7 +250,7 @@ function M.new()
             enabled = true,
             ambient = {r = 0.18, g = 0.18, b = 0.22, a = 1},
             directional = {r = 1, g = 0.96, b = 0.9, a = 1},
-            direction = {x = 0.35, y = -0.75, z = 0.45},
+            direction = {x = -0.88, y = -0.22, z = -0.43},
         },
         background = {r = 37 / 255, g = 37 / 255, b = 37 / 255, a = 1},
     }
