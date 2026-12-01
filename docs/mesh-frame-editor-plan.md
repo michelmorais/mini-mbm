@@ -326,7 +326,8 @@ O botão `Atualizar binário` ficará no início do painel, antes dos worktrees.
 
 1. cria ou atualiza um `meshDebug` autoritativo;
 2. percorre os frames e subsets ativos do projeto;
-3. aplica posição, rotação e escala na geometria correspondente;
+3. aplica posição, rotação, escala e inversão dos eixos na geometria
+   correspondente;
 4. omite subsets marcados como removidos;
 5. inclui subsets importados ou criados no projeto;
 6. preserva animações esqueléticas, articuladas e faciais do asset base;
@@ -448,7 +449,8 @@ Migrar para o novo editor:
 - escala exata por largura, altura ou profundidade, com opção de manter a
   proporção e aplicação como transformação pendente;
 - escala por proporção e por dimensões exatas;
-- inversão por eixo;
+- inversão por eixo, com aplicação independente em X/Y/Z e correção do winding
+  quando a reflexão troca a orientação das faces; **concluído neste milestone**;
 - seleção de frame/subset como alvo;
 - gizmo moderno na viewport;
 - pivô calculado pelo centro do subset ou pelos bounds combinados do frame;
@@ -833,6 +835,8 @@ decisão explícita:
 - seleção por hover/click;
 - gizmo de translação/rotação/escala;
 - transformação independente das instâncias de mesh por frame/subset;
+- inversão independente dos vértices em X/Y/Z, com reparo de faces para uma
+  quantidade ímpar de eixos;
 - commit no mouse-up, cancelamento por Escape e histórico;
 - cubos translúcidos e destaque do alvo.
 

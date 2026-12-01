@@ -12680,5 +12680,7 @@ M.en.mfe_transform_failed = 'Transform failed'
 M.pt_br.mfe_transform_failed = 'Falha na transformacao'
 M.en.mfe_transform_applied = 'Transform applied to the mesh.'
 M.pt_br.mfe_transform_applied = 'Transformacao aplicada na mesh.'
+M.en.mfe_inversion_applied = 'Vertex inversion applied to the selected mesh instance(s).'
+M.pt_br.mfe_inversion_applied = 'Inversao dos vertices aplicada nas instancias selecionadas.'
 
 return M

@@ -341,6 +341,7 @@ end
 
 local function resetTransformDraft()
     State.transform = Operations.newTransform()
+    State.invertDraft = {invertX = false, invertY = false, invertZ = false}
 end
 
 local function rotatePoint(x, y, z, rx, ry, rz)
@@ -359,10 +360,15 @@ local function rotatePoint(x, y, z, rx, ry, rz)
     return x, y, z
 end
 
+local function signedScale(transform, field, invertField)
+    local scale = transform[field] or 1
+    return transform[invertField] and -scale or scale
+end
+
 local function transformLocalPoint(x, y, z, transform)
-    x = x * (transform.sx or 1)
-    y = y * (transform.sy or 1)
-    z = z * (transform.sz or 1)
+    x = x * signedScale(transform, 'sx', 'invertX')
+    y = y * signedScale(transform, 'sy', 'invertY')
+    z = z * signedScale(transform, 'sz', 'invertZ')
     return rotatePoint(x, y, z,
         math.rad(transform.rx or 0), math.rad(transform.ry or 0), math.rad(transform.rz or 0))
 end
@@ -519,16 +525,22 @@ local function transformPosition(bounds, transform)
 end
 
 local function composeTransforms(base, delta)
+    local sx = signedScale(base, 'sx', 'invertX') * signedScale(delta, 'sx', 'invertX')
+    local sy = signedScale(base, 'sy', 'invertY') * signedScale(delta, 'sy', 'invertY')
+    local sz = signedScale(base, 'sz', 'invertZ') * signedScale(delta, 'sz', 'invertZ')
     return {
         rx = (base.rx or 0) + delta.rx,
         ry = (base.ry or 0) + delta.ry,
         rz = (base.rz or 0) + delta.rz,
-        sx = (base.sx or 1) * delta.sx,
-        sy = (base.sy or 1) * delta.sy,
-        sz = (base.sz or 1) * delta.sz,
+        sx = math.abs(sx),
+        sy = math.abs(sy),
+        sz = math.abs(sz),
         dx = (base.dx or 0) + delta.dx,
         dy = (base.dy or 0) + delta.dy,
         dz = (base.dz or 0) + delta.dz,
+        invertX = sx < 0,
+        invertY = sy < 0,
+        invertZ = sz < 0,
     }
 end
 
@@ -537,7 +549,8 @@ local effectiveInstanceTransform
 local function applyPreviewTransform(preview, bounds, transform)
     if not preview then return end
     preview:setAngle(math.rad(transform.rx or 0), math.rad(transform.ry or 0), math.rad(transform.rz or 0))
-    preview:setScale(transform.sx or 1, transform.sy or 1, transform.sz or 1)
+    preview:setScale(signedScale(transform, 'sx', 'invertX'),
+        signedScale(transform, 'sy', 'invertY'), signedScale(transform, 'sz', 'invertZ'))
     local x, y, z = transformPosition(bounds, transform)
     preview:setPos(x, y, z)
 end
@@ -954,12 +967,16 @@ local function applyGlobalFrameTransform(instance, base, delta, pivot)
     local centerX = (bounds.minX + bounds.maxX) * 0.5
     local centerY = (bounds.minY + bounds.maxY) * 0.5
     local centerZ = (bounds.minZ + bounds.maxZ) * 0.5
-    local baseScaleX, baseScaleY, baseScaleZ = base.sx or 1, base.sy or 1, base.sz or 1
+    local baseScaleX = signedScale(base, 'sx', 'invertX')
+    local baseScaleY = signedScale(base, 'sy', 'invertY')
+    local baseScaleZ = signedScale(base, 'sz', 'invertZ')
     local centerWorldX = centerX * baseScaleX + (base.dx or 0)
     local centerWorldY = centerY * baseScaleY + (base.dy or 0)
     local centerWorldZ = centerZ * baseScaleZ + (base.dz or 0)
 
-    local deltaScaleX, deltaScaleY, deltaScaleZ = delta.sx or 1, delta.sy or 1, delta.sz or 1
+    local deltaScaleX = signedScale(delta, 'sx', 'invertX')
+    local deltaScaleY = signedScale(delta, 'sy', 'invertY')
+    local deltaScaleZ = signedScale(delta, 'sz', 'invertZ')
     local relativeX = (centerWorldX - pivot.x) * deltaScaleX
     local relativeY = (centerWorldY - pivot.y) * deltaScaleY
     local relativeZ = (centerWorldZ - pivot.z) * deltaScaleZ
@@ -975,9 +992,12 @@ local function applyGlobalFrameTransform(instance, base, delta, pivot)
         rx = (base.rx or 0) + (delta.rx or 0),
         ry = (base.ry or 0) + (delta.ry or 0),
         rz = (base.rz or 0) + (delta.rz or 0),
-        sx = scaleX,
-        sy = scaleY,
-        sz = scaleZ,
+        sx = math.abs(scaleX),
+        sy = math.abs(scaleY),
+        sz = math.abs(scaleZ),
+        invertX = scaleX < 0,
+        invertY = scaleY < 0,
+        invertZ = scaleZ < 0,
         dx = centerWorldX - centerX * scaleX,
         dy = centerWorldY - centerY * scaleY,
         dz = centerWorldZ - centerZ * scaleZ,
@@ -2084,6 +2104,49 @@ local function applyTransform()
     State.modified = true
     State.status = L('mfe_transform_applied')
     debugLog(string.format('[mesh_frame_editor] applied transform to %d instance(s) frame=%d subset=%d frameScope=%s subsetScope=%s',
+        targetCount, selectedFrame, selectedSubset, tostring(State.project.frameScope),
+        tostring(State.project.subsetScope)))
+    State.gizmoDirty = true
+    showSelectedMarker()
+    resetTransformDraft()
+    applyDraftToPreview()
+    return true
+end
+
+local function applyInversion()
+    local draft = State.invertDraft
+    if not State.asset or not draft or not (draft.invertX or draft.invertY or draft.invertZ) then
+        return false
+    end
+    local before = Model.copy(State.project)
+    local changed = false
+    local targetCount = 0
+    local selectedFrame = tonumber(State.project.selectedFrame) or 0
+    local selectedSubset = tonumber(State.project.selectedSubset) or 0
+    local editAllFrames = State.project.frameScope == 'all'
+    local editAllSubsets = State.project.subsetScope == 'all'
+    for _, instance in ipairs(State.project.instances or {}) do
+        local frameMatches = editAllFrames or tonumber(instanceFrame(instance)) == selectedFrame
+        local subsetMatches = editAllSubsets or instanceSubset(instance) == selectedSubset
+        if not instanceRemoved(instance) and frameMatches and subsetMatches then
+            local base = instance.transform or Operations.newTransform()
+            local transform = Operations.copyTransform(base)
+            if draft.invertX then transform.invertX = not (base.invertX == true) end
+            if draft.invertY then transform.invertY = not (base.invertY == true) end
+            if draft.invertZ then transform.invertZ = not (base.invertZ == true) end
+            instance.transform = transform
+            changed = true
+            targetCount = targetCount + 1
+        end
+    end
+    if not changed then
+        State.status = L('mfe_transform_failed')
+        return false
+    end
+    History.commit(State.history, before)
+    State.modified = true
+    State.status = L('mfe_inversion_applied')
+    debugLog(string.format('[mesh_frame_editor] applied inversion to %d instance(s) frame=%d subset=%d frameScope=%s subsetScope=%s',
         targetCount, selectedFrame, selectedSubset, tostring(State.project.frameScope),
         tostring(State.project.subsetScope)))
     State.gizmoDirty = true
@@ -3865,6 +3928,12 @@ local function showTransformWorktree()
         applyDraftToPreview()
         State.gizmoDirty = true
     end
+    if State.transformMode == 'position' then
+        tImGui.BeginDisabled(not State.asset)
+        local applyInvert = MeshTransform.drawInvert(tImGui, tLang, State.invertDraft, 'mfeInvert')
+        tImGui.EndDisabled()
+        if applyInvert then applyInversion() end
+    end
     tImGui.TreePop()
 end
 
@@ -4727,6 +4796,7 @@ function onInitScene()
         },
         treeOpenAlways = tImGui.Flags('ImGuiCond_Always'),
         transform = Operations.newTransform(),
+        invertDraft = {invertX = false, invertY = false, invertZ = false},
         transformMode = 'position',
         scaleDraft = {
             keepRatio = 1,

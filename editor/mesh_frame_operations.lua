@@ -38,6 +38,9 @@ function M.newTransform()
         dx = 0,
         dy = 0,
         dz = 0,
+        invertX = false,
+        invertY = false,
+        invertZ = false,
     }
 end
 
@@ -50,11 +53,16 @@ end
 function M.isIdentity(transform)
     return transform.rx == 0 and transform.ry == 0 and transform.rz == 0 and
         transform.sx == 1 and transform.sy == 1 and transform.sz == 1 and
-        transform.dx == 0 and transform.dy == 0 and transform.dz == 0
+        transform.dx == 0 and transform.dy == 0 and transform.dz == 0 and
+        not transform.invertX and not transform.invertY and not transform.invertZ
 end
 
 function M.apply(asset, transform)
-    return MeshTransform.apply(asset, 'combined', transform)
+    local effective = M.copyTransform(transform)
+    if effective.invertX then effective.sx = -(effective.sx or 1) end
+    if effective.invertY then effective.sy = -(effective.sy or 1) end
+    if effective.invertZ then effective.sz = -(effective.sz or 1) end
+    return MeshTransform.apply(asset, 'combined', effective)
 end
 
 function M.applyAll(asset, operations)

@@ -132,6 +132,7 @@ function M.newInstance(frame, subset)
             rx = 0, ry = 0, rz = 0,
             sx = 1, sy = 1, sz = 1,
             dx = 0, dy = 0, dz = 0,
+            invertX = false, invertY = false, invertZ = false,
         },
     }
 end
@@ -365,6 +366,11 @@ function M.validate(project)
             local transform = instance.transform
             if transform then
                 validateVector(transform, {'rx', 'ry', 'rz', 'sx', 'sy', 'sz', 'dx', 'dy', 'dz'})
+                for _, field in ipairs({'invertX', 'invertY', 'invertZ'}) do
+                    if transform[field] ~= nil then
+                        assert(type(transform[field]) == 'boolean', 'mesh_frame_invalid_instance_scale')
+                    end
+                end
                 assert(transform.sx > 0 and transform.sy > 0 and transform.sz > 0,
                     'mesh_frame_invalid_instance_scale')
             end

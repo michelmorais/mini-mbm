@@ -144,7 +144,7 @@ end
 -- Reflection changes handedness for one or three axes. Keep the original draw/cull
 -- mode and repair only the selected triangles; changing global front-face state would
 -- invert every untouched subset too. All work here runs only on Apply.
-local function invertGeometry(meshD, xf)
+local function collectInvertTargets(meshD, xf)
     local sx, sy, sz = xf.invertX and -1 or 1, xf.invertY and -1 or 1, xf.invertZ and -1 or 1
     local reverse = sx * sy * sz < 0
     local mode = meshD:getModeDraw()
@@ -172,6 +172,13 @@ local function invertGeometry(meshD, xf)
             targets[#targets+1] = {frame=f, subset=sub, count=count, indices=indices}
         end
     end
+    return targets
+end
+
+local function applyInvertTargets(meshD, xf, targets)
+    local sx, sy, sz = xf.invertX and -1 or 1, xf.invertY and -1 or 1, xf.invertZ and -1 or 1
+    local reverse = sx * sy * sz < 0
+    local mode = meshD:getModeDraw()
     for _, target in ipairs(targets) do
         local f, sub, count = target.frame, target.subset, target.count
         -- Preserve UVs and authored smooth/hard normals rather than recomputing them.
@@ -197,6 +204,11 @@ local function invertGeometry(meshD, xf)
     end
 end
 
+local function invertGeometry(meshD, xf)
+    local targets = collectInvertTargets(meshD, xf)
+    applyInvertTargets(meshD, xf, targets)
+end
+
 -- Read the canonical report only for explicit operations, never in the editor loop.
 -- Dependency analysis is unnecessary for a whole-asset transform decision.
 function M.apply(meshD, operation, xf)
@@ -208,7 +220,12 @@ function M.apply(meshD, operation, xf)
     local combined = operation == 'combined'
     local rotate = operation == 'rotate' or (combined and (xf.rx ~= 0 or xf.ry ~= 0 or xf.rz ~= 0))
     local translate = operation == 'translate' or (combined and (xf.dx ~= 0 or xf.dy ~= 0 or xf.dz ~= 0))
-    local scale = operation == 'scale' or (combined and (xf.sx ~= 1 or xf.sy ~= 1 or xf.sz ~= 1))
+    local rawSx, rawSy, rawSz = xf.sx or 1, xf.sy or 1, xf.sz or 1
+    local scale = operation == 'scale' or (combined and (rawSx ~= 1 or rawSy ~= 1 or rawSz ~= 1))
+    local scaleX, scaleY, scaleZ = math.abs(rawSx), math.abs(rawSy), math.abs(rawSz)
+    local invertX, invertY, invertZ = rawSx < 0, rawSy < 0, rawSz < 0
+    local reflection = scale and (invertX or invertY or invertZ)
+    local positiveScale = scale and (scaleX ~= 1 or scaleY ~= 1 or scaleZ ~= 1)
     local centralize = operation == 'centralize' or operation == 'centralizeItself'
     -- centralize uses subset as an anchor but moves every subset in the selected frames.
     local whole = wholeMesh(xf) or (operation == 'centralize' and frame == 0)
@@ -225,20 +242,34 @@ function M.apply(meshD, operation, xf)
     if skeletal and (rotate or translate or centralize) then
         error('mesh_debug_skeletal_transform_blocked', 0)
     end
-    if (skeletal or facial) and scale then
-        local sx, sy, sz = xf.sx, xf.sy, xf.sz
-        local tolerance = math.max(1, math.abs(sx), math.abs(sy), math.abs(sz)) * 0.000001
-        if sx ~= sx or sy ~= sy or sz ~= sz or math.abs(sx) == math.huge or
-                math.abs(sy) == math.huge or math.abs(sz) == math.huge or
-                sx <= 0 or sy <= 0 or sz <= 0 or math.abs(sx-sy) > tolerance or math.abs(sx-sz) > tolerance then
+    if (skeletal or facial) and positiveScale then
+        local tolerance = math.max(1, scaleX, scaleY, scaleZ) * 0.000001
+        if scaleX ~= scaleX or scaleY ~= scaleY or scaleZ ~= scaleZ or scaleX == math.huge or
+                scaleY == math.huge or scaleZ == math.huge or scaleX <= 0 or scaleY <= 0 or
+                scaleZ <= 0 or math.abs(scaleX-scaleY) > tolerance or math.abs(scaleX-scaleZ) > tolerance then
             error('bones_uniform_positive_scale_required', 0)
         end
     end
+    -- Read and validate the complete inversion target before any rotation or scale is
+    -- applied. This preserves the MeshDebug atomic-failure guarantee for negative
+    -- scales synthesized from Mesh Frame Editor's per-axis inversion flags.
+    local invertTargets
+    if reflection then
+        invertTargets = collectInvertTargets(meshD, {
+            frame = frame, subset = subset,
+            invertX = invertX, invertY = invertY, invertZ = invertZ,
+        })
+    end
     if rotate then rotateAroundSelectedCenter(meshD, frame, subset, xf) end
-    if scale then
-        if skeletal or facial then meshD:scaleSkeletalAsset(xf.sx)
-        else meshD:scaleFrame(frame, xf.sx, xf.sy, xf.sz, subset) end
-        if whole then scaleArticulatedData(meshD, xf.sx, xf.sy, xf.sz) end
+    if positiveScale then
+        if skeletal or facial then meshD:scaleSkeletalAsset(scaleX)
+        else meshD:scaleFrame(frame, scaleX, scaleY, scaleZ, subset) end
+        if whole then scaleArticulatedData(meshD, scaleX, scaleY, scaleZ) end
+    end
+    if reflection then
+        applyInvertTargets(meshD, {
+            invertX = invertX, invertY = invertY, invertZ = invertZ,
+        }, invertTargets)
     end
     if translate then meshD:translateFrame(frame, xf.dx, xf.dy, xf.dz, subset) end
     if centralize then meshD[operation](meshD, frame, subset) end

@@ -22,6 +22,7 @@
 
 package.path = 'editor/?.lua;' .. package.path
 local Transform = require 'mesh_debug_transform'
+local MeshFrameOperations = require 'mesh_frame_operations'
 local function fixture(skeletal, facial)
     local calls = {}
     local geometry = {
@@ -252,3 +253,22 @@ function skinned:getSkeletonBindReport() return {canonical=true,boneCount=1} end
 local ok,err=pcall(Transform.apply,skinned,'invert',{frame=1,subset=1,invertX=true})
 assert(not ok and err=='transform_invert_skin_order')
 assert(skinned:getVertex(1,1,1).x==1)
+
+-- Mesh Frame stores the inversion flags separately from its positive scale values;
+-- Operations.apply must still route them through the same winding-aware algorithm.
+local frameOperationMesh = geometryFixture(false)
+local frameTransform = MeshFrameOperations.newTransform()
+frameTransform.frame, frameTransform.subset = 2, 1
+frameTransform.invertX = true
+assert(not MeshFrameOperations.isIdentity(frameTransform))
+MeshFrameOperations.apply(frameOperationMesh, frameTransform)
+local frameIndices = {1, 2, 3}
+local frameA = frameOperationMesh:getVertex(2, 1, frameIndices[1])
+local frameB = frameOperationMesh:getVertex(2, 1, frameIndices[2])
+local frameC = frameOperationMesh:getVertex(2, 1, frameIndices[3])
+local frameUx, frameUy, frameUz = frameB.x - frameA.x, frameB.y - frameA.y, frameB.z - frameA.z
+local frameVx, frameVy, frameVz = frameC.x - frameA.x, frameC.y - frameA.y, frameC.z - frameA.z
+local frameDot = (frameUy * frameVz - frameUz * frameVy) * frameA.nx +
+    (frameUz * frameVx - frameUx * frameVz) * frameA.ny +
+    (frameUx * frameVy - frameUy * frameVx) * frameA.nz
+assert(frameDot > 0, 'Mesh Frame inversion did not repair triangle winding')
