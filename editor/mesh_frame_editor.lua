@@ -37,6 +37,7 @@ local FrameGizmo = require 'mesh_frame_gizmo'
 local NormalOps = require 'mesh_frame_normals'
 local NormalVisual = require 'mesh_frame_normal_visual'
 local PrimitiveOps = require 'mesh_frame_primitives'
+local PrimitiveGizmo = require 'mesh_debug_transform_gizmo'
 local UVOps = require 'mesh_frame_uv'
 local UVPreview = require 'mesh_frame_uv_preview'
 local TextureOps = require 'mesh_frame_textures'
@@ -311,6 +312,10 @@ local function destroyPrimitivePointHandles()
         end
     end
     State.primitivePointHandles = {}
+    for _, entry in pairs(State.primitiveGizmoEntries or {}) do
+        PrimitiveGizmo.destroy(entry)
+    end
+    State.primitiveGizmoEntries = {}
 end
 
 local function destroyPrimitiveDraftPreview()
@@ -351,6 +356,79 @@ rebuildPrimitivePointHandles = function(definition)
         object:setPos(point.x, point.y, 0)
         object.visible = true
         State.primitivePointHandles[index] = object
+    end
+
+    local function createEndpointMarker(name, point, color, gizmoKey, lineStart, showMarker)
+        if lineStart then
+            local lineObject = line:new('3d', 0, 0, 0)
+            lineObject:add({lineStart.x, lineStart.y, lineStart.z, point.x, point.y, point.z})
+            lineObject.alwaysOnTop = true
+            lineObject:setColor(table.unpack(color))
+            lineObject.visible = true
+            State.primitivePointHandles[name .. 'Line'] = lineObject
+        end
+
+        if showMarker == false then
+            local gizmoExtent = math.max(math.max(maxX - minX, maxY - minY, 1) * 0.5, 1)
+            local entry = {}
+            State.primitiveGizmoEntries[gizmoKey] = entry
+            PrimitiveGizmo.rebuild(entry, {minX = -gizmoExtent, minY = -gizmoExtent, minZ = -gizmoExtent,
+                maxX = gizmoExtent, maxY = gizmoExtent, maxZ = gizmoExtent},
+                {dx = point.x, dy = point.y, dz = point.z, sx = 1, sy = 1, sz = 1,
+                    rx = 0, ry = 0, rz = 0}, true)
+            return
+        end
+
+        local size = math.max(math.max(maxX - minX, maxY - minY, 1) * 0.045, 0.05)
+        local corners = {
+            {-size, -size, -size}, {-size, size, -size}, {size, size, -size}, {size, -size, -size},
+            {-size, -size, size}, {-size, size, size}, {size, size, size}, {size, -size, size},
+        }
+        local faces = {
+            {1, 2, 3}, {1, 3, 4}, {8, 7, 6}, {8, 6, 5},
+            {5, 6, 2}, {5, 2, 1}, {4, 3, 7}, {4, 7, 8},
+            {2, 6, 7}, {2, 7, 3}, {5, 1, 4}, {5, 4, 8},
+        }
+        local vertices = {}
+        for _, face in ipairs(faces) do
+            for _, index in ipairs(face) do
+                local corner = corners[index]
+                vertices[#vertices + 1], vertices[#vertices + 2], vertices[#vertices + 3] =
+                    corner[1], corner[2], corner[3]
+            end
+        end
+        local marker = shape:new('3d', 0, 0, 0)
+        if marker:create(vertices, nil, name) then
+            marker:setColor(table.unpack(color))
+            marker.alwaysOnTop = true
+            marker.alwaysRender = true
+            marker:setPos(point.x, point.y, point.z)
+            marker.visible = true
+            State.primitivePointHandles[name .. 'Marker'] = marker
+        else
+            pcall(function() marker:destroy() end)
+        end
+        local entry = {}
+        State.primitiveGizmoEntries[gizmoKey] = entry
+        local gizmoExtent = math.max(math.max(maxX - minX, maxY - minY, 1) * 0.5, 1)
+        PrimitiveGizmo.rebuild(entry, {minX = -gizmoExtent, minY = -gizmoExtent, minZ = -gizmoExtent,
+            maxX = gizmoExtent, maxY = gizmoExtent, maxZ = gizmoExtent},
+            {dx = point.x, dy = point.y, dz = point.z, sx = 1, sy = 1, sz = 1,
+                rx = 0, ry = 0, rz = 0}, true)
+    end
+
+    local extrusion = definition.extrusion
+    if extrusion and extrusion.enabled then
+        createEndpointMarker('extrusion', extrusion.endPoint, {0.2, 1, 0.35, 0.55}, 'extrusion',
+            {x = 0, y = 0, z = 0}, false)
+    end
+    local revolution = definition.revolution
+    if revolution and revolution.enabled then
+        createEndpointMarker('revolutionStart', {x = revolution.start.x, y = revolution.start.y, z = 0},
+            {0.2, 0.8, 1, 0.55}, 'revolutionStart')
+        createEndpointMarker('revolutionEnd', {x = revolution['end'].x, y = revolution['end'].y, z = 0},
+            {0.2, 0.8, 1, 0.55}, 'revolutionEnd',
+            {x = revolution.start.x, y = revolution.start.y, z = 0})
     end
 end
 local reloadProjectAsset
@@ -1165,6 +1243,23 @@ local function pickPrimitivePoint(x, y)
         end
     end
     return picked
+end
+
+local function primitiveEndpointPoint(key)
+    if key == 'extrusion' then return State.primitive.planeExtrusionEnd end
+    if key == 'revolutionStart' then return State.primitive.planeRevolutionStart end
+    if key == 'revolutionEnd' then return State.primitive.planeRevolutionEnd end
+    return nil
+end
+
+local function pickPrimitiveEndpoint(x, y)
+    if not State.primitive.preview or not State.primitive.editPoints or
+            State.primitive.kind ~= PrimitiveOps.KIND_PLANE then return nil end
+    for key, entry in pairs(State.primitiveGizmoEntries or {}) do
+        local axis = PrimitiveGizmo.hitTest(entry, x, y)
+        if axis then return key, axis end
+    end
+    return nil
 end
 
 local function updateHoveredSubset(x, y)
@@ -3090,6 +3185,111 @@ local function showPrimitiveWorktree()
         if changedHeight then State.primitive.height = height; parametersChanged = true end
         if changedSegments then State.primitive.segments = math.max(3, math.min(256, segments)); parametersChanged = true end
         if cap ~= (State.primitive.cap ~= false) then State.primitive.cap = cap; parametersChanged = true end
+    elseif State.primitive.kind == PrimitiveOps.KIND_REVOLUTION then
+        local axisValues = {'X', 'Y', 'Z'}
+        local axisIndex = State.primitive.revolutionAxis == 'x' and 1 or
+            State.primitive.revolutionAxis == 'z' and 3 or 2
+        tImGui.PushItemWidth(140)
+        local changedAxis, newAxis = tImGui.Combo(L('mfe_primitive_axis') .. '##mfeRevolutionAxis',
+            axisIndex, axisValues)
+        local changedStart, startAngle = tImGui.DragFloat(
+            L('mfe_primitive_angle_start') .. '##mfeRevolutionAngleStart',
+            State.primitive.revolutionAngleStart or 0, 1, -360, 360, '%.1f', 0)
+        local changedEnd, endAngle = tImGui.DragFloat(
+            L('mfe_primitive_angle_end') .. '##mfeRevolutionAngleEnd',
+            State.primitive.revolutionAngleEnd or 360, 1, -360, 360, '%.1f', 0)
+        local changedSegments, segments = tImGui.InputInt(
+            L('mfe_primitive_segments') .. '##mfeRevolutionSegments',
+            State.primitive.revolutionSegments or 32, 1, 4, 0)
+        local capStart = tImGui.Checkbox(L('mfe_primitive_cap_start') .. '##mfeRevolutionCapStart',
+            State.primitive.revolutionCapStart ~= false)
+        local capEnd = tImGui.Checkbox(L('mfe_primitive_cap_end') .. '##mfeRevolutionCapEnd',
+            State.primitive.revolutionCapEnd ~= false)
+        tImGui.PopItemWidth()
+        if changedAxis then State.primitive.revolutionAxis = ({'x', 'y', 'z'})[newAxis]; parametersChanged = true end
+        if changedStart then State.primitive.revolutionAngleStart = startAngle; parametersChanged = true end
+        if changedEnd then State.primitive.revolutionAngleEnd = endAngle; parametersChanged = true end
+        if changedSegments then State.primitive.revolutionSegments = math.max(3, math.min(255, segments)); parametersChanged = true end
+        if capStart ~= (State.primitive.revolutionCapStart ~= false) then
+            State.primitive.revolutionCapStart = capStart; parametersChanged = true
+        end
+        if capEnd ~= (State.primitive.revolutionCapEnd ~= false) then
+            State.primitive.revolutionCapEnd = capEnd; parametersChanged = true
+        end
+        tImGui.Text(L('mfe_primitive_profile'))
+        local profile = State.primitive.revolutionProfile
+        for index = 1, #profile do
+            local point = profile[index]
+            tImGui.PushItemWidth(100)
+            local changedRadius, radius = tImGui.DragFloat(
+                'R##mfeRevolutionRadius' .. index, point.radius, 1, 0, 0, '%.2f', 0)
+            tImGui.SameLine()
+            local changedY, y = tImGui.DragFloat(
+                'Y##mfeRevolutionY' .. index, point.y, 1, 0, 0, '%.2f', 0)
+            tImGui.PopItemWidth()
+            if changedRadius then point.radius = math.max(0, radius); parametersChanged = true end
+            if changedY then point.y = y; parametersChanged = true end
+            tImGui.SameLine()
+            tImGui.BeginDisabled(#profile <= 2)
+            local removePoint = tImGui.SmallButton('X##mfeRemoveRevolutionPoint' .. index)
+            tImGui.EndDisabled()
+            if removePoint then
+                table.remove(profile, index)
+                parametersChanged = true
+                break
+            end
+        end
+        if tImGui.SmallButton(L('mfe_primitive_add_point') .. '##mfeAddRevolutionPoint') then
+            local last = profile[#profile] or {radius = 25, y = 50}
+            profile[#profile + 1] = {radius = last.radius, y = last.y + 25}
+            parametersChanged = true
+        end
+    elseif State.primitive.kind == PrimitiveOps.KIND_EXTRUSION then
+        local axisValues = {'X', 'Y', 'Z'}
+        local axisIndex = State.primitive.extrusionAxis == 'x' and 1 or
+            State.primitive.extrusionAxis == 'y' and 2 or 3
+        tImGui.PushItemWidth(140)
+        local changedAxis, newAxis = tImGui.Combo(L('mfe_primitive_axis') .. '##mfeExtrusionAxis',
+            axisIndex, axisValues)
+        local changedDepth, depth = tImGui.DragFloat(
+            L('mfe_primitive_depth') .. '##mfeExtrusionDepth', State.primitive.extrusionDepth or 100,
+            1, 0.001, 0, '%.2f', 0)
+        local cap = tImGui.Checkbox(L('mfe_primitive_cap') .. '##mfeExtrusionCap',
+            State.primitive.extrusionCap ~= false)
+        tImGui.PopItemWidth()
+        if changedAxis then State.primitive.extrusionAxis = ({'x', 'y', 'z'})[newAxis]; parametersChanged = true end
+        if changedDepth then State.primitive.extrusionDepth = depth; parametersChanged = true end
+        if cap ~= (State.primitive.extrusionCap ~= false) then
+            State.primitive.extrusionCap = cap; parametersChanged = true
+        end
+        tImGui.Text(L('mfe_primitive_profile'))
+        local profile = State.primitive.extrusionProfile
+        for index = 1, #profile do
+            local point = profile[index]
+            tImGui.PushItemWidth(100)
+            local changedX, x = tImGui.DragFloat(
+                'X##mfeExtrusionX' .. index, point.x, 1, 0, 0, '%.2f', 0)
+            tImGui.SameLine()
+            local changedY, y = tImGui.DragFloat(
+                'Y##mfeExtrusionY' .. index, point.y, 1, 0, 0, '%.2f', 0)
+            tImGui.PopItemWidth()
+            if changedX then point.x = x; parametersChanged = true end
+            if changedY then point.y = y; parametersChanged = true end
+            tImGui.SameLine()
+            tImGui.BeginDisabled(#profile <= 3)
+            local removePoint = tImGui.SmallButton('X##mfeRemoveExtrusionPoint' .. index)
+            tImGui.EndDisabled()
+            if removePoint then
+                table.remove(profile, index)
+                parametersChanged = true
+                break
+            end
+        end
+        if tImGui.SmallButton(L('mfe_primitive_add_point') .. '##mfeAddExtrusionPoint') then
+            local last = profile[#profile] or {x = 50, y = 50}
+            profile[#profile + 1] = {x = last.x, y = last.y + 25}
+            parametersChanged = true
+        end
     elseif State.primitive.kind == PrimitiveOps.KIND_PLANE then
         tImGui.PushItemWidth(140)
         local shape = State.primitive.planeShape == 'circle' and 2 or 1
@@ -3147,6 +3347,62 @@ local function showPrimitiveWorktree()
                 State.primitive.editPoints = editPoints
                 parametersChanged = true
             end
+        end
+        tImGui.BeginDisabled(State.primitive.planeRevolution == true)
+        local extrusion = tImGui.Checkbox(L('mfe_plane_extrusion') .. '##mfePlaneExtrusion',
+            State.primitive.planeExtrusion == true)
+        tImGui.EndDisabled()
+        if extrusion ~= (State.primitive.planeExtrusion == true) then
+            State.primitive.planeExtrusion = extrusion
+            if extrusion then State.primitive.planeRevolution = false end
+            State.primitive.editPoints = true
+            State.primitive.preview = true
+            parametersChanged = true
+        end
+        if State.primitive.planeExtrusion then
+            local endpoint = State.primitive.planeExtrusionEnd
+            tImGui.PushItemWidth(140)
+            local changedX, x = tImGui.DragFloat(
+                L('mfe_plane_extrusion_end_x') .. '##mfePlaneExtrusionEndX', endpoint.x, 1, 0, 0, '%.2f', 0)
+            local changedY, y = tImGui.DragFloat(
+                L('mfe_plane_extrusion_end_y') .. '##mfePlaneExtrusionEndY', endpoint.y, 1, 0, 0, '%.2f', 0)
+            local changedZ, z = tImGui.DragFloat(
+                L('mfe_plane_extrusion_end_z') .. '##mfePlaneExtrusionEndZ', endpoint.z, 1, 0, 0, '%.2f', 0)
+            tImGui.PopItemWidth()
+            if changedX then endpoint.x = x; parametersChanged = true end
+            if changedY then endpoint.y = y; parametersChanged = true end
+            if changedZ then endpoint.z = z; parametersChanged = true end
+        end
+        tImGui.BeginDisabled(State.primitive.planeExtrusion == true)
+        local revolution = tImGui.Checkbox(L('mfe_plane_revolution') .. '##mfePlaneRevolution',
+            State.primitive.planeRevolution == true)
+        tImGui.EndDisabled()
+        if revolution ~= (State.primitive.planeRevolution == true) then
+            State.primitive.planeRevolution = revolution
+            if revolution then State.primitive.planeExtrusion = false end
+            State.primitive.editPoints = true
+            State.primitive.preview = true
+            parametersChanged = true
+        end
+        if State.primitive.planeRevolution then
+            local startPoint, endPoint = State.primitive.planeRevolutionStart,
+                State.primitive.planeRevolutionEnd
+            tImGui.PushItemWidth(140)
+            tImGui.Text(L('mfe_plane_revolution_start'))
+            local changedStartX, startX = tImGui.DragFloat('X##mfePlaneRevolutionStartX', startPoint.x, 1, 0, 0, '%.2f', 0)
+            local changedStartY, startY = tImGui.DragFloat('Y##mfePlaneRevolutionStartY', startPoint.y, 1, 0, 0, '%.2f', 0)
+            tImGui.Text(L('mfe_plane_revolution_end'))
+            local changedEndX, endX = tImGui.DragFloat('X##mfePlaneRevolutionEndX', endPoint.x, 1, 0, 0, '%.2f', 0)
+            local changedEndY, endY = tImGui.DragFloat('Y##mfePlaneRevolutionEndY', endPoint.y, 1, 0, 0, '%.2f', 0)
+            local changedAngle, angle = tImGui.DragFloat(
+                L('mfe_plane_revolution_angle') .. '##mfePlaneRevolutionAngle',
+                State.primitive.planeRevolutionAngle or 360, 1, 0.001, 360, '%.1f', 0)
+            tImGui.PopItemWidth()
+            if changedStartX then startPoint.x = startX; parametersChanged = true end
+            if changedStartY then startPoint.y = startY; parametersChanged = true end
+            if changedEndX then endPoint.x = endX; parametersChanged = true end
+            if changedEndY then endPoint.y = endY; parametersChanged = true end
+            if changedAngle then State.primitive.planeRevolutionAngle = angle; parametersChanged = true end
         end
     end
     local supported = State.primitive.kind == PrimitiveOps.KIND_CUBE or
@@ -4022,9 +4278,23 @@ function onInitScene()
             planeShape = 'rectangle', planeRadius = 50, planeSegments = 32,
             planeSegmentsX = 1, planeSegmentsY = 1,
             planePoints = nil, editPoints = false,
+            planeExtrusion = false, planeExtrusionEnd = {x = 0, y = 0, z = 100},
+            planeRevolution = false, planeRevolutionStart = {x = -50, y = 60},
+            planeRevolutionEnd = {x = 50, y = 60}, planeRevolutionAngle = 360,
+            planeRevolutionSegments = 32,
             angleStart = 0, angleEnd = 90, bevel = false, bevelWidth = 1,
             bevelRounded = false, bevelSegments = 4, bevelInward = false,
             bevelFront = true, bevelBack = true, bevelCorners = true,
+            revolutionAxis = 'y', revolutionAngleStart = 0, revolutionAngleEnd = 360,
+            revolutionSegments = 32, revolutionCapStart = true, revolutionCapEnd = true,
+            revolutionProfile = {
+                {radius = 25, y = -50}, {radius = 50, y = 0}, {radius = 25, y = 50},
+            },
+            extrusionAxis = 'z', extrusionDepth = 100, extrusionCap = true,
+            extrusionProfile = {
+                {x = -50, y = -50}, {x = 50, y = -50},
+                {x = 50, y = 50}, {x = -50, y = 50},
+            },
             preview = false,
         },
         treeOpenAlways = tImGui.Flags('ImGuiCond_Always'),
@@ -4052,6 +4322,7 @@ function onInitScene()
         primitiveDraftPath = nil,
         primitiveDraftActive = false,
         primitivePointHandles = {},
+        primitiveGizmoEntries = {},
         openWorktree = 'transform',
         gizmoEntry = {},
         gizmoDirty = false,
@@ -4109,6 +4380,19 @@ function onTouchDown(key, x, y)
     if tImGui.IsAnyWindowHovered() then return end
     if key ~= 0 and key ~= 1 then return end
     if key == 0 and State.openWorktree == 'primitive' then
+        local endpointKey, endpointAxis = pickPrimitiveEndpoint(x, y)
+        local endpoint = endpointKey and primitiveEndpointPoint(endpointKey) or nil
+        local endpointEntry = endpointKey and State.primitiveGizmoEntries[endpointKey] or nil
+        if endpoint and endpointEntry and PrimitiveGizmo.beginDrag(endpointEntry, endpointAxis, x, y, {
+                dx = endpoint.x, dy = endpoint.y, dz = endpoint.z,
+                sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0}) then
+            State.drag = {
+                kind = 'primitive_endpoint', button = key, endpoint = endpointKey,
+                initialEndpoint = Model.copy(endpoint),
+                gizmoDrag = endpointEntry.tXformSubsetDrag,
+            }
+            return
+        end
         local pointIndex = pickPrimitivePoint(x, y)
         if pointIndex then
             local definition = PrimitiveOps.definition(State.primitive.kind, State.primitive)
@@ -4147,6 +4431,17 @@ end
 
 function onTouchMove(key, x, y)
     State.mouseX, State.mouseY = x, y
+    if State.drag and State.drag.kind == 'primitive_endpoint' then
+        local dx, dy, dz = PrimitiveGizmo.updateDrag(State.drag.gizmoDrag, x, y, 0)
+        local endpoint = primitiveEndpointPoint(State.drag.endpoint)
+        if dx and endpoint then
+            endpoint.x = State.drag.initialEndpoint.x + dx
+            endpoint.y = State.drag.initialEndpoint.y + dy
+            endpoint.z = State.drag.initialEndpoint.z + dz
+            rebuildPrimitiveDraftPreview()
+        end
+        return
+    end
     if State.drag and State.drag.kind == 'primitive_point' then
         local pointX, pointY = primitivePlanePointAt(x, y)
         local point = State.primitive.planePoints and State.primitive.planePoints[State.drag.pointIndex]
@@ -4216,6 +4511,10 @@ end
 
 function onTouchUp(key, x, y)
     State.mouseX, State.mouseY = x, y
+    if State.drag and State.drag.kind == 'primitive_endpoint' then
+        State.drag = nil
+        return
+    end
     if State.drag and State.drag.kind == 'primitive_point' then
         State.drag = nil
         return
@@ -4264,6 +4563,17 @@ function onTouchZoom(zoom)
 end
 
 function onKeyDown(key)
+    if key == mbm.getKeyCode('ESC') and State.drag and State.drag.kind == 'primitive_endpoint' then
+        local endpoint = primitiveEndpointPoint(State.drag.endpoint)
+        if endpoint then
+            endpoint.x = State.drag.initialEndpoint.x
+            endpoint.y = State.drag.initialEndpoint.y
+            endpoint.z = State.drag.initialEndpoint.z
+        end
+        State.drag = nil
+        rebuildPrimitiveDraftPreview()
+        return
+    end
     if key == mbm.getKeyCode('ESC') and State.drag and State.drag.kind == 'primitive_point' then
         State.primitive.planePoints = State.drag.initialPoints
         State.drag = nil

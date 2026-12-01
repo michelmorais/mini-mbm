@@ -36,6 +36,8 @@ M.KIND_CAP = M.KIND_HEMISPHERE
 M.KIND_CAPSULE = 9
 M.KIND_FRUSTUM = 10
 M.KIND_TUBE = 11
+M.KIND_REVOLUTION = 12
+M.KIND_EXTRUSION = 13
 
 M.MAX_VERTICES = 65535
 
@@ -63,6 +65,68 @@ local function copyPlanePoints(points)
         end
     end
     return #result > 0 and result or nil
+end
+
+local function copyRevolutionProfile(points)
+    if type(points) ~= 'table' then return nil end
+    local result = {}
+    for _, point in ipairs(points) do
+        if type(point) == 'table' then
+            result[#result + 1] = {
+                radius = number(point.radius, 25, 0),
+                y = number(point.y, 0),
+            }
+        end
+    end
+    return #result >= 2 and result or nil
+end
+
+local function copyExtrusionProfile(points)
+    if type(points) ~= 'table' then return nil end
+    local result = {}
+    for _, point in ipairs(points) do
+        if type(point) == 'table' then
+            result[#result + 1] = {
+                x = number(point.x, 0),
+                y = number(point.y, 0),
+            }
+        end
+    end
+    return #result >= 3 and result or nil
+end
+
+local function defaultRevolutionProfile()
+    return {
+        {radius = 25, y = -50},
+        {radius = 50, y = 0},
+        {radius = 25, y = 50},
+    }
+end
+
+local function defaultExtrusionProfile()
+    return {
+        {x = -50, y = -50}, {x = 50, y = -50},
+        {x = 50, y = 50}, {x = -50, y = 50},
+    }
+end
+
+local function copyPoint3(point, defaults)
+    point = type(point) == 'table' and point or {}
+    defaults = defaults or {x = 0, y = 0, z = 0}
+    return {
+        x = number(point.x, defaults.x),
+        y = number(point.y, defaults.y),
+        z = number(point.z, defaults.z),
+    }
+end
+
+local function copyPoint2(point, defaults)
+    point = type(point) == 'table' and point or {}
+    defaults = defaults or {x = 0, y = 0}
+    return {
+        x = number(point.x, defaults.x),
+        y = number(point.y, defaults.y),
+    }
 end
 
 local function defaultRectanglePoints(width, height, segmentsX, segmentsY)
@@ -194,6 +258,32 @@ function M.definition(kind, values)
             bevelSegments = integer(values.bevelSegments, 3, 1, 8),
         }
     end
+    if kind == M.KIND_REVOLUTION then
+        local profile = copyRevolutionProfile(values.revolutionProfile) or defaultRevolutionProfile()
+        local angleStart = number(values.revolutionAngleStart, 0)
+        local angleEnd = number(values.revolutionAngleEnd, 360)
+        if angleStart > angleEnd then angleStart, angleEnd = angleEnd, angleStart end
+        if math.abs(angleEnd - angleStart) < 0.001 then angleEnd = angleStart + 0.001 end
+        return {
+            kind = M.KIND_REVOLUTION,
+            profile = profile,
+            axis = values.revolutionAxis == 'x' and 'x' or values.revolutionAxis == 'z' and 'z' or 'y',
+            angleStart = angleStart,
+            angleEnd = angleEnd,
+            segments = integer(values.revolutionSegments, 32, 3, 255),
+            capStart = values.revolutionCapStart ~= false,
+            capEnd = values.revolutionCapEnd ~= false,
+        }
+    end
+    if kind == M.KIND_EXTRUSION then
+        return {
+            kind = M.KIND_EXTRUSION,
+            profile = copyExtrusionProfile(values.extrusionProfile) or defaultExtrusionProfile(),
+            axis = values.extrusionAxis == 'x' and 'x' or values.extrusionAxis == 'y' and 'y' or 'z',
+            depth = number(values.extrusionDepth, 100, 0.001),
+            cap = values.extrusionCap ~= false,
+        }
+    end
     if kind == M.KIND_PYRAMID then
         return {
             kind = M.KIND_PYRAMID,
@@ -217,6 +307,19 @@ function M.definition(kind, values)
         elseif not points or #points < 4 then
             points = defaultRectanglePoints(width, height, segmentsX, segmentsY)
         end
+        local extrusionValues = type(values.extrusion) == 'table' and values.extrusion or {}
+        local revolutionValues = type(values.revolution) == 'table' and values.revolution or {}
+        local extrusionEnabled = values.planeExtrusion == true or extrusionValues.enabled == true
+        local revolutionEnabled = values.planeRevolution == true or revolutionValues.enabled == true
+        local extrusionEnd = copyPoint3(extrusionValues.endPoint or values.planeExtrusionEnd,
+            {x = 0, y = 0, z = 100})
+        local revolutionStart = copyPoint2(revolutionValues.start or values.planeRevolutionStart,
+            {x = -width * 0.5, y = height * 0.5 + 10})
+        local revolutionEnd = copyPoint2(revolutionValues['end'] or values.planeRevolutionEnd,
+            {x = width * 0.5, y = height * 0.5 + 10})
+        local revolutionAngle = number(revolutionValues.angle or values.planeRevolutionAngle, 360)
+        revolutionAngle = math.max(0.001, math.min(360, revolutionAngle))
+        local revolutionSegments = integer(revolutionValues.segments or values.planeRevolutionSegments, 32, 3, 255)
         return {
             kind = M.KIND_PLANE,
             planeShape = shape,
@@ -227,6 +330,11 @@ function M.definition(kind, values)
             planeSegmentsX = segmentsX,
             planeSegmentsY = segmentsY,
             points = points,
+            extrusion = {enabled = extrusionEnabled, endPoint = extrusionEnd},
+            revolution = {
+                enabled = revolutionEnabled, start = revolutionStart, ['end'] = revolutionEnd,
+                angle = revolutionAngle, segments = revolutionSegments,
+            },
         }
     end
     return {
@@ -266,6 +374,61 @@ local function normalPoint(x, y, z, u, v, nx, ny, nz)
     return point
 end
 
+local function planeIndices(definition)
+    local indices = {}
+    if definition.planeShape == 'circle' then
+        for index = 2, #definition.points - 1 do
+            indices[#indices + 1] = 1
+            indices[#indices + 1] = index
+            indices[#indices + 1] = index + 1
+        end
+        indices[#indices + 1] = 1
+        indices[#indices + 1] = #definition.points
+        indices[#indices + 1] = 2
+        return indices
+    end
+    local columns = definition.planeSegmentsX + 1
+    for row = 0, definition.planeSegmentsY - 1 do
+        for column = 0, definition.planeSegmentsX - 1 do
+            local first = row * columns + column + 1
+            local second = first + 1
+            local third = first + columns + 1
+            local fourth = first + columns
+            indices[#indices + 1] = first
+            indices[#indices + 1] = second
+            indices[#indices + 1] = third
+            indices[#indices + 1] = first
+            indices[#indices + 1] = third
+            indices[#indices + 1] = fourth
+        end
+    end
+    return indices
+end
+
+local function planeBoundaryEdges(definition)
+    local indices = planeIndices(definition)
+    local edges, order = {}, {}
+    for index = 1, #indices, 3 do
+        local triangle = {indices[index], indices[index + 1], indices[index + 2]}
+        for edgeIndex = 1, 3 do
+            local first = triangle[edgeIndex]
+            local second = triangle[edgeIndex == 3 and 1 or edgeIndex + 1]
+            local low, high = math.min(first, second), math.max(first, second)
+            local key = tostring(low) .. ':' .. tostring(high)
+            if edges[key] then edges[key].count = edges[key].count + 1
+            else
+                edges[key] = {first = first, second = second, count = 1}
+                order[#order + 1] = key
+            end
+        end
+    end
+    local boundary = {}
+    for _, key in ipairs(order) do
+        if edges[key].count == 1 then boundary[#boundary + 1] = edges[key] end
+    end
+    return indices, boundary
+end
+
 local function plane(definition)
     local points = definition.points
     local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
@@ -280,34 +443,155 @@ local function plane(definition)
         vertices[#vertices + 1] = uvPoint(point.x, point.y, 0,
             (point.x - minX) / width, 1 - (point.y - minY) / height)
     end
-    local indices = {}
-    if definition.planeShape == 'circle' then
-        for index = 2, #points - 1 do
-            indices[#indices + 1] = 1
-            indices[#indices + 1] = index
-            indices[#indices + 1] = index + 1
-        end
-        indices[#indices + 1] = 1
-        indices[#indices + 1] = #points
-        indices[#indices + 1] = 2
-    else
-        local columns = definition.planeSegmentsX + 1
-        for row = 0, definition.planeSegmentsY - 1 do
-            for column = 0, definition.planeSegmentsX - 1 do
-                local first = row * columns + column + 1
-                local second = first + 1
-                local third = first + columns + 1
-                local fourth = first + columns
-                indices[#indices + 1] = first
-                indices[#indices + 1] = second
-                indices[#indices + 1] = third
-                indices[#indices + 1] = first
-                indices[#indices + 1] = third
-                indices[#indices + 1] = fourth
+    return vertices, planeIndices(definition)
+end
+
+local addTriangle
+
+local function normalized3(x, y, z)
+    local length = math.sqrt(x * x + y * y + z * z)
+    if length < 0.000000001 then return 0, 0, 0 end
+    return x / length, y / length, z / length
+end
+
+local function planeUv(points)
+    local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+    for _, point in ipairs(points) do
+        minX, minY = math.min(minX, point.x), math.min(minY, point.y)
+        maxX, maxY = math.max(maxX, point.x), math.max(maxY, point.y)
+    end
+    local width, height = math.max(maxX - minX, 0.001), math.max(maxY - minY, 0.001)
+    local values = {}
+    for index, point in ipairs(points) do
+        values[index] = {
+            u = (point.x - minX) / width,
+            v = 1 - (point.y - minY) / height,
+        }
+    end
+    return values
+end
+
+local function planeExtrusion(definition)
+    local points, endPoint = definition.points, definition.extrusion.endPoint
+    local count = #points
+    local uv = planeUv(points)
+    local indices, boundary = planeBoundaryEdges(definition)
+    local vx, vy, vz = normalized3(endPoint.x, endPoint.y, endPoint.z)
+    if vx == 0 and vy == 0 and vz == 0 then vz = 1 end
+    local vertices = {}
+    for index, point in ipairs(points) do
+        vertices[#vertices + 1] = normalPoint(point.x, point.y, 0, uv[index].u, uv[index].v, -vx, -vy, -vz)
+    end
+    for index, point in ipairs(points) do
+        vertices[#vertices + 1] = normalPoint(point.x + endPoint.x, point.y + endPoint.y, endPoint.z,
+            uv[index].u, uv[index].v, vx, vy, vz)
+    end
+    local result = {}
+    for index = 1, #indices, 3 do
+        addTriangle(result, indices[index] + count, indices[index + 1] + count, indices[index + 2] + count)
+        addTriangle(result, indices[index + 2], indices[index + 1], indices[index])
+    end
+    for _, edge in ipairs(boundary) do
+        local first, second = points[edge.first], points[edge.second]
+        local ex, ey, ez = second.x - first.x, second.y - first.y, 0
+        local nx, ny, nz = normalized3(ey * endPoint.z, -ex * endPoint.z,
+            ex * endPoint.y - ey * endPoint.x)
+        local base = #vertices + 1
+        vertices[#vertices + 1] = normalPoint(first.x, first.y, 0, 0, 1, nx, ny, nz)
+        vertices[#vertices + 1] = normalPoint(second.x, second.y, 0, 1, 1, nx, ny, nz)
+        vertices[#vertices + 1] = normalPoint(second.x + endPoint.x, second.y + endPoint.y, endPoint.z,
+            1, 0, nx, ny, nz)
+        vertices[#vertices + 1] = normalPoint(first.x + endPoint.x, first.y + endPoint.y, endPoint.z,
+            0, 0, nx, ny, nz)
+        addTriangle(result, base, base + 1, base + 2)
+        addTriangle(result, base, base + 2, base + 3)
+    end
+    return vertices, result
+end
+
+local function planeRevolution(definition)
+    local points, revolution = definition.points, definition.revolution
+    local count, segments = #points, revolution.segments
+    local start, finish = revolution.start, revolution['end']
+    local dx, dy = finish.x - start.x, finish.y - start.y
+    local axisLength = math.sqrt(dx * dx + dy * dy)
+    if axisLength < 0.000000001 then dx, dy, axisLength = 1, 0, 1 end
+    dx, dy = dx / axisLength, dy / axisLength
+    local nx, ny = -dy, dx
+    local uv = planeUv(points)
+    local indices, boundary = planeBoundaryEdges(definition)
+    local angleSpan = math.rad(revolution.angle)
+    local vertices, result = {}, {}
+    local function transformed(point, angle, u, v, normal)
+        local relativeX, relativeY = point.x - start.x, point.y - start.y
+        local axial = relativeX * dx + relativeY * dy
+        local radial = relativeX * nx + relativeY * ny
+        local cosine, sine = math.cos(angle), math.sin(angle)
+        local x = start.x + dx * axial + nx * radial * cosine
+        local y = start.y + dy * axial + ny * radial * cosine
+        local z = radial * sine
+        return normalPoint(x, y, z, u, v, normal.x, normal.y, normal.z)
+    end
+    local function angleNormal(angle, outward)
+        local cosine, sine = math.cos(angle), math.sin(angle)
+        return {
+            x = -outward * (nx * sine),
+            y = -outward * (ny * sine),
+            z = outward * cosine,
+        }
+    end
+    for _, edge in ipairs(boundary) do
+        local first, second = points[edge.first], points[edge.second]
+        local firstRelativeX, firstRelativeY = first.x - start.x, first.y - start.y
+        local secondRelativeX, secondRelativeY = second.x - start.x, second.y - start.y
+        local firstRadial = firstRelativeX * nx + firstRelativeY * ny
+        local secondRadial = secondRelativeX * nx + secondRelativeY * ny
+        local firstAxial = firstRelativeX * dx + firstRelativeY * dy
+        local secondAxial = secondRelativeX * dx + secondRelativeY * dy
+        local profileAxial, profileRadial = secondAxial - firstAxial, secondRadial - firstRadial
+        for segment = 0, segments - 1 do
+            local t0, t1 = segment / segments, (segment + 1) / segments
+            local a0, a1 = angleSpan * t0, angleSpan * t1
+            local function edgeNormal(angle, radial)
+                local tangentAngle = {-nx * radial * math.sin(angle), -ny * radial * math.sin(angle), radial * math.cos(angle)}
+                local tangentProfile = {dx * profileAxial + nx * profileRadial,
+                    dy * profileAxial + ny * profileRadial, 0}
+                local ex = tangentAngle[2] * tangentProfile[3] - tangentAngle[3] * tangentProfile[2]
+                local ey = tangentAngle[3] * tangentProfile[1] - tangentAngle[1] * tangentProfile[3]
+                local ez = tangentAngle[1] * tangentProfile[2] - tangentAngle[2] * tangentProfile[1]
+                local x, y, z = normalized3(ex, ey, ez)
+                return {x = x, y = y, z = z}
             end
+            local base = #vertices + 1
+            vertices[#vertices + 1] = transformed(first, a0, t0, uv[edge.first].v, edgeNormal(a0, firstRadial))
+            vertices[#vertices + 1] = transformed(second, a0, t0, uv[edge.second].v, edgeNormal(a0, secondRadial))
+            vertices[#vertices + 1] = transformed(second, a1, t1, uv[edge.second].v, edgeNormal(a1, secondRadial))
+            vertices[#vertices + 1] = transformed(first, a1, t1, uv[edge.first].v, edgeNormal(a1, firstRadial))
+            addTriangle(result, base, base + 1, base + 2)
+            addTriangle(result, base, base + 2, base + 3)
         end
     end
-    return vertices, indices
+    if revolution.angle < 359.999 then
+        local function addEndCap(angle, outward)
+            local base = #vertices + 1
+            local normal = angleNormal(angle, outward)
+            for index, point in ipairs(points) do
+                vertices[#vertices + 1] = transformed(point, angle, point.x, point.y, normal)
+            end
+            for index = 1, #indices, 3 do
+                if outward < 0 then
+                    addTriangle(result, base + indices[index] - 1, base + indices[index + 2] - 1,
+                        base + indices[index + 1] - 1)
+                else
+                    addTriangle(result, base + indices[index] - 1, base + indices[index + 1] - 1,
+                        base + indices[index + 2] - 1)
+                end
+            end
+        end
+        addEndCap(0, -1)
+        addEndCap(angleSpan, 1)
+    end
+    return vertices, result
 end
 
 local function cube(definition)
@@ -340,10 +624,173 @@ local function cube(definition)
     return vertices, indices
 end
 
-local function addTriangle(indices, first, second, third)
+addTriangle = function(indices, first, second, third)
     indices[#indices + 1] = first
     indices[#indices + 1] = second
     indices[#indices + 1] = third
+end
+
+local function revolutionPoint(axis, radial, angle, axial, radialNormal, axialNormal, u, v)
+    local cosine, sine = math.cos(angle), math.sin(angle)
+    if axis == 'x' then
+        return normalPoint(axial, radial * cosine, radial * sine, u, v,
+            axialNormal, radialNormal * cosine, radialNormal * sine)
+    end
+    if axis == 'z' then
+        return normalPoint(radial * cosine, radial * sine, axial, u, v,
+            radialNormal * cosine, radialNormal * sine, axialNormal)
+    end
+    return normalPoint(radial * cosine, axial, radial * sine, u, v,
+        radialNormal * cosine, axialNormal, radialNormal * sine)
+end
+
+local function revolutionCapPoint(axis, radial, angle, axial, nx, ny, nz, u, v)
+    local cosine, sine = math.cos(angle), math.sin(angle)
+    if axis == 'x' then
+        return normalPoint(axial, radial * cosine, radial * sine, u, v, nx, ny, nz)
+    end
+    if axis == 'z' then
+        return normalPoint(radial * cosine, radial * sine, axial, u, v, nx, ny, nz)
+    end
+    return normalPoint(radial * cosine, axial, radial * sine, u, v, nx, ny, nz)
+end
+
+local function revolution(definition)
+    local profile = definition.profile
+    local segments = definition.segments
+    local angleStart = math.rad(definition.angleStart)
+    local angleEnd = math.rad(definition.angleEnd)
+    local angleSpan = angleEnd - angleStart
+    local vertices, indices = {}, {}
+    local rows = {}
+
+    for rowIndex, point in ipairs(profile) do
+        local previous = profile[rowIndex == 1 and 1 or rowIndex - 1]
+        local nextPoint = profile[rowIndex == #profile and #profile or rowIndex + 1]
+        local radialNormal, axialNormal = nextPoint.y - previous.y, previous.radius - nextPoint.radius
+        local normalLength = math.sqrt(radialNormal * radialNormal + axialNormal * axialNormal)
+        if normalLength < 0.000000001 then radialNormal, axialNormal = 1, 0
+        else radialNormal, axialNormal = radialNormal / normalLength, axialNormal / normalLength end
+        local row = {}
+        for segment = 0, segments do
+            local t = segment / segments
+            row[#row + 1] = #vertices + 1
+            vertices[#vertices + 1] = revolutionPoint(definition.axis, point.radius,
+                angleStart + angleSpan * t, point.y, radialNormal, axialNormal, t, 1 -
+                (rowIndex - 1) / (#profile - 1))
+        end
+        rows[rowIndex] = row
+    end
+
+    for rowIndex = 1, #profile - 1 do
+        for segment = 0, segments - 1 do
+            local first, nextFirst = rows[rowIndex][segment + 1], rows[rowIndex][segment + 2]
+            local second, nextSecond = rows[rowIndex + 1][segment + 1], rows[rowIndex + 1][segment + 2]
+            addTriangle(indices, first, second, nextSecond)
+            addTriangle(indices, first, nextSecond, nextFirst)
+        end
+    end
+
+    local function addCap(rowIndex, outward)
+        local point = profile[rowIndex]
+        if point.radius <= 0.000001 then return end
+        local axial = point.y
+        local nx, ny, nz = 0, 0, 0
+        if definition.axis == 'x' then nx = outward else
+            if definition.axis == 'z' then nz = outward else ny = outward end
+        end
+        local center = #vertices + 1
+        vertices[#vertices + 1] = revolutionCapPoint(definition.axis, 0, 0, axial, nx, ny, nz, 0.5, 0.5)
+        local ring = {}
+        for segment = 0, segments do
+            local t = segment / segments
+            local angle = angleStart + angleSpan * t
+            ring[#ring + 1] = #vertices + 1
+            vertices[#vertices + 1] = revolutionCapPoint(definition.axis, point.radius, angle, axial,
+                nx, ny, nz, 0.5 + math.cos(angle) * 0.5, 0.5 + math.sin(angle) * 0.5)
+        end
+        for segment = 0, segments - 1 do
+            if outward > 0 then
+                addTriangle(indices, center, ring[segment + 1], ring[segment + 2])
+            else
+                addTriangle(indices, center, ring[segment + 2], ring[segment + 1])
+            end
+        end
+    end
+    if definition.capStart then addCap(1, -1) end
+    if definition.capEnd then addCap(#profile, 1) end
+    return vertices, indices
+end
+
+local function extrusionPoint(axis, x, y, depth, nx, ny, nz, u, v)
+    if axis == 'x' then return normalPoint(depth, x, y, u, v, nx, ny, nz) end
+    if axis == 'y' then return normalPoint(x, depth, y, u, v, nx, ny, nz) end
+    return normalPoint(x, y, depth, u, v, nx, ny, nz)
+end
+
+local function extrusion(definition)
+    local profile = definition.profile
+    local count = #profile
+    local halfDepth = definition.depth * 0.5
+    local vertices, indices = {}, {}
+    local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+    for _, point in ipairs(profile) do
+        minX, minY = math.min(minX, point.x), math.min(minY, point.y)
+        maxX, maxY = math.max(maxX, point.x), math.max(maxY, point.y)
+    end
+    local width, height = math.max(maxX - minX, 0.001), math.max(maxY - minY, 0.001)
+    local function addCap(depth, outward, reverse)
+        local nx, ny, nz = 0, 0, 0
+        if definition.axis == 'x' then nx = outward elseif definition.axis == 'y' then ny = outward else nz = outward end
+        local center = #vertices + 1
+        vertices[#vertices + 1] = extrusionPoint(definition.axis, (minX + maxX) * 0.5,
+            (minY + maxY) * 0.5, depth, nx, ny, nz, 0.5, 0.5)
+        local ring = {}
+        for _, point in ipairs(profile) do
+            ring[#ring + 1] = #vertices + 1
+            vertices[#vertices + 1] = extrusionPoint(definition.axis, point.x, point.y, depth,
+                nx, ny, nz, (point.x - minX) / width, 1 - (point.y - minY) / height)
+        end
+        for index = 1, count do
+            local nextIndex = index == count and 1 or index + 1
+            if reverse then addTriangle(indices, center, ring[nextIndex], ring[index])
+            else addTriangle(indices, center, ring[index], ring[nextIndex]) end
+        end
+    end
+    if definition.cap then
+        addCap(-halfDepth, -1, true)
+        addCap(halfDepth, 1, false)
+    end
+
+    local walked, perimeter = 0, 0
+    for index, point in ipairs(profile) do
+        local nextPoint = profile[index == count and 1 or index + 1]
+        perimeter = perimeter + math.sqrt((nextPoint.x - point.x) ^ 2 + (nextPoint.y - point.y) ^ 2)
+    end
+    for index, point in ipairs(profile) do
+        local nextPoint = profile[index == count and 1 or index + 1]
+        local dx, dy = nextPoint.x - point.x, nextPoint.y - point.y
+        local length = math.sqrt(dx * dx + dy * dy)
+        local nx, ny = length > 0.000000001 and dy / length or 0, length > 0.000000001 and -dx / length or 0
+        local sideNX, sideNY, sideNZ = nx, ny, 0
+        if definition.axis == 'x' then sideNX, sideNY, sideNZ = 0, nx, ny
+        elseif definition.axis == 'y' then sideNX, sideNY, sideNZ = nx, 0, ny end
+        local u0 = perimeter > 0 and walked / perimeter or 0
+        walked = walked + length
+        local u1 = perimeter > 0 and walked / perimeter or 1
+        local first = #vertices + 1
+        vertices[#vertices + 1] = extrusionPoint(definition.axis, point.x, point.y, -halfDepth,
+            sideNX, sideNY, sideNZ, u0, 1)
+        vertices[#vertices + 1] = extrusionPoint(definition.axis, nextPoint.x, nextPoint.y, -halfDepth,
+            sideNX, sideNY, sideNZ, u1, 1)
+        vertices[#vertices + 1] = extrusionPoint(definition.axis, nextPoint.x, nextPoint.y, halfDepth,
+            sideNX, sideNY, sideNZ, u1, 0)
+        vertices[#vertices + 1] = extrusionPoint(definition.axis, point.x, point.y, halfDepth,
+            sideNX, sideNY, sideNZ, u0, 0)
+        addTriangle(indices, first, first + 1, first + 2)
+        addTriangle(indices, first, first + 2, first + 3)
+    end
+    return vertices, indices
 end
 
 local function addRadialTriangle(vertices, indices, first, second, third, outward)
@@ -1094,7 +1541,18 @@ end
 function M.vertexCount(definition)
     definition = M.definition(definition and definition.kind, definition)
     if definition.kind ~= M.KIND_SPHERE and definition.kind ~= M.KIND_HEMISPHERE then
-        if definition.kind == M.KIND_PLANE then return #definition.points end
+        if definition.kind == M.KIND_PLANE then
+            if definition.extrusion.enabled then
+                local _, boundary = planeBoundaryEdges(definition)
+                return #definition.points * 2 + #boundary * 4
+            end
+            if definition.revolution.enabled then
+                local _, boundary = planeBoundaryEdges(definition)
+                return #boundary * definition.revolution.segments * 4 +
+                    (definition.revolution.angle < 359.999 and #definition.points * 2 or 0)
+            end
+            return #definition.points
+        end
         if definition.kind == M.KIND_CUBE then
             local vertices = cubeCounts(definition)
             return vertices
@@ -1125,6 +1583,14 @@ function M.vertexCount(definition)
             return (definition.segments + 1) * profileRows * 2 +
                 (definition.cap and (definition.segments + 1) * 4 or 0)
         end
+        if definition.kind == M.KIND_REVOLUTION then
+            return #definition.profile * (definition.segments + 1) +
+                (definition.capStart and definition.profile[1].radius > 0 and definition.segments + 2 or 0) +
+                (definition.capEnd and definition.profile[#definition.profile].radius > 0 and definition.segments + 2 or 0)
+        end
+        if definition.kind == M.KIND_EXTRUSION then
+            return (definition.cap and (#definition.profile * 2 + 2) or 0) + #definition.profile * 4
+        end
         if definition.kind == M.KIND_CAPSULE then
             local halfBody = math.max(definition.height * 0.5 - definition.radius, 0)
             local regularRows = definition.rings * 2 - 1 + (halfBody > 0 and 1 or 0)
@@ -1145,6 +1611,15 @@ function M.triangleCount(definition)
         return definition.segments * (definition.rings * 2 - poles)
     end
     if definition.kind == M.KIND_PLANE then
+        if definition.extrusion.enabled then
+            local indices, boundary = planeBoundaryEdges(definition)
+            return #indices / 3 * 2 + #boundary * 2
+        end
+        if definition.revolution.enabled then
+            local indices, boundary = planeBoundaryEdges(definition)
+            return #boundary * definition.revolution.segments * 2 +
+                (definition.revolution.angle < 359.999 and #indices / 3 * 2 or 0)
+        end
         return definition.planeShape == 'circle' and #definition.points - 1 or
             definition.planeSegmentsX * definition.planeSegmentsY * 2
     end
@@ -1178,6 +1653,14 @@ function M.triangleCount(definition)
         return definition.segments * (profileRows - 1) * 4 +
             (definition.cap and definition.segments * 4 or 0)
     end
+    if definition.kind == M.KIND_REVOLUTION then
+        return (#definition.profile - 1) * definition.segments * 2 +
+            (definition.capStart and definition.profile[1].radius > 0 and definition.segments or 0) +
+            (definition.capEnd and definition.profile[#definition.profile].radius > 0 and definition.segments or 0)
+    end
+    if definition.kind == M.KIND_EXTRUSION then
+        return (definition.cap and #definition.profile * 2 or 0) + #definition.profile * 2
+    end
     if definition.kind == M.KIND_CAPSULE then
         local halfBody = math.max(definition.height * 0.5 - definition.radius, 0)
         local regularRows = definition.rings * 2 - 1 + (halfBody > 0 and 1 or 0)
@@ -1200,7 +1683,9 @@ function M.generate(definition)
     definition = M.definition(definition and definition.kind, definition)
     local vertices, indices
     if definition.kind == M.KIND_PLANE then
-        vertices, indices = plane(definition)
+        if definition.extrusion.enabled then vertices, indices = planeExtrusion(definition)
+        elseif definition.revolution.enabled then vertices, indices = planeRevolution(definition)
+        else vertices, indices = plane(definition) end
     elseif definition.kind == M.KIND_CUBE and cubeHasBevel(definition) then
         vertices, indices = beveledCube(definition)
     elseif definition.kind == M.KIND_CYLINDER then
@@ -1215,6 +1700,10 @@ function M.generate(definition)
         vertices, indices = frustum(definition)
     elseif definition.kind == M.KIND_TUBE then
         vertices, indices = tube(definition)
+    elseif definition.kind == M.KIND_REVOLUTION then
+        vertices, indices = revolution(definition)
+    elseif definition.kind == M.KIND_EXTRUSION then
+        vertices, indices = extrusion(definition)
     elseif definition.kind == M.KIND_CAPSULE then
         vertices, indices = capsule(definition)
     elseif definition.kind == M.KIND_SPHERE or definition.kind == M.KIND_HEMISPHERE then

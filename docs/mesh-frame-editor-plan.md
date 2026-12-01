@@ -410,29 +410,26 @@ depois que o modelo de topologia estiver validado.
 
 ### Revolução
 
-O usuário cria ou edita um perfil 2D e escolhe:
+O usuário cria ou edita um plano no modo `Editar pontos`, habilita `Revolução`
+e manipula uma linha no próprio plano XY. Os dois extremos da linha ficam
+disponíveis na GUI e na viewport; a distância entre a linha e a borda do plano
+define o raio da revolução. O usuário escolhe:
 
-- eixo de revolução;
-- ângulo inicial e final;
-- número de segmentos;
-- fechamento das extremidades;
-- suavização das normais;
-- modo de UV.
+- os pontos inicial e final do eixo no plano;
+- o ângulo de 0 a 360 graus;
+- o modo de UV.
 
-O mapeamento recomendado é `U` ao redor do eixo e `V` ao longo do perfil. A
-costura deve ser duplicada no fechamento angular. Perfil inválido, raio
-negativo, segmento insuficiente ou triângulo degenerado deve ser reportado
-antes de substituir a geometria.
+O mapeamento usa `U` ao redor do eixo e `V` herdado da posição do plano. A
+costura angular é duplicada. Uma linha degenerada deve ser substituida por um
+eixo padrao e reportada antes de substituir a geometria.
 
 ### Extrusão
 
-A primeira versão deve suportar extrusão de um perfil planar fechado ao longo de
-um eixo ou vetor:
+A primeira versão deve suportar extrusão do plano atual ao longo do vetor que
+parte da origem e termina no ponto final 3D escolhido pelo usuário:
 
-- profundidade ou início/fim;
-- tampas aberta/fechada;
-- material da frente, costas e paredes;
-- bevel opcional de entrada/saída;
+- ponto final X/Y/Z editável na GUI e por gizmo;
+- tampas da frente e do fim;
 - UV planar nas tampas e UV longitudinal nas paredes.
 
 Extrusão ao longo de uma curva, sweep com perfil secundário e operações
@@ -861,7 +858,9 @@ decisão explícita:
   `bevelInward` compartilhada entre cubo, cilindro, tronco de cone e tubo;
   desabilitada, ela preserva o chanfro externo; habilitada, gera o perfil
   interno/concavo;
-- UV mapping, seams, flips, escalas e diagnósticos de sobreposição;
+- UV mapping, seams, flips, escalas e diagnósticos de sobreposição; **concluido
+  neste milestone**, incluindo preview realtime por shader e escopo alinhado à
+  seleção de frames/subsets;
 - borda de plano, caso o plano seja convertido em uma superfície com espessura.
 
 Nesta primeira fatia, a definicao da primitiva e persistida dentro da instancia
@@ -877,9 +876,13 @@ ao desabilitar o flag, confirmar a criacao ou fechar o worktree.
 
 ### Fase 6 - revolução e extrusão
 
-- editor de perfil;
-- geração por revolução;
-- extrusão planar;
+- controles de operação no Plano; **primeira fatia concluida neste milestone**,
+  com `Editar pontos`, `Extrusao` e `Revolucao` persistidos na definicao do
+  plano;
+- geração por revolução; **primeira fatia concluida neste milestone**, com
+  linha XY de dois pontos, angulo, costura, UV parametrica e normais;
+- extrusão planar; **primeira fatia concluida neste milestone**, com ponto final
+  XYZ, tampas, UV planar/lateral e normais;
 - tampas, paredes, materiais e UVs;
 - validação de degeneração e limites.
 
