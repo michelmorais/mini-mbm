@@ -569,7 +569,7 @@ a geometria que deve ser carregada no preview. A mudanca e persistida no
 destino estiver sendo visualizado. O frame de origem deixa de recriar
 automaticamente essa instancia base durante a sincronizacao do projeto.
 
-O schema `mini-mbm-mesh-frame` esta na versao 2 e e estrito durante este branch
+O schema `mini-mbm-mesh-frame` esta na versao 3 e e estrito durante este branch
 de desenvolvimento. Nao ha
 retrocompatibilidade com projetos anteriores: arquivos com outra versao ou
 com `instance.frame`/`instance.subset` no lugar de `instance.destination` devem
@@ -590,6 +590,20 @@ Uma instancia com `removed = true` nao pode permanecer como alvo ativo de
 transformacao. Ao remover o subset selecionado, o editor escolhe outro subset
 ativo do mesmo frame; se nao houver um, o gizmo e as operacoes de transformacao
 ficam sem alvo.
+
+### Primeiro milestone de UV
+
+O worktree `UV` edita o subset atual e pode aplicar a mesma configuracao ao
+frame atual ou a todos os frames. A configuracao e persistida por instancia de
+destino em `project.uv.edits["frame:subset"]`, sem alterar a origem da mesh.
+Os modos iniciais sao manter UV existente, planar XY, cilindrico no eixo Y,
+esferico e toroidal. Escala, deslocamento, rotacao em graus e inversao de U/V
+sao aplicados em uma acao explicita e a previsualizacao e reconstruida somente
+quando o usuario confirma.
+
+As UVs editadas sao aplicadas tanto a meshes-base quanto a subsets importados e
+primitivas. O `Update Binary` aplica as mesmas edicoes antes de salvar o MSH;
+nenhum arquivo de preview temporario e persistido no projeto.
 
 O usuário deve poder importar uma mesh ou selecionar outra mesh carregada e
 escolher:

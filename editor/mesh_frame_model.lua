@@ -25,7 +25,7 @@
 local M = {}
 
 M.SCHEMA = 'mini-mbm-mesh-frame'
-M.VERSION = 2
+M.VERSION = 3
 
 local function copy(value)
     if type(value) ~= 'table' then return value end
@@ -103,6 +103,16 @@ function M.ensureNormals(project)
     normals.normalSurfaceAngle = math.max(1, math.min(89, normals.normalSurfaceAngle))
     if type(normals.edits) ~= 'table' then normals.edits = {} end
     return normals
+end
+
+function M.newUvs()
+    return {edits = {}}
+end
+
+function M.ensureUvs(project)
+    if type(project.uv) ~= 'table' then project.uv = M.newUvs() end
+    if type(project.uv.edits) ~= 'table' then project.uv.edits = {} end
+    return project.uv
 end
 
 function M.instanceKey(frame, subset)
@@ -221,6 +231,7 @@ function M.new()
         sourcePath = '',
         operations = {},
         normals = M.newNormals(),
+        uv = M.newUvs(),
         frames = {},
         instances = {},
         selectedFrame = 0,
@@ -279,6 +290,19 @@ function M.validate(project)
             project.normals.normalSurfaceAngle >= 1 and project.normals.normalSurfaceAngle <= 89,
             'mesh_frame_invalid_normals')
         assert(type(project.normals.edits) == 'table', 'mesh_frame_invalid_normals')
+    end
+    assert(type(project.uv) == 'table', 'mesh_frame_invalid_uv')
+    assert(type(project.uv.edits) == 'table', 'mesh_frame_invalid_uv')
+    for key, edit in pairs(project.uv.edits) do
+        assert(type(key) == 'string' and type(edit) == 'table', 'mesh_frame_invalid_uv')
+        local mapping = edit.mapping or 'existing'
+        assert(mapping == 'existing' or mapping == 'planar' or mapping == 'cylindrical' or
+            mapping == 'spherical' or mapping == 'toroidal', 'mesh_frame_invalid_uv')
+        for _, field in ipairs({'scaleU', 'scaleV', 'offsetU', 'offsetV', 'rotation'}) do
+            if edit[field] ~= nil then assert(finite(edit[field]), 'mesh_frame_invalid_uv') end
+        end
+        if edit.flipU ~= nil then assert(type(edit.flipU) == 'boolean', 'mesh_frame_invalid_uv') end
+        if edit.flipV ~= nil then assert(type(edit.flipV) == 'boolean', 'mesh_frame_invalid_uv') end
     end
     assert(type(project.frames) == 'table', 'mesh_frame_invalid_frames')
     if project.instances then
