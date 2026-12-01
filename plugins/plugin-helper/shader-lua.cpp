@@ -626,13 +626,20 @@ namespace mbm
 
     int onGetTextureAnimationEffectLua(lua_State *lua)
     {
-	RENDERIZABLE* renderizable  = getRenderizableFromRawTable(lua, 1,1);
-        FX* fx						= getSafeFxFromRenderizable(lua,renderizable);
-	if (fx->textureAnimationEffect)
-		lua_pushstring(lua, fx->textureAnimationEffect->getFileNameTexture());
-	else
-		lua_pushnil(lua);
-	return 1;
+        RENDERIZABLE *renderizable = getRenderizableFromRawTable(lua, 1, 1);
+        FX *fx = renderizable->getFx();
+        if (!fx)
+        {
+            // Shader getters are also used for ordinary meshes. A mesh without
+            // an animation FX simply has no stage-2 texture.
+            lua_pushnil(lua);
+            return 1;
+        }
+        if (fx->textureAnimationEffect)
+            lua_pushstring(lua, fx->textureAnimationEffect->getFileNameTexture());
+        else
+            lua_pushnil(lua);
+        return 1;
     }
 
     int onGetTextureStage2AnimationLua(lua_State *lua)

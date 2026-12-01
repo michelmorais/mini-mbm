@@ -869,6 +869,10 @@ e usado como `origin.path`. Projetos compostos somente por primitivas ja podem
 ser exportados pelo `Update Binary`; a combinacao de primitivas com mesh base e
 subsets importados permanece como etapa de consolidacao da geometria.
 
+No MSH exportado, cada frame de destino recebe uma animacao pausada propria.
+Isso mantem o frame selecionavel no MeshDebug e tambem garante que o runtime
+selecione um frame valido ao carregar a mesh gerada.
+
 O worktree tambem possui uma preview temporaria opcional. Quando `Preview only`
 esta habilitado, a primitiva e renderizada diretamente na viewport sem criar uma
 entrada em `instances`. O objeto temporario e reconstruido somente quando um

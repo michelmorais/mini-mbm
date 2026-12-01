@@ -4067,17 +4067,20 @@ namespace mbm
         const int srcStride = srcBuf->headerFrame.stride;
         if (tgtStride != srcStride)
             return fail("source and target strides are incompatible");
+        const int tgtOldV = tgtBuf->headerFrame.sizeVertexBuffer;
+        const int tgtOldI = tgtBuf->headerFrame.sizeIndexBuffer;
         const bool tgtHasIB = (tgtBuf->indexBuffer != nullptr);
         const bool srcHasIB = (srcBuf->indexBuffer != nullptr);
-        if (tgtHasIB != srcHasIB)
+        // An empty frame has no index-buffer mode yet. Adopt the source mode on
+        // its first subset copy; subsequent copies must remain compatible.
+        const bool emptyTarget = tgtBuf->subset.empty() && tgtOldV == 0 && tgtOldI == 0;
+        if (tgtHasIB != srcHasIB && !emptyTarget)
             return fail("source and target index-buffer modes are incompatible");
         util::SUBSET_DEBUG *srcSub = srcBuf->subset[srcSubsetIdx];
         const int srcVStart  = srcSub->vertexStart;
         const int srcVCount  = srcSub->vertexCount;
         const int srcIStart  = srcSub->indexStart;
         const int srcICount  = srcSub->indexCount;
-        const int tgtOldV    = tgtBuf->headerFrame.sizeVertexBuffer;
-        const int tgtOldI    = tgtBuf->headerFrame.sizeIndexBuffer;
         if (srcVStart < 0 || srcVCount < 0 || srcIStart < 0 || srcICount < 0 ||
             static_cast<uint64_t>(srcVStart) + static_cast<uint64_t>(srcVCount) >
                 static_cast<uint64_t>(srcBuf->headerFrame.sizeVertexBuffer) ||

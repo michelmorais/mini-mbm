@@ -2320,23 +2320,33 @@ local function buildPrimitiveOnlyBinary()
                     if not source then return false, sourceError end
                     local copied = working:copySubsetFrom(frame, source, 1, 1)
                     if not copied or copied == 0 or copied == 4294967295 then
-                        return false, L('mfe_update_binary_failed')
+                        return false, string.format('%s (frame %d, subset %d)',
+                            L('mfe_binary_copy_failed'), frame, instanceSubset(instance))
                     end
                     local targetSubset = destinationSubset(instance)
                     while copied > targetSubset do
                         if not working:moveSubsetUp(frame, copied) then
-                            return false, L('mfe_update_binary_failed')
+                            return false, string.format('%s (frame %d, subset %d)',
+                                L('mfe_binary_reorder_failed'), frame, targetSubset)
                         end
                         copied = copied - 1
                     end
                 end
             end
         end
-        return working:save(outputPath, false, false, true)
+        for frame = 1, lastFrame do
+            local animation = working:addAnim(string.format('Frame %d', frame), frame, frame, 0.0, 0)
+            if not animation then
+                return false, string.format(L('mfe_binary_animation_failed'), frame)
+            end
+        end
+        local saved = working:save(outputPath, false, false, true)
+        if not saved then return false, L('mfe_binary_save_failed') end
+        return true
     end)
     working = nil
     if not callOk or not saved then
-        State.status = L('mfe_update_binary_failed') .. ': ' .. tostring(errorMessage or saved or '')
+        setWarningStatus(L('mfe_update_binary_failed') .. ': ' .. tostring(errorMessage or saved or ''))
         return false
     end
 
@@ -2347,7 +2357,7 @@ local function buildPrimitiveOnlyBinary()
     if not loaded then
         State.project = before
         reloadProjectAsset()
-        State.status = L('mfe_update_binary_failed') .. ': ' .. tostring(loadError)
+        setWarningStatus(L('mfe_update_binary_failed') .. ': ' .. tostring(loadError))
         return false
     end
     History.commit(State.history, before)

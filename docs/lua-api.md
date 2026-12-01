@@ -3967,6 +3967,11 @@ them to absolute paths. It does not copy images. Existing calls keep their prior
 behavior. The image-mesh portable exporter creates adjacent PNG files before
 saving with this flag; solid `#RRGGBBAA` references remain unchanged.
 
+`meshDebug:copySubsetFrom(targetFrame, source, sourceFrame, sourceSubset)` may
+copy the first subset into an empty target frame; the target adopts the source
+index-buffer mode. Later copies into that frame must use the same indexed or
+non-indexed mode.
+
 Mesh Debug saving also writes optional prepared tangent sections for subsets with
 a normal-map texture and usable normals/UVs. Valid loaded preparation is preserved;
 changed geometry is prepared again before saving. Assets without a normal map do
