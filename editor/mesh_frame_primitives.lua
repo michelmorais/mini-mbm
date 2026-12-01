@@ -90,6 +90,15 @@ function M.definition(kind, values)
             cap = values.cap ~= false,
         }
     end
+    if kind == M.KIND_TORUS then
+        return {
+            kind = M.KIND_TORUS,
+            majorRadius = number(values.majorRadius, 75, 0.001),
+            minorRadius = number(values.minorRadius, 20, 0.001),
+            majorSegments = integer(values.majorSegments, 32, 3, 255),
+            minorRings = integer(values.minorRings, 16, 3, 255),
+        }
+    end
     if kind == M.KIND_PYRAMID then
         return {
             kind = M.KIND_PYRAMID,
@@ -451,6 +460,38 @@ local function cone(definition)
     return vertices, indices
 end
 
+local function torus(definition)
+    local majorRadius, minorRadius = definition.majorRadius, definition.minorRadius
+    local majorSegments, minorRings = definition.majorSegments, definition.minorRings
+    local vertices, indices, rows = {}, {}, {}
+    for major = 0, majorSegments do
+        local theta = (major / majorSegments) * math.pi * 2
+        local cosTheta, sinTheta = math.cos(theta), math.sin(theta)
+        local row = {}
+        for minor = 0, minorRings do
+            local phi = (minor / minorRings) * math.pi * 2
+            local cosPhi, sinPhi = math.cos(phi), math.sin(phi)
+            local nx, ny, nz = cosPhi * cosTheta, sinPhi, cosPhi * sinTheta
+            local ringRadius = majorRadius + minorRadius * cosPhi
+            row[minor] = #vertices + 1
+            vertices[#vertices + 1] = normalPoint(
+                ringRadius * cosTheta, minorRadius * sinPhi, ringRadius * sinTheta,
+                major / majorSegments, minor / minorRings, nx, ny, nz)
+        end
+        rows[major] = row
+    end
+    for major = 0, majorSegments - 1 do
+        for minor = 0, minorRings - 1 do
+            local current, nextMajor = rows[major], rows[major + 1]
+            local first, second = current[minor], current[minor + 1]
+            local third, fourth = nextMajor[minor + 1], nextMajor[minor]
+            addTriangle(indices, first, second, third)
+            addTriangle(indices, first, third, fourth)
+        end
+    end
+    return vertices, indices
+end
+
 local function normalize(x, y, z)
     local length = math.sqrt(x * x + y * y + z * z)
     if length < 0.000000001 then return 0, 1, 0 end
@@ -590,6 +631,9 @@ function M.vertexCount(definition)
         if definition.kind == M.KIND_PYRAMID then
             return definition.sides * 3 + (definition.cap and definition.sides + 2 or 0)
         end
+        if definition.kind == M.KIND_TORUS then
+            return (definition.majorSegments + 1) * (definition.minorRings + 1)
+        end
         return 0
     end
     local poles = (isPole(definition.angleStart) and 1 or 0) +
@@ -618,6 +662,9 @@ function M.triangleCount(definition)
     if definition.kind == M.KIND_PYRAMID then
         return definition.sides + (definition.cap and definition.sides or 0)
     end
+    if definition.kind == M.KIND_TORUS then
+        return definition.majorSegments * definition.minorRings * 2
+    end
     return 0
 end
 
@@ -644,6 +691,8 @@ function M.generate(definition)
         vertices, indices = cone(definition)
     elseif definition.kind == M.KIND_PYRAMID then
         vertices, indices = pyramid(definition)
+    elseif definition.kind == M.KIND_TORUS then
+        vertices, indices = torus(definition)
     elseif definition.kind == M.KIND_SPHERE or definition.kind == M.KIND_HEMISPHERE then
         vertices, indices = sphericalSurface(definition)
     else

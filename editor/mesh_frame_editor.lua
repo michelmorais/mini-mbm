@@ -2400,7 +2400,8 @@ local function createPrimitive()
             State.primitive.kind ~= PrimitiveOps.KIND_PLANE and
             State.primitive.kind ~= PrimitiveOps.KIND_SPHERE and
             State.primitive.kind ~= PrimitiveOps.KIND_HEMISPHERE and
-            State.primitive.kind ~= PrimitiveOps.KIND_PYRAMID then
+            State.primitive.kind ~= PrimitiveOps.KIND_PYRAMID and
+            State.primitive.kind ~= PrimitiveOps.KIND_TORUS then
         State.status = L('mfe_primitive_pending')
         return false
     end
@@ -2461,6 +2462,7 @@ local function showPrimitiveWorktree()
             State.primitive.bevel == true)
         if bevel ~= (State.primitive.bevel == true) then State.primitive.bevel = bevel end
         if State.primitive.bevel then
+            tImGui.PushItemWidth(140)
             local maximum = math.max(0.001, math.min(width, height, depth) * 0.49)
             local changedBevelWidth, bevelWidth = tImGui.DragFloat(
                 L('mfe_cube_bevel_width') .. '##mfeCubeBevelWidth',
@@ -2488,6 +2490,7 @@ local function showPrimitiveWorktree()
             State.primitive.bevelCorners = tImGui.Checkbox(
                 L('mfe_cube_bevel_corners') .. '##mfeCubeBevelCorners',
                 State.primitive.bevelCorners ~= false)
+            tImGui.PopItemWidth()
         end
     elseif State.primitive.kind == PrimitiveOps.KIND_CYLINDER or
             State.primitive.kind == PrimitiveOps.KIND_CONE then
@@ -2543,6 +2546,29 @@ local function showPrimitiveWorktree()
         if changedHeight then State.primitive.height = height end
         if changedSides then State.primitive.sides = math.max(3, math.min(256, sides)) end
         if cap ~= (State.primitive.cap ~= false) then State.primitive.cap = cap end
+    elseif State.primitive.kind == PrimitiveOps.KIND_TORUS then
+        tImGui.PushItemWidth(140)
+        local changedMajorRadius, majorRadius = tImGui.DragFloat(
+            L('mfe_primitive_major_radius') .. '##mfePrimitiveMajorRadius',
+            State.primitive.majorRadius or 75, 1, 0.001, 0, '%.2f', 0)
+        local changedMinorRadius, minorRadius = tImGui.DragFloat(
+            L('mfe_primitive_minor_radius') .. '##mfePrimitiveMinorRadius',
+            State.primitive.minorRadius or 20, 1, 0.001, 0, '%.2f', 0)
+        local changedMajorSegments, majorSegments = tImGui.InputInt(
+            L('mfe_primitive_major_segments') .. '##mfePrimitiveMajorSegments',
+            State.primitive.majorSegments or 32, 1, 4, 0)
+        local changedMinorRings, minorRings = tImGui.InputInt(
+            L('mfe_primitive_minor_rings') .. '##mfePrimitiveMinorRings',
+            State.primitive.minorRings or 16, 1, 4, 0)
+        tImGui.PopItemWidth()
+        if changedMajorRadius then State.primitive.majorRadius = majorRadius end
+        if changedMinorRadius then State.primitive.minorRadius = minorRadius end
+        if changedMajorSegments then
+            State.primitive.majorSegments = math.max(3, math.min(255, majorSegments))
+        end
+        if changedMinorRings then
+            State.primitive.minorRings = math.max(3, math.min(255, minorRings))
+        end
     elseif State.primitive.kind == PrimitiveOps.KIND_PLANE then
         tImGui.PushItemWidth(140)
         local changedWidth, width = tImGui.DragFloat(L('mfe_primitive_width') .. '##mfePrimitiveWidth',
@@ -2559,7 +2585,8 @@ local function showPrimitiveWorktree()
         State.primitive.kind == PrimitiveOps.KIND_PLANE or
         State.primitive.kind == PrimitiveOps.KIND_SPHERE or
         State.primitive.kind == PrimitiveOps.KIND_HEMISPHERE or
-        State.primitive.kind == PrimitiveOps.KIND_PYRAMID
+        State.primitive.kind == PrimitiveOps.KIND_PYRAMID or
+        State.primitive.kind == PrimitiveOps.KIND_TORUS
     local estimate = supported and PrimitiveOps.estimate(State.primitive) or nil
     if estimate then
         tImGui.TextDisabled(string.format(L('mfe_primitive_cost_fmt'), estimate.vertices,
@@ -3092,6 +3119,7 @@ function onInitScene()
         primitive = {
             kind = 1, target = 1, width = 100, height = 100, depth = 100,
             radius = 50, segments = 24, rings = 16, sides = 4,
+            majorRadius = 75, minorRadius = 20, majorSegments = 32, minorRings = 16,
             angleStart = 0, angleEnd = 90, bevel = false, bevelWidth = 1,
             bevelRounded = false, bevelSegments = 4,
             bevelFront = true, bevelBack = true, bevelCorners = true,

@@ -810,7 +810,8 @@ decisão explícita:
 - esfera, meia esfera e calota; **terceira fatia concluida neste milestone**, com esfera parametrica, calota por faixa angular, seam UV duplicada, normais radiais e limite de vertices validado;
 - pirâmide; **quarta fatia concluida neste milestone**, com base regular parametrica, UV planar na tampa, UVs laterais por face e normais planas;
 - bevel/chamfer de cubo; **quinta fatia concluida neste milestone**, com largura, bordas frente/topo, verso/base, quinas laterais e arredondamento de 2 a 8 segmentos;
-- toro;
+- toro; **terceira fatia concluida neste milestone**, com raios maior/menor,
+  resolucoes independentes, UV parametrica e normais coerentes;
 - UV mapping, seams, flips, escalas e diagnósticos de sobreposição;
 - borda de plano, caso o plano seja convertido em uma superfície com espessura.
 
