@@ -2240,7 +2240,13 @@ local function reorderBaseFrameInBinary(working, frame)
 end
 
 local function hasPendingBinaryUpdate()
-    if not State.asset or State.project.sourcePath == '' then return false end
+    if not State.asset then return false end
+    if State.project.sourcePath == '' then
+        for _, instance in ipairs(State.project.instances or {}) do
+            if primitiveInstance(instance) and not instanceRemoved(instance) then return true end
+        end
+        return false
+    end
     if #(State.project.operations or {}) > 0 then return true end
     if normalPreviewChanged() then return true end
     if uvPreviewChanged() then return true end
@@ -2257,11 +2263,105 @@ local function hasPendingBinaryUpdate()
     return false
 end
 
+local function buildPrimitiveBinaryAsset(instance)
+    local buildOk, asset, buildError = dpCall(function()
+        return PrimitiveOps.build(function() return meshDebug:new() end, instance.primitive)
+    end)
+    if not buildOk or not asset then
+        return nil, tostring(buildError or asset or L('mfe_update_binary_failed'))
+    end
+    applyPrimitiveProjectNormals(asset, instance)
+    applyPrimitiveProjectUvs(asset, instance)
+    applyPrimitiveProjectTextures(asset, instance)
+    local transform = Operations.copyTransform(instance.transform or Operations.newTransform())
+    transform.frame, transform.subset = 1, 1
+    if not Operations.isIdentity(transform) then
+        local transformOk, transformError = dpCall(function()
+            return Operations.apply(asset, transform)
+        end)
+        if not transformOk then return nil, tostring(transformError or L('mfe_update_binary_failed')) end
+    end
+    return asset
+end
+
+local function buildPrimitiveOnlyBinary()
+    local outputPath = mbm.saveFile('mesh-frame-updated.msh', 'msh')
+    if not outputPath or outputPath == '' then return false end
+
+    local before = Model.copy(State.project)
+    local working = meshDebug:new()
+    local callOk, saved, errorMessage = dpCall(function()
+        working:setType('mesh')
+        working:setModeDraw('TRIANGLES')
+        working:setModeFrontFace('CW')
+
+        local lastFrame = 0
+        for _, instance in ipairs(State.project.instances or {}) do
+            if not instanceRemoved(instance) then
+                if not primitiveInstance(instance) then
+                    return false, L('mfe_no_source')
+                end
+                lastFrame = math.max(lastFrame, tonumber(instanceFrame(instance)) or 0)
+            end
+        end
+        if lastFrame < 1 then return false, L('mfe_no_source') end
+
+        for frame = 1, lastFrame do
+            local createdFrame = working:addFrame(3)
+            if not createdFrame or createdFrame == 0 or createdFrame == 4294967295 then
+                return false, L('mfe_update_binary_failed')
+            end
+        end
+
+        for frame = 1, lastFrame do
+            for _, instance in ipairs(orderedInstancesForFrame(frame)) do
+                if not instanceRemoved(instance) then
+                    local source, sourceError = buildPrimitiveBinaryAsset(instance)
+                    if not source then return false, sourceError end
+                    local copied = working:copySubsetFrom(frame, source, 1, 1)
+                    if not copied or copied == 0 or copied == 4294967295 then
+                        return false, L('mfe_update_binary_failed')
+                    end
+                    local targetSubset = destinationSubset(instance)
+                    while copied > targetSubset do
+                        if not working:moveSubsetUp(frame, copied) then
+                            return false, L('mfe_update_binary_failed')
+                        end
+                        copied = copied - 1
+                    end
+                end
+            end
+        end
+        return working:save(outputPath, false, false, true)
+    end)
+    working = nil
+    if not callOk or not saved then
+        State.status = L('mfe_update_binary_failed') .. ': ' .. tostring(errorMessage or saved or '')
+        return false
+    end
+
+    State.project.sourcePath = outputPath
+    State.project.operations = {}
+    State.project.instances = {}
+    local loaded, loadError = loadSource(outputPath, true, true, false)
+    if not loaded then
+        State.project = before
+        reloadProjectAsset()
+        State.status = L('mfe_update_binary_failed') .. ': ' .. tostring(loadError)
+        return false
+    end
+    History.commit(State.history, before)
+    State.modified = true
+    State.status = L('mfe_binary_updated') .. ': ' .. tUtil.getShortName(outputPath)
+    return true
+end
+
 local function updateBinary()
-    if not State.asset or State.project.sourcePath == '' then
+    if not State.asset then
         State.status = L('mfe_update_binary_failed') .. ': ' .. L('mfe_no_source')
         return false
     end
+    if State.project.sourcePath == '' then return buildPrimitiveOnlyBinary() end
     for _, instance in ipairs(State.project.instances or {}) do
         if primitiveInstance(instance) and not instanceRemoved(instance) then
             State.status = L('mfe_primitive_binary_pending')

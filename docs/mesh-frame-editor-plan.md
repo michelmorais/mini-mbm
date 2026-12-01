@@ -865,8 +865,9 @@ decisão explícita:
 
 Nesta primeira fatia, a definicao da primitiva e persistida dentro da instancia
 do projeto. O preview MSH temporario e gerado somente durante a sessao e nunca
-e usado como `origin.path`. A exportacao da primitiva para o `Update Binary`
-sera habilitada apenas quando a etapa de combinacao da geometria estiver pronta.
+e usado como `origin.path`. Projetos compostos somente por primitivas ja podem
+ser exportados pelo `Update Binary`; a combinacao de primitivas com mesh base e
+subsets importados permanece como etapa de consolidacao da geometria.
 
 O worktree tambem possui uma preview temporaria opcional. Quando `Preview only`
 esta habilitado, a primitiva e renderizada diretamente na viewport sem criar uma
