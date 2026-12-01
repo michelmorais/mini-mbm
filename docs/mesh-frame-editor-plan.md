@@ -885,8 +885,8 @@ decisão explícita:
 Nesta primeira fatia, a definicao da primitiva e persistida dentro da instancia
 do projeto. O preview MSH temporario e gerado somente durante a sessao e nunca
 e usado como `origin.path`. Projetos compostos somente por primitivas ja podem
-ser exportados pelo `Update Binary`; a combinacao de primitivas com mesh base e
-subsets importados permanece como etapa de consolidacao da geometria.
+ser exportados pelo `Update Binary`; primitivas tambem podem ser combinadas com
+uma mesh base e subsets importados no mesmo MSH de destino.
 
 No MSH exportado, cada frame de destino recebe uma animacao pausada propria.
 Isso mantem o frame selecionavel no MeshDebug e tambem garante que o runtime

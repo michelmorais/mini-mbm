@@ -2411,12 +2411,6 @@ local function updateBinary()
         return false
     end
     if State.project.sourcePath == '' then return buildPrimitiveOnlyBinary() end
-    for _, instance in ipairs(State.project.instances or {}) do
-        if primitiveInstance(instance) and not instanceRemoved(instance) then
-            State.status = L('mfe_primitive_binary_pending')
-            return false
-        end
-    end
     local outputPath = mbm.saveFile('mesh-frame-updated.msh', 'msh')
     if not outputPath or outputPath == '' then return false end
 
@@ -2552,6 +2546,44 @@ local function updateBinary()
             applyNormalEditsToDestination(working, instance, copied)
         end
 
+        local primitiveInstances = {}
+        for _, instance in ipairs(State.project.instances or {}) do
+            if primitiveInstance(instance) and not instanceRemoved(instance) then
+                primitiveInstances[#primitiveInstances + 1] = instance
+            end
+        end
+        table.sort(primitiveInstances, function(left, right)
+            if instanceFrame(left) == instanceFrame(right) then
+                return instanceOrder(left) < instanceOrder(right)
+            end
+            return instanceFrame(left) < instanceFrame(right)
+        end)
+        for _, instance in ipairs(primitiveInstances) do
+            local targetFrame = instanceFrame(instance)
+            while targetFrame > working:getTotalFrame() do
+                local createdFrame = working:addFrame(3)
+                if not createdFrame or createdFrame == 0 or createdFrame == 4294967295 then
+                    return false, L('mfe_update_binary_failed')
+                end
+            end
+            local source, sourceError = buildPrimitiveBinaryAsset(instance)
+            if not source then return false, sourceError end
+            local copied, copyError = working:copySubsetFrom(targetFrame, source, 1, 1)
+            if not copied or copied == 0 or copied == 4294967295 then
+                copied, copyError = working:copySubsetFromUnskinned(targetFrame, source, 1, 1)
+            end
+            if not copied or copied == 0 or copied == 4294967295 then
+                return false, L('mfe_binary_copy_failed') .. ': ' .. tostring(copyError or '')
+            end
+            local targetSubset = destinationSubset(instance)
+            while copied > targetSubset do
+                if not working:moveSubsetUp(targetFrame, copied) then
+                    return false, L('mfe_binary_reorder_failed')
+                end
+                copied = copied - 1
+            end
+        end
+
         for _, instance in ipairs(State.project.instances or {}) do
             if importedInstance(instance) and not instanceRemoved(instance) then
                 local origin = instance.origin
@@ -2568,7 +2600,8 @@ local function updateBinary()
             end
         end
         for _, instance in ipairs(State.project.instances or {}) do
-            if not importedInstance(instance) and not instanceRemoved(instance) and
+            if not importedInstance(instance) and not primitiveInstance(instance) and
+                    not instanceRemoved(instance) and
                     not Operations.isIdentity(instance.transform) then
                 local transform = Operations.copyTransform(instance.transform)
                 transform.frame = instanceFrame(instance)
