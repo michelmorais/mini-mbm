@@ -2294,6 +2294,8 @@ local function buildPrimitiveOnlyBinary()
         working:setType('mesh')
         working:setModeDraw('TRIANGLES')
         working:setModeFrontFace('CW')
+        if normalState().mode ~= 'remove' then working:addNormals() end
+        working:enableUv(true, false)
 
         local lastFrame = 0
         for _, instance in ipairs(State.project.instances or {}) do
