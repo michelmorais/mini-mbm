@@ -425,10 +425,10 @@ rebuildPrimitivePointHandles = function(definition)
     local revolution = definition.revolution
     if revolution and revolution.enabled then
         createEndpointMarker('revolutionStart', {x = revolution.start.x, y = revolution.start.y, z = 0},
-            {0.2, 0.8, 1, 0.55}, 'revolutionStart')
+            {0.2, 0.8, 1, 0.55}, 'revolutionStart', nil, false)
         createEndpointMarker('revolutionEnd', {x = revolution['end'].x, y = revolution['end'].y, z = 0},
             {0.2, 0.8, 1, 0.55}, 'revolutionEnd',
-            {x = revolution.start.x, y = revolution.start.y, z = 0})
+            {x = revolution.start.x, y = revolution.start.y, z = 0}, false)
     end
 end
 local reloadProjectAsset
@@ -4388,7 +4388,7 @@ function onTouchDown(key, x, y)
                 sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0}) then
             State.drag = {
                 kind = 'primitive_endpoint', button = key, endpoint = endpointKey,
-                initialEndpoint = Model.copy(endpoint),
+                initialEndpoint = {x = endpoint.x, y = endpoint.y, z = endpoint.z or 0},
                 gizmoDrag = endpointEntry.tXformSubsetDrag,
             }
             return
@@ -4437,7 +4437,9 @@ function onTouchMove(key, x, y)
         if dx and endpoint then
             endpoint.x = State.drag.initialEndpoint.x + dx
             endpoint.y = State.drag.initialEndpoint.y + dy
-            endpoint.z = State.drag.initialEndpoint.z + dz
+            if State.drag.endpoint == 'extrusion' then
+                endpoint.z = State.drag.initialEndpoint.z + dz
+            end
             rebuildPrimitiveDraftPreview()
         end
         return
@@ -4568,7 +4570,7 @@ function onKeyDown(key)
         if endpoint then
             endpoint.x = State.drag.initialEndpoint.x
             endpoint.y = State.drag.initialEndpoint.y
-            endpoint.z = State.drag.initialEndpoint.z
+            if State.drag.endpoint == 'extrusion' then endpoint.z = State.drag.initialEndpoint.z end
         end
         State.drag = nil
         rebuildPrimitiveDraftPreview()

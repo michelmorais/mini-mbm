@@ -454,6 +454,17 @@ local function normalized3(x, y, z)
     return x / length, y / length, z / length
 end
 
+local function addOrientedTriangle(vertices, indices, first, second, third, nx, ny, nz)
+    local a, b, c = vertices[first], vertices[second], vertices[third]
+    local abx, aby, abz = b.x - a.x, b.y - a.y, b.z - a.z
+    local acx, acy, acz = c.x - a.x, c.y - a.y, c.z - a.z
+    local faceX = aby * acz - abz * acy
+    local faceY = abz * acx - abx * acz
+    local faceZ = abx * acy - aby * acx
+    if faceX * nx + faceY * ny + faceZ * nz < 0 then second, third = third, second end
+    addTriangle(indices, first, second, third)
+end
+
 local function planeUv(points)
     local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
     for _, point in ipairs(points) do
@@ -511,7 +522,7 @@ end
 
 local function planeRevolution(definition)
     local points, revolution = definition.points, definition.revolution
-    local count, segments = #points, revolution.segments
+    local segments = revolution.segments
     local start, finish = revolution.start, revolution['end']
     local dx, dy = finish.x - start.x, finish.y - start.y
     local axisLength = math.sqrt(dx * dx + dy * dy)
@@ -520,6 +531,11 @@ local function planeRevolution(definition)
     local nx, ny = -dy, dx
     local uv = planeUv(points)
     local indices, boundary = planeBoundaryEdges(definition)
+    local centroidX, centroidY = 0, 0
+    for _, point in ipairs(points) do
+        centroidX, centroidY = centroidX + point.x, centroidY + point.y
+    end
+    centroidX, centroidY = centroidX / #points, centroidY / #points
     local angleSpan = math.rad(revolution.angle)
     local vertices, result = {}, {}
     local function transformed(point, angle, u, v, normal)
@@ -540,35 +556,43 @@ local function planeRevolution(definition)
             z = outward * cosine,
         }
     end
+    local function edgeOutwardNormal(first, second, angle)
+        local edgeX, edgeY = second.x - first.x, second.y - first.y
+        local leftX, leftY = -edgeY, edgeX
+        local middleX, middleY = (first.x + second.x) * 0.5, (first.y + second.y) * 0.5
+        local toCenterX, toCenterY = centroidX - middleX, centroidY - middleY
+        local outwardX, outwardY = leftX, leftY
+        if leftX * toCenterX + leftY * toCenterY > 0 then
+            outwardX, outwardY = -leftX, -leftY
+        end
+        local axial = outwardX * dx + outwardY * dy
+        local radial = outwardX * nx + outwardY * ny
+        local cosine, sine = math.cos(angle), math.sin(angle)
+        local normalX, normalY, normalZ = normalized3(
+            axial * dx + radial * nx * cosine,
+            axial * dy + radial * ny * cosine,
+            radial * sine)
+        return {x = normalX, y = normalY, z = normalZ}
+    end
     for _, edge in ipairs(boundary) do
         local first, second = points[edge.first], points[edge.second]
-        local firstRelativeX, firstRelativeY = first.x - start.x, first.y - start.y
-        local secondRelativeX, secondRelativeY = second.x - start.x, second.y - start.y
-        local firstRadial = firstRelativeX * nx + firstRelativeY * ny
-        local secondRadial = secondRelativeX * nx + secondRelativeY * ny
-        local firstAxial = firstRelativeX * dx + firstRelativeY * dy
-        local secondAxial = secondRelativeX * dx + secondRelativeY * dy
-        local profileAxial, profileRadial = secondAxial - firstAxial, secondRadial - firstRadial
         for segment = 0, segments - 1 do
             local t0, t1 = segment / segments, (segment + 1) / segments
             local a0, a1 = angleSpan * t0, angleSpan * t1
-            local function edgeNormal(angle, radial)
-                local tangentAngle = {-nx * radial * math.sin(angle), -ny * radial * math.sin(angle), radial * math.cos(angle)}
-                local tangentProfile = {dx * profileAxial + nx * profileRadial,
-                    dy * profileAxial + ny * profileRadial, 0}
-                local ex = tangentAngle[2] * tangentProfile[3] - tangentAngle[3] * tangentProfile[2]
-                local ey = tangentAngle[3] * tangentProfile[1] - tangentAngle[1] * tangentProfile[3]
-                local ez = tangentAngle[1] * tangentProfile[2] - tangentAngle[2] * tangentProfile[1]
-                local x, y, z = normalized3(ex, ey, ez)
-                return {x = x, y = y, z = z}
-            end
             local base = #vertices + 1
-            vertices[#vertices + 1] = transformed(first, a0, t0, uv[edge.first].v, edgeNormal(a0, firstRadial))
-            vertices[#vertices + 1] = transformed(second, a0, t0, uv[edge.second].v, edgeNormal(a0, secondRadial))
-            vertices[#vertices + 1] = transformed(second, a1, t1, uv[edge.second].v, edgeNormal(a1, secondRadial))
-            vertices[#vertices + 1] = transformed(first, a1, t1, uv[edge.first].v, edgeNormal(a1, firstRadial))
-            addTriangle(result, base, base + 1, base + 2)
-            addTriangle(result, base, base + 2, base + 3)
+            local normalA = edgeOutwardNormal(first, second, a0)
+            local normalB = edgeOutwardNormal(first, second, a0)
+            local normalC = edgeOutwardNormal(first, second, a1)
+            local normalD = edgeOutwardNormal(first, second, a1)
+            local expectedNormal = edgeOutwardNormal(first, second, (a0 + a1) * 0.5)
+            vertices[#vertices + 1] = transformed(first, a0, t0, uv[edge.first].v, normalA)
+            vertices[#vertices + 1] = transformed(second, a0, t0, uv[edge.second].v, normalB)
+            vertices[#vertices + 1] = transformed(second, a1, t1, uv[edge.second].v, normalC)
+            vertices[#vertices + 1] = transformed(first, a1, t1, uv[edge.first].v, normalD)
+            addOrientedTriangle(vertices, result, base, base + 1, base + 2,
+                expectedNormal.x, expectedNormal.y, expectedNormal.z)
+            addOrientedTriangle(vertices, result, base, base + 2, base + 3,
+                expectedNormal.x, expectedNormal.y, expectedNormal.z)
         end
     end
     if revolution.angle < 359.999 then
@@ -580,11 +604,13 @@ local function planeRevolution(definition)
             end
             for index = 1, #indices, 3 do
                 if outward < 0 then
-                    addTriangle(result, base + indices[index] - 1, base + indices[index + 2] - 1,
-                        base + indices[index + 1] - 1)
+                    addOrientedTriangle(vertices, result, base + indices[index] - 1,
+                        base + indices[index + 2] - 1, base + indices[index + 1] - 1,
+                        normal.x, normal.y, normal.z)
                 else
-                    addTriangle(result, base + indices[index] - 1, base + indices[index + 1] - 1,
-                        base + indices[index + 2] - 1)
+                    addOrientedTriangle(vertices, result, base + indices[index] - 1,
+                        base + indices[index + 1] - 1, base + indices[index + 2] - 1,
+                        normal.x, normal.y, normal.z)
                 end
             end
         end
