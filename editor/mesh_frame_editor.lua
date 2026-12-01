@@ -268,19 +268,14 @@ rebuildPrimitivePointHandles = function(definition)
     end
     local size = math.max(maxX - minX, maxY - minY, 1) * 0.035
     for index, point in ipairs(points) do
-        local horizontal = line:new('3d', 0, 0, 0)
-        horizontal:add({-size, 0, 0, size, 0, 0})
-        horizontal.alwaysOnTop = true
-        horizontal:setColor(1, 0.85, 0.1, 1)
-        horizontal:setPos(point.x, point.y, 0)
-        horizontal.visible = true
-        local vertical = line:new('3d', 0, 0, 0)
-        vertical:add({0, -size, 0, 0, size, 0})
-        vertical.alwaysOnTop = true
-        vertical:setColor(1, 0.85, 0.1, 1)
-        vertical:setPos(point.x, point.y, 0)
-        vertical.visible = true
-        State.primitivePointHandles[index] = {horizontal, vertical}
+        local object = line:new('3d', 0, 0, 0)
+        object:add({-size, 0, 0, size, 0, 0})
+        object:add({0, -size, 0, 0, size, 0})
+        object.alwaysOnTop = true
+        object:setColor(1, 0.85, 0.1, 1)
+        object:setPos(point.x, point.y, 0)
+        object.visible = true
+        State.primitivePointHandles[index] = object
     end
 end
 local reloadProjectAsset
