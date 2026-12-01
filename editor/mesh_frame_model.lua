@@ -23,9 +23,10 @@
 ]]--
 
 local M = {}
+local Material = require 'mesh_frame_material'
 
 M.SCHEMA = 'mini-mbm-mesh-frame'
-M.VERSION = 4
+M.VERSION = 5
 
 local function copy(value)
     if type(value) ~= 'table' then return value end
@@ -253,6 +254,7 @@ function M.new()
             direction = {x = -0.88, y = -0.22, z = -0.43},
         },
         background = {r = 37 / 255, g = 37 / 255, b = 37 / 255, a = 1},
+        material = Material.new(),
     }
 end
 
@@ -279,6 +281,7 @@ function M.validate(project)
     assert(project.version == M.VERSION, 'mesh_frame_unsupported_version')
     assert(type(project.name) == 'string' and project.name ~= '', 'mesh_frame_invalid_name')
     assert(type(project.sourcePath) == 'string', 'mesh_frame_invalid_source')
+    Material.validate(project.material)
     if project.operations then assert(type(project.operations) == 'table', 'mesh_frame_invalid_operations') end
     if project.normals then
         assert(type(project.normals) == 'table', 'mesh_frame_invalid_normals')

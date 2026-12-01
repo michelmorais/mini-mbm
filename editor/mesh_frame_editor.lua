@@ -41,6 +41,7 @@ local PrimitiveGizmo = require 'mesh_debug_transform_gizmo'
 local UVOps = require 'mesh_frame_uv'
 local UVPreview = require 'mesh_frame_uv_preview'
 local TextureOps = require 'mesh_frame_textures'
+local Material = require 'mesh_frame_material'
 local State
 
 local function instanceSubset(instance)
@@ -150,6 +151,19 @@ end
 
 local function copyColor(color)
     return {r = color.r, g = color.g, b = color.b, a = color.a or 1}
+end
+
+local function projectMaterial()
+    if type(State.project.material) ~= 'table' then State.project.material = Material.new() end
+    return State.project.material
+end
+
+local function applyProjectMaterial(asset)
+    if not asset then return end
+    local ok, errorMessage = dpCall(function()
+        return asset:setMaterial(Material.copy(projectMaterial()))
+    end)
+    if not ok then error(errorMessage or 'mesh_frame_material_apply_failed') end
 end
 
 local function normalState()
@@ -1368,6 +1382,7 @@ local function buildPrimitivePreview(instance)
     end)
     if not buildOk or not asset then return nil, tostring(buildError or asset or L('mfe_preview_failed')) end
     configurePrimitivePreviewRenderState(asset, instance.primitive)
+    applyProjectMaterial(asset)
     applyPrimitiveProjectNormals(asset, instance)
     applyPrimitiveProjectUvs(asset, instance)
     applyPrimitiveProjectTextures(asset, instance)
@@ -1438,13 +1453,19 @@ local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath
                     destroyPreview()
                     return false, message
                 end
+                local sourceMaterialOk, sourceMaterial = dpCall(function()
+                    return sourceAsset:getMaterial()
+                end)
+                local materialChanged = not sourceMaterialOk or
+                    not Material.equal(projectMaterial(), sourceMaterial)
                 State.externalAssets[sourcePath] = sourceAsset
                 local infoOk, info = dpCall(function() return meshDebug:getInfo(sourcePath) end)
                 State.externalSourceHasNormals[sourcePath] = infoOk and info and info.hasNormal == true or false
+                applyProjectMaterial(sourceAsset)
                 applyProjectNormals(sourceAsset, sourcePath, 'imported')
                 applyProjectUvs(sourceAsset, sourcePath, 'imported')
                 applyProjectTextures(sourceAsset, sourcePath, 'imported')
-                if normalPreviewChanged() or uvPreviewChanged() or texturePreviewChanged() then
+                if materialChanged or normalPreviewChanged() or uvPreviewChanged() or texturePreviewChanged() then
                     local externalPreview, previewError = saveAssetPreview(sourceAsset)
                     if not externalPreview then
                         setStatus(L('mfe_preview_failed') .. ': ' .. tostring(previewError or sourcePath), true)
@@ -1540,6 +1561,7 @@ local function reloadPrimitiveOnlyProject()
     else
         asset = meshDebug:new()
     end
+    applyProjectMaterial(asset)
     local loaded, loadError = installPreview('', '', asset, nil, false)
     if not loaded then
         return false, loadError
@@ -1572,6 +1594,7 @@ rebuildPrimitiveDraftPreview = function()
         return false, tostring(buildError or asset or L('mfe_preview_failed'))
     end
     configurePrimitivePreviewRenderState(asset, definition)
+    applyProjectMaterial(asset)
     local previewTexture = ensurePrimitivePreviewTexture()
     if previewTexture then
         local textureCallOk, textureApplied = dpCall(function()
@@ -1616,6 +1639,12 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
     if not loaded then
         return false, tostring(loadError or L('mfe_load_failed'))
     end
+    local sourceMaterialOk, sourceMaterial = dpCall(function()
+        return asset:getMaterial()
+    end)
+    local materialChanged = not sourceMaterialOk or
+        not Material.equal(projectMaterial(), sourceMaterial)
+    applyProjectMaterial(asset)
     if resetOperations then
         State.project.operations = {}
         State.project.normals = Model.newNormals()
@@ -1660,8 +1689,8 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
     end
     local previewPath = sourcePath
     local temporaryPath
-    if #(State.project.operations or {}) > 0 or normalPreviewChanged() or uvPreviewChanged() or
-            texturePreviewChanged() then
+    if materialChanged or #(State.project.operations or {}) > 0 or normalPreviewChanged() or
+            uvPreviewChanged() or texturePreviewChanged() then
         previewPath, applyError = saveAssetPreview(asset)
         if not previewPath then
             asset = nil
@@ -1688,6 +1717,7 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
         State.project.selectedFrame = 1
         State.project.selectedSubset = 1
     end
+    if resetOperations then State.binaryMaterial = Material.copy(projectMaterial()) end
     normalizeSelection()
     resetTransformDraft()
     State.modified = true
@@ -2247,6 +2277,7 @@ local function hasPendingBinaryUpdate()
         end
         return false
     end
+    if not State.binaryMaterial or not Material.equal(projectMaterial(), State.binaryMaterial) then return true end
     if #(State.project.operations or {}) > 0 then return true end
     if normalPreviewChanged() then return true end
     if uvPreviewChanged() then return true end
@@ -2270,6 +2301,7 @@ local function buildPrimitiveBinaryAsset(instance)
     if not buildOk or not asset then
         return nil, tostring(buildError or asset or L('mfe_update_binary_failed'))
     end
+    applyProjectMaterial(asset)
     applyPrimitiveProjectNormals(asset, instance)
     applyPrimitiveProjectUvs(asset, instance)
     applyPrimitiveProjectTextures(asset, instance)
@@ -2294,6 +2326,7 @@ local function buildPrimitiveOnlyBinary()
         working:setType('mesh')
         working:setModeDraw('TRIANGLES')
         working:setModeFrontFace('CW')
+        working:setMaterial(Material.copy(projectMaterial()))
         if normalState().mode ~= 'remove' then working:addNormals() end
         working:enableUv(true, false)
 
@@ -2389,6 +2422,7 @@ local function updateBinary()
         if not working:load(State.project.sourcePath) then
             return false, L('mfe_load_failed')
         end
+        working:setMaterial(Material.copy(projectMaterial()))
         Operations.applyAll(working, State.project.operations)
         applyProjectNormals(working, State.project.sourcePath, 'base')
         applyProjectUvs(working, State.project.sourcePath, 'base')
@@ -2564,6 +2598,8 @@ end
 
 local function restoreProject(project)
     State.project = project
+    State.materialDraft = Material.copy(projectMaterial())
+    State.binaryMaterial = nil
     Model.ensureSelection(State.project)
     State.project.operations = State.project.operations or {}
     State.modified = true
@@ -2579,6 +2615,8 @@ local function newProject()
     State.uvPreviewDirty = false
     destroyPreview()
     State.project = Model.new()
+    State.materialDraft = Material.copy(State.project.material)
+    State.binaryMaterial = nil
     State.history = History.new()
     State.projectPath = ''
     State.modified = false
@@ -2614,6 +2652,8 @@ local function openProject(path)
     State.uvPreviewDirty = false
     destroyPreview()
     State.project = project
+    State.materialDraft = Material.copy(projectMaterial())
+    State.binaryMaterial = nil
     Model.ensureSelection(State.project)
     State.project.operations = State.project.operations or {}
     State.history = History.new()
@@ -2869,6 +2909,7 @@ local function openWorktree(key, label)
             resetTransformDraft()
             applyDraftToPreview()
         end
+        if nextWorktree == 'material' then State.materialDraft = Material.copy(projectMaterial()) end
         State.openWorktree = nextWorktree
         State.gizmoDirty = true
     end
@@ -4162,6 +4203,72 @@ local function applyTextureAction(clear)
     return true
 end
 
+local function applyMaterialAction()
+    if hasPendingTransform() then return false end
+    local draft = State.materialDraft or Material.copy(projectMaterial())
+    if Material.equal(draft, projectMaterial()) then return false end
+    local before = Model.copy(State.project)
+    State.project.material = Material.copy(draft)
+    local loaded, loadError = reloadProjectAsset()
+    if not loaded then
+        State.project = before
+        reloadProjectAsset()
+        State.status = L('mfe_material_apply_failed') .. ': ' .. tostring(loadError or '')
+        return false
+    end
+    State.materialDraft = Material.copy(State.project.material)
+    History.commit(State.history, before)
+    State.modified = true
+    State.status = L('mfe_material_applied')
+    return true
+end
+
+local function showMaterialWorktree()
+    if not openWorktree('material', L('mfe_material_worktree') .. '##mfeMaterialWorktree') then return end
+    if not State.asset then
+        tImGui.TextWrapped(L('mfe_empty_project_help'))
+        tImGui.TreePop()
+        return
+    end
+    if not State.materialDraft then State.materialDraft = Material.copy(projectMaterial()) end
+    local current = projectMaterial()
+    local draft = State.materialDraft
+    local flags = 0
+
+    local function editColor(key, label)
+        local changed, value = tImGui.ColorEdit4(label .. '##mfeMaterial' .. key, draft[key], flags)
+        if changed and value then draft[key] = copyColor(value) end
+    end
+
+    tImGui.TextWrapped(L('mfe_material_scope_hint'))
+    tImGui.PushItemWidth(190)
+    editColor('Diffuse', L('diffuse'))
+    editColor('Ambient', L('ambient'))
+    editColor('Specular', L('specular'))
+    editColor('Emissive', L('emissive'))
+    local powerChanged, power = tImGui.InputFloat(L('power') .. '##mfeMaterialPower', draft.Power,
+        0.1, 1, '%.2f', flags)
+    if powerChanged and power then draft.Power = math.max(0, power) end
+    tImGui.PopItemWidth()
+
+    local changed = not Material.equal(draft, current)
+    if changed then
+        tImGui.PushStyleColor(tImGui.Flags('ImGuiCol_Text'), {r = 1, g = 1, b = 0, a = 1})
+        tImGui.Text(L('unsaved_changes'))
+        tImGui.PopStyleColor(1)
+    end
+    tImGui.BeginDisabled(not changed or hasPendingTransform())
+    if tImGui.Button(L('apply_btn') .. '##mfeMaterialApply') then applyMaterialAction() end
+    tImGui.EndDisabled()
+    tImGui.SameLine()
+    tImGui.BeginDisabled(not changed)
+    if tImGui.Button(L('mfe_material_reset') .. '##mfeMaterialReset') then
+        State.materialDraft = Material.copy(current)
+    end
+    tImGui.EndDisabled()
+    tImGui.TreePop()
+end
+
 local function showTextureWorktree()
     if not openWorktree('texture', L('mfe_texture_worktree') .. '##mfeTextureWorktree') then return end
     if not State.asset then
@@ -4341,6 +4448,7 @@ local function showOperationsPanel()
         showNormalWorktree()
         showUvWorktree()
         showTextureWorktree()
+        showMaterialWorktree()
         showPrimitiveWorktree()
 
         tImGui.Separator()
@@ -4349,6 +4457,7 @@ local function showOperationsPanel()
         tImGui.BulletText(L('mfe_normals_pending'))
         tImGui.BulletText(L('mfe_uv_pending'))
         tImGui.BulletText(L('mfe_texture_pending'))
+        tImGui.BulletText(L('mfe_material_pending'))
         tImGui.TextWrapped(State.status)
     end
     tImGui.End()
@@ -4432,6 +4541,8 @@ function onInitScene()
     camera3d:setFar(9999999)
     State = {
         project = Model.new(),
+        materialDraft = nil,
+        binaryMaterial = nil,
         history = History.new(),
         projectPath = '',
         modified = false,

@@ -252,8 +252,9 @@ O projeto deve conter, no mínimo:
   trabalho;
 - histórico somente em memória, sem serializar a pilha inteira de Undo/Redo.
 
-O carregamento deve validar o schema, migrar versões conhecidas e rejeitar
-projetos incompletos sem substituir o projeto atual.
+O carregamento deve validar o schema e rejeitar projetos incompletos sem
+substituir o projeto atual. Durante este branch nao existe retrocompatibilidade
+nem migracao de projetos antigos.
 
 ### Instâncias renderizáveis por frame/subset
 
@@ -566,7 +567,7 @@ a geometria que deve ser carregada no preview. A mudanca e persistida no
 destino estiver sendo visualizado. O frame de origem deixa de recriar
 automaticamente essa instancia base durante a sincronizacao do projeto.
 
-O schema `mini-mbm-mesh-frame` esta na versao 4 e e estrito durante este branch
+O schema `mini-mbm-mesh-frame` esta na versao 5 e e estrito durante este branch
 de desenvolvimento. Nao ha
 retrocompatibilidade com projetos anteriores: arquivos com outra versao ou
 com `instance.frame`/`instance.subset` no lugar de `instance.destination` devem
@@ -623,6 +624,18 @@ As acoes podem atingir o subset atual, o frame atual ou todos os frames. A
 textura e aplicada na previsualizacao da mesh base, de subsets importados e de
 primitivas; o `Update Binary` tambem reaplica as sobrescritas antes da
 persistencia.
+
+### Worktree Material
+
+O worktree `Material` segue o padrao do MeshDebug, mas aplica o material ao
+projeto inteiro. Diffuse, Ambient, Specular, Emissive e Power ficam editaveis
+com controles de largura fixa e somente a acao `Apply` altera a previsualizacao
+e registra a operacao no historico. O valor inicial de `Specular` e
+`(60/255, 60/255, 60/255, 1)`.
+
+O material e persistido no `.mfmesh` e reaplicado tanto aos previews quanto ao
+`Update Binary`, incluindo projetos compostos somente por primitivas. O MSH
+exportado recebe o material global definido pelo projeto.
 
 O usuário deve poder importar uma mesh ou selecionar outra mesh carregada e
 escolher:
@@ -992,8 +1005,9 @@ O MVP será considerado funcional quando:
 6. **Meshes esqueléticas:** o preview de cada subset será estático e não
    carregará o esqueleto; a atualização do binário, entretanto, deve preservar
    skeleton, weights, animações e demais dados autoritativos.
-7. **Materiais por primitiva:** decidir se uma primitiva nasce com um material
-   único ou se o usuário pode criar subsets por face desde o primeiro passo.
+7. **Materiais por primitiva:** resolvido nesta fatia com um material global do
+   projeto, aplicado também ao export MSH. A separacao por face permanece fora
+   do escopo atual.
 8. **Padrão de seleção:** confirmar se o clique em uma face deve selecionar o
    subset inteiro no MVP ou se haverá seleção de face/aresta/vértice.
 9. **Revolução/extrusão:** definir o conjunto mínimo de edição de perfil e se o
