@@ -1278,6 +1278,11 @@ end
 local function updateSelectionMarkers()
     if not State.markerDirty then return end
     State.markerDirty = false
+    if State.openWorktree == 'capture' and State.capture and State.capture.active then
+        if State.selectedMarker then State.selectedMarker.visible = false end
+        if State.hoverMarker then State.hoverMarker.visible = false end
+        return
+    end
     local cache = State.project.selectedFrame > 0 and frameBounds(State.project.selectedFrame) or nil
     local selectedInstance = subsetSelectionActive() and
         Model.findInstance(State.project, State.project.selectedFrame, State.project.selectedSubset)
@@ -3620,6 +3625,7 @@ local function openWorktree(key, label)
             BinaryImport.CaptureVisual.destroy()
             State.capture.active = false
             State.capture.analysis = nil
+            State.markerDirty = true
         end
         if nextWorktree == 'transform' then
             normalizeSelection()
@@ -4773,6 +4779,7 @@ BinaryImport.CaptureVisual = BinaryImport.CaptureVisual or {}
 BinaryImport.CaptureVisual.destroy = function()
     local visual = State.captureVisual
     if not visual then return end
+    PrimitiveGizmo.destroy(visual.gizmoEntry)
     if visual.shape then visual.shape:destroy(); visual.shape = nil end
     if visual.line then visual.line:destroy(); visual.line = nil end
     visual.key = nil
@@ -4804,6 +4811,12 @@ BinaryImport.CaptureVisual.rebuild = function(volume)
     end
     visual.line:setColor(1, 0.75, 0.1, 1)
     visual.line.alwaysRender = true
+    visual.gizmoEntry = visual.gizmoEntry or {}
+    PrimitiveGizmo.rebuild(visual.gizmoEntry,
+        {minX = -volume.width * 0.5, minY = -volume.height * 0.5, minZ = -volume.depth * 0.5,
+         maxX = volume.width * 0.5, maxY = volume.height * 0.5, maxZ = volume.depth * 0.5},
+        {dx = volume.x, dy = volume.y, dz = volume.z, sx = 1, sy = 1, sz = 1,
+         rx = 0, ry = 0, rz = 0}, true)
     visual.key = key
 end
 
@@ -4861,6 +4874,7 @@ showCaptureWorktree = function()
     if active ~= (capture.active == true) then
         capture.active = active
         capture.analysis = nil
+        State.markerDirty = true
         if active then
             local bounds = boundsOfAsset(target.asset, target.sourceFrame, target.sourceSubset)
             if bounds then
@@ -5885,7 +5899,7 @@ function onInitScene()
             minFaces = 1,
             volume = {type = 'cube', x = 0, y = 0, z = 0, width = 100, height = 100, depth = 100},
         },
-        captureVisual = {shape = nil, line = nil, key = nil},
+        captureVisual = {shape = nil, line = nil, key = nil, gizmoEntry = {}},
     }
     -- Register the realtime UV shader before the first viewport interaction.
     -- Loading it lazily at checkbox time can race the first mesh shader load
@@ -5929,20 +5943,17 @@ function onTouchDown(key, x, y)
     if tImGui.IsAnyWindowHovered() then return end
     if key ~= 0 and key ~= 1 then return end
     if key == 0 and State.openWorktree == 'capture' and State.capture.active then
+        local axis = PrimitiveGizmo.hitTest(State.captureVisual.gizmoEntry, x, y)
         local volume = State.capture.volume
-        local ok, ox, oy, oz, dx, dy, dz = dpCall(mbm.getPickRay, x, y)
-        local bounds = {
-            minX = volume.x - volume.width * 0.5, minY = volume.y - volume.height * 0.5,
-            minZ = volume.z - volume.depth * 0.5, maxX = volume.x + volume.width * 0.5,
-            maxY = volume.y + volume.height * 0.5, maxZ = volume.z + volume.depth * 0.5,
-        }
-        if ok and rayBoundsDistance(ox, oy, oz, dx, dy, dz, bounds) then
-            local pointX, pointY, pointZ = BinaryImport.CaptureVisual.pointOnViewPlane(x, y, volume)
-            if pointX then
-                State.drag = {kind = 'capture_volume', button = key,
-                    initialVolume = Model.copy(volume), initialPoint = {x = pointX, y = pointY, z = pointZ}}
-                return
-            end
+        if axis and PrimitiveGizmo.beginDrag(State.captureVisual.gizmoEntry, axis, x, y, {
+                dx = volume.x, dy = volume.y, dz = volume.z,
+                sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0}) then
+            State.drag = {
+                kind = 'capture_volume', button = key,
+                initialVolume = Model.copy(volume),
+                gizmoDrag = State.captureVisual.gizmoEntry.tXformSubsetDrag,
+            }
+            return
         end
     end
     if key == 0 and State.openWorktree == 'primitive' then
@@ -5999,12 +6010,12 @@ function onTouchMove(key, x, y)
     State.mouseX, State.mouseY = x, y
     if State.drag and State.drag.kind == 'capture_volume' then
         local volume = State.capture.volume
-        local pointX, pointY, pointZ = BinaryImport.CaptureVisual.pointOnViewPlane(x, y, volume)
-        if pointX then
+        local dx, dy, dz = PrimitiveGizmo.updateDrag(State.drag.gizmoDrag, x, y, 0)
+        if dx then
             local initial = State.drag.initialVolume
-            volume.x = initial.x + pointX - State.drag.initialPoint.x
-            volume.y = initial.y + pointY - State.drag.initialPoint.y
-            volume.z = initial.z + pointZ - State.drag.initialPoint.z
+            volume.x = initial.x + dx
+            volume.y = initial.y + dy
+            volume.z = initial.z + dz
             State.capture.analysis = nil
             BinaryImport.CaptureVisual.rebuild(volume)
         end
