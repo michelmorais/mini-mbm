@@ -2820,6 +2820,13 @@ BinaryImport.suggestOutputName = function()
     return (primitiveNames[tonumber(primitiveKind)] or 'mesh') .. '-updated.msh'
 end
 
+BinaryImport.suggestProjectName = function()
+    local outputName = BinaryImport.suggestOutputName()
+    local stem = outputName:gsub('%.[mM][sS][hH]$', '')
+    stem = stem:gsub('[%-_]updated$', '')
+    return stem .. '-project.mfmesh'
+end
+
 local function buildPrimitiveBinaryAsset(instance)
     local buildOk, asset, buildError = dpCall(function()
         return PrimitiveOps.build(function() return meshDebug:new() end, instance.primitive)
@@ -3395,11 +3402,12 @@ local function showFileMenu()
     end
     if tImGui.MenuItem(L('mfe_save_project'), 'Ctrl+S', false, State.modified or State.projectPath ~= '') then
         local path = State.projectPath
-        if path == '' then path = mbm.saveFile('mesh-frame-project.mfmesh', 'mfmesh') end
+        if path == '' then path = mbm.saveFile(BinaryImport.suggestProjectName(), 'mfmesh') end
         if path then saveProject(path) end
     end
     if tImGui.MenuItem(L('mfe_save_project_as')) then
-        local path = mbm.saveFile(State.projectPath ~= '' and State.projectPath or 'mesh-frame-project.mfmesh', 'mfmesh')
+        local path = mbm.saveFile(State.projectPath ~= '' and State.projectPath or
+            BinaryImport.suggestProjectName(), 'mfmesh')
         if path then saveProject(path) end
     end
     tImGui.Separator()
@@ -5697,7 +5705,7 @@ function onKeyDown(key)
     if key == mbm.getKeyCode('N') then newProject()
     elseif key == mbm.getKeyCode('S') then
         local path = State.projectPath
-        if path == '' then path = mbm.saveFile('mesh-frame-project.mfmesh', 'mfmesh') end
+        if path == '' then path = mbm.saveFile(BinaryImport.suggestProjectName(), 'mfmesh') end
         if path then saveProject(path) end
     elseif key == mbm.getKeyCode('Z') then
         local project = History.undo(State.history, State.project)
