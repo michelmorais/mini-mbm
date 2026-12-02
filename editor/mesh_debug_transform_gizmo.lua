@@ -83,8 +83,9 @@ local function transformedBounds(minX,minY,minZ,maxX,maxY,maxZ,transform)
     return outMinX,outMinY,outMinZ,outMaxX,outMaxY,outMaxZ
 end
 
-function M.rebuild(entry,bounds,transform,visible)
+function M.rebuild(entry,bounds,transform,visible,options)
     if not visible or not bounds then M.destroy(entry); return end
+    options=options or {}
     local minX,minY,minZ=tonumber(bounds.minX),tonumber(bounds.minY),tonumber(bounds.minZ)
     local maxX,maxY,maxZ=tonumber(bounds.maxX),tonumber(bounds.maxY),tonumber(bounds.maxZ)
     if not minX or not minY or not minZ or not maxX or not maxY or not maxZ then
@@ -133,22 +134,31 @@ function M.rebuild(entry,bounds,transform,visible)
     local cy=(minY+maxY)*0.5
     local cz=(minZ+maxZ)*0.5
     local extent=math.max(maxX-minX,maxY-minY,maxZ-minZ)
-    local length=math.max(extent * 0.33,0.05)
-    local fingerprint=string.format('%.6g|%.6g|%.6g|%.6g',cx,cy,cz,length)
+    local lengthFactor=tonumber(options.lengthFactor) or 0.33
+    local length=math.max(extent * lengthFactor,0.05)
+    local alwaysOnTop=options.alwaysOnTop ~= false
+    local fingerprint=string.format('%.6g|%.6g|%.6g|%.6g|%s|%s',cx,cy,cz,length,
+        tostring(alwaysOnTop),tostring(options.alwaysOnTopPriority or ''))
     local gizmo=entry.tXformModernGizmo or {axes={}}
     entry.tXformModernGizmo=gizmo
     if gizmo.fingerprint==fingerprint then return end
+    gizmo.alwaysOnTop=alwaysOnTop
+    gizmo.alwaysOnTopPriority=tonumber(options.alwaysOnTopPriority)
     for name,axis in pairs(AXES) do
         local points={0,0,0,axis.x*length,axis.y*length,axis.z*length,
             axis.x*length,axis.y*length,axis.z*length,
             axis.x*length*0.88,axis.y*length*0.88,axis.z*length*0.88}
         local object=gizmo.axes[name]
         if object then object:set(points,1) else
-            object=line:new('3d',0,0,0); object:add(points); object.alwaysOnTop=true
+            object=line:new('3d',0,0,0); object:add(points)
             gizmo.axes[name]=object
         end
         object:setPos(cx,cy,cz)
         object:setColor(table.unpack(axis.color))
+        object.alwaysOnTop=gizmo.alwaysOnTop
+        if gizmo.alwaysOnTopPriority then
+            object.alwaysOnTopPriority=gizmo.alwaysOnTopPriority
+        end
         object.visible=true
     end
     gizmo.origin={x=cx,y=cy,z=cz}

@@ -4857,7 +4857,8 @@ BinaryImport.CaptureVisual.rebuild = function(volume)
             {minX = -volume.width * 0.5, minY = -volume.height * 0.5, minZ = -volume.depth * 0.5,
              maxX = volume.width * 0.5, maxY = volume.height * 0.5, maxZ = volume.depth * 0.5},
             {dx = volume.x, dy = volume.y, dz = volume.z, sx = 1, sy = 1, sz = 1,
-             rx = 0, ry = 0, rz = 0}, true)
+             rx = 0, ry = 0, rz = 0}, true,
+            {lengthFactor = 0.5, alwaysOnTop = true, alwaysOnTopPriority = 10})
         visual.key = key
         return
     end
@@ -4873,7 +4874,7 @@ BinaryImport.CaptureVisual.rebuild = function(volume)
     visual.shape = shape:new('3d', volume.x, volume.y, volume.z)
     visual.shape:create(BinaryImport.Capture.doubleSided(vertices), nil, 'mesh_frame_capture_volume')
     visual.shape:setColor(1, 0.65, 0.05, 0.12)
-    visual.shape.alwaysOnTop = true
+    visual.shape.alwaysOnTop = false
     visual.shape.alwaysRender = true
     visual.line = line:new('3d', volume.x, volume.y, volume.z)
     if volume.type == 'cube' then
@@ -4885,6 +4886,7 @@ BinaryImport.CaptureVisual.rebuild = function(volume)
         for _, points in ipairs(curvedLines or {}) do visual.line:add(points) end
     end
     visual.line:setColor(1, 0.75, 0.1, 1)
+    visual.line.alwaysOnTop = false
     visual.line.alwaysRender = true
     visual.shape:setScale(volume.width, volume.height, volume.depth)
     visual.line:setScale(volume.width, volume.height, volume.depth)
@@ -4893,7 +4895,8 @@ BinaryImport.CaptureVisual.rebuild = function(volume)
         {minX = -volume.width * 0.5, minY = -volume.height * 0.5, minZ = -volume.depth * 0.5,
          maxX = volume.width * 0.5, maxY = volume.height * 0.5, maxZ = volume.depth * 0.5},
         {dx = volume.x, dy = volume.y, dz = volume.z, sx = 1, sy = 1, sz = 1,
-         rx = 0, ry = 0, rz = 0}, true)
+         rx = 0, ry = 0, rz = 0}, true,
+        {lengthFactor = 0.5, alwaysOnTop = true, alwaysOnTopPriority = 10})
     visual.geometryKey, visual.key = geometryKey, key
 end
 
