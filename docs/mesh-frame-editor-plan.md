@@ -928,6 +928,8 @@ ao desabilitar o flag, confirmar a criacao ou fechar o worktree.
 - retirar da UI do MeshDebug os worktrees individuais já cobertos;
 - o worktree individual `Transform` fica removido do MeshDebug; a Bulk Window
   continua oferecendo transformações e aplicações para todos;
+- o worktree individual `Normals` também fica removido do MeshDebug; a Bulk
+  Window continua oferecendo remocao, adicao, flip e recomputacao para todos;
 - manter o Bulk Window funcional e coberto por regressão;
 - preservar links e mensagens de migração para o novo editor;
 - atualizar inventário de editores e documentação;

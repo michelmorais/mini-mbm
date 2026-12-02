@@ -3440,10 +3440,6 @@ function addMeshToTable(fileName,imageMeshProjectOwner,imageMeshRegion)
         tPickLeftExpanded    = {},
         tPickRightExpanded   = {},
         sOpenNode            = nil,
-        tNormalLineGood      = nil,
-        tNormalLineBad       = nil,
-        bNormalsVizDirty     = true,
-        sNormalVizCoordType  = nil,
         tPhysicsLine         = nil,
         bPhysicsVizDirty     = true,
         sPhysicsVizCoordType = nil,
@@ -3568,7 +3564,6 @@ function removeMeshFromTable(index)
         simplifyDiscardBackup(removed)
         transformDiscardUndo(removed)
         destroySplitCaptureIslandMarkers(removed)
-        destroyNormalVisualization(removed)
         destroyPhysicsVisualization(removed)
     end
     if wasSelected then
@@ -4111,108 +4106,6 @@ function computeGeoNormalsForSubset(meshD, f, s)
         if nx then geo[vi] = {x = nx, y = ny, z = nz} end
     end
     return geo
-end
-
--- Destroys tEntry's normal-visualization line objects (if any) and clears the fields.
-function destroyNormalVisualization(tEntry)
-    if tEntry.tNormalLineGood then tEntry.tNormalLineGood:destroy() end
-    if tEntry.tNormalLineBad then tEntry.tNormalLineBad:destroy() end
-    tEntry.tNormalLineGood = nil
-    tEntry.tNormalLineBad  = nil
-    tEntry.tNormalGeoCache = nil
-    tEntry.tNormalVertexCache = nil
-    tEntry.iNormalPreviewTotal = nil
-    tEntry.iNormalPreviewSegments = nil
-end
-
-NORMAL_PREVIEW_MAX_SEGMENTS = 500
-NORMAL_TABLE_PAGE_SIZE = 100
-
--- Rebuilds the two line objects that visualize frame-1's per-vertex normals: green where the
--- stored normal agrees with the geometric face normal (from triangle winding), red where it
--- opposes it. Works for any type that has normals (sprite/tile/mesh/etc all share the same
--- vertex/index buffer shape); only color-coded when the draw mode is 'TRIANGLES' (otherwise
--- every normal is drawn green/neutral, since face winding isn't well-defined). Lines are drawn
--- in whichever coord space the preview is currently using (2dw or 3d), matching bCameraMode3D.
-function rebuildNormalVisualization(tEntry, meshD)
-    destroyNormalVisualization(tEntry)
-    tEntry.bNormalsVizDirty = false
-    local info = tEntry.info or {}
-    if not info.hasNormal then return end
-
-    local okNS, nSubsets = dpCall(function() return meshD:getTotalSubset(1) end)
-    if not okNS or not nSubsets or nSubsets <= 0 then return end
-
-    local bounds = computeMeshVertexBoundsFrame1(meshD)
-    local diag = 50.0
-    if bounds then
-        diag = math.sqrt(bounds.width * bounds.width + bounds.height * bounds.height + bounds.depth * bounds.depth)
-    end
-    local lineLen = math.max(2.0, math.min(diag * 0.05, 500.0))
-
-    local okMode, modeDraw = dpCall(function() return meshD:getModeDraw() end)
-    local triOk = okMode and modeDraw == 'TRIANGLES'
-
-    local coordType = bCameraMode3D and '3d' or '2dw'
-    tEntry.sNormalVizCoordType = coordType
-    local is3D = coordType == '3d'
-    local lnGood = line:new(coordType, 0, 0, 0)
-    local lnBad  = line:new(coordType, 0, 0, 0)
-    lnGood:setColor(0, 1, 0)
-    lnBad:setColor(1, 0, 0)
-    local anySegment = false
-    local totalVertices = 0
-    for s = 1, nSubsets do
-        local okV, nV = dpCall(function() return meshD:getTotalVertex(1, s) end)
-        if okV and nV then totalVertices = totalVertices + nV end
-    end
-    local sampleStride = math.max(1, math.ceil(totalVertices / NORMAL_PREVIEW_MAX_SEGMENTS))
-    local globalVertexIndex, previewSegments = 0, 0
-    tEntry.tNormalGeoCache = {}
-    tEntry.tNormalVertexCache = {}
-
-    for s = 1, nSubsets do
-        local okV, nV = dpCall(function() return meshD:getTotalVertex(1, s) end)
-        if okV and nV and nV > 0 then
-            local okVerts, verts = dpCall(function() return meshD:getVertex(1, s, 1, nV) end)
-            if okVerts and verts then
-                local geo = triOk and computeGeoNormalsForSubset(meshD, 1, s) or nil
-                tEntry.tNormalVertexCache[s] = verts
-                tEntry.tNormalGeoCache[s] = geo or {}
-                for ii = 1, nV do
-                    globalVertexIndex = globalVertexIndex + 1
-                    local vd = verts[ii]
-                    local nx, ny, nz = normalizeVec3(vd.nx, vd.ny, vd.nz)
-                    if nx and (globalVertexIndex - 1) % sampleStride == 0 then
-                        local isBad = false
-                        if geo and geo[ii] then
-                            local g = geo[ii]
-                            local dot = nx * g.x + ny * g.y + nz * g.z
-                            isBad = dot <= 0
-                        end
-                        local target = isBad and lnBad or lnGood
-                        if is3D then
-                            target:add({vd.x, vd.y, vd.z, vd.x + nx * lineLen, vd.y + ny * lineLen, vd.z + nz * lineLen})
-                        else
-                            target:add({vd.x, vd.y, vd.x + nx * lineLen, vd.y + ny * lineLen})
-                        end
-                        anySegment = true
-                        previewSegments = previewSegments + 1
-                    end
-                end
-            end
-        end
-    end
-    tEntry.iNormalPreviewTotal = totalVertices
-    tEntry.iNormalPreviewSegments = previewSegments
-
-    if anySegment then
-        tEntry.tNormalLineGood = lnGood
-        tEntry.tNormalLineBad  = lnBad
-    else
-        lnGood:destroy()
-        lnBad:destroy()
-    end
 end
 
 -- Returns total face count across all frames/subsets, or 0 on error. Triangle-list meshes without
@@ -6311,13 +6204,11 @@ function simplifyRestoreBackup(tEntry, index)
         tUtil.showMessageWarn(tLang.L((backup.revertPrefix or 'simplify')..'_revert_failed'))
         return false
     end
-    destroyNormalVisualization(tEntry)
     destroyPhysicsVisualization(tEntry)
     tEntry.meshDebug = restored
     tEntry.modified = backup.modified
     tEntry.info = backup.info
     tEntry.tSimplifyState.report = nil
-    tEntry.bNormalsVizDirty = true
     tEntry.bPhysicsVizDirty = true
     local successKey=(backup.revertPrefix or 'simplify')..'_revert_success'
     simplifyDiscardBackup(tEntry)
@@ -6633,9 +6524,7 @@ function simplifyApplyCoroutine(tEntry, meshD, index)
     simplifyState.lastError = nil
     tEntry.meshDebug = workingMesh
     tEntry.modified = true
-    tEntry.bNormalsVizDirty = true
     tEntry.bPhysicsVizDirty = true
-    destroyNormalVisualization(tEntry)
     destroyPhysicsVisualization(tEntry)
     if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
     local successKey=simplifyState.repairOnly and 'cgal_repair_success_fmt' or simplifyState.mode=='remesh' and 'cgal_remesh_success_fmt' or 'simplify_success_fmt'
@@ -6775,7 +6664,6 @@ function transformRestoreUndo(tEntry, index)
         tUtil.showMessageWarn(tLang.L('transform_undo_failed'))
         return false
     end
-    destroyNormalVisualization(tEntry)
     destroyPhysicsVisualization(tEntry)
     tEntry.meshDebug = restored
     tEntry.modified = undo.modified
@@ -6790,7 +6678,6 @@ function transformRestoreUndo(tEntry, index)
             tEntry.normalGenerator.applied=nil
         end
     end
-    tEntry.bNormalsVizDirty = true
     tEntry.bPhysicsVizDirty = true
     transformDiscardUndo(tEntry)
     if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
@@ -6820,9 +6707,7 @@ function splitCaptureRevert(tEntry, index)
         tEntry.tSplitCapture.lastFrames = backup.lastFrames
     end
     splitCaptureDiscardBackup(tEntry)
-    destroyNormalVisualization(tEntry)
     destroyPhysicsVisualization(tEntry)
-    tEntry.bNormalsVizDirty = true
     tEntry.bPhysicsVizDirty = true
     if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
     tUtil.showMessage(tLang.L('revert_last_capture_success'), 5)
@@ -7327,7 +7212,6 @@ function splitCaptureCommitAnalysis(tEntry, meshD, index, sp, resolved)
     tEntry.info = workingEntry.info
     tEntry.tSplitCapturedSignatures = workingEntry.tSplitCapturedSignatures
     tEntry.modified = true
-    tEntry.bNormalsVizDirty = true
     tEntry.bPhysicsVizDirty = true
     iLastPreviewedIndex = 0
     sp.lastFaces, sp.lastFrames = faces, framesOrError
@@ -8586,225 +8470,6 @@ function collectAnimFrameErrors(tEntry)
     return #errors > 0 and table.concat(errors, '\n') or nil
 end
 
--- Renders one row's NX/NY/NZ DragFloats + status + Flip/Recompute buttons for local vertex
--- `v` of subset (1, s). `geo` is the (possibly nil) result of computeGeoNormalsForSubset for
--- this subset, reused for every row so it is computed once per subset per frame, not per row.
-function showNormalVertexRow(tEntry, meshD, index, s, v, geo, triOk, vertices)
-    local vd = vertices and vertices[v]
-    if not vd then
-        local okVd, loaded = dpCall(function() return meshD:getVertex(1, s, v) end)
-        if not okVd or not loaded then return end
-        vd = loaded
-        if vertices then vertices[v] = vd end
-    end
-    local rid = index .. '-' .. s .. '-' .. v
-
-    tImGui.TableNextRow()
-    tImGui.TableNextColumn()
-    tImGui.Text(tostring(v))
-
-    local function commitNormal(nx, ny, nz)
-        vd.nx, vd.ny, vd.nz = nx, ny, nz
-        dpCall(function() meshD:setVertex(1, s, v, vd) end)
-        tEntry.modified = true
-        tEntry.bNormalsVizDirty = true
-        if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
-    end
-
-    tImGui.PushItemWidth(52)
-    tImGui.TableNextColumn()
-    local chgX, nx = tImGui.DragFloat('##nx-' .. rid, vd.nx, 0.01, 0, 0, '%.2f')
-    tImGui.TableNextColumn()
-    local chgY, ny = tImGui.DragFloat('##ny-' .. rid, vd.ny, 0.01, 0, 0, '%.2f')
-    tImGui.TableNextColumn()
-    local chgZ, nz = tImGui.DragFloat('##nz-' .. rid, vd.nz, 0.01, 0, 0, '%.2f')
-    tImGui.PopItemWidth()
-    if chgX or chgY or chgZ then
-        commitNormal(chgX and nx or vd.nx, chgY and ny or vd.ny, chgZ and nz or vd.nz)
-    end
-
-    -- Status + Flip/Recompute share one narrow column so the table stays compact.
-    tImGui.TableNextColumn()
-    local snx, sny, snz = normalizeVec3(vd.nx, vd.ny, vd.nz)
-    if not snx then
-        tImGui.TextDisabled(tLang.L('normal_status_zero'))
-    elseif geo and geo[v] then
-        local g = geo[v]
-        local dot = snx * g.x + sny * g.y + snz * g.z
-        if dot > 0 then
-            tImGui.PushStyleColor('ImGuiCol_Text', {r = 0.3, g = 1, b = 0.3, a = 1})
-            tImGui.Text(tLang.L('normal_status_ok'))
-        else
-            tImGui.PushStyleColor('ImGuiCol_Text', {r = 1, g = 0.3, b = 0.3, a = 1})
-            tImGui.Text(tLang.L('normal_status_flipped'))
-        end
-        tImGui.PopStyleColor(1)
-    else
-        tImGui.TextDisabled('-')
-    end
-    tImGui.SameLine()
-    if tImGui.Button(tLang.L('normal_flip_short') .. '##nflip-' .. rid) then
-        commitNormal(-vd.nx, -vd.ny, -vd.nz)
-    end
-    if tImGui.IsItemHovered(0) then
-        tImGui.BeginTooltip()
-        tImGui.Text(tLang.L('normal_flip'))
-        tImGui.EndTooltip()
-    end
-    if triOk and geo and geo[v] then
-        tImGui.SameLine()
-        if tImGui.Button(tLang.L('normal_apply_short') .. '##nrecalc-' .. rid) then
-            tMeshNormals.preview.begin({{entry=tEntry,index=index}},tEntry,1,s,v,nil,dpCall)
-        end
-        if tImGui.IsItemHovered(0) then
-            tImGui.BeginTooltip()
-            tImGui.Text(tLang.L(tMeshNormals.label(tEntry.normalMethod)))
-            tImGui.EndTooltip()
-        end
-    end
-end
-
--- Renders the per-subset header (bulk Flip/Recompute buttons + a scrollable vertex table)
--- for frame 1, subset s. Only called when meshType == 'mesh' and info.hasNormal.
-function showNormalSubsetEditor(tEntry, meshD, index, s, triOk)
-    local vertices = (tEntry.tNormalVertexCache or {})[s]
-    local nV = vertices and #vertices or nil
-    if not nV then
-        local okNV, loadedCount = dpCall(function() return meshD:getTotalVertex(1, s) end)
-        if not okNV then return end
-        nV = loadedCount
-    end
-    if not nV or nV <= 0 then return end
-
-    local label = string.format('%s %d (%d)', tLang.L('normal_subset_label'), s, nV)
-    if not tImGui.TreeNodeEx(label .. '##nsub-' .. index .. '-' .. s, 0) then return end
-
-    local geo = (tEntry.tNormalGeoCache or {})[s]
-    if not geo then
-        geo = triOk and computeGeoNormalsForSubset(meshD, 1, s) or {}
-        tEntry.tNormalGeoCache = tEntry.tNormalGeoCache or {}
-        tEntry.tNormalGeoCache[s] = geo
-    end
-    if not vertices then
-        local okVerts, loaded = dpCall(function() return meshD:getVertex(1, s, 1, nV) end)
-        vertices = (okVerts and loaded) or {}
-        tEntry.tNormalVertexCache = tEntry.tNormalVertexCache or {}
-        tEntry.tNormalVertexCache[s] = vertices
-    end
-
-    local function bulkUpdate(fn)
-        local changed=0
-        for v = 1, nV do
-            local vd = vertices[v]
-            if vd then
-                local nx, ny, nz = fn(v, vd, geo[v])
-                if nx then
-                    vd.nx, vd.ny, vd.nz = nx, ny, nz
-                    local ok=dpCall(function() meshD:setVertex(1, s, v, vd) end)
-                    if ok then changed=changed+1 end
-                end
-            end
-        end
-        tUtil.showMessage(string.format(tLang.L('normal_changed_fmt'),changed),4)
-        if changed==0 then return end
-        tEntry.modified = true
-        tEntry.bNormalsVizDirty = true
-        if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
-    end
-
-    if triOk then tMeshNormals.draw(tImGui,tLang,tEntry,'normalMethod-'..index..'-'..s) end
-    if tImGui.Button(tLang.L('normal_flip_all') .. '##nflipall-' .. index .. '-' .. s) then
-        bulkUpdate(function(v, vd) return -vd.nx, -vd.ny, -vd.nz end)
-    end
-    if triOk then
-        tImGui.SameLine()
-        if tImGui.Button(tLang.L('normal_apply_all') .. '##nrecalcall-' .. index .. '-' .. s) then
-            tMeshNormals.preview.begin({{entry=tEntry,index=index}},tEntry,1,s,nil,nil,dpCall)
-        end
-    end
-
-    -- ImGui still processes every submitted widget on every frame, even though the vertex data is
-    -- cached. Keep each expanded subset bounded so large meshes do not stall the editor.
-    tEntry.tNormalTablePages = tEntry.tNormalTablePages or {}
-    local totalPages = math.max(1, math.ceil(nV / NORMAL_TABLE_PAGE_SIZE))
-    local page = math.max(1, math.min(tEntry.tNormalTablePages[s] or 1, totalPages))
-
-    if totalPages > 1 then
-        tImGui.BeginDisabled(page <= 1)
-        if tImGui.Button(tLang.L('normal_page_previous') .. '##nprev-' .. index .. '-' .. s) then
-            page = page - 1
-        end
-        tImGui.EndDisabled()
-        tImGui.SameLine()
-        tImGui.BeginDisabled(page >= totalPages)
-        if tImGui.Button(tLang.L('normal_page_next') .. '##nnext-' .. index .. '-' .. s) then
-            page = page + 1
-        end
-        tImGui.EndDisabled()
-    end
-
-    page = math.max(1, math.min(page, totalPages))
-    tEntry.tNormalTablePages[s] = page
-    local firstVertex = (page - 1) * NORMAL_TABLE_PAGE_SIZE + 1
-    local lastVertex = math.min(nV, firstVertex + NORMAL_TABLE_PAGE_SIZE - 1)
-    if totalPages > 1 then
-        tImGui.SameLine()
-        tImGui.TextDisabled(string.format(tLang.L('normal_page_fmt'),
-            page, totalPages, firstVertex, lastVertex, nV))
-    end
-
-    -- Kept intentionally narrow (Idx + NX/NY/NZ + one combined Status/Actions column) so the
-    -- whole table fits inside the Mesh Tree window's default ~350px width; ScrollX is a safety
-    -- net if the window is narrower still or a translation makes the status text wider.
-    local tblFlags = tImGui.Flags('ImGuiTableFlags_Borders', 'ImGuiTableFlags_ScrollY',
-        'ImGuiTableFlags_ScrollX', 'ImGuiTableFlags_RowBg')
-    local listH = math.min((lastVertex - firstVertex + 1) * 24 + 30, 260)
-    if tImGui.BeginTable('nsubTbl-' .. index .. '-' .. s, 5, tblFlags, {x = 0, y = listH}) then
-        tImGui.TableSetupScrollFreeze(0, 1)
-        tImGui.TableSetupColumn(tLang.L('normal_col_idx'), tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 30)
-        tImGui.TableSetupColumn('NX', tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 56)
-        tImGui.TableSetupColumn('NY', tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 56)
-        tImGui.TableSetupColumn('NZ', tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 56)
-        tImGui.TableSetupColumn(tLang.L('normal_col_status'), tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 110)
-        tImGui.TableHeadersRow()
-        for v = firstVertex, lastVertex do
-            showNormalVertexRow(tEntry, meshD, index, s, v, geo, triOk, vertices)
-        end
-        tImGui.EndTable()
-    end
-
-    tImGui.TreePop()
-end
-
--- Draws the per-vertex normal viewer/editor for frame 1 of any entry that has normals:
--- auto-builds the line visualization while the Normals node is open, and lists every subset's
--- vertices with inline nx/ny/nz editing plus Flip/Recompute actions.
-function showNormalsEditor(tEntry, meshD, index)
-    if not (tEntry.info or {}).hasNormal then return end
-
-    local wantCoordType = bCameraMode3D and '3d' or '2dw'
-    if not tEntry.tNormalLineGood or tEntry.bNormalsVizDirty or tEntry.sNormalVizCoordType ~= wantCoordType then
-        rebuildNormalVisualization(tEntry, meshD)
-    end
-
-    local okMode, modeDraw = dpCall(function() return meshD:getModeDraw() end)
-    local triOk = okMode and modeDraw == 'TRIANGLES'
-    if not triOk then
-        tImGui.TextDisabled(tLang.L('normal_non_triangle_note'))
-    end
-    if (tEntry.iNormalPreviewTotal or 0) > (tEntry.iNormalPreviewSegments or 0) then
-        tImGui.TextDisabled(string.format(tLang.L('normal_preview_sampled_fmt'),
-            tEntry.iNormalPreviewSegments or 0, tEntry.iNormalPreviewTotal or 0))
-    end
-
-    local okNS, nSubsets = dpCall(function() return meshD:getTotalSubset(1) end)
-    if okNS and nSubsets then
-        for s = 1, nSubsets do
-            showNormalSubsetEditor(tEntry, meshD, index, s, triOk)
-        end
-    end
-end
-
 function applyGeneratedNormalMap(entry,index,asset,info,project)
     local ok=transformApplyUndoable(entry,entry.meshDebug,function()
         entry.meshDebug=asset;entry.info=info
@@ -8816,8 +8481,8 @@ function applyGeneratedNormalMap(entry,index,asset,info,project)
         return true
     end)
     if not ok then return false end
-    destroyNormalVisualization(entry);destroyPhysicsVisualization(entry)
-    entry.bNormalsVizDirty=true;entry.bPhysicsVizDirty=true
+    destroyPhysicsVisualization(entry)
+    entry.bPhysicsVizDirty=true
     entry.normalMapAuthoring=nil;entry.modified=true
     if index==iSelectedMeshIndex then iLastPreviewedIndex=0 end
     return true
@@ -8859,51 +8524,6 @@ function showMeshOptions(tEntry, index)
         tImGui.TreePop()
     end
 
-    if openNode(tEntry, 'normals', tLang.L("normals_label"), 0, 'normals-' .. index) then
-        if info and info.hasNormal then
-            tImGui.TextDisabled('Has normals')
-        else
-            tImGui.TextDisabled('No normals')
-        end
-        if tImGui.Button(tLang.L("remove_normals") .. '##' .. index) then
-            local nVertices = 0
-            if info and info.hasNormal then
-                nVertices = getMeshTotalVertices(meshD)
-            end
-            meshD:removeNormals()
-            if tEntry.info then tEntry.info.hasNormal = false end
-            tEntry.modified = true
-            tEntry.bNormalsVizDirty = true
-            if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
-            if nVertices > 0 then
-                local bytesSaved = nVertices * 12  -- 3 floats per normal
-                tUtil.showMessage(string.format('Removed normals: %s\n%d vertices (~%s saved)', shortName, nVertices, formatBytes(bytesSaved)), 5)
-            else
-                tUtil.showMessage('Removed normals: ' .. shortName, 4)
-            end
-        end
-        tImGui.SameLine()
-        tImGui.BeginDisabled(info and info.hasNormal or false)
-        if tImGui.Button(tLang.L("add_normals") .. '##' .. index) then
-            local nVertices = getMeshTotalVertices(meshD)
-            meshD:addNormals()
-            if tEntry.info then tEntry.info.hasNormal = true end
-            tEntry.modified = true
-            tEntry.bNormalsVizDirty = true
-            if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
-            if nVertices > 0 then
-                tUtil.showMessage(string.format('Added normals: %s\n%d vertices', shortName, nVertices), 4)
-            else
-                tUtil.showMessage('Added normals: ' .. shortName, 4)
-            end
-        end
-        tImGui.EndDisabled()
-        showNormalsEditor(tEntry, meshD, index)
-        tImGui.TreePop()
-    elseif tEntry.tNormalLineGood or tEntry.tNormalLineBad then
-        destroyNormalVisualization(tEntry)
-    end
-
     -- Visualization only (list the shape types present) plus a "Reset physics to" shortcut --
     -- actually editing/authoring individual shapes stays in physic_editor.lua's own "Edit Physics"
     -- window, which is the only place with the primitive-by-primitive editing UI.
@@ -8929,9 +8549,8 @@ function showMeshOptions(tEntry, index)
             end
         end
         local tPhysics = tEntry.tPhysicsCache
-        -- Same rebuild-on-mismatch pattern as showNormalsEditor/rebuildNormalVisualization: the
-        -- 2D/3D toggle (bCameraMode3D) changes the coord space the wireframe line must be created
-        -- in, so a stale line built under the previous mode has to be thrown away and redrawn.
+        -- The 2D/3D toggle changes the coord space the wireframe line must be created in, so a
+        -- stale line built under the previous mode has to be thrown away and redrawn.
         local wantCoordType = bCameraMode3D and '3d' or '2dw'
         if not tEntry.tPhysicsLine or tEntry.bPhysicsVizDirty or tEntry.sPhysicsVizCoordType ~= wantCoordType then
             rebuildPhysicsVisualization(tEntry, meshD, tPhysics)
@@ -10430,8 +10049,7 @@ local function applyAllAddNormals(sType)
 end
 
 -- Applies fnNormal(vd, geoNormal) -> nx, ny, nz (or nil to leave the vertex untouched) to every
--- vertex across every frame and subset of meshD. Unlike showNormalSubsetEditor's bulkUpdate
--- (frame 1, one subset, triggered from the Mesh Tree), this walks the whole mesh so the "Apply
+-- vertex across every frame and subset of meshD. This walks the whole mesh so the "Apply
 -- to All" bulk operation covers every animation frame, matching how removeNormals()/addNormals()
 -- already behave. geoNormal is only computed (via computeGeoNormalsForSubset) when needGeo is
 -- true and the subset's draw mode is TRIANGLES; it's nil otherwise.
@@ -10483,7 +10101,6 @@ local function applyAllFlipNormalsBulk(sType)
         end
         totalVertices = totalVertices + count
         tEntry.modified = true
-        tEntry.bNormalsVizDirty = true
         return 'success'
     end)
     if totalVertices > 0 then
@@ -10542,8 +10159,6 @@ local function applyAllTransform(sType, sMode)
             tEntry.modified = true
             tEntry.bPhysicsVizDirty = true
             if sMode == 'invert' then
-                destroyNormalVisualization(tEntry)
-                tEntry.bNormalsVizDirty = true
             end
             return 'success'
         end
@@ -10602,8 +10217,7 @@ local PHYSICS_BOX_EDGES = {
 }
 
 -- Appends every edge of an axis-aligned box (8 corners, already absolute-positioned) to `ln`, one
--- 3D segment per `line:add()` call (same one-segment-per-call convention as
--- rebuildNormalVisualization above).
+-- 3D segment per `line:add()` call.
 local function addBoxWireframe3d(ln, corners)
     for _, e in ipairs(PHYSICS_BOX_EDGES) do
         local p1, p2 = corners[e[1]], corners[e[2]]
@@ -10718,16 +10332,14 @@ local function addPhysicsShapeWireframe(ln, shape, is3D)
     end
 end
 
--- Destroys tEntry's physics-visualization line (if any) and clears the field. Same shape as
--- destroyNormalVisualization above.
+-- Destroys tEntry's physics-visualization line (if any) and clears the field.
 function destroyPhysicsVisualization(tEntry)
     if tEntry.tPhysicsLine then tEntry.tPhysicsLine:destroy() end
     tEntry.tPhysicsLine = nil
 end
 
 -- Rebuilds the wireframe line that visualizes every physics shape on frame 1. Drawn in whichever
--- coord space the preview is currently using (2dw or 3d), matching bCameraMode3D -- same
--- rebuild-on-mismatch pattern as rebuildNormalVisualization above.
+-- coord space the preview is currently using (2dw or 3d), matching bCameraMode3D.
 PHYSICS_PREVIEW_MAX_SHAPES = 200
 
 function rebuildPhysicsVisualization(tEntry, meshD, cachedPhysics)
@@ -11814,7 +11426,6 @@ function showImageMeshProjectTree(tToRemove,tProjectsToRemove)
                         tImGui.TreePop()
                     else
                         if isSelected then iSelectedMeshIndex=0 end
-                        if entry.tNormalLineGood or entry.tNormalLineBad then destroyNormalVisualization(entry) end
                         if entry.tPhysicsLine then destroyPhysicsVisualization(entry) end
                         destroySplitCaptureIslandMarkers(entry)
                     end
@@ -11899,9 +11510,6 @@ function showMeshTreeWindow()
                     tImGui.TreePop()
                 else
                     if i == iSelectedMeshIndex then iSelectedMeshIndex = 0 end
-                    if tEntry.tNormalLineGood or tEntry.tNormalLineBad then
-                        destroyNormalVisualization(tEntry)
-                    end
                     if tEntry.tPhysicsLine then destroyPhysicsVisualization(tEntry) end
                     destroySplitCaptureIslandMarkers(tEntry)
                 end
