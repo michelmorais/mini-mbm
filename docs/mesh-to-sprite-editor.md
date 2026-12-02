@@ -1,73 +1,173 @@
 # Mesh to Sprite
 
-O **Mesh to Sprite / Mesh para Sprite** converte animações de meshes 3D em sprites 2D `.spt` acompanhados de imagens PNG. Está disponível no menu dos launchers desktop.
+**Mesh to Sprite** converts 3D mesh animations into 2D `.spt` sprites together
+with PNG images. It is available from the desktop launcher menus.
 
-Exemplo de execução no Linux, a partir da raiz do repositório:
+Example invocation from the repository root on Linux:
 
 ```sh
 bin/debug/linux_x86/mini-mbm --scene editor/mesh_to_sprite_editor.lua \
   --disable_select_monitor --nosplash -w 1400 -h 1000
 ```
 
-Requer build com Lua e ImGui (`-DUSE_ALL=1`). No Windows e no macOS, usar o launcher ou o executável correspondente à plataforma, passando o mesmo script.
+The editor requires Lua and ImGui (`-DUSE_ALL=1`). On Windows and macOS, use
+the launcher or the platform executable with the same script.
 
-## Uso
+## Usage
 
-1. Em **Carregar / substituir mesh**, escolher um `.msh` ou `.mbm`.
-2. Selecionar a animação estática, seu modo e intervalo entre frames. No modo pausado, escolher o frame base. Em **Combinar com**, selecionar Nenhuma, Articulada ou Esquelética e o clip correspondente. Para ChompBot, escolher **bite**, a segunda animação articulada. Ao selecionar a animação, o nome de saída recebe o nome do clip combinado, ou o da animação estática quando não há combinação; a sugestão é limitada a 31 bytes sem cortar caracteres UTF-8 e pode ser editada antes da captura. Reabrir o projeto preserva o nome personalizado.
-3. Ajustar o intervalo de captura e a quantidade de quadros. **Ciclo** é inicializado a partir do modo de repetição da animação selecionada (por exemplo, desabilitado para ChompBot/bite), mas pode ser alterado manualmente e é preservado ao reabrir o projeto. Controla a repetição da prévia e do sprite exportado. Quando habilitado, exclui a extremidade final; desmarcado inclui as duas extremidades quando há mais de um quadro. A duração de exibição de cada quadro no sprite é editável separadamente.
-4. Ajustar posição, rotação em graus e escala da mesh. **Animar transformação da mesh** habilita os valores finais de posição, rotação e escala, interpolados durante a prévia e a captura. Os dois painéis à direita controlam separadamente a órbita da câmera e a luz. A câmera oferece posição, foco, distância, rolagem e planos de corte; a luz oferece direção, ambiente, cor direcional e posição/raio/cor de uma luz pontual.
-5. Em **Opções de imagem**, ajustar a largura e altura do PNG em pixels, o tamanho do frame em unidades da engine, o pivô e o fundo RGBA. **Frame acompanha a imagem** começa habilitado; desmarcar permite editar largura/altura do frame independentemente da resolução. **Manter proporção da imagem** também começa habilitado e ajusta a outra dimensão do frame. Desabilitá-lo permite esticamento, sinalizado por um aviso quando as proporções diferem. Alpha zero produz fundo transparente.
-6. **Mostrar pivô** desenha um ponto amarelo nas prévias, sem gravá-lo nas imagens. O padrão `(0.5, 0.5)` é o centro; X cresce da esquerda para a direita e Y de cima para baixo, entre 0 e 1. O xadrez e o ponto pertencem apenas à interface.
-7. Usar a linha do tempo para conferir a pose e **Capturar quadros** para gerar a sequência. A captura pode ser cancelada. Mudanças que afetam a imagem invalidam a captura anterior.
-8. Conferir os quadros pelo seletor e usar **Exportar sprite**. O diálogo sugere o nome da mesh com extensão `.spt`; após exportar, reutiliza o destino escolhido até substituir a mesh. O `.spt` validado é acompanhado de PNGs com nomes exclusivos, no mesmo diretório. Manter esse conjunto junto ao mover o sprite para o jogo. A segunda prévia permite reproduzir o sprite efetivamente recarregado.
+1. Under **Load / replace mesh**, choose an `.msh` or `.mbm` file.
+2. Select the static animation, its mode and the frame interval. In paused mode,
+   choose the base frame. Under **Combine with**, choose None, Articulated or
+   Skeletal and the corresponding clip. For ChompBot, choose **bite**, the
+   second articulated animation. When an animation is selected, the output name
+   uses the combined clip name, or the static animation name when there is no
+   combination. The suggestion is limited to 31 bytes without cutting UTF-8
+   characters and can be edited before capture. Reopening the project preserves
+   the custom name.
+3. Adjust the capture interval and frame count. **Loop** is initialized from the
+   repeat mode of the selected animation, for example disabled for ChompBot/
+   bite, but can be changed manually and is preserved when reopening. It
+   controls repetition of the preview and exported sprite. When enabled, the
+   final endpoint is excluded; when disabled, both endpoints are included when
+   there is more than one frame. Each sprite frame's display duration can be
+   edited separately.
+4. Adjust mesh position, rotation in degrees and scale. **Animate mesh
+   transform** enables final position, rotation and scale values interpolated
+   during preview and capture. The two right-side panels independently control
+   camera orbit and lighting. The camera provides position, focus, distance,
+   roll and clipping planes; the light provides direction, ambient color,
+   directional color and point-light position, radius and color.
+5. Under **Image options**, adjust PNG width and height in pixels, frame size in
+   engine units, pivot and RGBA background. **Frame follows image** starts
+   enabled; disabling it allows frame width/height to be edited independently of
+   image resolution. **Keep image aspect ratio** also starts enabled and adjusts
+   the other frame dimension. Disabling it allows stretching, indicated by a
+   warning when the proportions differ. Alpha zero produces a transparent
+   background.
+6. **Show pivot** draws a yellow point in previews without writing it to the
+   images. The default `(0.5, 0.5)` is the center; X grows from left to right
+   and Y from top to bottom, between 0 and 1. The checkerboard and point belong
+   only to the interface.
+7. Use the timeline to inspect the pose and **Capture frames** to generate the
+   sequence. Capture can be cancelled. Changes that affect the image invalidate
+   the previous capture.
+8. Review frames with the selector and use **Export sprite**. The dialog
+   suggests the mesh name with the `.spt` extension and reuses the chosen
+   destination until the mesh is replaced. The validated `.spt` is accompanied
+   by uniquely named PNGs in the same directory. Keep this set together when
+   moving the sprite to the game. The second preview plays the effectively
+   reloaded sprite.
 
-A prévia ocupa o espaço central disponível até o rodapé e se adapta ao tamanho da janela. A imagem ao vivo preserva a proporção do PNG; o quadro capturado é mostrado na proporção do frame, permitindo perceber eventual esticamento. A prévia do sprite exportado representa a última exportação.
+The preview occupies the available central area and adapts to the window size.
+The live image preserves the PNG aspect ratio; the captured frame is shown at
+the frame aspect ratio so stretching is visible. The exported-sprite preview
+represents the latest export.
 
-Alterar tamanho do frame ou pivô não exige recapturar: os novos valores são usados na próxima exportação. Alterar a resolução da imagem exige nova captura.
+Changing frame size or pivot does not require recapture: the new values are used
+on the next export. Changing image resolution requires a new capture.
 
-**Projeto** é um menu superior com Novo, Abrir, Salvar e Salvar como, incluindo Ctrl+N, Ctrl+O e Ctrl+S. Há confirmação para descartar alterações nesses comandos. O menu Idioma alterna português/inglês.
+**Project** is a top menu with New, Open, Save and Save As, including Ctrl+N,
+Ctrl+O and Ctrl+S. These commands confirm before discarding changes. The
+Language menu switches between Portuguese and English.
 
-## Projeto e dependências
+## Project and dependencies
 
-O esquema do projeto é versão 3. O arquivo `.mesh2sprite` contém uma receita Lua versionada, com seleção das animações, amostragem, transformação, câmera, iluminação, skinning, resolução, fundo, pivô e opções de saída. Não contém imagens capturadas nem a mesh original. Pode ser salvo antes da captura.
+The project schema is version 3. The `.mesh2sprite` file contains a versioned
+Lua recipe with animation selection, sampling, transform, camera, lighting,
+skinning, resolution, background, pivot and output options. It does not contain
+captured images or the original mesh. It can be saved before capture.
 
-Ao salvar, referências dentro do diretório do projeto são relativas; outras permanecem absolutas. Ao reabrir, os caminhos relativos são resolvidos a partir do projeto. A mesh e suas texturas continuam necessárias. A assinatura da mesh permite avisar quando o conteúdo de origem mudou; texturas externas não têm assinatura própria. Se a origem não puder ser carregada, a receita permanece aberta e o botão de substituir mesh permite localizar outra fonte. Revise as seleções após substituir a origem.
+When saving, references inside the project directory are relative; other paths
+remain absolute. When reopening, relative paths are resolved from the project.
+The mesh and its textures remain required. A mesh signature can warn when the
+source content changes; external textures have no independent signature. If the
+source cannot be loaded, the recipe remains open and the replace-mesh button
+can locate another source. Review the selections after replacing the source.
 
-Os PNGs intermediários são temporários e removidos ao recapturar, trocar projeto ou sair normalmente. Os PNGs finais são dependências permanentes do `.spt`. Reexportações usam novos nomes para preservar a exportação anterior até a publicação do novo arquivo; imagens de exportações antigas não são apagadas automaticamente.
+Intermediate PNGs are temporary and are removed when recapturing, changing
+projects or exiting normally. Final PNGs are permanent `.spt` dependencies.
+Re-exports use new names to preserve the previous export until the new file is
+published; images from old exports are not deleted automatically.
 
-## Animação e renderização
+## Animation and rendering
 
-A animação estática escolhe o frame da mesh. O editor congela esse frame usando `setIndexFrame` e posiciona o player articulado/esquelético no tempo correspondente. A combinação segue o renderizador da engine, inclusive as restrições dos assets e dos backends. Os modos estáticos são Pausada, Crescente, Crescente com loop, Decrescente, Decrescente com loop, Recursiva e Recursiva com loop.
+Static animation selects a mesh frame. The editor freezes that frame with
+`setIndexFrame` and positions the articulated/skeletal player at the matching
+time. Combination follows the engine renderer, including asset and backend
+constraints. Static modes are Paused, Growing, Growing Loop, Decreasing,
+Decreasing Loop, Recursive and Recursive Loop.
 
-A transformação animada é aplicada à mesh inteira, combinada com a animação estática/articulada/esquelética existente. A interpolação é linear em cada eixo: posição e escala em suas unidades habituais, rotação em graus, sem escolher o caminho angular mais curto. Assim, 0 a 180 produz meia volta e 0 a 720 produz duas voltas. O primeiro quadro usa os valores iniciais e o último os finais. Com **Ciclo**, a animação interna continua excluindo o instante final, mas a transformação chega ao destino no último instante amostrado e a prévia mantém esse valor até reiniciar; as poses inicial/final devem coincidir se for desejada uma transição contínua no retorno. Capturas com um único quadro ou intervalo de tempo zero usam a transformação inicial. As duas passagens preto/branco de um quadro compartilham exatamente a mesma pose e transformação.
+Animated transformation is applied to the whole mesh and combined with the
+existing static/articulated/skeletal animation. Interpolation is linear on each
+axis: position and scale use their usual units, and rotation uses degrees
+without choosing the shortest angular path. Thus 0 to 180 makes a half turn and
+0 to 720 makes two turns. The first frame uses initial values and the last uses
+final values. With **Loop**, the internal animation still excludes the final
+instant, but the transform reaches its destination at the last sampled instant
+and the preview keeps that value until restarting; initial/final poses should
+match if a seamless return is desired. Captures with one frame or zero duration
+use the initial transform. The two black/white passes of a frame share exactly
+the same pose and transform.
 
-O intervalo selecionado usa segundos desde o início da reprodução. Na articulada, a velocidade do clip é aplicada ao tempo; na esquelética, a velocidade é a padrão. O modo recursivo percorre a sequência nos dois sentidos sem repetir as extremidades. A captura de uma ação única preserva a pose final do clip, em vez de substituí-la pela primeira pose por causa do loop. Camadas adicionais e aplicação automática de root motion ficam desabilitadas. O deslocamento presente na pose é preservado.
+The selected interval uses seconds from playback start. Articulated clips apply
+their clip speed; skeletal animation uses its default speed. Recursive mode
+traverses the sequence in both directions without repeating endpoints. A
+single-action capture preserves the final clip pose instead of replacing it with
+the first pose because of looping. Additional layers and automatic root-motion
+application are disabled. The displacement present in the pose is preserved.
 
-No OpenGL ES, o render target prefere profundidade de 24 bits (GLES 3 ou extensão `GL_OES_depth24`) para preservar a oclusão de superfícies próximas, como a haste e a engrenagem do ChompBot. Dispositivos sem suporte ou com framebuffer incompatível mantêm o fallback de 16 bits. Neles, um plano próximo muito pequeno pode causar disputa de profundidade; aproximar os planos de corte da faixa ocupada pela mesh melhora a precisão, sem mudar culling.
+On OpenGL ES, the render target prefers 24-bit depth (GLES 3 or
+`GL_OES_depth24`) to preserve occlusion of nearby surfaces such as the ChompBot
+rod and gear. Devices without support or with an incompatible framebuffer keep
+the 16-bit fallback. In that case, a very close clipping plane can cause depth
+fighting; bringing the clipping planes closer to the mesh range improves
+precision without changing culling.
 
-O render target usa perspectiva e a mesma câmera para toda a sequência. Pivô e canvas não mudam por quadro. **Enquadrar limites da fonte** usa os limites fornecidos pelo asset, com folga; esses limites podem ser de física e não abranger todas as poses animadas. Confira o intervalo completo na prévia e ajuste foco/distância quando necessário.
+The render target uses perspective and the same camera for the entire sequence.
+Pivot and canvas do not change per frame. **Fit source bounds** uses bounds
+provided by the asset with padding; these may be physics bounds and may not
+cover every animated pose. Check the complete interval in the preview and adjust
+focus/distance when necessary.
 
-As meshes são carregadas com shaders padrão capazes de iluminação, permitindo ligar/desligar luz sem perder a classificação do shader. Alterar o método de skinning recria a instância, pois essa escolha ocorre no carregamento. Materiais e texturas são os do asset original. Shaders personalizados continuam sujeitos às próprias regras de iluminação; efeitos de shader que avançam no tempo não têm amostragem determinística implementada neste editor.
+Meshes are loaded with default shaders capable of lighting, allowing light to be
+enabled or disabled without losing shader classification. Changing the skinning
+method recreates the instance because that choice is made at load time.
+Materials and textures come from the original asset. Custom shaders remain
+subject to their own lighting rules; time-advancing shader effects do not have
+deterministic sampling in this editor.
 
-A captura congela a pose antes do render e lê os pixels na próxima chamada da lógica, após a passagem de render correspondente. Para fundo com alpha menor que 1, renderiza sobre preto e branco e reconstrói cor/opacidade em PNG com alpha não pré-multiplicado; isso evita escurecer bordas semitransparentes ao usar o sprite. Essa reconstrução pressupõe a composição alpha padrão; materiais com blend aditivo ou outros modos especiais precisam de conferência própria. Não depende do FPS do editor. No editor parado, o alvo fica desabilitado: não há `seek`, leitura GPU ou reconstrução de assets contínua. Durante reprodução e captura, apenas as atualizações necessárias são executadas.
+Capture freezes the pose before rendering and reads pixels on the next logic
+call, after the corresponding render pass. For backgrounds with alpha below 1,
+it renders over black and white and reconstructs color/opacity into a
+non-premultiplied-alpha PNG. This avoids darkening semitransparent edges when
+the sprite is used. The reconstruction assumes standard alpha compositing;
+additive or other blend modes require separate review. Capture does not depend
+on editor FPS. When idle, the target is disabled: there is no continuous seek,
+GPU readback or asset reconstruction. During playback and capture, only required
+updates run.
 
-## Limites
+## Limits
 
-O editor trabalha com uma mesh e uma direção por projeto, até 4096 quadros e resolução de 8 a 4096 pixels por eixo, limitados adicionalmente a 1 GiB estimado de RGBA não comprimido. A criação do alvo depende da capacidade real da GPU. Exporta um retângulo de canvas uniforme por quadro. Não oferece atlas, recorte individual, enquadramento automático pela união das poses, sombras, pós-processamento, edição de materiais ou captura de múltiplas direções no mesmo projeto.
+The editor works with one mesh and one direction per project, up to 4096 frames
+and a resolution from 8 to 4096 pixels per axis, additionally limited to an
+estimated 1 GiB of uncompressed RGBA data. Render-target creation depends on
+actual GPU capability. Export uses a uniform rectangular canvas per frame. The
+editor does not provide atlases, individual cropping, automatic framing from the
+union of poses, shadows, post-processing, material editing or multiple
+directions in one project.
 
-## Testes
+## Tests
 
-Os testes automatizados cobrem os seguintes comportamentos:
+Automated tests cover:
 
-| Teste | Cobertura |
+| Test | Coverage |
 | --- | --- |
-| `src/test-lib/mesh_to_sprite_project_test.lua` | Validação e compatibilidade de projetos, amostragem, nomes UTF-8, proporção do frame, interpolação de transformações e reconstrução de alpha |
-| `src/test-lib/mesh_to_sprite_smoke.lua` | ChompBot/bite, Lorekeeper, animação estática, alpha, iluminação, captura e exportação, navegação dos quadros, pivô, tamanho do frame, transformações, persistência, cancelamento e editor ocioso |
-| `src/test-lib/sprite_maker_import_smoke.lua` | Importação de sprite CCW, renderização da prévia, duplicação e salvar/reabrir no Sprite Maker |
-| `src/test-lib/mesh_to_sprite_depth_smoke.lua` | Oclusão do ChompBot em 512 x 512 e parada da prévia sem ciclo |
+| `src/test-lib/mesh_to_sprite_project_test.lua` | Project validation and compatibility, sampling, UTF-8 names, frame aspect ratio, transform interpolation and alpha reconstruction |
+| `src/test-lib/mesh_to_sprite_smoke.lua` | ChompBot/bite, Lorekeeper, static animation, alpha, lighting, capture and export, frame navigation, pivot, frame size, transforms, persistence, cancellation and editor idle |
+| `src/test-lib/sprite_maker_import_smoke.lua` | CCW sprite import, preview rendering, duplication and Sprite Maker save/reopen |
+| `src/test-lib/mesh_to_sprite_depth_smoke.lua` | ChompBot occlusion at 512 x 512 and preview stopping without looping |
 
-Executar a partir da raiz do repositório. Exemplos para Linux:
+Run from the repository root. Linux examples:
 
 ```sh
 bin/debug/linux_x86/lua-5.4.1.exe src/test-lib/mesh_to_sprite_project_test.lua
@@ -83,13 +183,24 @@ timeout -s KILL 25 bin/debug/linux_x86/mini-mbm \
 timeout -s KILL 20 bin/debug/linux_x86/mini-mbm \
   --scene src/test-lib/mesh_to_sprite_depth_smoke.lua \
   --disable_select_monitor --nosplash -w 1280 -h 1000
-
 ```
 
-O teste `src/test-lib/mesh_to_sprite_depth_smoke.lua` usa ChompBot em 512 x 512 e compara a mesma pose com planos próximos 0.1 e 10, verificando oclusão e parada da prévia sem ciclo. Requer render target com profundidade de 24 bits; o fallback de 16 bits não atende esse teste de precisão.
+`mesh_to_sprite_depth_smoke.lua` uses ChompBot at 512 x 512 and compares the
+same pose with near clipping planes 0.1 and 10, checking occlusion and stopping
+the preview without looping. It requires a 24-bit-depth render target; the
+16-bit fallback does not meet this precision test.
 
-Para execução automatizada, configurar `-DUSE_MISSING_DIALOG_FOR_FILES=0`. Conferir os logs e os marcadores de sucesso, além do exit code: `MESH TO SPRITE PROJECT TEST OK`, `M2S SMOKE OK`, `SPRITE IMPORT OK` e `M2S DEPTH OK`. Os testes gráficos também imprimem marcadores `FAIL` em caso de erro.
+For automated execution, configure `-DUSE_MISSING_DIALOG_FOR_FILES=0`. Check
+logs and success markers, as well as the exit code:
+`MESH TO SPRITE PROJECT TEST OK`, `M2S SMOKE OK`, `SPRITE IMPORT OK` and
+`M2S DEPTH OK`. Graphics tests also print `FAIL` markers on errors.
 
-Os artefatos finais do teste de captura ficam no diretório temporário para inspeção, com o caminho impresso em `M2S ARTIFACT`. Os testes usam `src/test-lib/test_temp_path.lua`: `MBM_TEST_TMPDIR` permite escolher um diretório existente e gravável. Sem esse override, o helper usa `TEMP`/`TMP` no Windows ou `TMPDIR` no Unix; na ausência dessas variáveis, usa o diretório corrente no Windows e o diretório de `os.tmpname()` no Unix.
+Final capture-test artifacts remain in a temporary directory for inspection,
+with the path printed as `M2S ARTIFACT`. The tests use
+`src/test-lib/test_temp_path.lua`: `MBM_TEST_TMPDIR` selects an existing,
+writable directory. Without this override, the helper uses `TEMP`/`TMP` on
+Windows or `TMPDIR` on Unix; if those variables are absent, it uses the current
+directory on Windows and the directory returned by `os.tmpname()` on Unix.
 
-No Windows, usar os executáveis da plataforma e um timeout do runner no lugar do comando Unix `timeout`. Os testes gráficos também têm limite de tempo interno.
+On Windows, use the platform executables and a runner timeout instead of the
+Unix `timeout` command. Graphics tests also have an internal time limit.

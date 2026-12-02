@@ -20,6 +20,7 @@
 #ifndef MBM_MESH_EDITOR_ACCESS_H
 #define MBM_MESH_EDITOR_ACCESS_H
 
+#include <cstdint>
 #include <core_mbm/core-exports.h>
 
 namespace mbm
@@ -32,6 +33,10 @@ class MESH_EDITOR_ACCESS
   public:
     // A null path releases the current asset, including its private buffers.
     API_IMPL static bool loadPreview(MESH &mesh, const char *fileName);
+    // Loads only one zero-based frame/subset as a static preview. The source asset remains
+    // authoritative and retains its animation payload outside this renderable.
+    API_IMPL static bool loadPreview(MESH &mesh, const char *fileName,
+                                     uint32_t frameIndex, uint32_t subsetIndex);
 };
 }
 

@@ -214,7 +214,7 @@ C++:
 mbm::setLightEnabled(mbm::LIGHT_TARGET_3D, true);
 mbm::setAmbientLight(mbm::LIGHT_TARGET_3D, mbm::COLOR(0.2f, 0.2f, 0.2f, 1.0f));
 mbm::setDirectionalLight(mbm::LIGHT_TARGET_3D,
-                         mbm::VEC3(0.0f, -0.707f, -0.707f),
+                         mbm::VEC3(-0.373f, -0.635f, -0.677f),
                          mbm::COLOR(1.0f, 1.0f, 1.0f, 1.0f));
 mbm::resetLight(mbm::LIGHT_TARGET_3D);
 ```
@@ -225,7 +225,7 @@ Lua:
 mbm.setLightEnabled('3d', true)
 mbm.setAmbientLight('3d', {r = 0.2, g = 0.2, b = 0.2, a = 1.0})
 mbm.setDirectionalLight('3d',
-    {x = 0.0, y = -0.707, z = -0.707},
+    {x = -0.373, y = -0.635, z = -0.677},
     {r = 1.0, g = 1.0, b = 1.0, a = 1.0})
 local light = mbm.getLightState('3d')
 ```
@@ -238,7 +238,7 @@ Default values:
 - `enabled = false`
 - `ambientColor = (0.2, 0.2, 0.2, 1.0)`
 - `directionalColor = (1.0, 1.0, 1.0, 1.0)`
-- `directionalDirection = normalized (0.0, -0.707, -0.707)`
+- `directionalDirection = normalized (-0.373, -0.635, -0.677)`
 - point-light list (see below) starts empty for both targets
 - `requestedMaxLights` starts at the compiled supported cap
 - `lightSelectionMode` starts at `per_object_nearest`

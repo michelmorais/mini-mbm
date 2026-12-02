@@ -21,6 +21,7 @@ guides.
 - [Articulated animation](articulated-animation.md)
 - [Articulated mesh editor](articulated-mesh-editor.md)
 - [Articulated sprite editor](articulated-sprite-editor.md)
+- [Attachments constraints](attachments-constraints.md)
 - [Bones, armatures, and FBX](bones-armatures-and-fbx.md)
 - [Facial Rig Editor](facial-rig-editor.md)
 - [Image Mesh Editor](image-mesh-editor.md)
@@ -36,7 +37,7 @@ guides.
 - [Skeletal Animation Editor](skeletal-animation-editor.md)
 - [Interaction Animation Editor](interaction-animation-editor.md) (implementado; limitado inicialmente a dois atores)
 
-The [editor inventory](editors.md) is the source of truth for all 21 launchers, aliases,
+The [editor inventory](editors.md) is the source of truth for all 24 launchers, aliases,
 dedicated guides, and known guide gaps. The ordinary Font, GUI, Particle, Physics, Scene,
 Shader, Sprite, Texture Packer, Tilemap, and Asset Packager workflows currently have inventory
 coverage but no dedicated guide in this repository.

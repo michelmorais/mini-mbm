@@ -1,240 +1,236 @@
-# Editor de Pintura de Textura sobre Mesh 3D
+# 3D Mesh Texture Paint Editor
 
-Este documento descreve o comportamento implementado pelo editor
+This document describes the implemented behavior of
 `editor/mesh_texture_paint_editor.lua`.
 
-## Objetivo e escopo
+## Purpose and scope
 
-O editor permite pintar uma textura UV de uma mesh 3D sem modificar a geometria
-original. A textura de origem permanece somente leitura durante a sessão. As
-alterações são mantidas em uma camada RGBA transparente, exibidas em um preview
-privado e incorporadas a uma nova textura durante a exportação.
+The editor paints a UV texture for a 3D mesh without changing the original
+geometry. The source texture remains read-only during the session. Changes are
+kept in a transparent RGBA layer, shown in a private preview and merged into a
+new texture during export.
 
-O editor trabalha com o frame 1, o canal UV 0 e a textura primária baseada em
-arquivo de cada material. A mesh precisa possuir UVs válidos e pelo menos uma
-textura primária editável.
+The editor works with frame 1, UV channel 0 and the file-based primary texture
+of each material. The mesh must have valid UVs and at least one editable primary
+texture.
 
-O editor está disponível no launcher Lua de Linux, macOS e Windows (projeto de
-desenvolvimento), além de poder ser aberto diretamente pelo script Lua.
+The editor is available in the Linux, macOS and Windows Lua development launcher
+and can also be opened directly with the Lua script.
 
-## Abertura e seleção do alvo
+## Opening and target selection
 
-Ao abrir uma MSH, o editor:
+When an MSH is opened, the editor:
 
-- valida a mesh e os seus subsets do frame 1;
-- extrai posições, índices, UVs e triângulos de cada subset;
-- agrupa os subsets pela textura primária normalizada;
-- disponibiliza a seleção da textura no painel de controles;
-- mantém a lista de subsets que usam a textura selecionada;
-- constrói as ilhas UV, as bordas das ilhas e a contagem de sobreposições UV;
-- cria uma cópia privada da mesh para o preview;
-- carrega a textura selecionada sem alterar o arquivo original.
+- validates the mesh and its frame-1 subsets;
+- extracts positions, indices, UVs and triangles from each subset;
+- groups subsets by normalized primary texture;
+- makes texture selection available in the controls panel;
+- keeps the list of subsets using the selected texture;
+- builds UV islands, island borders and the UV-overlap count;
+- creates a private mesh copy for the preview;
+- loads the selected texture without changing the original file.
 
-O painel pode limitar picking, pintura e overlay UV ao subset selecionado e também
-pode limitar essas operações a uma ilha UV selecionada. `Ctrl` + clique direito
-seleciona a ilha UV sob o cursor sem iniciar uma pintura.
+The panel can limit picking, painting and UV overlay to the selected subset and
+can also limit those operations to a selected UV island. `Ctrl` + right-click
+selects the UV island below the cursor without starting a paint stroke.
 
-## Modos de pintura
+## Paint modes
 
 ### Paint
 
-Pinta a cor RGBA configurada sobre a camada transparente usando coordenadas UV.
-O raio, a dureza e a opacidade são configuráveis. A forma do dab pode ser
-circular ou quadrada.
+Paints the configured RGBA color over the transparent layer using UV
+coordinates. Radius, hardness and opacity are configurable. The dab can be
+circular or square.
 
-No dab quadrado, a cobertura é amostrada no footprint projetado sobre a view e
-depois convertida para UV. A máscara recorta a área que não pertence à geometria,
-evitando que uma única diagonal da triangulação produza um polígono irregular ou
-lacunas dentro do quadrado.
+For a square dab, coverage is sampled in the footprint projected onto the view
+and then converted to UV. The mask removes areas that do not belong to geometry,
+preventing one triangulation diagonal from producing an irregular polygon or
+gaps inside the square.
 
 ### Erase
 
-Remove somente a contribuição da camada de pintura. A textura base reaparece no
-preview e permanece inalterada no arquivo de origem.
+Removes only the paint-layer contribution. The base texture reappears in the
+preview and remains unchanged in the source file.
 
 ### Pick color
 
-O clique direito sobre uma superfície visível captura a cor composta naquele
-ponto para uso posterior no modo `Paint`.
+Right-clicking a visible surface captures the composited color at that point for
+later use in `Paint` mode.
 
 ### Project/Stencil
 
-Projeta a cor configurada pela câmera sobre a superfície visível. O modo usa a
-forma circular ou quadrada selecionada, respeita oclusão e permite `Paint
-through` para aplicar a contribuição em todas as superfícies atingidas pelo raio
-da câmera.
+Projects the configured color from the camera onto the visible surface. It uses
+the selected circular or square shape, respects occlusion and supports `Paint
+through` to apply the contribution to every surface reached by the camera ray.
 
 ### Surface 3D
 
-Consulta triângulos próximos ao ponto atingido em espaço do mundo e constrói
-samples em UV usando uma base tangente da superfície. O método acompanha a
-curvatura e pode atravessar seams UV quando os triângulos pertencem à mesma
-região espacial. A forma circular usa distância radial; a forma quadrada usa a
-métrica quadrada na base tangente.
+Queries triangles near the hit point in world space and builds UV samples using
+a surface tangent basis. The method follows curvature and can cross UV seams
+when triangles belong to the same spatial region. Circular shape uses radial
+distance; square shape uses the square metric in the tangent basis.
 
 ### Stamp
 
-O modo `Stamp` possui duas fontes:
+`Stamp` has two sources:
 
-- trecho capturado da textura composta atual com clique direito;
-- imagem raster externa carregada pelo painel.
+- a region captured from the current composited texture with right-click;
+- an external raster image loaded through the panel.
 
-Para uma imagem externa, o editor abre uma janela centralizada que concentra a
-imagem e os controles. Enquanto essa janela está aberta, mouse, zoom e teclado
-não são encaminhados para a view 3D.
+For an external image, the editor opens a centered window containing the image
+and controls. While it is open, mouse, zoom and keyboard input are not forwarded
+to the 3D view.
 
-A seleção externa oferece:
+External selection provides:
 
-- forma quadrada ou circular;
-- seleção por arrasto sobre a imagem;
-- campos editáveis de X, Y, largura e altura;
-- preview da seleção sobre checkerboard e alpha;
-- confirmação por `Usar seleção`;
-- cancelamento por `Cancelar` ou `Esc`.
+- square or circular shape;
+- drag selection over the image;
+- editable X, Y, width and height fields;
+- selection preview over checkerboard and alpha;
+- confirmation with `Use selection`;
+- cancellation with `Cancel` or `Esc`.
 
-A seleção é copiada para um buffer RGBA privado. A imagem externa não é alterada.
-O carimbo preserva alpha, proporção e orientação. Escala e rotação são aplicadas
-ao redor do centro do recorte e são independentes do raio do dab de destino.
-Imagens externas preservam os pixels nativos do recorte. Para carimbos capturados
-da view, o limite padrão é 257 amostras por lado e o limite configurável é 513
-amostras por lado; a dimensão também é limitada pelo diâmetro do pincel.
+The selection is copied to a private RGBA buffer. The external image is not
+changed. The stamp preserves alpha, aspect ratio and orientation. Scale and
+rotation are applied around the crop center and are independent of the target
+dab radius. External images preserve native crop pixels. For view-captured
+stamps, the default limit is 257 samples per side and the configurable limit is
+513 samples per side; dimensions are also limited by brush diameter.
 
-## Controles de autoria
+## Authoring controls
 
-O painel de controles oferece:
+The controls panel provides:
 
-- textura alvo;
-- subset e ilha UV;
-- modo de pintura;
-- forma circular ou quadrada;
-- raio;
-- dureza;
-- opacidade;
-- cor RGBA;
-- resolução da captura do carimbo da view;
-- escala e rotação do carimbo;
+- target texture;
+- subset and UV island;
+- paint mode;
+- circular or square shape;
+- radius;
+- hardness;
+- opacity;
+- RGBA color;
+- view-stamp capture resolution;
+- stamp scale and rotation;
 - `Paint through`;
-- limite por subset;
-- limite por ilha UV;
-- padding de seams;
-- undo e redo.
+- subset filter;
+- UV-island filter;
+- seam padding;
+- undo and redo.
 
-O padding de seams usa uma edição adiada. Durante o arrasto, somente o valor
-pendente muda. A dilatação, a composição e o rebuild do preview ocorrem quando o
-slider é desativado após a edição.
+Seam padding uses deferred editing. During a drag, only the pending value
+changes. Dilation, composition and preview rebuild occur when the slider is
+released after editing.
 
-## Viewport e preview 2D
+## Viewport and 2D preview
 
-O viewport 3D permite orbitar com o botão esquerdo, deslocar com o botão central
-e aproximar ou afastar com zoom. O botão direito seleciona a origem do carimbo ou
-inicia uma pintura conforme o modo ativo.
+The 3D viewport supports orbit with the left button, movement with the middle
+button and zoom. The right button selects the stamp source or starts painting,
+depending on the active mode.
 
-O painel de textura exibe a composição atual da textura e pode desenhar:
+The texture panel displays the current texture composition and can draw:
 
-- triângulos UV da seleção;
-- bordas das ilhas UV;
-- limites das ilhas filtradas;
-- indicadores de UVs sobrepostos.
+- selected UV triangles;
+- UV-island borders;
+- bounds of filtered islands;
+- indicators for overlapping UVs.
 
-O desenho do overlay UV possui limites de triângulos e bordas para controlar o
-custo do ImGui. A mesh do preview e as texturas privadas são reconstruídas apenas
-quando uma alteração exige atualização.
+UV overlay drawing has triangle and border limits to control ImGui cost. Preview
+mesh and private textures are rebuilt only when a change requires an update.
 
-## Dados de pintura e desempenho
+## Paint data and performance
 
-O rasterizador opera em buffers RGBA8 e mantém tiles sujos para composição,
-undo/redo e atualização do preview. A pintura é processada em lotes cooperativos
-quando necessário. Um stroke cancelado restaura os tiles capturados antes do
-primeiro pixel alterado.
+The rasterizer works in RGBA8 buffers and keeps dirty tiles for composition,
+undo/redo and preview updates. Painting is processed in cooperative batches when
+needed. A cancelled stroke restores tiles captured before the first changed
+pixel.
 
-O histórico armazena snapshots dos tiles tocados por cada stroke. Operações de
-câmera, seleção de janela e controles que não alteram pixels não entram no
-histórico de pintura.
+History stores snapshots of the tiles touched by each stroke. Camera operations,
+window selection and controls that do not change pixels are not added to paint
+history.
 
-## Projetos e exportação
+## Projects and export
 
-Um projeto `.meshpaint.lua` é acompanhado por uma camada `.paint.png`. O projeto
-versionado armazena:
+A `.meshpaint.lua` project is accompanied by a `.paint.png` layer. The versioned
+project stores:
 
-- mesh de origem;
-- textura de origem;
-- camada de pintura;
-- textura exportada, quando aplicável;
-- frame, subset, papel da textura e canal UV;
-- modo de projeção;
-- padding de seams;
-- forma do pincel;
-- filtros por subset e ilha UV.
+- source mesh;
+- source texture;
+- paint layer;
+- exported texture, when applicable;
+- frame, subset, texture role and UV channel;
+- projection mode;
+- seam padding;
+- brush shape;
+- subset and UV-island filters.
 
-Os caminhos gravados no projeto são absolutos. A abertura valida a versão, os
-caminhos, as dimensões da camada, a mesh, a textura, o subset e a ilha UV antes
-de substituir a sessão aberta.
+Paths stored in the project are absolute. Opening validates version, paths, layer
+dimensions, mesh, texture, subset and UV island before replacing the open
+session.
 
-A imagem externa, o recorte do carimbo, a escala e a rotação do carimbo não fazem
-parte do arquivo do projeto. A fonte externa é liberada ao trocar de mesh,
-textura ou projeto.
+The external image, stamp crop, stamp scale and stamp rotation are not part of
+the project file. The external source is released when changing mesh, texture or
+project.
 
-### Salvar textura
+### Save texture
 
-`Salvar textura` grava a composição da textura base com a camada de pintura em um
-novo PNG. O arquivo de origem é protegido contra sobrescrita acidental.
+`Save texture` writes the composition of the base texture and paint layer to a
+new PNG. The source file is protected from accidental overwrite.
 
-### Salvar mesh como
+### Save mesh as
 
-`Salvar mesh como` cria uma cópia da MSH e um PNG com o mesmo nome-base. A cópia
-recebe a nova referência de textura nos subsets que usam o alvo selecionado. A
-mesh de origem, seus vértices, índices, UVs, animações e demais referências não
-editadas permanecem preservados.
+`Save mesh as` creates an MSH copy and a PNG with the same base name. The copy
+receives the new texture reference in subsets using the selected target. The
+source mesh, vertices, indices, UVs, animations and other unedited references
+remain preserved.
 
-### Publicação de arquivos
+### Publishing files
 
-As gravações preparam arquivos temporários no diretório de destino, publicam os
-arquivos e mantêm backups durante a operação. Falhas reportadas durante a
-publicação acionam restauração dos arquivos anteriores. Se a restauração também
-falhar, o caminho do backup é retornado no erro. O mecanismo não representa uma
-transação atômica contra queda de processo ou energia entre múltiplos arquivos.
+Writes prepare temporary files in the destination directory, publish the files
+and keep backups during the operation. Reported publishing failures restore the
+previous files. If restoration also fails, the backup path is returned in the
+error. This mechanism is not an atomic transaction against process or power
+failure between multiple files.
 
-## Módulos Lua
+## Lua modules
 
-- `editor/mesh_texture_paint_editor.lua`: cena, callbacks, menus e janelas;
-- `editor/mesh_texture_paint_model.lua`: snapshots de mesh, subsets, ilhas e
-  sobreposições UV;
-- `editor/mesh_texture_paint_pick.lua`: raios, interseção, barycentric, UV, BVH e
-  samples de superfície;
-- `editor/mesh_texture_paint_raster.lua`: buffers, tiles, dabs, blend, composição,
-  dilatação, undo e carimbos;
-- `editor/mesh_texture_paint_stamp.lua`: seleção, campos numéricos e recorte
-  circular ou quadrado de fontes externas;
-- `editor/mesh_texture_paint_layout.lua`: cálculo de layout da janela e da imagem
-  usando as dimensões reais do backbuffer;
-- `editor/mesh_texture_paint_project.lua`: validação, leitura e escrita do
-  formato `.meshpaint.lua`;
-- `editor/mesh_texture_paint_io.lua`: publicação, backups e restauração de
-  arquivos.
+- `editor/mesh_texture_paint_editor.lua`: scene, callbacks, menus and windows;
+- `editor/mesh_texture_paint_model.lua`: mesh, subset, island and UV-overlap
+  snapshots;
+- `editor/mesh_texture_paint_pick.lua`: rays, intersections, barycentric data,
+  UVs, BVH and surface samples;
+- `editor/mesh_texture_paint_raster.lua`: buffers, tiles, dabs, blending,
+  composition, dilation, undo and stamps;
+- `editor/mesh_texture_paint_stamp.lua`: selection, numeric fields and circular
+  or square crops from external sources;
+- `editor/mesh_texture_paint_layout.lua`: window and image layout using actual
+  backbuffer dimensions;
+- `editor/mesh_texture_paint_project.lua`: validation, reading and writing of
+  `.meshpaint.lua`;
+- `editor/mesh_texture_paint_io.lua`: publication, backups and file restoration.
 
-## Limitações do editor
+## Editor limitations
 
-O estado implementado não oferece:
+The current implementation does not provide:
 
-- edição de vértices, normais ou ossos;
-- criação, desemaranhamento ou correção automática de UVs;
-- pintura de normal, roughness, specular, emissive ou máscaras de material;
-- múltiplas camadas independentes;
-- clonagem, smudge, blur, preenchimento ou simetria;
-- pressão ou inclinação de tablet;
-- seleção de frames diferentes do frame 1;
-- canais UV diferentes do canal 0;
-- restauração automática de uma imagem externa usada como carimbo;
-- garantia de equivalência visual para materiais ou shaders que não sejam
-  representados pelo preview do editor.
+- vertex, normal or bone editing;
+- UV creation, unwrapping or automatic correction;
+- normal, roughness, specular, emissive or material-mask painting;
+- multiple independent layers;
+- clone, smudge, blur, fill or symmetry tools;
+- tablet pressure or tilt;
+- frames other than frame 1;
+- UV channels other than channel 0;
+- automatic restoration of an external image used as a stamp;
+- guaranteed visual equivalence for materials or shaders not represented by the
+  editor preview.
 
-Meshes sem textura primária baseada em arquivo ou sem UVs válidos são rejeitadas.
-Texturas compartilhadas continuam sendo editadas como um alvo comum, portanto a
-alteração afeta todos os subsets que usam a textura selecionada.
+Meshes without a file-based primary texture or valid UVs are rejected. Shared
+textures remain a common target, so a change affects every subset using the
+selected texture.
 
-## Testes disponíveis
+## Available tests
 
-Os testes Lua relacionados ao editor estão em `src/test-lib/`:
+Lua tests related to the editor are in `src/test-lib/`:
 
 - `mesh_texture_paint_io_test.lua`;
 - `mesh_texture_paint_layout_test.lua`;
@@ -244,10 +240,10 @@ Os testes Lua relacionados ao editor estão em `src/test-lib/`:
 - `mesh_texture_paint_raster_test.lua`;
 - `mesh_texture_paint_stamp_test.lua`.
 
-Os smoke tests de preview, salvamento e mesh estão em:
+Preview, save and mesh smoke tests are:
 
 - `mesh_texture_paint_preview_smoke.lua`;
 - `mesh_texture_paint_save_checks.lua`;
 - `mesh_texture_paint_mesh_smoke.lua`.
 
-O benchmark do rasterizador está em `mesh_texture_paint_raster_benchmark.lua`.
+The rasterizer benchmark is `mesh_texture_paint_raster_benchmark.lua`.

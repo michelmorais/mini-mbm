@@ -131,7 +131,7 @@ relief-specific normals and [Mesh Simplification](mesh-simplification.md) for
 operations that change geometry.
 
 Normal-map texture generation is a separate panel from these vertex-normal
-operations. See [normal-map generation in MeshDebug](normal-map-editor.md#geração-no-meshdebug)
+operations. See [normal-map generation in MeshDebug](normal-map-editor.md#meshdebug-generation)
 for `.msh` frame/subset selection, `.imesh` project settings, Undo and resource
 ownership. The integration smoke covers macOS/Metal Debug/arm64 with Metal API
 Validation; pure tests cover vertex-normal policies. Manual macOS verification

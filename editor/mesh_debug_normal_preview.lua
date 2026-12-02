@@ -100,8 +100,6 @@ function M.begin(targets,state,frame,subset,vertex,after,protect)
     for i,item in ipairs(p.items) do if item.index==p.selected then p.choice=i end end
     iSelectedMeshIndex=p.items[p.choice].index
     iLastPreviewedIndex=0
-    -- Normal lines must not overlay the candidate using stale authored vectors.
-    for _,item in ipairs(p.items) do destroyNormalVisualization(item.source) end
     return {success=#p.items,failed=0,skipped=#targets-#p.items}
 end
 function M.finish(confirm)
@@ -119,8 +117,6 @@ function M.finish(confirm)
                 item.source.meshDebug=item.candidate.meshDebug
                 item.source.info.hasNormal=true
                 item.source.modified=true
-                item.source.bNormalsVizDirty=true
-                destroyNormalVisualization(item.source)
             end
         end
     end

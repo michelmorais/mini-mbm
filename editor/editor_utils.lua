@@ -599,6 +599,7 @@ tUtil.sMessageOverlay     = 'Welcome!'
 tUtil.title_overlay       = '###Overlay'
 tUtil.tTimerOverlay       = timer:new(function (self) self:stop(); tUtil.sMessageOverlay = false end, 13.5)
 tUtil.bRightSide          = false
+tUtil.bCenterTop          = false
 tUtil.tSizeWindowOverlay  = {x=0,y=0}
                     
 tUtil.showOverlayMessage = function()
@@ -606,7 +607,11 @@ tUtil.showOverlayMessage = function()
         local flags = {'ImGuiWindowFlags_NoDecoration', 'ImGuiWindowFlags_AlwaysAutoResize', 'ImGuiWindowFlags_NoSavedSettings', 'ImGuiWindowFlags_NoFocusOnAppearing', 'ImGuiWindowFlags_NoNav'}
         local window_pos = {x = 0, y = tImGui.GetMainMenuBarHeight()}
         local window_pos_pivot = {x = 0, y = 0}
-        if tUtil.bRightSide then
+        if tUtil.bCenterTop then
+            local iW = mbm.getRealSizeScreen()
+            window_pos.x = iW * 0.5
+            window_pos_pivot = {x = 0.5, y = 0}
+        elseif tUtil.bRightSide then
             local iW, iH       = mbm.getRealSizeScreen()
             window_pos.x = iW
             window_pos_pivot = {x = 1, y = 0}  -- anchor window's right edge to screen right

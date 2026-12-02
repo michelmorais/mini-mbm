@@ -59,7 +59,7 @@ namespace mbm
         bool enabled = false;
         COLOR ambientColor = COLOR(0.2f, 0.2f, 0.2f, 1.0f);
         COLOR directionalColor = COLOR(1.0f, 1.0f, 1.0f, 1.0f);
-        VEC3 directionalDirection = VEC3(0.0f, -0.70710677f, -0.70710677f);
+        VEC3 directionalDirection = VEC3(-0.373f, -0.635f, -0.677f);
         COLOR pointColor = COLOR(1.0f, 1.0f, 1.0f, 1.0f);
         VEC3 pointPosition = VEC3(0.0f, 0.0f, 128.0f);
         float pointRadius = 512.0f;

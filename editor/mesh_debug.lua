@@ -17,7 +17,6 @@
 | OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
 |                                                                                                                        |
 |------------------------------------------------------------------------------------------------------------------------|
-
    Mesh Debug Editor
 
    Batch mesh operations: load meshes from file or folder, apply operations (remove normals,
@@ -34,7 +33,6 @@ tMeshImporter =     require "blender_mesh_importer"
 tImportMode   =     require "blender_import_mode_helper"
 tMeshIslands =      require "mesh_debug_islands"
 tMeshTransform =    require "mesh_debug_transform"
-tXformGizmo   =     require "mesh_debug_transform_gizmo"
 tMeshExport   =     require "mesh_debug_export_helper"
 tMeshNormals  =     require "mesh_debug_normals"
 tMeshNormals.preview = require "mesh_debug_normal_preview"
@@ -360,11 +358,23 @@ local function cloneMaterialTable(mat)
     }
 end
 
+local DEFAULT_MESH_DEBUG_LIGHT_DIRECTION = {x = -0.373, y = -0.635, z = -0.677}
+local meshDebugLightDirectionInitialized = false
+
+local function initializeMeshDebugLightDirection()
+    if meshDebugLightDirectionInitialized then return end
+    local direction = DEFAULT_MESH_DEBUG_LIGHT_DIRECTION
+    local applied = dpCall(function()
+        return mbm.setDirectionalLightDirection('3d', direction.x, direction.y, direction.z)
+    end)
+    if applied then meshDebugLightDirectionInitialized = true end
+end
+
 local function cloneLightState(state)
     local directionalDirection = {
-        x = (state and state.directionalDirection and state.directionalDirection.x) or 0,
-        y = (state and state.directionalDirection and state.directionalDirection.y) or -0.70710677,
-        z = (state and state.directionalDirection and state.directionalDirection.z) or -0.70710677,
+        x = (state and state.directionalDirection and state.directionalDirection.x) or DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.x,
+        y = (state and state.directionalDirection and state.directionalDirection.y) or DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.y,
+        z = (state and state.directionalDirection and state.directionalDirection.z) or DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.z,
     }
     return {
         enabled = state and state.enabled or false,
@@ -405,11 +415,16 @@ local function isSameMaterial(a, b)
 end
 
 local function getEditorLightState(target)
+    if target == '3d' then initializeMeshDebugLightDirection() end
     local ok, state = dpCall(function() return mbm.getLightState(target) end)
     if ok and type(state) == 'table' then
         state.ambientColor = makeColorRGBA(state.ambientColor, {r = 0.2, g = 0.2, b = 0.2, a = 1})
         state.directionalColor = makeColorRGBA(state.directionalColor, {r = 1, g = 1, b = 1, a = 1})
-        state.directionalDirection = state.directionalDirection or {x = 0, y = -0.70710677, z = -0.70710677}
+        state.directionalDirection = state.directionalDirection or {
+            x = DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.x,
+            y = DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.y,
+            z = DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.z,
+        }
         state.pointColor = makeColorRGBA(state.pointColor, {r = 1, g = 1, b = 1, a = 1})
         state.pointPosition = state.pointPosition or {x = 0, y = 0, z = 128}
         state.pointRadius = state.pointRadius or 512
@@ -419,7 +434,11 @@ local function getEditorLightState(target)
         enabled = false,
         ambientColor = {r = 0.2, g = 0.2, b = 0.2, a = 1},
         directionalColor = {r = 1, g = 1, b = 1, a = 1},
-        directionalDirection = {x = 0, y = -0.70710677, z = -0.70710677},
+        directionalDirection = {
+            x = DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.x,
+            y = DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.y,
+            z = DEFAULT_MESH_DEBUG_LIGHT_DIRECTION.z,
+        },
         pointColor = {r = 1, g = 1, b = 1, a = 1},
         pointPosition = {x = 0, y = 0, z = 128},
         pointRadius = 512,
@@ -551,6 +570,7 @@ local function setMeshDebugCameraMode3d(enabled)
     originLine3dZ.visible = bCameraMode3D and bShowOrigin3d
     if changed and bCameraMode3D then
         ensureEditorLightingEnabled('3d')
+        initializeMeshDebugLightDirection()
     end
 end
 
@@ -658,6 +678,13 @@ local function showEditorLightPanel(target, idSuffix)
 
     if tImGui.Button(tLang.L('reset_light') .. '##lightReset' .. idSuffix) then
         dpCall(function() mbm.resetLight(target) end)
+        dpCall(function() mbm.setLightEnabled(target, true) end)
+        if target == '3d' then
+            local direction = DEFAULT_MESH_DEBUG_LIGHT_DIRECTION
+            dpCall(function()
+                return mbm.setDirectionalLightDirection(target, direction.x, direction.y, direction.z)
+            end)
+        end
         getEditorLightUi(target, true)
     end
 
@@ -3413,10 +3440,6 @@ function addMeshToTable(fileName,imageMeshProjectOwner,imageMeshRegion)
         tPickLeftExpanded    = {},
         tPickRightExpanded   = {},
         sOpenNode            = nil,
-        tNormalLineGood      = nil,
-        tNormalLineBad       = nil,
-        bNormalsVizDirty     = true,
-        sNormalVizCoordType  = nil,
         tPhysicsLine         = nil,
         bPhysicsVizDirty     = true,
         sPhysicsVizCoordType = nil,
@@ -3536,15 +3559,11 @@ function removeMeshFromTable(index)
     if removed then
         require("mesh_debug_normal_generator").dispose(removed)
         require("mesh_debug_info_wireframe").release(removed)
-        if removed.tXformPreviewMesh then removed.tXformPreviewMesh:destroy() end
-        tXformGizmo.destroy(removed)
         if removed.tSplitCapture then splitCaptureDestroy(removed.tSplitCapture) end
         splitCaptureDiscardBackup(removed)
         simplifyDiscardBackup(removed)
         transformDiscardUndo(removed)
         destroySplitCaptureIslandMarkers(removed)
-        destroyTransformSubsetHoverMarker(removed)
-        destroyNormalVisualization(removed)
         destroyPhysicsVisualization(removed)
     end
     if wasSelected then
@@ -4087,108 +4106,6 @@ function computeGeoNormalsForSubset(meshD, f, s)
         if nx then geo[vi] = {x = nx, y = ny, z = nz} end
     end
     return geo
-end
-
--- Destroys tEntry's normal-visualization line objects (if any) and clears the fields.
-function destroyNormalVisualization(tEntry)
-    if tEntry.tNormalLineGood then tEntry.tNormalLineGood:destroy() end
-    if tEntry.tNormalLineBad then tEntry.tNormalLineBad:destroy() end
-    tEntry.tNormalLineGood = nil
-    tEntry.tNormalLineBad  = nil
-    tEntry.tNormalGeoCache = nil
-    tEntry.tNormalVertexCache = nil
-    tEntry.iNormalPreviewTotal = nil
-    tEntry.iNormalPreviewSegments = nil
-end
-
-NORMAL_PREVIEW_MAX_SEGMENTS = 500
-NORMAL_TABLE_PAGE_SIZE = 100
-
--- Rebuilds the two line objects that visualize frame-1's per-vertex normals: green where the
--- stored normal agrees with the geometric face normal (from triangle winding), red where it
--- opposes it. Works for any type that has normals (sprite/tile/mesh/etc all share the same
--- vertex/index buffer shape); only color-coded when the draw mode is 'TRIANGLES' (otherwise
--- every normal is drawn green/neutral, since face winding isn't well-defined). Lines are drawn
--- in whichever coord space the preview is currently using (2dw or 3d), matching bCameraMode3D.
-function rebuildNormalVisualization(tEntry, meshD)
-    destroyNormalVisualization(tEntry)
-    tEntry.bNormalsVizDirty = false
-    local info = tEntry.info or {}
-    if not info.hasNormal then return end
-
-    local okNS, nSubsets = dpCall(function() return meshD:getTotalSubset(1) end)
-    if not okNS or not nSubsets or nSubsets <= 0 then return end
-
-    local bounds = computeMeshVertexBoundsFrame1(meshD)
-    local diag = 50.0
-    if bounds then
-        diag = math.sqrt(bounds.width * bounds.width + bounds.height * bounds.height + bounds.depth * bounds.depth)
-    end
-    local lineLen = math.max(2.0, math.min(diag * 0.05, 500.0))
-
-    local okMode, modeDraw = dpCall(function() return meshD:getModeDraw() end)
-    local triOk = okMode and modeDraw == 'TRIANGLES'
-
-    local coordType = bCameraMode3D and '3d' or '2dw'
-    tEntry.sNormalVizCoordType = coordType
-    local is3D = coordType == '3d'
-    local lnGood = line:new(coordType, 0, 0, 0)
-    local lnBad  = line:new(coordType, 0, 0, 0)
-    lnGood:setColor(0, 1, 0)
-    lnBad:setColor(1, 0, 0)
-    local anySegment = false
-    local totalVertices = 0
-    for s = 1, nSubsets do
-        local okV, nV = dpCall(function() return meshD:getTotalVertex(1, s) end)
-        if okV and nV then totalVertices = totalVertices + nV end
-    end
-    local sampleStride = math.max(1, math.ceil(totalVertices / NORMAL_PREVIEW_MAX_SEGMENTS))
-    local globalVertexIndex, previewSegments = 0, 0
-    tEntry.tNormalGeoCache = {}
-    tEntry.tNormalVertexCache = {}
-
-    for s = 1, nSubsets do
-        local okV, nV = dpCall(function() return meshD:getTotalVertex(1, s) end)
-        if okV and nV and nV > 0 then
-            local okVerts, verts = dpCall(function() return meshD:getVertex(1, s, 1, nV) end)
-            if okVerts and verts then
-                local geo = triOk and computeGeoNormalsForSubset(meshD, 1, s) or nil
-                tEntry.tNormalVertexCache[s] = verts
-                tEntry.tNormalGeoCache[s] = geo or {}
-                for ii = 1, nV do
-                    globalVertexIndex = globalVertexIndex + 1
-                    local vd = verts[ii]
-                    local nx, ny, nz = normalizeVec3(vd.nx, vd.ny, vd.nz)
-                    if nx and (globalVertexIndex - 1) % sampleStride == 0 then
-                        local isBad = false
-                        if geo and geo[ii] then
-                            local g = geo[ii]
-                            local dot = nx * g.x + ny * g.y + nz * g.z
-                            isBad = dot <= 0
-                        end
-                        local target = isBad and lnBad or lnGood
-                        if is3D then
-                            target:add({vd.x, vd.y, vd.z, vd.x + nx * lineLen, vd.y + ny * lineLen, vd.z + nz * lineLen})
-                        else
-                            target:add({vd.x, vd.y, vd.x + nx * lineLen, vd.y + ny * lineLen})
-                        end
-                        anySegment = true
-                        previewSegments = previewSegments + 1
-                    end
-                end
-            end
-        end
-    end
-    tEntry.iNormalPreviewTotal = totalVertices
-    tEntry.iNormalPreviewSegments = previewSegments
-
-    if anySegment then
-        tEntry.tNormalLineGood = lnGood
-        tEntry.tNormalLineBad  = lnBad
-    else
-        lnGood:destroy()
-        lnBad:destroy()
-    end
 end
 
 -- Returns total face count across all frames/subsets, or 0 on error. Triangle-list meshes without
@@ -5493,95 +5410,6 @@ function computeExactAxisScale(currentSize, targetSize, axis, keepRatio)
     return nil
 end
 
-function getTransformBounds(tEntry, meshD, frame, subset)
-    local referenceFrame = math.max(1, frame or 0)
-    subset = subset or 0
-    local key = referenceFrame .. ':' .. subset
-    if tEntry.tTransformBoundsCache and tEntry.tTransformBoundsCache.key == key then
-        return tEntry.tTransformBoundsCache.bounds
-    end
-    local aabb = computeMeshAABB(meshD, referenceFrame, subset)
-    local bounds = nil
-    if aabb then
-        bounds = {
-            minX = aabb.minX,
-            minY = aabb.minY,
-            minZ = aabb.minZ,
-            maxX = aabb.maxX,
-            maxY = aabb.maxY,
-            maxZ = aabb.maxZ,
-            width = aabb.maxX - aabb.minX,
-            height = aabb.maxY - aabb.minY,
-            depth = aabb.maxZ - aabb.minZ,
-        }
-    end
-    tEntry.tTransformBoundsCache = {key = key, bounds = bounds}
-    return bounds
-end
-
-function destroyTransformSubsetHoverMarker(tEntry, owner)
-    if owner and tEntry.sTransformSubsetHoverOwner ~= owner then return end
-    if tEntry.tTransformSubsetHoverMarker then
-        tEntry.tTransformSubsetHoverMarker:destroy()
-        tEntry.tTransformSubsetHoverMarker = nil
-    end
-    tEntry.sTransformSubsetHoverCoordType = nil
-    tEntry.sTransformSubsetHoverOwner = nil
-end
-
--- Shows a hovered table-row subset independently of the preview filter. The marker is derived
--- from raw vertices, so it still exists when that subset is unchecked, and alwaysOnTop keeps it
--- readable through the mesh regardless of the current orbit angle.
-function updateTransformSubsetHoverMarker(tEntry, meshD, frame, subset, xf, index, owner)
-    owner = owner or 'transform'
-    local bounds = computeMeshAABB(meshD, frame, subset)
-    if not bounds then
-        destroyTransformSubsetHoverMarker(tEntry, owner)
-        return
-    end
-    local cx = (bounds.minX + bounds.maxX) * 0.5
-    local cy = (bounds.minY + bounds.maxY) * 0.5
-    local cz = (bounds.minZ + bounds.maxZ) * 0.5
-    local pivotBounds = computeMeshAABB(meshD, frame, xf.subset)
-    local pivotX, pivotY, pivotZ = cx, cy, cz
-    if pivotBounds then
-        pivotX = (pivotBounds.minX + pivotBounds.maxX) * 0.5
-        pivotY = (pivotBounds.minY + pivotBounds.maxY) * 0.5
-        pivotZ = (pivotBounds.minZ + pivotBounds.maxZ) * 0.5
-    end
-    local offsetX, offsetY, offsetZ = cx - pivotX, cy - pivotY, cz - pivotZ
-    if xf.rx ~= 0 then offsetX, offsetY, offsetZ = rotateX(offsetX, offsetY, offsetZ, math.rad(xf.rx)) end
-    if xf.ry ~= 0 then offsetX, offsetY, offsetZ = rotateY(offsetX, offsetY, offsetZ, math.rad(xf.ry)) end
-    if xf.rz ~= 0 then offsetX, offsetY, offsetZ = rotateZ(offsetX, offsetY, offsetZ, math.rad(xf.rz)) end
-    cx, cy, cz = pivotX + offsetX, pivotY + offsetY, pivotZ + offsetZ
-    cx, cy, cz = cx * xf.sx + xf.dx, cy * xf.sy + xf.dy, cz * xf.sz + xf.dz
-
-    local extent = math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY,
-        bounds.maxZ - bounds.minZ)
-    local markerSize = math.max(extent * 0.06, 0.05)
-    local coordType = bCameraMode3D and '3d' or '2dw'
-    if tEntry.tTransformSubsetHoverMarker and
-            (tEntry.sTransformSubsetHoverCoordType ~= coordType or tEntry.sTransformSubsetHoverOwner ~= owner) then
-        destroyTransformSubsetHoverMarker(tEntry)
-    end
-    if not tEntry.tTransformSubsetHoverMarker then
-        tEntry.iTransformSubsetHoverGeneration = (tEntry.iTransformSubsetHoverGeneration or 0) + 1
-        local marker = shape:new(coordType, cx, cy, dodgeAutoZOrder(cz,coordType))
-        marker:create(unitSphereVerts(8, 12), nil, 'mesh_debug_subset_hover_' .. index .. '_' ..
-            tEntry.iTransformSubsetHoverGeneration)
-        marker:setColor(0.1, 1.0, 1.0, 0.95)
-        marker.alwaysOnTop = true
-        tEntry.tTransformSubsetHoverMarker = marker
-        tEntry.sTransformSubsetHoverCoordType = coordType
-        tEntry.sTransformSubsetHoverOwner = owner
-    else
-        tEntry.tTransformSubsetHoverMarker:setPos(cx, cy, dodgeAutoZOrder(cz,coordType))
-    end
-    tEntry.tTransformSubsetHoverMarker:setScale(markerSize, markerSize, markerSize)
-    tEntry.tTransformSubsetHoverMarker.visible = true
-end
-
--- ---------------------------------------------------------------------------
 -- FBX export (current/all): dump geometry+bones to JSON, hand off to headless Blender
 -- (editor/blender_mesh_skeleton_export.py) via editor/blender_cli_wrapper.lua using a
 -- write-JSON/launch/poll pattern (see startBlenderBuild/blenderBuildCoroutine/
@@ -6376,14 +6204,11 @@ function simplifyRestoreBackup(tEntry, index)
         tUtil.showMessageWarn(tLang.L((backup.revertPrefix or 'simplify')..'_revert_failed'))
         return false
     end
-    destroyNormalVisualization(tEntry)
     destroyPhysicsVisualization(tEntry)
     tEntry.meshDebug = restored
     tEntry.modified = backup.modified
     tEntry.info = backup.info
     tEntry.tSimplifyState.report = nil
-    tEntry.tTransformBoundsCache = nil
-    tEntry.bNormalsVizDirty = true
     tEntry.bPhysicsVizDirty = true
     local successKey=(backup.revertPrefix or 'simplify')..'_revert_success'
     simplifyDiscardBackup(tEntry)
@@ -6699,10 +6524,7 @@ function simplifyApplyCoroutine(tEntry, meshD, index)
     simplifyState.lastError = nil
     tEntry.meshDebug = workingMesh
     tEntry.modified = true
-    tEntry.tTransformBoundsCache = nil
-    tEntry.bNormalsVizDirty = true
     tEntry.bPhysicsVizDirty = true
-    destroyNormalVisualization(tEntry)
     destroyPhysicsVisualization(tEntry)
     if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
     local successKey=simplifyState.repairOnly and 'cgal_repair_success_fmt' or simplifyState.mode=='remesh' and 'cgal_remesh_success_fmt' or 'simplify_success_fmt'
@@ -6842,10 +6664,6 @@ function transformRestoreUndo(tEntry, index)
         tUtil.showMessageWarn(tLang.L('transform_undo_failed'))
         return false
     end
-    if tEntry.tXformPreviewMesh then tEntry.tXformPreviewMesh:destroy(); tEntry.tXformPreviewMesh = nil end
-    tXformGizmo.destroy(tEntry)
-    destroyTransformSubsetHoverMarker(tEntry)
-    destroyNormalVisualization(tEntry)
     destroyPhysicsVisualization(tEntry)
     tEntry.meshDebug = restored
     tEntry.modified = undo.modified
@@ -6860,10 +6678,7 @@ function transformRestoreUndo(tEntry, index)
             tEntry.normalGenerator.applied=nil
         end
     end
-    tEntry.tTransformBoundsCache = nil
-    tEntry.bNormalsVizDirty = true
     tEntry.bPhysicsVizDirty = true
-    tEntry.xfLastPreviewFP = nil
     transformDiscardUndo(tEntry)
     if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
     tUtil.showMessage(tLang.L('transform_undo_success'), 5)
@@ -6892,11 +6707,8 @@ function splitCaptureRevert(tEntry, index)
         tEntry.tSplitCapture.lastFrames = backup.lastFrames
     end
     splitCaptureDiscardBackup(tEntry)
-    destroyNormalVisualization(tEntry)
     destroyPhysicsVisualization(tEntry)
-    tEntry.bNormalsVizDirty = true
     tEntry.bPhysicsVizDirty = true
-    tEntry.tTransformBoundsCache = nil
     if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
     tUtil.showMessage(tLang.L('revert_last_capture_success'), 5)
 end
@@ -7400,9 +7212,7 @@ function splitCaptureCommitAnalysis(tEntry, meshD, index, sp, resolved)
     tEntry.info = workingEntry.info
     tEntry.tSplitCapturedSignatures = workingEntry.tSplitCapturedSignatures
     tEntry.modified = true
-    tEntry.bNormalsVizDirty = true
     tEntry.bPhysicsVizDirty = true
-    tEntry.tTransformBoundsCache = nil
     iLastPreviewedIndex = 0
     sp.lastFaces, sp.lastFrames = faces, framesOrError
     tEntry.tSplitCaptures = tEntry.tSplitCaptures or {}
@@ -8486,7 +8296,6 @@ function showFrameNode(tEntry, meshD, index)
             tEntry.tCheckedRemove = {}
             tEntry.tFrameSelection = {}
             tEntry.bFrameSelectionDirty = true
-            tEntry.tTransformBoundsCache = nil
             tEntry.bPhysicsVizDirty = true
             if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
             tUtil.showMessage(string.format(tLang.L('merge_selected_subsets_done_fmt'),mergedFrames))
@@ -8661,225 +8470,6 @@ function collectAnimFrameErrors(tEntry)
     return #errors > 0 and table.concat(errors, '\n') or nil
 end
 
--- Renders one row's NX/NY/NZ DragFloats + status + Flip/Recompute buttons for local vertex
--- `v` of subset (1, s). `geo` is the (possibly nil) result of computeGeoNormalsForSubset for
--- this subset, reused for every row so it is computed once per subset per frame, not per row.
-function showNormalVertexRow(tEntry, meshD, index, s, v, geo, triOk, vertices)
-    local vd = vertices and vertices[v]
-    if not vd then
-        local okVd, loaded = dpCall(function() return meshD:getVertex(1, s, v) end)
-        if not okVd or not loaded then return end
-        vd = loaded
-        if vertices then vertices[v] = vd end
-    end
-    local rid = index .. '-' .. s .. '-' .. v
-
-    tImGui.TableNextRow()
-    tImGui.TableNextColumn()
-    tImGui.Text(tostring(v))
-
-    local function commitNormal(nx, ny, nz)
-        vd.nx, vd.ny, vd.nz = nx, ny, nz
-        dpCall(function() meshD:setVertex(1, s, v, vd) end)
-        tEntry.modified = true
-        tEntry.bNormalsVizDirty = true
-        if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
-    end
-
-    tImGui.PushItemWidth(52)
-    tImGui.TableNextColumn()
-    local chgX, nx = tImGui.DragFloat('##nx-' .. rid, vd.nx, 0.01, 0, 0, '%.2f')
-    tImGui.TableNextColumn()
-    local chgY, ny = tImGui.DragFloat('##ny-' .. rid, vd.ny, 0.01, 0, 0, '%.2f')
-    tImGui.TableNextColumn()
-    local chgZ, nz = tImGui.DragFloat('##nz-' .. rid, vd.nz, 0.01, 0, 0, '%.2f')
-    tImGui.PopItemWidth()
-    if chgX or chgY or chgZ then
-        commitNormal(chgX and nx or vd.nx, chgY and ny or vd.ny, chgZ and nz or vd.nz)
-    end
-
-    -- Status + Flip/Recompute share one narrow column so the table stays compact.
-    tImGui.TableNextColumn()
-    local snx, sny, snz = normalizeVec3(vd.nx, vd.ny, vd.nz)
-    if not snx then
-        tImGui.TextDisabled(tLang.L('normal_status_zero'))
-    elseif geo and geo[v] then
-        local g = geo[v]
-        local dot = snx * g.x + sny * g.y + snz * g.z
-        if dot > 0 then
-            tImGui.PushStyleColor('ImGuiCol_Text', {r = 0.3, g = 1, b = 0.3, a = 1})
-            tImGui.Text(tLang.L('normal_status_ok'))
-        else
-            tImGui.PushStyleColor('ImGuiCol_Text', {r = 1, g = 0.3, b = 0.3, a = 1})
-            tImGui.Text(tLang.L('normal_status_flipped'))
-        end
-        tImGui.PopStyleColor(1)
-    else
-        tImGui.TextDisabled('-')
-    end
-    tImGui.SameLine()
-    if tImGui.Button(tLang.L('normal_flip_short') .. '##nflip-' .. rid) then
-        commitNormal(-vd.nx, -vd.ny, -vd.nz)
-    end
-    if tImGui.IsItemHovered(0) then
-        tImGui.BeginTooltip()
-        tImGui.Text(tLang.L('normal_flip'))
-        tImGui.EndTooltip()
-    end
-    if triOk and geo and geo[v] then
-        tImGui.SameLine()
-        if tImGui.Button(tLang.L('normal_apply_short') .. '##nrecalc-' .. rid) then
-            tMeshNormals.preview.begin({{entry=tEntry,index=index}},tEntry,1,s,v,nil,dpCall)
-        end
-        if tImGui.IsItemHovered(0) then
-            tImGui.BeginTooltip()
-            tImGui.Text(tLang.L(tMeshNormals.label(tEntry.normalMethod)))
-            tImGui.EndTooltip()
-        end
-    end
-end
-
--- Renders the per-subset header (bulk Flip/Recompute buttons + a scrollable vertex table)
--- for frame 1, subset s. Only called when meshType == 'mesh' and info.hasNormal.
-function showNormalSubsetEditor(tEntry, meshD, index, s, triOk)
-    local vertices = (tEntry.tNormalVertexCache or {})[s]
-    local nV = vertices and #vertices or nil
-    if not nV then
-        local okNV, loadedCount = dpCall(function() return meshD:getTotalVertex(1, s) end)
-        if not okNV then return end
-        nV = loadedCount
-    end
-    if not nV or nV <= 0 then return end
-
-    local label = string.format('%s %d (%d)', tLang.L('normal_subset_label'), s, nV)
-    if not tImGui.TreeNodeEx(label .. '##nsub-' .. index .. '-' .. s, 0) then return end
-
-    local geo = (tEntry.tNormalGeoCache or {})[s]
-    if not geo then
-        geo = triOk and computeGeoNormalsForSubset(meshD, 1, s) or {}
-        tEntry.tNormalGeoCache = tEntry.tNormalGeoCache or {}
-        tEntry.tNormalGeoCache[s] = geo
-    end
-    if not vertices then
-        local okVerts, loaded = dpCall(function() return meshD:getVertex(1, s, 1, nV) end)
-        vertices = (okVerts and loaded) or {}
-        tEntry.tNormalVertexCache = tEntry.tNormalVertexCache or {}
-        tEntry.tNormalVertexCache[s] = vertices
-    end
-
-    local function bulkUpdate(fn)
-        local changed=0
-        for v = 1, nV do
-            local vd = vertices[v]
-            if vd then
-                local nx, ny, nz = fn(v, vd, geo[v])
-                if nx then
-                    vd.nx, vd.ny, vd.nz = nx, ny, nz
-                    local ok=dpCall(function() meshD:setVertex(1, s, v, vd) end)
-                    if ok then changed=changed+1 end
-                end
-            end
-        end
-        tUtil.showMessage(string.format(tLang.L('normal_changed_fmt'),changed),4)
-        if changed==0 then return end
-        tEntry.modified = true
-        tEntry.bNormalsVizDirty = true
-        if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
-    end
-
-    if triOk then tMeshNormals.draw(tImGui,tLang,tEntry,'normalMethod-'..index..'-'..s) end
-    if tImGui.Button(tLang.L('normal_flip_all') .. '##nflipall-' .. index .. '-' .. s) then
-        bulkUpdate(function(v, vd) return -vd.nx, -vd.ny, -vd.nz end)
-    end
-    if triOk then
-        tImGui.SameLine()
-        if tImGui.Button(tLang.L('normal_apply_all') .. '##nrecalcall-' .. index .. '-' .. s) then
-            tMeshNormals.preview.begin({{entry=tEntry,index=index}},tEntry,1,s,nil,nil,dpCall)
-        end
-    end
-
-    -- ImGui still processes every submitted widget on every frame, even though the vertex data is
-    -- cached. Keep each expanded subset bounded so large meshes do not stall the editor.
-    tEntry.tNormalTablePages = tEntry.tNormalTablePages or {}
-    local totalPages = math.max(1, math.ceil(nV / NORMAL_TABLE_PAGE_SIZE))
-    local page = math.max(1, math.min(tEntry.tNormalTablePages[s] or 1, totalPages))
-
-    if totalPages > 1 then
-        tImGui.BeginDisabled(page <= 1)
-        if tImGui.Button(tLang.L('normal_page_previous') .. '##nprev-' .. index .. '-' .. s) then
-            page = page - 1
-        end
-        tImGui.EndDisabled()
-        tImGui.SameLine()
-        tImGui.BeginDisabled(page >= totalPages)
-        if tImGui.Button(tLang.L('normal_page_next') .. '##nnext-' .. index .. '-' .. s) then
-            page = page + 1
-        end
-        tImGui.EndDisabled()
-    end
-
-    page = math.max(1, math.min(page, totalPages))
-    tEntry.tNormalTablePages[s] = page
-    local firstVertex = (page - 1) * NORMAL_TABLE_PAGE_SIZE + 1
-    local lastVertex = math.min(nV, firstVertex + NORMAL_TABLE_PAGE_SIZE - 1)
-    if totalPages > 1 then
-        tImGui.SameLine()
-        tImGui.TextDisabled(string.format(tLang.L('normal_page_fmt'),
-            page, totalPages, firstVertex, lastVertex, nV))
-    end
-
-    -- Kept intentionally narrow (Idx + NX/NY/NZ + one combined Status/Actions column) so the
-    -- whole table fits inside the Mesh Tree window's default ~350px width; ScrollX is a safety
-    -- net if the window is narrower still or a translation makes the status text wider.
-    local tblFlags = tImGui.Flags('ImGuiTableFlags_Borders', 'ImGuiTableFlags_ScrollY',
-        'ImGuiTableFlags_ScrollX', 'ImGuiTableFlags_RowBg')
-    local listH = math.min((lastVertex - firstVertex + 1) * 24 + 30, 260)
-    if tImGui.BeginTable('nsubTbl-' .. index .. '-' .. s, 5, tblFlags, {x = 0, y = listH}) then
-        tImGui.TableSetupScrollFreeze(0, 1)
-        tImGui.TableSetupColumn(tLang.L('normal_col_idx'), tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 30)
-        tImGui.TableSetupColumn('NX', tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 56)
-        tImGui.TableSetupColumn('NY', tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 56)
-        tImGui.TableSetupColumn('NZ', tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 56)
-        tImGui.TableSetupColumn(tLang.L('normal_col_status'), tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 110)
-        tImGui.TableHeadersRow()
-        for v = firstVertex, lastVertex do
-            showNormalVertexRow(tEntry, meshD, index, s, v, geo, triOk, vertices)
-        end
-        tImGui.EndTable()
-    end
-
-    tImGui.TreePop()
-end
-
--- Draws the per-vertex normal viewer/editor for frame 1 of any entry that has normals:
--- auto-builds the line visualization while the Normals node is open, and lists every subset's
--- vertices with inline nx/ny/nz editing plus Flip/Recompute actions.
-function showNormalsEditor(tEntry, meshD, index)
-    if not (tEntry.info or {}).hasNormal then return end
-
-    local wantCoordType = bCameraMode3D and '3d' or '2dw'
-    if not tEntry.tNormalLineGood or tEntry.bNormalsVizDirty or tEntry.sNormalVizCoordType ~= wantCoordType then
-        rebuildNormalVisualization(tEntry, meshD)
-    end
-
-    local okMode, modeDraw = dpCall(function() return meshD:getModeDraw() end)
-    local triOk = okMode and modeDraw == 'TRIANGLES'
-    if not triOk then
-        tImGui.TextDisabled(tLang.L('normal_non_triangle_note'))
-    end
-    if (tEntry.iNormalPreviewTotal or 0) > (tEntry.iNormalPreviewSegments or 0) then
-        tImGui.TextDisabled(string.format(tLang.L('normal_preview_sampled_fmt'),
-            tEntry.iNormalPreviewSegments or 0, tEntry.iNormalPreviewTotal or 0))
-    end
-
-    local okNS, nSubsets = dpCall(function() return meshD:getTotalSubset(1) end)
-    if okNS and nSubsets then
-        for s = 1, nSubsets do
-            showNormalSubsetEditor(tEntry, meshD, index, s, triOk)
-        end
-    end
-end
-
 function applyGeneratedNormalMap(entry,index,asset,info,project)
     local ok=transformApplyUndoable(entry,entry.meshDebug,function()
         entry.meshDebug=asset;entry.info=info
@@ -8891,11 +8481,9 @@ function applyGeneratedNormalMap(entry,index,asset,info,project)
         return true
     end)
     if not ok then return false end
-    if entry.tXformPreviewMesh then entry.tXformPreviewMesh:destroy();entry.tXformPreviewMesh=nil end
-    tXformGizmo.destroy(entry)
-    destroyTransformSubsetHoverMarker(entry);destroyNormalVisualization(entry);destroyPhysicsVisualization(entry)
-    entry.tTransformBoundsCache=nil;entry.bNormalsVizDirty=true;entry.bPhysicsVizDirty=true
-    entry.xfLastPreviewFP=nil;entry.normalMapAuthoring=nil;entry.modified=true
+    destroyPhysicsVisualization(entry)
+    entry.bPhysicsVizDirty=true
+    entry.normalMapAuthoring=nil;entry.modified=true
     if index==iSelectedMeshIndex then iLastPreviewedIndex=0 end
     return true
 end
@@ -8936,51 +8524,6 @@ function showMeshOptions(tEntry, index)
         tImGui.TreePop()
     end
 
-    if openNode(tEntry, 'normals', tLang.L("normals_label"), 0, 'normals-' .. index) then
-        if info and info.hasNormal then
-            tImGui.TextDisabled('Has normals')
-        else
-            tImGui.TextDisabled('No normals')
-        end
-        if tImGui.Button(tLang.L("remove_normals") .. '##' .. index) then
-            local nVertices = 0
-            if info and info.hasNormal then
-                nVertices = getMeshTotalVertices(meshD)
-            end
-            meshD:removeNormals()
-            if tEntry.info then tEntry.info.hasNormal = false end
-            tEntry.modified = true
-            tEntry.bNormalsVizDirty = true
-            if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
-            if nVertices > 0 then
-                local bytesSaved = nVertices * 12  -- 3 floats per normal
-                tUtil.showMessage(string.format('Removed normals: %s\n%d vertices (~%s saved)', shortName, nVertices, formatBytes(bytesSaved)), 5)
-            else
-                tUtil.showMessage('Removed normals: ' .. shortName, 4)
-            end
-        end
-        tImGui.SameLine()
-        tImGui.BeginDisabled(info and info.hasNormal or false)
-        if tImGui.Button(tLang.L("add_normals") .. '##' .. index) then
-            local nVertices = getMeshTotalVertices(meshD)
-            meshD:addNormals()
-            if tEntry.info then tEntry.info.hasNormal = true end
-            tEntry.modified = true
-            tEntry.bNormalsVizDirty = true
-            if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
-            if nVertices > 0 then
-                tUtil.showMessage(string.format('Added normals: %s\n%d vertices', shortName, nVertices), 4)
-            else
-                tUtil.showMessage('Added normals: ' .. shortName, 4)
-            end
-        end
-        tImGui.EndDisabled()
-        showNormalsEditor(tEntry, meshD, index)
-        tImGui.TreePop()
-    elseif tEntry.tNormalLineGood or tEntry.tNormalLineBad then
-        destroyNormalVisualization(tEntry)
-    end
-
     -- Visualization only (list the shape types present) plus a "Reset physics to" shortcut --
     -- actually editing/authoring individual shapes stays in physic_editor.lua's own "Edit Physics"
     -- window, which is the only place with the primitive-by-primitive editing UI.
@@ -9006,9 +8549,8 @@ function showMeshOptions(tEntry, index)
             end
         end
         local tPhysics = tEntry.tPhysicsCache
-        -- Same rebuild-on-mismatch pattern as showNormalsEditor/rebuildNormalVisualization: the
-        -- 2D/3D toggle (bCameraMode3D) changes the coord space the wireframe line must be created
-        -- in, so a stale line built under the previous mode has to be thrown away and redrawn.
+        -- The 2D/3D toggle changes the coord space the wireframe line must be created in, so a
+        -- stale line built under the previous mode has to be thrown away and redrawn.
         local wantCoordType = bCameraMode3D and '3d' or '2dw'
         if not tEntry.tPhysicsLine or tEntry.bPhysicsVizDirty or tEntry.sPhysicsVizCoordType ~= wantCoordType then
             rebuildPhysicsVisualization(tEntry, meshD, tPhysics)
@@ -9102,538 +8644,6 @@ function showMeshOptions(tEntry, index)
         tImGui.TreePop()
     elseif tEntry.tPhysicsLine then
         destroyPhysicsVisualization(tEntry)
-    end
-
-    -- Auto-cancel transform preview when the Transform node is closed
-    if tEntry.sOpenNode ~= 'transform' then
-        destroyTransformSubsetHoverMarker(tEntry)
-        if tEntry.tXformPreviewMesh then
-            tEntry.tXformPreviewMesh:destroy()
-            tEntry.tXformPreviewMesh = nil
-        end
-        tEntry.bXformSubsetFilterActive = false
-        tEntry.fnBuildXformPreview = nil
-        tEntry.tXformSubsetDrag = nil
-        tEntry.bXformOrbiting = nil
-        tXformGizmo.destroy(tEntry)
-        if tPreviewMesh and index == iSelectedMeshIndex then tPreviewMesh.visible = true end
-    end
-
-    if openNode(tEntry, 'transform', tLang.L("transform"), 0, 'transform-' .. index) then
-        -- Shared targeting state for every operation in this node. A selected subset is the
-        -- centralization anchor; all subsets in each targeted frame move by the same offset.
-        tEntry.tXformUI = tEntry.tXformUI or { frame=0, subset=0, rx=0, ry=0, rz=0, sx=1, sy=1, sz=1, dx=0, dy=0, dz=0, hideOriginal=false, autoPreview=false, previewTint=true, enableSubsetDrag=false, modernGizmo=true, snapAxes={x=false,y=false,z=false}, snapStep=0, subsetVisibility={} }
-        local xf = tEntry.tXformUI
-        xf.subset = xf.subset or 0
-        xf.targetWidth = xf.targetWidth or 0
-        xf.targetHeight = xf.targetHeight or 0
-        xf.targetDepth = xf.targetDepth or 0
-        xf.dx = xf.dx or 0; xf.dy = xf.dy or 0; xf.dz = xf.dz or 0
-        if xf.hideOriginal == nil then xf.hideOriginal = false end
-        if xf.autoPreview == nil then xf.autoPreview = false end
-        if xf.previewTint == nil then xf.previewTint = true end
-        if xf.enableSubsetDrag == nil then xf.enableSubsetDrag = false end
-        if xf.modernGizmo == nil then xf.modernGizmo = true end
-        xf.snapAxes = xf.snapAxes or {x=false,y=false,z=false}
-        xf.snapStep = math.max(0,xf.snapStep or 0)
-        xf.subsetVisibility = xf.subsetVisibility or {}
-
-        if tImGui.Button(tLang.L("centralize") .. '##' .. index) then
-            local ok = transformApplyUndoable(tEntry, meshD, function()
-                return applyMeshTransform(meshD, 'centralize', xf)
-            end)
-            if ok then
-                tEntry.modified = true
-                tEntry.tTransformBoundsCache = nil
-                tEntry.bPhysicsVizDirty = true
-                if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
-                tUtil.showMessage(string.format('Centralized: %s', shortName))
-            end
-        end
-
-        -- Rotate/Scale/Translate with per-frame/per-subset targeting
-        local totalFrames = info.totalFrames or 0
-        local totalSubsets = 0
-        do
-            local okS, nS = dpCall(function() return meshD:getTotalSubset(math.max(1, xf.frame)) end)
-            if okS and nS then totalSubsets = nS end
-        end
-
-        local function cancelXformPreview()
-            if tEntry.tXformPreviewMesh then
-                tEntry.tXformPreviewMesh:destroy()
-                tEntry.tXformPreviewMesh = nil
-            end
-            tEntry.bXformSubsetFilterActive = false
-            tXformGizmo.destroy(tEntry)
-            if tPreviewMesh and index == iSelectedMeshIndex then tPreviewMesh.visible = true end
-        end
-
-        local function getSubsetVisibility(frame, subset)
-            local frameVisibility = xf.subsetVisibility[frame]
-            if not frameVisibility then
-                frameVisibility = {}
-                xf.subsetVisibility[frame] = frameVisibility
-            end
-            if frameVisibility[subset] == nil then frameVisibility[subset] = true end
-            return frameVisibility, frameVisibility[subset]
-        end
-
-        local function hasHiddenSubset(frame, subsetCount)
-            for subset = 1, subsetCount do
-                local _, visible = getSubsetVisibility(frame, subset)
-                if not visible then return true end
-            end
-            return false
-        end
-
-        tImGui.Separator()
-        tImGui.Text(tLang.L("target_frame_label"))
-        local _, nf = tImGui.InputInt('##xfFrame-' .. index, xf.frame, 1, 1, 0)
-        if nf ~= nil then
-            nf = math.max(0, math.min(nf, totalFrames))
-            if nf ~= xf.frame then cancelXformPreview() end
-            if nf ~= xf.frame then tEntry.tTransformBoundsCache = nil end
-            xf.frame = nf
-        end
-        tImGui.Text(tLang.L("target_subset_label"))
-        local _, ns = tImGui.InputInt('##xfSubset-' .. index, xf.subset, 1, 1, 0)
-        if ns ~= nil then
-            ns = math.max(0, math.min(ns, totalSubsets))
-            if ns ~= xf.subset then cancelXformPreview() end
-            if ns ~= xf.subset then tEntry.tTransformBoundsCache = nil end
-            xf.subset = ns
-        end
-        if tImGui.Button(tLang.L("centralize_itself") .. '##' .. index) then
-            local ok = transformApplyUndoable(tEntry, meshD,
-                function() return applyMeshTransform(meshD, 'centralizeItself', xf) end)
-            if ok then
-                cancelXformPreview()
-                tEntry.modified = true
-                tEntry.tTransformBoundsCache = nil
-                tEntry.bPhysicsVizDirty = true
-                if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
-                tUtil.showMessage(string.format('%s: %s', tLang.L("centralize_itself"), shortName))
-            end
-        end
-
-        -- Rotation
-        tImGui.Spacing()
-        tImGui.Text(tLang.L("rotate_xyz"))
-        local chg_rx, rx = tImGui.DragFloat('X##xfRx-' .. index, xf.rx, 1.0, 0, 0, '%.1f')
-        local chg_ry, ry = tImGui.DragFloat('Y##xfRy-' .. index, xf.ry, 1.0, 0, 0, '%.1f')
-        local chg_rz, rz = tImGui.DragFloat('Z##xfRz-' .. index, xf.rz, 1.0, 0, 0, '%.1f')
-        if chg_rx then xf.rx = rx end
-        if chg_ry then xf.ry = ry end
-        if chg_rz then xf.rz = rz end
-        if tImGui.Button(tLang.L("apply_rotation") .. '##' .. index) then
-            local ok = transformApplyUndoable(tEntry, meshD,
-                function() return applyMeshTransform(meshD, 'rotate', xf) end)
-            if ok then
-                cancelXformPreview()
-                onEdit()
-                tEntry.tTransformBoundsCache = nil
-                tEntry.bPhysicsVizDirty = true
-                local target = xf.frame == 0 and 'all frames' or ('frame ' .. xf.frame)
-                tUtil.showMessage(string.format(tLang.L("rotation_applied_fmt"), target))
-                xf.rx = 0; xf.ry = 0; xf.rz = 0
-            end
-        end
-
-        -- Scale
-        tImGui.Spacing()
-        tImGui.Text(tLang.L("scale_xyz"))
-        local chg_sx, sx = tImGui.DragFloat('X##xfSx-' .. index, xf.sx, 0.01, 0, 0, '%.3f')
-        local chg_sy, sy = tImGui.DragFloat('Y##xfSy-' .. index, xf.sy, 0.01, 0, 0, '%.3f')
-        local chg_sz, sz = tImGui.DragFloat('Z##xfSz-' .. index, xf.sz, 0.01, 0, 0, '%.3f')
-        if chg_sx then xf.sx = sx end
-        if chg_sy then xf.sy = sy end
-        if chg_sz then xf.sz = sz end
-        if tImGui.Button(tLang.L("apply_scale") .. '##' .. index) then
-            local ok = transformApplyUndoable(tEntry, meshD, function()
-                return scaleGeometryOrSkeletalAsset(meshD, xf.frame, xf.subset, xf.sx, xf.sy, xf.sz)
-            end)
-            if ok then
-                cancelXformPreview()
-                onEdit()
-                tEntry.tTransformBoundsCache = nil
-                tEntry.bPhysicsVizDirty = true
-                local target = xf.frame == 0 and 'all frames' or ('frame ' .. xf.frame)
-                tUtil.showMessage(string.format(tLang.L("scale_applied_fmt"), target))
-                xf.sx = 1; xf.sy = 1; xf.sz = 1
-            end
-        end
-
-        -- Exact-size scaling. X controls width, Y controls height, and Z controls depth. Bounds
-        -- are cached for the current target and invalidated only by target/geometry changes.
-        local exactBounds = getTransformBounds(tEntry, meshD, xf.frame, xf.subset)
-        if exactBounds then
-            if xf.targetWidth <= 0 then xf.targetWidth = exactBounds.width end
-            if xf.targetHeight <= 0 then xf.targetHeight = exactBounds.height end
-            if xf.targetDepth <= 0 then xf.targetDepth = exactBounds.depth end
-            tImGui.TextWrapped(string.format(tLang.L('current_bounds_fmt'),
-                exactBounds.width, exactBounds.height, exactBounds.depth))
-
-            tMeshTransform.drawRatio(tImGui, tLang, xf, 'xfRatio-' .. index, exactBounds)
-            local function exactSizeRow(axis, field, labelKey, currentSize)
-                tImGui.TableNextRow()
-                tImGui.TableNextColumn()
-                tImGui.Text(tLang.L(labelKey))
-                tImGui.TableNextColumn()
-                tImGui.SetNextItemWidth(-1)
-                local ratioAxis = tMeshTransform.ratioAxis(xf)
-                tImGui.BeginDisabled(ratioAxis ~= '' and ratioAxis ~= axis)
-                local changed, value = tImGui.InputFloat('##xfExact' .. axis .. '-' .. index,
-                    xf[field], 1, 10, '%.3f', 0)
-                if changed then
-                    xf[field] = value
-                    tMeshTransform.syncRatio(xf, exactBounds)
-                end
-                tImGui.TableNextColumn()
-                tImGui.BeginDisabled(xf[field] <= 0 or currentSize <= 1e-7)
-                if tImGui.Button(tLang.L('apply_btn') .. '##xfExactApply' .. axis .. '-' .. index) then
-                    local sxExact, syExact, szExact = computeExactAxisScale(currentSize, xf[field], axis, ratioAxis ~= '')
-                    local ok = transformApplyUndoable(tEntry, meshD, function()
-                        return scaleGeometryOrSkeletalAsset(meshD, xf.frame, xf.subset,
-                            sxExact, syExact, szExact)
-                    end)
-                    if ok then
-                        cancelXformPreview()
-                        onEdit()
-                        tEntry.tTransformBoundsCache = nil
-                        tEntry.bPhysicsVizDirty = true
-                        tUtil.showMessage(string.format(tLang.L('exact_size_applied_fmt'), axis, xf[field]))
-                    end
-                end
-                tImGui.EndDisabled()
-                if tImGui.IsItemHovered(0) then
-                    tImGui.BeginTooltip()
-                    tImGui.Text(string.format(tLang.L('scale_axis_to'), axis))
-                    tImGui.EndTooltip()
-                end
-                tImGui.EndDisabled()
-            end
-
-            local exactFlags = tImGui.Flags('ImGuiTableFlags_SizingStretchProp')
-            if tImGui.BeginTable('xfExactSize-' .. index, 3, exactFlags) then
-                tImGui.TableSetupColumn('##xfExactLabel', tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 82)
-                tImGui.TableSetupColumn('##xfExactValue', tImGui.Flags('ImGuiTableColumnFlags_WidthStretch'))
-                tImGui.TableSetupColumn('##xfExactButton', tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 58)
-                exactSizeRow('X', 'targetWidth', 'target_width', exactBounds.width)
-                exactSizeRow('Y', 'targetHeight', 'target_height', exactBounds.height)
-                exactSizeRow('Z', 'targetDepth', 'target_depth', exactBounds.depth)
-                tImGui.EndTable()
-            end
-        else
-            tImGui.TextDisabled(tLang.L('bounds_unavailable'))
-        end
-
-        -- Translate
-        tImGui.Spacing()
-        tImGui.Text(tLang.L("translate_xyz"))
-        local chg_dx, dx = tImGui.DragFloat('X##xfDx-' .. index, xf.dx, 1.0, 0, 0, '%.1f')
-        local chg_dy, dy = tImGui.DragFloat('Y##xfDy-' .. index, xf.dy, 1.0, 0, 0, '%.1f')
-        local chg_dz, dz = tImGui.DragFloat('Z##xfDz-' .. index, xf.dz, 1.0, 0, 0, '%.1f')
-        if chg_dx then xf.dx = dx end
-        if chg_dy then xf.dy = dy end
-        if chg_dz then xf.dz = dz end
-        if tImGui.Button(tLang.L("apply_translate") .. '##' .. index) then
-            local ok = transformApplyUndoable(tEntry, meshD,
-                function() return applyMeshTransform(meshD, 'translate', xf) end)
-            if ok then
-                cancelXformPreview()
-                onEdit()
-                tEntry.tTransformBoundsCache = nil
-                tEntry.bPhysicsVizDirty = true
-                local target = xf.frame == 0 and 'all frames' or ('frame ' .. xf.frame)
-                tUtil.showMessage(string.format(tLang.L("translate_applied_fmt"), target))
-                xf.dx = 0; xf.dy = 0; xf.dz = 0
-            end
-        end
-
-        if tMeshTransform.drawInvert(tImGui, tLang, xf, 'xfInvert-' .. index) then
-            local ok = transformApplyUndoable(tEntry, meshD,
-                function() return applyMeshTransform(meshD, 'invert', xf) end)
-            if ok then
-                cancelXformPreview()
-                onEdit()
-                tEntry.tTransformBoundsCache = nil
-                tEntry.bPhysicsVizDirty = true
-                destroyNormalVisualization(tEntry)
-                tEntry.bNormalsVizDirty = true
-                tUtil.showMessage(tLang.L('transform_apply_invert'))
-            end
-        end
-
-        -- Combined Preview → Apply workflow
-        tImGui.Separator()
-        local newHide = tImGui.Checkbox(tLang.L("hide_original_mesh") .. '##xfHide-' .. index, xf.hideOriginal)
-        if newHide ~= xf.hideOriginal then
-            xf.hideOriginal = newHide
-            if tEntry.tXformPreviewMesh and tPreviewMesh and index == iSelectedMeshIndex then
-                tPreviewMesh.visible = not (newHide or tEntry.bXformSubsetFilterActive)
-            end
-        end
-        xf.autoPreview = tImGui.Checkbox(tLang.L("auto_preview_transform") .. '##xfAuto-' .. index, xf.autoPreview)
-        local oldPreviewTint = xf.previewTint
-        xf.previewTint = tImGui.Checkbox(tLang.L('preview_yellow_tint') .. '##xfTint-' .. index, xf.previewTint)
-        local previewTintChanged = oldPreviewTint ~= xf.previewTint
-
-        local visibilityBlocksDrag = xf.frame > 0 and hasHiddenSubset(xf.frame, totalSubsets)
-        local canDragSubset = xf.frame > 0 and xf.subset > 0 and not visibilityBlocksDrag
-        local oldEnableSubsetDrag = xf.enableSubsetDrag
-        tImGui.BeginDisabled(not canDragSubset)
-        xf.enableSubsetDrag = tImGui.Checkbox(tLang.L('drag_target_subset') .. '##xfDrag-' .. index, xf.enableSubsetDrag)
-        tImGui.EndDisabled()
-        local iCountNewLine = 0
-        if visibilityBlocksDrag then
-            xf.enableSubsetDrag = false
-            tImGui.TextDisabled(tLang.L('drag_target_subset_visibility_help'))
-            iCountNewLine = 0
-        elseif not canDragSubset then
-            xf.enableSubsetDrag = false
-            tImGui.TextDisabled(tLang.L('drag_target_subset_select_help'))
-        elseif xf.enableSubsetDrag then
-            tImGui.TextWrapped(tLang.L('drag_target_subset_help'))
-            tImGui.Text(tLang.L('drag_target_subset_axis_constraint'))
-            for axisIndex, axis in ipairs({'x','y','z'}) do
-                if axisIndex > 1 then tImGui.SameLine() end
-                xf.snapAxes[axis] = tImGui.Checkbox('Snap ' .. axis:upper() ..
-                    '##xfSnap' .. axis .. '-' .. index, xf.snapAxes[axis])
-            end
-            tImGui.PushItemWidth(100)
-            local snapChanged, snapStep = tImGui.InputFloat(tLang.L('drag_target_subset_snap_step') ..
-                '##xfSnapStep-' .. index, xf.snapStep, 0, 0, '%.6g',
-                tImGui.Flags('ImGuiInputTextFlags_None'))
-            tImGui.PopItemWidth()
-            if snapChanged then xf.snapStep = math.max(0,snapStep) end
-            tImGui.TextWrapped(tLang.L('drag_target_subset_snap_help'))
-            xf.modernGizmo = tImGui.Checkbox(tLang.L('modern_gizmo') ..
-                '##xfModernGizmo-' .. index, xf.modernGizmo)
-        else
-            iCountNewLine = 2
-        end
-        local enableSubsetDragChanged = oldEnableSubsetDrag ~= xf.enableSubsetDrag
-        -- anoying the check box been repositioned, so add some new line to make the layout looks better
-        for i = 1, iCountNewLine do tImGui.NewLine() end
-
-        -- Shared helper: build/rebuild the preview clone
-        local function buildXformPreview()
-            cancelXformPreview()
-            local ext = tEntry.fileName:match('%.([^%.]+)$') or 'msh'
-            tEntry.xfPreviewPath = tEntry.xfPreviewPath or tUtil.getTemporaryFilePath('_xf.' .. ext)
-            if meshD:save(tEntry.xfPreviewPath, false, false) then
-                local cloneMeshD = meshDebug:new()
-                if cloneMeshD:load(tEntry.xfPreviewPath) then
-                    if not applyMeshTransform(cloneMeshD, 'combined', xf) then return end
-                    -- Drag mode keeps the temporary render clone down to the one target subset.
-                    -- onTouchMove can then translate that render object directly instead of
-                    -- rewriting, saving, reloading, and uploading every vertex on every event.
-                    local hiddenSubset = xf.frame > 0 and hasHiddenSubset(xf.frame, totalSubsets)
-                    local isolateDragSubset = xf.enableSubsetDrag and xf.frame > 0 and xf.subset > 0 and not hiddenSubset
-                    local visibleSubsetCount = totalSubsets
-                    if isolateDragSubset then
-                        for subset = totalSubsets, 1, -1 do
-                            if subset ~= xf.subset then
-                                visibleSubsetCount = visibleSubsetCount - 1
-                                dpCall(function() cloneMeshD:removeSubset(xf.frame, subset) end)
-                            end
-                        end
-                    elseif hiddenSubset then
-                        for subset = totalSubsets, 1, -1 do
-                            local _, visible = getSubsetVisibility(xf.frame, subset)
-                            if not visible then
-                                visibleSubsetCount = visibleSubsetCount - 1
-                                -- Keep an all-hidden clone structurally valid; the render object is
-                                -- hidden below instead of trying to save a frame with zero subsets.
-                                if visibleSubsetCount > 0 then
-                                    dpCall(function() cloneMeshD:removeSubset(xf.frame, subset) end)
-                                end
-                            end
-                        end
-                    end
-                    if cloneMeshD:save(tEntry.xfPreviewPath, false, false) then
-                        meshDebug:fakeRelease(tEntry.xfPreviewPath)
-                        local dir = tEntry.fileName:match('^(.*)[/\\]')
-                        if dir then mbm.addPath(dir) end
-                        local coordType = bCameraMode3D and '3d' or '2dw'
-                        local meshType = info.type or 'unknown'
-                        local cloneRender, rok = nil, false
-                        if meshType == 'sprite' then
-                            cloneRender = sprite:new(coordType); rok = cloneRender:load(tEntry.xfPreviewPath)
-                        elseif meshType == 'mesh' then
-                            cloneRender = mesh:new(coordType); rok = cloneRender:load(tEntry.xfPreviewPath)
-                        elseif meshType == 'tile' then
-                            cloneRender = tile:new(coordType); rok = cloneRender:load(tEntry.xfPreviewPath)
-                        elseif meshType == 'particle' then
-                            cloneRender = particle:new(coordType)
-                            rok = cloneRender:load(tEntry.xfPreviewPath)
-                            if rok then cloneRender:add(100); cloneRender.revive = true end
-                        elseif meshType == 'texture' then
-                            cloneRender = texture:new(coordType); rok = cloneRender:load(tEntry.xfPreviewPath)
-                        end
-                        if rok and cloneRender then
-                            -- Match updatePreviewMesh's origin reset. A newly-created renderizable
-                            -- at z=0 receives DEVICE's automatic render-order Z nudge; leaving it
-                            -- in place makes the transform clone look like a displaced duplicate
-                            -- of the original, especially when the yellow preview tint is off.
-                            cloneRender:setPos(0, 0, 0)
-                            -- obj:setColor takes 0.0-1.0 per channel, not 0-255 (docs/lua-api.md:539)
-                            -- -- values above 1 clamp, so the previous (255,220,50,200) call silently
-                            -- rendered opaque white instead of the intended yellow/gold tint.
-                            if xf.previewTint then
-                                cloneRender:setColor(1.0, 220/255, 50/255, 200/255)
-                            end
-                            dpCall(function() cloneRender:setAnim(tEntry.iSelectedAnim or 1) end)
-                            cloneRender.visible = visibleSubsetCount > 0
-                            tEntry.tXformPreviewMesh = cloneRender
-                            tEntry.bXformSubsetFilterActive = hiddenSubset
-                            if tPreviewMesh and index == iSelectedMeshIndex then
-                                tPreviewMesh.visible = not (xf.hideOriginal or hiddenSubset)
-                            end
-                        else
-                            if cloneRender then cloneRender:destroy() end
-                            tUtil.showMessageWarn('Failed to create transform preview')
-                        end
-                    end
-                end
-            end
-        end
-        tEntry.fnBuildXformPreview = buildXformPreview
-        if (previewTintChanged or enableSubsetDragChanged) and tEntry.tXformPreviewMesh then buildXformPreview() end
-
-        -- Auto-preview: rebuild only when values change (fingerprint)
-        if xf.autoPreview then
-            local fp = string.format('%d|%d|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f',
-                xf.frame, xf.subset, xf.rx, xf.ry, xf.rz, xf.sx, xf.sy, xf.sz, xf.dx, xf.dy, xf.dz)
-            if fp ~= tEntry.xfLastPreviewFP then
-                tEntry.xfLastPreviewFP = fp
-                buildXformPreview()
-            end
-        else
-            tEntry.xfLastPreviewFP = nil
-        end
-
-        if not tEntry.tXformPreviewMesh then
-            tXformGizmo.destroy(tEntry)
-            if not xf.autoPreview then
-                if tImGui.Button(tLang.L("preview_transform") .. '##' .. index) then
-                    buildXformPreview()
-                end
-            end
-        else
-            tImGui.PushStyleColor(tImGui.Flags('ImGuiCol_Button'), {r=0.5,g=0.1,b=0.1,a=1})
-            if tImGui.Button(tLang.L("cancel_preview") .. '##' .. index) then
-                cancelXformPreview()
-                tEntry.xfLastPreviewFP = nil
-                xf.autoPreview = false
-            end
-            tImGui.PopStyleColor(1)
-            tImGui.SameLine()
-            tImGui.PushStyleColor(tImGui.Flags('ImGuiCol_Button'), {r=0.1,g=0.5,b=0.1,a=1})
-            if tImGui.Button(tLang.L("apply_transform") .. '##' .. index) then
-                local anyChange = false
-                local pendingUndo = transformCreateUndo(tEntry, meshD)
-                if not pendingUndo then
-                    tUtil.showMessageWarn(tLang.L('transform_undo_snapshot_failed'))
-                else
-                    local changed = xf.rx ~= 0 or xf.ry ~= 0 or xf.rz ~= 0 or
-                        xf.sx ~= 1 or xf.sy ~= 1 or xf.sz ~= 1 or
-                        xf.dx ~= 0 or xf.dy ~= 0 or xf.dz ~= 0
-                    anyChange = changed and applyMeshTransform(meshD, 'combined', xf)
-                end
-                cancelXformPreview()
-                tEntry.xfLastPreviewFP = nil
-                if anyChange then
-                    transformDiscardUndo(tEntry)
-                    tEntry.tTransformUndo = pendingUndo
-                    local target = xf.frame == 0 and 'all frames' or ('frame ' .. xf.frame)
-                    tUtil.showMessage(string.format(tLang.L("transform_applied_fmt"), target))
-                    xf.rx = 0; xf.ry = 0; xf.rz = 0
-                    xf.sx = 1; xf.sy = 1; xf.sz = 1
-                    xf.dx = 0; xf.dy = 0; xf.dz = 0
-                    onEdit()
-                    tEntry.tTransformBoundsCache = nil
-                    tEntry.bPhysicsVizDirty = true
-                elseif pendingUndo then
-                    meshDebug:fakeRelease(pendingUndo.path)
-                    os.remove(pendingUndo.path)
-                end
-            end
-            tImGui.PopStyleColor(1)
-        end
-
-        local showModernGizmo = bCameraMode3D and xf.enableSubsetDrag and xf.modernGizmo and
-            tEntry.tXformPreviewMesh and not tEntry.bXformSubsetFilterActive
-        tXformGizmo.rebuild(tEntry,showModernGizmo and exactBounds or nil,xf,showModernGizmo)
-
-        -- Subset visibility is a preview-only filter. It is available for one concrete frame;
-        -- frame 0 targets all frames and may have a different subset layout in each frame.
-        if xf.frame > 0 then
-            tImGui.Spacing()
-            tImGui.Text(tLang.L('preview_subset_visibility'))
-            local hoveredSubset = nil
-            local tableFlags = tImGui.Flags('ImGuiTableFlags_Borders', 'ImGuiTableFlags_RowBg')
-            if tImGui.BeginTable('xfSubsetVisibility-' .. index, 2, tableFlags) then
-                tImGui.TableSetupColumn(tLang.L('subset'))
-                tImGui.TableSetupColumn(tLang.L('select'), tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 90)
-                tImGui.TableHeadersRow()
-                for subset = 1, totalSubsets do
-                    local frameVisibility, visible = getSubsetVisibility(xf.frame, subset)
-                    tImGui.TableNextRow()
-                    tImGui.TableSetColumnIndex(0)
-                    local label = string.format('%s %d##xfSubsetVisible-%d-%d-%d',
-                        tLang.L('subset'), subset, index, xf.frame, subset)
-                    local newVisible = tImGui.Checkbox(label, visible)
-                    if tImGui.IsItemHovered(0) then hoveredSubset = subset end
-                    if newVisible ~= visible then
-                        frameVisibility[subset] = newVisible
-                        if tEntry.tXformPreviewMesh then
-                            buildXformPreview()
-                        elseif xf.autoPreview then
-                            tEntry.xfLastPreviewFP = nil
-                        end
-                    end
-                    tImGui.TableSetColumnIndex(1)
-                    local selectPressed = tImGui.Button(tLang.L('select') .. '##xfSubsetSelect-' .. index .. '-' .. xf.frame .. '-' .. subset)
-                    if tImGui.IsItemHovered(0) then hoveredSubset = subset end
-                    if selectPressed then
-                        if xf.subset ~= subset then
-                            cancelXformPreview()
-                            xf.subset = subset
-                            tEntry.xfLastPreviewFP = nil
-                        end
-                    end
-                end
-                tImGui.EndTable()
-            end
-            if hoveredSubset then
-                updateTransformSubsetHoverMarker(tEntry, meshD, xf.frame, hoveredSubset, xf, index, 'transform')
-            else
-                destroyTransformSubsetHoverMarker(tEntry, 'transform')
-            end
-        else
-            destroyTransformSubsetHoverMarker(tEntry, 'transform')
-        end
-
-        tImGui.Spacing()
-        tImGui.Separator()
-        tImGui.BeginDisabled(tEntry.tTransformUndo == nil)
-        local undoTransform = tImGui.Button(tLang.L('transform_undo_last') .. '##xfUndo-' .. index)
-        tImGui.EndDisabled()
-        if tImGui.IsItemHovered(0) then
-            tImGui.BeginTooltip()
-            tImGui.PushTextWrapPos(400)
-            tImGui.Text(tLang.L('transform_undo_help'))
-            tImGui.PopTextWrapPos()
-            tImGui.EndTooltip()
-        end
-        if undoTransform and transformRestoreUndo(tEntry, index) then
-            tImGui.TreePop()
-            return
-        end
-
-        tImGui.TreePop()
     end
 
     if openNode(tEntry, 'normalMapGeneration', tLang.L('mdng_title'), 0, 'normalGenerator-'..index) then
@@ -11039,8 +10049,7 @@ local function applyAllAddNormals(sType)
 end
 
 -- Applies fnNormal(vd, geoNormal) -> nx, ny, nz (or nil to leave the vertex untouched) to every
--- vertex across every frame and subset of meshD. Unlike showNormalSubsetEditor's bulkUpdate
--- (frame 1, one subset, triggered from the Mesh Tree), this walks the whole mesh so the "Apply
+-- vertex across every frame and subset of meshD. This walks the whole mesh so the "Apply
 -- to All" bulk operation covers every animation frame, matching how removeNormals()/addNormals()
 -- already behave. geoNormal is only computed (via computeGeoNormalsForSubset) when needGeo is
 -- true and the subset's draw mode is TRIANGLES; it's nil otherwise.
@@ -11092,7 +10101,6 @@ local function applyAllFlipNormalsBulk(sType)
         end
         totalVertices = totalVertices + count
         tEntry.modified = true
-        tEntry.bNormalsVizDirty = true
         return 'success'
     end)
     if totalVertices > 0 then
@@ -11114,7 +10122,6 @@ local function applyAllCentralize(sType)
         local ok, err = applyMeshTransform(meshD, 'centralize', xf)
         if not ok then return 'failed', tLang.L(tostring(err)) end
         tEntry.modified = true
-        tEntry.tTransformBoundsCache = nil
         tEntry.bPhysicsVizDirty = true
         return 'success'
     end)
@@ -11126,7 +10133,6 @@ local function applyAllCentralizeItself(sType)
         local ok, err = applyMeshTransform(tEntry.meshDebug, 'centralizeItself', xf)
         if not ok then return 'failed', tLang.L(tostring(err)) end
         tEntry.modified = true
-        tEntry.tTransformBoundsCache = nil
         tEntry.bPhysicsVizDirty = true
         return 'success'
     end)
@@ -11151,11 +10157,8 @@ local function applyAllTransform(sType, sMode)
             -- One skeleton describes the whole mesh, so partial frame/subset edits deliberately
             -- leave it unchanged instead of corrupting every other geometry occurrence.
             tEntry.modified = true
-            tEntry.tTransformBoundsCache = nil
             tEntry.bPhysicsVizDirty = true
             if sMode == 'invert' then
-                destroyNormalVisualization(tEntry)
-                tEntry.bNormalsVizDirty = true
             end
             return 'success'
         end
@@ -11185,7 +10188,6 @@ function applyAllScaleToExactSize(sType, axis)
         local ok = scaleGeometryOrSkeletalAsset(meshD, xf.frame, xf.subset, sx, sy, sz)
         if not ok then return 'failed', tLang.L('an_error_occurred') end
         tEntry.modified = true
-        tEntry.tTransformBoundsCache = nil
         tEntry.bPhysicsVizDirty = true
         return 'success'
     end)
@@ -11215,8 +10217,7 @@ local PHYSICS_BOX_EDGES = {
 }
 
 -- Appends every edge of an axis-aligned box (8 corners, already absolute-positioned) to `ln`, one
--- 3D segment per `line:add()` call (same one-segment-per-call convention as
--- rebuildNormalVisualization above).
+-- 3D segment per `line:add()` call.
 local function addBoxWireframe3d(ln, corners)
     for _, e in ipairs(PHYSICS_BOX_EDGES) do
         local p1, p2 = corners[e[1]], corners[e[2]]
@@ -11331,16 +10332,14 @@ local function addPhysicsShapeWireframe(ln, shape, is3D)
     end
 end
 
--- Destroys tEntry's physics-visualization line (if any) and clears the field. Same shape as
--- destroyNormalVisualization above.
+-- Destroys tEntry's physics-visualization line (if any) and clears the field.
 function destroyPhysicsVisualization(tEntry)
     if tEntry.tPhysicsLine then tEntry.tPhysicsLine:destroy() end
     tEntry.tPhysicsLine = nil
 end
 
 -- Rebuilds the wireframe line that visualizes every physics shape on frame 1. Drawn in whichever
--- coord space the preview is currently using (2dw or 3d), matching bCameraMode3D -- same
--- rebuild-on-mismatch pattern as rebuildNormalVisualization above.
+-- coord space the preview is currently using (2dw or 3d), matching bCameraMode3D.
 PHYSICS_PREVIEW_MAX_SHAPES = 200
 
 function rebuildPhysicsVisualization(tEntry, meshD, cachedPhysics)
@@ -12427,14 +11426,7 @@ function showImageMeshProjectTree(tToRemove,tProjectsToRemove)
                         tImGui.TreePop()
                     else
                         if isSelected then iSelectedMeshIndex=0 end
-                        if entry.tNormalLineGood or entry.tNormalLineBad then destroyNormalVisualization(entry) end
                         if entry.tPhysicsLine then destroyPhysicsVisualization(entry) end
-                        if entry.tXformPreviewMesh then
-                            entry.tXformPreviewMesh:destroy()
-                            entry.tXformPreviewMesh=nil
-                        end
-                        tXformGizmo.destroy(entry)
-                        destroyTransformSubsetHoverMarker(entry)
                         destroySplitCaptureIslandMarkers(entry)
                     end
                 end
@@ -12518,16 +11510,7 @@ function showMeshTreeWindow()
                     tImGui.TreePop()
                 else
                     if i == iSelectedMeshIndex then iSelectedMeshIndex = 0 end
-                    if tEntry.tNormalLineGood or tEntry.tNormalLineBad then
-                        destroyNormalVisualization(tEntry)
-                    end
                     if tEntry.tPhysicsLine then destroyPhysicsVisualization(tEntry) end
-                    if tEntry.tXformPreviewMesh then
-                        tEntry.tXformPreviewMesh:destroy()
-                        tEntry.tXformPreviewMesh = nil
-                    end
-                    tXformGizmo.destroy(tEntry)
-                    destroyTransformSubsetHoverMarker(tEntry)
                     destroySplitCaptureIslandMarkers(tEntry)
                 end
             end
@@ -13297,72 +12280,6 @@ function onTouchDown(key, x, y)
         return
     end
     if not tImGui.IsAnyWindowHovered() then
-        if (key == 0 or key == 1 or key == 2) and iSelectedMeshIndex > 0 and iSelectedMeshIndex <= #tLoadedMeshes then
-            local tEntry = tLoadedMeshes[iSelectedMeshIndex]
-            local xf = tEntry.tXformUI
-            if tEntry.sOpenNode == 'transform' and tEntry.tXformPreviewMesh and
-                    xf and xf.enableSubsetDrag and not tEntry.bXformSubsetFilterActive and
-                    xf.frame > 0 and xf.subset > 0 then
-                if key == 0 and bCameraMode3D and xf.modernGizmo then
-                    local gizmoAxis = tXformGizmo.hitTest(tEntry,x,y)
-                    if gizmoAxis and tXformGizmo.beginDrag(tEntry,gizmoAxis,x,y,xf) then
-                        camera2d.mx, camera2d.my = x, y
-                        return
-                    end
-                end
-                if key == 0 and bCameraMode3D then
-                    tEntry.bXformOrbiting = true
-                    camera2d.mx, camera2d.my = x, y
-                    return
-                end
-                if key == 0 then
-                    isClickedMouseleft = true
-                    camera2d.mx, camera2d.my = x, y
-                    return
-                end
-                if key == 2 then
-                    tEntry.tXformSubsetDrag = {
-                        mode='rotate', startScreenX=x, startScreenY=y,
-                        initialRx=xf.rx, initialRy=xf.ry, initialRz=xf.rz,
-                        deltaRx=0, deltaRy=0, deltaRz=0,
-                    }
-                    camera2d.mx, camera2d.my = x, y
-                    return
-                end
-                -- In 2D there is no orbit camera, so preserve the editor's normal left-button
-                -- viewport behavior. Right-button dragging remains the subset translation action.
-                local planePoint
-                local aabb = computeMeshAABB(tEntry.meshDebug, xf.frame, xf.subset)
-                if aabb then
-                    planePoint = {
-                        x = (aabb.minX + aabb.maxX) * 0.5 + xf.dx,
-                        y = (aabb.minY + aabb.maxY) * 0.5 + xf.dy,
-                        z = (aabb.minZ + aabb.maxZ) * 0.5 + xf.dz,
-                    }
-                else
-                    planePoint = {x=xf.dx, y=xf.dy, z=xf.dz}
-                end
-                local planeNormal = {x=0, y=0, z=1}
-                if bCameraMode3D then
-                    local px, py, pz = cam3dGetPos(tEntry.cam3d)
-                    local nx, ny, nz = tEntry.cam3d.fx - px, tEntry.cam3d.fy - py, tEntry.cam3d.fz - pz
-                    local length = math.sqrt(nx*nx + ny*ny + nz*nz)
-                    if length > 0 then planeNormal = {x=nx/length, y=ny/length, z=nz/length} end
-                end
-                local wx, wy, wz = rayPlaneHit(x, y, planePoint, planeNormal)
-                if wx then
-                    tEntry.tXformSubsetDrag = {
-                        mode='translate',
-                        planePoint=planePoint, planeNormal=planeNormal,
-                        startX=wx, startY=wy, startZ=wz,
-                        initialDx=xf.dx, initialDy=xf.dy, initialDz=xf.dz,
-                        deltaX=0, deltaY=0, deltaZ=0,
-                    }
-                    camera2d.mx, camera2d.my = x, y
-                    return
-                end
-            end
-        end
         if key == 0 and bCameraMode3D and iSelectedMeshIndex > 0 and iSelectedMeshIndex <= #tLoadedMeshes then
             local tEntry = tLoadedMeshes[iSelectedMeshIndex]
             local sp = tEntry.tSplitCapture
@@ -13398,56 +12315,6 @@ function onTouchMove(key, x, y)
     if tImGui.IsAnyWindowHovered() then return end
     if not tMeshNormals.preview.pending and iSelectedMeshIndex > 0 and iSelectedMeshIndex <= #tLoadedMeshes then
         local tDragEntry = tLoadedMeshes[iSelectedMeshIndex]
-        if tDragEntry.bXformOrbiting and bCameraMode3D then
-            local c = tDragEntry.cam3d
-            c.azimuth   = c.azimuth   + (x - camera2d.mx) * 0.005
-            c.elevation = c.elevation + (y - camera2d.my) * 0.005
-            c.elevation = math.max(-math.pi * 0.49, math.min(math.pi * 0.49, c.elevation))
-            camera2d.mx, camera2d.my = x, y
-            if tPreviewMesh then applyCam3d(c) end
-            return
-        end
-        local xfDrag = tDragEntry.tXformSubsetDrag
-        if xfDrag then
-            if xfDrag.mode == 'rotate' then
-                if bCameraMode3D then
-                    xfDrag.deltaRx = (y - xfDrag.startScreenY) * 0.5
-                    xfDrag.deltaRy = (x - xfDrag.startScreenX) * 0.5
-                    xfDrag.deltaRz = 0
-                else
-                    xfDrag.deltaRx, xfDrag.deltaRy = 0, 0
-                    xfDrag.deltaRz = (x - xfDrag.startScreenX) * 0.5
-                end
-                if tDragEntry.tXformPreviewMesh then
-                    tDragEntry.tXformPreviewMesh:setAngle(math.rad(xfDrag.deltaRx), math.rad(xfDrag.deltaRy), math.rad(xfDrag.deltaRz))
-                end
-            elseif xfDrag.mode == 'gizmo_translate' then
-                local deltaX, deltaY, deltaZ = tXformGizmo.updateDrag(xfDrag,x,y,
-                    (tDragEntry.tXformUI or {}).snapStep)
-                if deltaX and tDragEntry.tXformPreviewMesh then
-                    tDragEntry.tXformPreviewMesh:setPos(deltaX,deltaY,deltaZ)
-                    tXformGizmo.setDragOffset(tDragEntry,deltaX,deltaY,deltaZ)
-                end
-            else
-                local wx, wy, wz = rayPlaneHit(x, y, xfDrag.planePoint, xfDrag.planeNormal)
-                if wx then
-                    xfDrag.deltaX = wx - xfDrag.startX
-                    xfDrag.deltaY = wy - xfDrag.startY
-                    xfDrag.deltaZ = wz - xfDrag.startZ
-                    local xf = tDragEntry.tXformUI
-                    xfDrag.deltaX, xfDrag.deltaY, xfDrag.deltaZ = tXformGizmo.snapFreeDelta(
-                        xfDrag.deltaX,xfDrag.deltaY,xfDrag.deltaZ,xf.snapAxes,xf.snapStep)
-                    -- The drag preview contains only the selected subset, so moving its render
-                    -- object is equivalent to moving that subset and does not touch vertex data.
-                    if tDragEntry.tXformPreviewMesh then
-                        tDragEntry.tXformPreviewMesh:setPos(xfDrag.deltaX, xfDrag.deltaY, xfDrag.deltaZ)
-                        tXformGizmo.setDragOffset(tDragEntry,xfDrag.deltaX,xfDrag.deltaY,xfDrag.deltaZ)
-                    end
-                end
-            end
-            camera2d.mx, camera2d.my = x, y
-            return
-        end
         local sp = tDragEntry.tSplitCapture
         if tDragEntry.sSplitDragging and sp and sp.active then
             local wx, wy, wz = rayPlaneHit(x, y, sp.dragPlanePoint, sp.dragPlaneNormal)
@@ -13507,29 +12374,6 @@ function onTouchUp(key, x, y)
     camera2d.my = y
     if iSelectedMeshIndex > 0 and iSelectedMeshIndex <= #tLoadedMeshes then
         local tEntry = tLoadedMeshes[iSelectedMeshIndex]
-        tEntry.bXformOrbiting = nil
-        local xfDrag = tEntry.tXformSubsetDrag
-        if xfDrag then
-            local xf = tEntry.tXformUI
-            if xfDrag.mode == 'rotate' then
-                xf.rx = xfDrag.initialRx + xfDrag.deltaRx
-                xf.ry = xfDrag.initialRy + xfDrag.deltaRy
-                xf.rz = xfDrag.initialRz + xfDrag.deltaRz
-            else
-                xf.dx = xfDrag.initialDx + xfDrag.deltaX
-                xf.dy = xfDrag.initialDy + xfDrag.deltaY
-                xf.dz = xfDrag.initialDz + xfDrag.deltaZ
-            end
-            tEntry.tXformSubsetDrag = nil
-            if xf.autoPreview then
-                tEntry.xfLastPreviewFP = string.format('%d|%d|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f',
-                    xf.frame, xf.subset, xf.rx, xf.ry, xf.rz, xf.sx, xf.sy, xf.sz, xf.dx, xf.dy, xf.dz)
-            end
-            -- Bake the final translation/rotation into the temporary clone once, on drop. No mesh
-            -- reconstruction occurs while the mouse is moving.
-            if tEntry.fnBuildXformPreview then tEntry.fnBuildXformPreview() end
-        end
-        tEntry.tXformSubsetDrag = nil
         tEntry.sSplitDragging = nil
         if tEntry.tSplitCapture then
             tEntry.tSplitCapture.dragPlanePoint = nil
