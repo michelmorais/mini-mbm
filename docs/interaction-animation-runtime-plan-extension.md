@@ -57,6 +57,37 @@ This preserves the current timeline editor behavior, keeps event comparison
 and scrubbing predictable, and avoids having two meanings for the existing
 `time` field.
 
+## Explicit global duration in the editor
+
+The plugin already consumes one global `definition.duration` and does not use
+animation clip duration to define its interaction clock.
+
+The editor currently has a compatibility fallback: before the user explicitly
+edits the timeline duration, it derives a suggested duration from the selected
+animation clips. This behavior is represented by the editor's implicit duration
+state and is not part of the runtime contract.
+
+For conditional projects, the duration must be explicit. The editor must not
+derive or change the interaction duration from an animation clip after a
+conditional graph exists. All branch events must fit within the single
+user-defined global duration.
+
+This change intentionally does not preserve compatibility with old interaction
+project files. The interaction format and editor behavior may change as part
+of the conditional implementation. Every existing interaction project must be
+migrated before it is used with the new editor/runtime.
+
+The known Ratworks projects that must be updated are:
+
+- `/home/michel/Ratworks/raw/chomp_eat.iae.lua`;
+- `/home/michel/Ratworks/raw/terminal-save-rat.iae.lua`.
+
+Their exported runtime modules must be updated together with the source
+projects:
+
+- `/home/michel/Ratworks/logic/chomp_eat-interaction.lua`;
+- `/home/michel/Ratworks/logic/terminal-save-rat-interaction.lua`.
+
 ## Planned branch model
 
 Conditional branches should be represented by named timelines or segments,
@@ -114,9 +145,9 @@ main -> defended -> finish
      -> killed   -> finish
 ```
 
-The current plan does not require reconvergence for the first implementation.
-It remains an explicit design decision because it affects event identity,
-repeated callbacks and the representation of the active branch path.
+The first implementation will not use reconvergence. Each selected branch must
+continue to its own intended final state. The branch path ends when its final
+timeline finishes.
 
 Nested branches, however, are required from the beginning:
 
@@ -127,6 +158,9 @@ main -> defended -> counter_attack -> finish
 
 The condition in `defended` may select another branch without changing the
 global time.
+
+Reconvergence may be considered in a future extension, but it is outside the
+initial model.
 
 ## Condition defaults
 
@@ -153,13 +187,24 @@ during implementation, but the payload must identify at least:
 This gives ordinary events enough context for gameplay callbacks and makes a
 conditional decision observable without requiring a separate callback type.
 
+## Same-timestamp ordering
+
+Events use the global timeline. When multiple events have the same timestamp,
+the runtime must process a `conditional` event before ordinary events at that
+timestamp. This allows the condition to select the active branch before any
+branch event is considered.
+
+When multiple conditional events share the same timestamp, they are processed
+in the stable order authored by the editor. This order is part of the
+serialized event sequence and must not depend on hash-map or filesystem order.
+
 ## Implementation order
 
 1. Define and validate the conditional timeline format.
 2. Add conditional parsing and forward-only branch execution to the C++ plugin.
 3. Add condition setters/getters and initial condition values to the Lua API.
 4. Update the editor model, branch UI, preview simulation and serialization.
-5. Preserve loading of existing linear project files.
+5. Migrate the two Ratworks interaction projects and their exported modules.
 6. Add runtime, editor and serialization regression tests.
 7. Define and implement `direction` separately only after native negative
    animation playback is available in the engine; direction is documented in
@@ -169,12 +214,8 @@ conditional decision observable without requiring a separate callback type.
 
 The following items must be resolved before implementation:
 
-1. Whether true and false timelines may reconverge.
-2. The exact field names for the active timeline and nested branch path in the
+1. The exact field names for the active timeline and nested branch path in the
    callback event table.
-3. Whether a conditional event should expose any additional decision metadata
+2. Whether a conditional event should expose any additional decision metadata
    through the `onEvent` callback beyond condition name, value and destination.
-4. The deterministic order for events that share the same global timestamp,
-   especially when a conditional event and an event from its selected branch
-   use the same time.
 
