@@ -524,6 +524,25 @@ local function transformPosition(bounds, transform)
         centerZ - transformedZ + (transform.dz or 0)
 end
 
+local function sourceFramePivot(frame)
+    local bounds
+    for _, instance in ipairs(State.project.instances or {}) do
+        if instanceFrame(instance) == frame and not instanceRemoved(instance) then
+            bounds = mergeBounds(bounds, sourceBoundsForInstance(instance))
+        end
+    end
+    if not bounds then
+        local cached = frameBounds(frame)
+        bounds = cached and cached.all
+    end
+    if not bounds then return nil end
+    return {
+        x = (bounds.minX + bounds.maxX) * 0.5,
+        y = (bounds.minY + bounds.maxY) * 0.5,
+        z = (bounds.minZ + bounds.maxZ) * 0.5,
+    }
+end
+
 local function composeTransforms(base, delta)
     local sx = signedScale(base, 'sx', 'invertX') * signedScale(delta, 'sx', 'invertX')
     local sy = signedScale(base, 'sy', 'invertY') * signedScale(delta, 'sy', 'invertY')
@@ -551,7 +570,16 @@ local function applyPreviewTransform(preview, bounds, transform)
     preview:setAngle(math.rad(transform.rx or 0), math.rad(transform.ry or 0), math.rad(transform.rz or 0))
     preview:setScale(signedScale(transform, 'sx', 'invertX'),
         signedScale(transform, 'sy', 'invertY'), signedScale(transform, 'sz', 'invertZ'))
-    local x, y, z = transformPosition(bounds, transform)
+    local x, y, z
+    if transform.invertX or transform.invertY or transform.invertZ then
+        -- Inversion transforms store the origin translation needed by the final
+        -- MSH bake to reflect around the frame pivot. The preview object must
+        -- receive that same translation directly; applying a subset-center
+        -- correction here would cancel the movement between subsets.
+        x, y, z = transform.dx, transform.dy, transform.dz
+    else
+        x, y, z = transformPosition(bounds, transform)
+    end
     preview:setPos(x, y, z)
 end
 
@@ -2184,16 +2212,24 @@ local function applyInversion()
     local selectedSubset = tonumber(State.project.selectedSubset) or 0
     local editAllFrames = State.project.frameScope == 'all'
     local editAllSubsets = State.project.subsetScope == 'all'
+    local inversion = Operations.newTransform()
+    inversion.invertX = appliedDraft.invertX
+    inversion.invertY = appliedDraft.invertY
+    inversion.invertZ = appliedDraft.invertZ
+    local inversionPivots = {}
     for _, instance in ipairs(State.project.instances or {}) do
         local frameMatches = editAllFrames or tonumber(instanceFrame(instance)) == selectedFrame
         local subsetMatches = editAllSubsets or instanceSubset(instance) == selectedSubset
         if not instanceRemoved(instance) and frameMatches and subsetMatches then
             local base = instance.transform or Operations.newTransform()
-            local transform = Operations.copyTransform(base)
-            if draft.invertX then transform.invertX = not (base.invertX == true) end
-            if draft.invertY then transform.invertY = not (base.invertY == true) end
-            if draft.invertZ then transform.invertZ = not (base.invertZ == true) end
-            instance.transform = transform
+            local frame = instanceFrame(instance)
+            local pivot = inversionPivots[frame]
+            if pivot == nil then
+                pivot = sourceFramePivot(frame) or false
+                inversionPivots[frame] = pivot
+            end
+            instance.transform = pivot and applyGlobalFrameTransform(instance, base, inversion, pivot) or
+                composeTransforms(base, inversion)
             changed = true
             targetCount = targetCount + 1
         end
