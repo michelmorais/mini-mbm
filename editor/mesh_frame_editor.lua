@@ -3970,20 +3970,6 @@ local function showTransformWorktree()
         changed, value = tImGui.DragFloat('Z##mfeTransformDz', transform.dz, 1, 0, 0, '%.2f')
         if changed then transform.dz = value; draftChanged = true end
 
-        local targetBounds = transformTargetBounds()
-        local canCenter = targetBounds ~= nil
-        tImGui.BeginDisabled(not canCenter)
-        if tImGui.Button(L('mfe_center_selection') .. '##mfeCenterSelection') then
-            local centerX = (targetBounds.minX + targetBounds.maxX) * 0.5
-            local centerY = (targetBounds.minY + targetBounds.maxY) * 0.5
-            local centerZ = (targetBounds.minZ + targetBounds.maxZ) * 0.5
-            transform.dx = transform.dx - centerX
-            transform.dy = transform.dy - centerY
-            transform.dz = transform.dz - centerZ
-            draftChanged = true
-        end
-        tImGui.EndDisabled()
-        showTooltip(L('mfe_center_selection_help'))
     end
     if State.transformMode == 'scale' then
         local bounds = transformTargetBounds()
@@ -4068,6 +4054,30 @@ local function showTransformWorktree()
         State.gizmoDirty = true
     end
     if State.transformMode == 'position' then
+        tImGui.Separator()
+        local centerMode = State.centerSelectionMode == 'x_axis' and 2 or 1
+        centerMode = tImGui.RadioButton(L('mfe_center_xyz') .. '##mfeCenterXYZ', centerMode, 1)
+        tImGui.SameLine()
+        centerMode = tImGui.RadioButton(L('mfe_center_x_axis') .. '##mfeCenterXAxis', centerMode, 2)
+        State.centerSelectionMode = centerMode == 2 and 'x_axis' or 'xyz'
+
+        local targetBounds = transformTargetBounds()
+        local canCenter = targetBounds ~= nil
+        tImGui.BeginDisabled(not canCenter)
+        if tImGui.Button(L('mfe_center_selection') .. '##mfeCenterSelection') then
+            local centerX = (targetBounds.minX + targetBounds.maxX) * 0.5
+            local centerY = (targetBounds.minY + targetBounds.maxY) * 0.5
+            local centerZ = (targetBounds.minZ + targetBounds.maxZ) * 0.5
+            transform.dx = transform.dx - centerX
+            transform.dy = transform.dy - (State.centerSelectionMode == 'x_axis' and targetBounds.minY or centerY)
+            transform.dz = transform.dz - centerZ
+            draftChanged = true
+            applyDraftToPreview()
+            State.gizmoDirty = true
+        end
+        tImGui.EndDisabled()
+        showTooltip(L('mfe_center_selection_help'))
+
         tImGui.BeginDisabled(not State.asset)
         local applyInvert = MeshTransform.drawInvert(tImGui, tLang, State.invertDraft, 'mfeInvert')
         tImGui.EndDisabled()
@@ -4938,6 +4948,7 @@ function onInitScene()
         transform = Operations.newTransform(),
         invertDraft = {invertX = false, invertY = false, invertZ = false},
         transformMode = 'position',
+        centerSelectionMode = 'xyz',
         scaleDraft = {
             keepRatio = 1,
             targetWidth = 0,
