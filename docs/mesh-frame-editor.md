@@ -1,93 +1,95 @@
-# Mesh Frame Editor - estado atual
+# Mesh Frame Editor - current state
 
-## Visão geral
+## Overview
 
-O Mesh Frame Editor é o editor de autoria de uma composição 3D formada por
-frames e subsets. Ele permite importar meshes existentes, adicionar subsets ou
-meshes completas, criar primitivas, editar transformações, normais, UVs,
-texturas, materiais e fronteiras, e exportar o resultado para um arquivo MSH.
+The Mesh Frame Editor is an authoring tool for a 3D composition made of frames
+and subsets. It can import existing meshes, add complete meshes or individual
+subsets, create primitives, edit transforms, normals, UVs, textures, materials
+and boundaries, and export the result to an MSH file.
 
-O projeto editável é mantido separadamente do MSH. Alterações feitas no editor
-permanecem no projeto até que o usuário escolha `Atualizar binário`.
+The editable project is kept separate from the MSH file. Changes made in the
+editor remain in the project until the user selects `Update Binary`.
 
-O MeshDebug continua sendo o editor de inspeção e processamento em lote. A sua
-Bulk Window permanece responsável pelas operações aplicadas a várias meshes,
-incluindo transformação, normais, material, UV, textura, shader e física.
+MeshDebug remains the inspection and batch-processing editor. Its Bulk Window
+continues to handle operations applied to multiple meshes, including transforms,
+normals, materials, UVs, textures, shaders and physics.
 
-Este documento descreve somente o comportamento disponível atualmente. Não há
-compatibilidade com versões antigas do projeto nem uma seção de funcionalidades
-planejadas.
+This document describes only the currently available behavior. It does not
+describe historical milestones, future plans or compatibility with older
+project versions.
 
-## Execução e integração
+## Execution and integration
 
-O editor é iniciado com:
+The editor can be started with:
 
 ```sh
 mini-mbm --scene editor/mesh_frame_editor.lua --nosplash --name mesh_frame_editor
 ```
 
-O CMake gera o shortcut `mesh_frame_editor` para Linux e macOS. O editor também
-está disponível no seletor de aplicações dos launchers Linux, macOS e Windows.
+CMake generates the `mesh_frame_editor` shortcut for Linux and macOS. The
+editor is also available in the application selector of the Linux, macOS and
+Windows launchers.
 
-Os arquivos Lua do editor ficam em `editor/`. Os módulos específicos são:
+The editor-specific Lua modules are:
 
-- `mesh_frame_model.lua`: modelo e validação do projeto;
-- `mesh_frame_io.lua`: leitura e gravação do projeto;
-- `mesh_frame_history.lua`: Undo/Redo;
-- `mesh_frame_primitives.lua`: geração das primitivas;
-- `mesh_frame_operations.lua`: transformações e operações geométricas;
-- `mesh_frame_gizmo.lua`: gizmos de transformação;
-- `mesh_frame_normals.lua` e `mesh_frame_normal_visual.lua`: normais;
-- `mesh_frame_uv.lua` e `mesh_frame_uv_preview.lua`: UV e shader de prévia;
-- `mesh_frame_textures.lua`: sobrescritas de texturas;
-- `mesh_frame_material.lua`: estado do material;
-- `mesh_frame_boundaries.lua`: fronteiras físicas;
-- `mesh_frame_capture.lua`: captura de subsets.
+- `mesh_frame_model.lua`: project model and validation;
+- `mesh_frame_io.lua`: project loading and saving;
+- `mesh_frame_history.lua`: undo/redo;
+- `mesh_frame_primitives.lua`: primitive generation;
+- `mesh_frame_operations.lua`: transforms and geometry operations;
+- `mesh_frame_gizmo.lua`: transformation gizmos;
+- `mesh_frame_normals.lua` and `mesh_frame_normal_visual.lua`: normal editing
+  and visualization;
+- `mesh_frame_uv.lua` and `mesh_frame_uv_preview.lua`: UV editing and shader
+  preview;
+- `mesh_frame_textures.lua`: texture overrides;
+- `mesh_frame_material.lua`: material state;
+- `mesh_frame_boundaries.lua`: physical boundaries;
+- `mesh_frame_capture.lua`: subset capture.
 
-Não existe uma entrada específica do editor nos launchers Android e iOS.
+There is no dedicated launcher entry for Android or iOS.
 
-## Layout e janelas
+## Layout and windows
 
-O editor mantém o padrão visual do MeshDebug:
+The editor follows the MeshDebug visual layout:
 
-- painel principal de operações à esquerda;
-- viewport 3D principal à esquerda/centro;
-- janela de câmera alinhada à direita na parte superior;
-- janela de luz alinhada à direita na parte inferior.
+- main operations panel on the left;
+- main 3D viewport on the left/center;
+- camera window aligned to the upper-right;
+- light window aligned to the lower-right.
 
-A câmera possui orbit, pan, zoom com foco no ponto sob o cursor e `Reset view`
-com enquadramento dos bounds da composição. A luz possui gizmo e controles de
-direção, cor e intensidade.
+The camera supports orbit, pan, zoom focused on the point under the cursor, and
+`Reset View`, which fits the composition bounds. The light has a gizmo and
+controls for direction, color and intensity.
 
-Os worktrees são exclusivos: somente um worktree de operações fica aberto por
-vez. Os gizmos correspondentes ao worktree Transform ficam ocultos quando
-outro worktree está ativo.
+Worktrees are exclusive: only one operation worktree is open at a time. The
+Transform worktree gizmos are hidden while another worktree is active.
 
-## Projeto e persistência
+## Project and persistence
 
-O formato do projeto usa:
+The project format uses:
 
 ```lua
 schema = 'mini-mbm-mesh-frame'
 version = 7
 ```
 
-O carregamento valida o schema e a versão. Projetos com versões anteriores ou
-com o modelo antigo de `instance.frame`/`instance.subset` são rejeitados.
+Loading validates the schema and version. Projects with older versions or with
+the former `instance.frame`/`instance.subset` model are rejected.
 
-O projeto suporta:
+The project supports:
 
-- criar projeto vazio;
-- abrir projeto;
-- salvar e salvar como;
-- desfazer e refazer;
-- adicionar mesh, adicionar subset e adicionar primitiva;
-- atualizar o binário MSH.
+- creating an empty project;
+- opening a project;
+- save and save as;
+- undo and redo;
+- adding a mesh, adding a subset and adding a primitive;
+- updating the MSH binary.
 
-Um projeto pode ser composto apenas por primitivas. Nesse caso `sourcePath` pode
-permanecer vazio.
+A project may contain primitives only. In that case, `sourcePath` may remain
+empty.
 
-Cada entrada de `instances` usa um destino e uma origem independentes:
+Each `instances` entry has an independent destination and origin:
 
 ```lua
 instances = {
@@ -103,9 +105,9 @@ instances = {
 }
 ```
 
-`origin.frame` e `origin.subset` indicam qual geometria é carregada da fonte.
-`destination.frame` e `destination.subset` indicam onde a instância aparece no
-projeto. O destino pode armazenar o subset como número ou como:
+`origin.frame` and `origin.subset` identify the geometry loaded from the source.
+`destination.frame` and `destination.subset` identify where the instance
+appears in the project. The destination subset may be stored as a number or as:
 
 ```lua
 destination = {
@@ -114,164 +116,162 @@ destination = {
 }
 ```
 
-`desired_order` representa somente a ordem desejada para a persistência no MSH.
-Reordenar a tabela não altera a geometria renderizada nem a identidade da
-instância.
+`desired_order` represents only the desired order when persisting the MSH.
+Reordering the table does not change rendered geometry or the instance identity.
 
-As instâncias possuem estados independentes:
+Instances have independent states:
 
-- `visible`: controla somente a renderização no editor;
-- `removed`: marca a instância como removida do projeto e do próximo MSH;
-- `transform`: posição, rotação, escala e inversões por eixo;
-- `textures`, `mergeGroup`, `importMode` e demais dados autorais quando
-  aplicáveis.
+- `visible`: controls rendering in the editor only;
+- `removed`: marks the instance as removed from the project and the next MSH;
+- `transform`: position, rotation, scale and per-axis inversion;
+- `textures`, `mergeGroup`, `importMode` and other authoring data when
+  applicable.
 
-Desmarcar `visible` não remove a instância. O botão `X` remove logicamente o
-subset e o botão `+` restaura a instância, preservando a transformação.
+Clearing `visible` does not remove the instance. The `X` button logically
+removes the subset and the `+` button restores it, preserving its transform.
 
-Arquivos `_mesh_frame_preview.msh` em `/tmp` são caches internos de prévia e
-nunca são gravados no projeto.
+`_mesh_frame_preview.msh` files in `/tmp` are internal preview caches and are
+never written to the project.
 
-## Preview e instâncias renderizáveis
+## Preview and renderable instances
 
-Ao carregar uma mesh, o editor cria uma instância renderizável para cada
-combinação de frame e subset que participa do projeto. Cada instância Lua é
-criada com `mesh:new('3d')` e carregada através de:
+When a mesh is loaded, the editor creates a renderable instance for each frame
+and subset combination participating in the project. Each Lua instance is
+created with `mesh:new('3d')` and loaded through:
 
 ```lua
 meshDebug:loadMeshPreview(mesh, path, index_frame, index_subset)
 ```
 
-Quando os índices são fornecidos, somente o frame/subset indicado é carregado
-como uma representação estática. A forma sem índices continua carregando a
-mesh inteira.
+When the indices are provided, only the requested frame/subset is loaded as a
+static representation. The form without indices continues to load the complete
+mesh.
 
-O preview específico contém a geometria, índices, UVs, normais, textura e
-material necessários para desenhar o subset, mas não carrega animações
-esqueléticas, articuladas ou faciais. Esses dados permanecem no asset
-autoritativo usado para a atualização do MSH.
+The specific preview contains the geometry, indices, UVs, normals, texture and
+material required to draw the subset, but does not load skeletal, articulated or
+facial animations. Those data remain in the authoritative asset used when the
+MSH is updated.
 
-As transformações normais da instância usam posição, rotação e escala do objeto
-renderizável. Arquivos temporários podem ser criados para caches que alteram
-geometria, material, UV, textura ou winding, mas não são criados a cada
-movimento de gizmo e não são usados como persistência do projeto.
+Normal instance transforms use the renderable object's position, rotation and
+scale. Temporary files may be created for caches that change geometry, material,
+UVs, textures or winding, but they are not created for every gizmo movement and
+are not used as project persistence.
 
-Somente o frame de destino atualmente visualizado é renderizado. Ao trocar o
-frame visualizado, os subsets do frame anterior deixam de aparecer.
+Only the currently viewed destination frame is rendered. When the viewed frame
+changes, subsets from the previous frame stop being displayed.
 
-## Seleção, picking e feedback visual
+## Selection, picking and visual feedback
 
-O picking de subsets usa AABBs calculados a partir dos vértices e mantidos em
-cache. O cache é invalidado quando a geometria ou a transformação relevante
-muda; não há varredura completa de vértices no loop ocioso.
+Subset picking uses AABBs computed from vertices and kept in a cache. The cache
+is invalidated when relevant geometry or transforms change; the idle loop does
+not perform a full vertex scan.
 
-O subset sob o cursor recebe um cubo amarelo translúcido. O subset selecionado
-recebe um cubo ciano translúcido. O destaque não converte a mesh inteira em
-wireframe e desaparece automaticamente após alguns segundos.
+The subset under the cursor receives a translucent yellow cube. The selected
+subset receives a translucent cyan cube. The highlight does not convert the
+whole mesh to wireframe and disappears automatically after a few seconds.
 
-O picking de subset é desabilitado quando o escopo da operação não identifica
-um subset único, por exemplo:
+Subset picking is disabled when the operation scope does not identify one
+specific subset, for example:
 
-- frame atual com todos os subsets;
-- todos os frames com todos os subsets.
+- current frame with all subsets;
+- all frames with all subsets.
 
-Enquanto uma transformação estiver pendente, a seleção por picking fica travada
-para impedir que outro subset seja escolhido antes da confirmação ou do
-cancelamento da operação.
+While a transform is pending, picking selection is locked so another subset
+cannot be selected before the operation is applied or cancelled.
 
-## Worktree Transform
+## Transform worktree
 
-O worktree Transform oferece:
+The Transform worktree provides:
 
-- posição, rotação e escala;
-- gizmos de translação, rotação e escala;
-- edição por subset, por todos os subsets do frame atual ou por todos os frames;
-- pivô no centro do subset selecionado;
-- pivô combinado para operações de frame;
-- pivô próprio de cada frame quando todos os frames são editados;
-- `Apply Transform` e cancelamento de transformações pendentes;
-- reset de posição, rotação e escala;
-- inversão independente em X, Y e Z, com correção do winding;
-- centralização em XYZ ou na base sobre o eixo X;
-- escala exata por largura, altura ou profundidade;
-- opção de preservar a razão entre os eixos.
+- position, rotation and scale;
+- translation, rotation and scale gizmos;
+- editing of one subset, all subsets of the current frame, or all frames;
+- a pivot at the selected subset center;
+- a combined pivot for frame operations;
+- an independent pivot for each frame when all frames are edited;
+- `Apply Transform` and cancellation of pending transforms;
+- position, rotation and scale reset;
+- independent X, Y and Z inversion with winding correction;
+- centering in XYZ or on the base over the X axis;
+- exact scale by width, height or depth;
+- an option to preserve axis ratios.
 
-Quando todos os frames são editados, o conjunto gira ou escala ao redor do
-pivô do frame visualizado, preservando as posições relativas dos subsets. Um
-subset isolado gira em torno do próprio centro.
+When all frames are edited, the group rotates or scales around the pivot of the
+viewed frame while preserving the relative positions of its subsets. An
+isolated subset rotates around its own center.
 
-## Worktree Frame
+## Frame worktree
 
-O worktree Frame mostra uma tabela com:
+The Frame worktree displays a table with:
 
-- frame de destino;
+- destination frame;
 - subset;
-- quantidade de vértices e índices quando disponível;
-- visibilidade;
-- seleção para ações;
-- reordenação `Up`;
-- remoção/restauração.
+- vertex and index counts when available;
+- visibility;
+- action selection;
+- `Up` reordering;
+- remove/restore actions.
 
-O combo de frame altera `destination.frame` e coloca o subset no final do frame
-de destino. A origem não muda.
+The frame combo changes `destination.frame` and places the subset at the end of
+the destination frame. The origin does not change.
 
-Dois ou mais subsets podem ser selecionados para `Merge selected subsets`.
-Todos devem pertencer ao mesmo frame. O merge é enfileirado no projeto e
-aparece na lista de ações pendentes, que pode ser salva e reaberta. Cada ação
-enfileirada pode ser removida antes de `Atualizar binário`.
+Two or more subsets can be selected for `Merge selected subsets`. They must all
+belong to the same frame. The merge is queued in the project and shown in the
+pending actions list, which can be saved and reopened. Each queued action can
+be removed before `Update Binary`.
 
-Subsets com Articulated Parts não podem ser mesclados.
+Subsets with Articulated Parts cannot be merged.
 
-## Worktree Normals
+## Normals worktree
 
-O worktree Normals oferece:
+The Normals worktree provides:
 
-- indicação `Has normals`;
-- `Add normals` e `Remove normals`;
-- tabela paginada em grupos de 100 vértices;
-- status de cada normal;
-- ação individual `F` para flip;
-- ação individual `Apply`;
-- flip e aplicação de método para o subset;
-- aplicação para o frame;
-- aplicação para todos os frames;
-- visualização das normais na viewport.
+- `Has normals` status;
+- `Add normals` and `Remove normals`;
+- a table paged in groups of 100 vertices;
+- normal status for each row;
+- an individual `F` flip action;
+- an individual `Apply` action;
+- flip and method application for the subset;
+- application to the frame;
+- application to all frames;
+- normal visualization in the viewport.
 
-As operações em lote percorrem todos os vértices do alvo, não somente a página
-visível na GUI. Subsets importados e primitivas participam das operações como
-parte do projeto, sem distinção da mesh base.
+Bulk operations process every vertex in the target, not only the visible GUI
+page. Imported subsets and primitives participate as part of the project, with
+no distinction from the base mesh.
 
-O MeshDebug não mantém o worktree individual de Normals, mas mantém as ações
-correspondentes na Bulk Window.
+MeshDebug no longer keeps the individual Normals worktree, but retains the
+corresponding actions in its Bulk Window.
 
-## Worktree UV
+## UV worktree
 
-O worktree UV permite editar e aplicar:
+The UV worktree can edit and apply:
 
-- mapeamento existente;
-- mapeamento planar;
-- mapeamento cilíndrico;
-- mapeamento esférico;
-- mapeamento toroidal;
-- escala U/V;
-- offset U/V;
-- rotação em graus;
-- flip U/V.
+- existing mapping;
+- planar mapping;
+- cylindrical mapping;
+- spherical mapping;
+- toroidal mapping;
+- U/V scale;
+- U/V offset;
+- rotation in degrees;
+- U/V flip.
 
-As ações podem atingir o subset atual, o frame atual ou todos os frames.
+Actions can target the current subset, the current frame or all frames.
 
-`Preview only` usa um pixel shader em tempo real para transformar as UVs da
-instância de preview sem gerar uma nova mesh para cada alteração da GUI. A
-prévia é descartada ao fechar o worktree ou desabilitar o modo. Aplicar o
-mapeamento grava a alteração no estado do projeto e no próximo MSH exportado.
+`Preview only` uses a real-time pixel shader to transform the UVs of the preview
+instance without generating a new mesh for every GUI change. The preview is
+discarded when the worktree is closed or the mode is disabled. Applying the
+mapping stores the change in the project and in the next exported MSH.
 
-As APIs `setPSall` e `setVSall` são usadas quando o shader precisa sincronizar
-valor atual, mínimo e máximo. A documentação geral está em
+The `setPSall` and `setVSall` APIs are used when the shader must synchronize the
+current value, minimum and maximum. The general API documentation is in
 [`docs/lua-api.md`](lua-api.md).
 
-## Worktree Texture
+## Texture worktree
 
-O worktree Texture possui uma tabela por `Role` e os controles:
+The Texture worktree has a table organized by `Role` and the following controls:
 
 - `Stage`;
 - `Target Frame`;
@@ -279,13 +279,13 @@ O worktree Texture possui uma tabela por `Role` e os controles:
 - `Set Texture`;
 - `Clear Texture`.
 
-As roles suportadas são `primary`, `normal`, `specular`, `emissive` e `mask`.
-As sobrescritas podem ser aplicadas ao subset atual, ao frame ou a todos os
-frames, e são persistidas por instância.
+Supported roles are `primary`, `normal`, `specular`, `emissive` and `mask`.
+Overrides can target the current subset, the current frame or all frames, and
+are persisted per instance.
 
-## Worktree Material
+## Material worktree
 
-O worktree Material edita:
+The Material worktree edits:
 
 - Diffuse;
 - Ambient;
@@ -293,183 +293,183 @@ O worktree Material edita:
 - Emissive;
 - Power.
 
-O valor padrão de Power é `1`. O valor padrão de Specular usado pelo editor é
+The default Power value is `1`. The editor's default Specular value is
 `(60, 60, 60, 255)`.
 
-Quando a primeira mesh MSH é carregada em um projeto vazio, o material do
-projeto é inicializado com o material dessa mesh. Meshes carregadas depois não
-substituem esse material. Em um projeto composto somente por primitivas, o
-material padrão do editor é usado até ser alterado pelo usuário.
+When the first MSH mesh is loaded into an empty project, the project material is
+initialized from that mesh. Meshes loaded later do not replace it. In a project
+made only of primitives, the editor's default material remains active until the
+user changes it in the Material worktree.
 
-## Adicionar primitiva
+## Add Primitive worktree
 
-O worktree Adicionar primitiva permite escolher se a forma será adicionada como
-frame ou subset. O modo padrão é subset.
+The Add Primitive worktree lets the user choose whether the shape is added as a
+frame or subset. The default mode is subset.
 
-As formas disponíveis no seletor são:
+The selector provides:
 
-- cubo;
-- esfera;
-- cilindro;
+- cube;
+- sphere;
+- cylinder;
 - cone;
-- pirâmide;
-- plano;
-- toro;
-- meia esfera/calota;
-- cápsula;
-- tronco de cone;
-- tubo.
+- pyramid;
+- plane;
+- torus;
+- hemisphere/spherical cap;
+- capsule;
+- frustum;
+- tube.
 
-Os parâmetros incluem dimensões, raios, segmentos, anéis, lados, tampas,
-chanfro e arredondamento quando aplicável. Os campos possuem largura fixa.
-O editor mostra a estimativa de vértices e triângulos e valida o limite de
-vértices do formato.
+Parameters include dimensions, radii, segments, rings, sides, caps, bevels and
+rounding when applicable. Inputs have fixed widths. The editor displays vertex
+and triangle estimates and validates the format vertex limit.
 
-O cubo, cilindro, tronco de cone e tubo possuem chanfro com opção de perfil
-externo ou interno. O plano possui os modos retângulo e círculo. O retângulo
-aceita segmentos X/Y; o círculo aceita segmentos radiais.
+Cube, cylinder, frustum and tube support bevels with an external or internal
+profile option. The plane supports rectangle and circle shapes. Rectangles have
+X/Y segments and circles have radial segments.
 
-Com `Preview only`, a primitiva aparece diretamente na viewport sem pertencer
-ao projeto. Ela é reconstruída somente quando seus parâmetros mudam e é
-descartada ao fechar o worktree ou confirmar/cancelar a criação.
+With `Preview only`, the primitive appears directly in the viewport without
+belonging to the project. It is rebuilt only when its parameters change and is
+discarded when the worktree is closed or creation is confirmed/cancelled.
 
-O plano possui recursos adicionais disponíveis na prévia:
+The plane has the following additional preview features:
 
-- `Editar pontos`;
-- `Extrusão`;
-- `Revolução`.
+- `Edit points`;
+- `Extrusion`;
+- `Revolution`.
 
-## Extrusão e revolução do plano
+## Plane extrusion and revolution
 
-Extrusão e revolução são operações do plano, não entradas independentes do
-seletor principal de formas.
+Extrusion and revolution are plane operations, not independent entries in the
+main shape selector.
 
-### Extrusão
+### Extrusion
 
-A extrusão usa o perfil do plano e um ponto final XYZ editável na GUI ou por
-gizmo. A linha da extrusão parte da origem do plano. A escala da seção final
-funciona assim:
+Extrusion uses the plane profile and an XYZ endpoint editable in the GUI or with
+a gizmo. The extrusion line starts at the plane origin. The final-section scale
+works as follows:
 
-- `0`: os pontos finais convergem no endpoint;
-- `1`: a proporção do plano é preservada;
-- maior que `1`: a seção final se abre.
+- `0`: final points converge at the endpoint;
+- `1`: the plane proportion is preserved;
+- greater than `1`: the final section opens outward.
 
-O plano possui tampas e UVs para as faces e paredes geradas.
+The plane provides caps and UVs for the generated faces and walls.
 
-### Revolução
+### Revolution
 
-A revolução usa dois pontos do perfil no plano XY, editáveis na GUI e por gizmos.
-O usuário informa o ângulo de 0 a 360 graus e a quantidade de segmentos.
+Revolution uses two profile points on the XY plane, editable in the GUI and with
+gizmos. The user specifies an angle from 0 to 360 degrees and the segment
+count.
 
-A geometria trata as faces internas e externas, as tampas e as faces do corte
-quando o ângulo é menor que 360 graus. A contagem de vértices e triângulos é
-atualizada junto com a reconstrução da prévia.
+The generated geometry handles inner and outer faces, caps and cut faces when
+the angle is less than 360 degrees. Vertex and triangle counts are updated when
+the preview is rebuilt.
 
-## Worktree Fronteiras
+## Boundaries worktree
 
-O worktree Fronteiras mostra as fronteiras físicas da mesh, usadas para auxiliar
-verificações de frustum. As formas são desenhadas na viewport enquanto o
-worktree está aberto.
+The Boundaries worktree displays the mesh physical boundaries used to assist
+frustum checks. The shapes are drawn in the viewport while the worktree is
+open.
 
-As fronteiras da primeira mesh importada são carregadas para o projeto. Meshes
-completas adicionadas depois mantêm suas fronteiras por grupo de importação;
-subsets isolados não copiam a física global da fonte.
+The boundaries of the first imported mesh are loaded into the project. Complete
+meshes added later retain their boundaries by import group; individual subsets
+do not copy the source mesh's global physics.
 
-As alterações de fronteira ficam no projeto e são gravadas no MSH somente por
-`Atualizar binário`.
+Boundary changes remain in the project and are written to the MSH only by
+`Update Binary`.
 
-## Worktree Capture
+## Capture worktree
 
-O worktree Capture separa faces triangulares de um subset da mesh base. Os
-volumes disponíveis são:
+The Capture worktree separates triangular faces from a subset of the base mesh.
+Available volumes are:
 
-- cubo;
-- esfera;
-- cilindro alinhado ao eixo Z.
+- cube;
+- sphere;
+- cylinder aligned to the Z axis.
 
-O volume possui faces translúcidas, linhas sem `alwaysOnTop` e um gizmo de
-movimento com `alwaysOnTop`, cujo tamanho acompanha o volume. Largura, altura e
-profundidade não podem ser menores ou iguais a zero.
+The volume has translucent faces, lines without `alwaysOnTop`, and a movement
+gizmo with `alwaysOnTop`; the gizmo size follows the volume. Width, height and
+depth cannot be less than or equal to zero.
 
-O usuário pode usar captura manual ou `AutoCapture`. A captura manual permite
-selecionar por centro da face, face inteira, qualquer vértice ou interseção.
-O resultado informa faces e vértices e mostra os triângulos capturados em
-wireframe ciano.
+The user can use manual capture or `AutoCapture`. Manual capture supports face
+center, entire face, any vertex or intersection selection. The result reports
+faces and vertices and displays the captured triangles with cyan wireframe.
 
-`AutoCapture` analisa ilhas de conectividade e usa métricas da mesh, como
-diagonal, aresta típica e menor aresta, para sugerir valores de tolerância.
+`AutoCapture` analyzes connectivity islands and uses mesh metrics such as
+diagonal, typical edge and shortest edge to suggest tolerance values.
 
-As capturas são persistidas como receitas no projeto e só são consolidadas no
-MSH durante `Atualizar binário`.
+Captures are persisted as project recipes and consolidated into the MSH only
+during `Update Binary`.
 
-Capturas com pesos esqueléticos são suportadas quando a captura ocorre no frame
-canônico suportado pelo asset. Os pesos são remapeados para os subsets
-resultantes e restaurados por lote.
+Captures with skeletal weights are supported when performed on the asset's
+supported canonical frame. Weights are remapped to the resulting subsets and
+restored in batches.
 
-As seguintes capturas são bloqueadas com mensagem na GUI e no terminal:
+The following captures are blocked with a message in the GUI and terminal:
 
-- meshes faciais, porque os alvos faciais dependem da topologia original;
-- meshes articuladas, porque partes e tracks exigem remapeamento específico;
-- subsets importados e primitivas, pois ainda não possuem uma fonte de captura
-  compatível no projeto.
+- facial meshes, because facial targets depend on the original topology;
+- articulated meshes, because parts and animation tracks require specialized
+  remapping;
+- imported subsets and primitives, because they do not yet have a compatible
+  capture source in the project.
 
-## Importação e compatibilidade de skinning
+## Importing and skinning compatibility
 
-`Adicionar mesh` cria uma nova instância completa, mesmo quando a mesma origem
-já foi adicionada anteriormente.
+`Add Mesh` creates a new complete instance even when the same source has already
+been added.
 
-`Adicionar subset` usa o frame e o subset selecionados como origem. O editor
-valida a existência do subset. Se a mesh de origem não possuir o frame
-selecionado, o frame 1 é usado como origem, enquanto o frame selecionado no
-projeto continua sendo o destino.
+`Add Subset` uses the selected frame and subset as the source selection. The
+editor validates that the subset exists. If the selected frame does not exist
+in the source mesh, frame 1 is used as the source while the selected project
+frame remains the destination.
 
-Ao atualizar o binário, subsets externos com skinning podem exigir resolução.
-O editor oferece os modos de compatibilidade disponíveis:
+When updating the binary, external subsets with skinning may require a
+resolution. The editor provides these compatibility modes:
 
-- exigir esqueleto e pesos compatíveis;
-- anexar os vértices a um osso de destino;
-- importar sem skinning.
+- require compatible skeleton and weights;
+- attach vertices to a destination bone;
+- import without skinning.
 
-Quando a escolha não é compatível com a origem, a atualização é interrompida
-sem substituir o projeto atual.
+If the selected choice is incompatible with the source, the update stops
+without replacing the current project.
 
-## Atualizar binário
+## Update Binary
 
-`Atualizar binário` materializa o estado do projeto em um novo MSH. A operação:
+`Update Binary` materializes the project state into a new MSH. The operation:
 
-1. valida as instâncias e as fontes reais;
-2. aplica a ordem desejada dos subsets;
-3. omite instâncias removidas;
-4. incorpora meshes, subsets e primitivas ativos;
-5. aplica transformações e inversões;
-6. aplica operações de merge enfileiradas;
-7. aplica normais, UVs, texturas e material;
-8. grava as fronteiras persistidas;
-9. preserva os dados de skinning suportados pelo asset base;
-10. recria as instâncias de preview a partir do MSH atualizado.
+1. validates instances and real source files;
+2. applies the desired subset order;
+3. omits removed instances;
+4. incorporates active meshes, subsets and primitives;
+5. applies transforms and inversions;
+6. applies queued merge operations;
+7. applies normals, UVs, textures and material;
+8. writes persisted boundaries;
+9. preserves skinning data supported by the base asset;
+10. rebuilds preview instances from the updated MSH.
 
-Salvar o projeto não atualiza o MSH. O caminho e o nome sugeridos para o MSH
-seguem o nome base da fonte, com o sufixo `-updated.msh`, ou o tipo da
-primitiva quando o projeto não possui uma mesh fonte.
+Saving the project does not update the MSH. The suggested MSH path and name use
+the source base name with the `-updated.msh` suffix, or the primitive type when
+the project has no mesh source.
 
-## Limitações atuais
+## Current limitations
 
-- Não há retrocompatibilidade com projetos anteriores ao schema 7.
-- A captura não remapeia alvos faciais nem partes articuladas.
-- A captura não opera sobre primitivas ou subsets importados.
-- A edição direta de pontos está disponível para planos em prévia; não há
-  edição genérica de vértices, arestas ou faces da mesh.
-- O MeshDebug mantém seus fluxos de inspeção e Bulk Window, mas não oferece os
-  worktrees individuais Transform e Normals removidos durante a migração.
-- Material e operações em lote continuam disponíveis no MeshDebug.
-- O editor depende de Lua e ImGui.
+- There is no backward compatibility with projects before schema 7.
+- Capture does not remap facial targets or articulated parts.
+- Capture does not operate on primitives or imported subsets.
+- Direct point editing is available for preview planes; there is no generic
+  vertex, edge or face editing for meshes.
+- MeshDebug retains its inspection flows and Bulk Window, but no longer offers
+  the individual Transform and Normals worktrees removed during the migration.
+- Material and batch operations remain available in MeshDebug.
+- The editor depends on Lua and ImGui.
 
-## Referências de implementação
+## Implementation references
 
-- Entrada: `editor/mesh_frame_editor.lua`;
-- modelo: `editor/mesh_frame_model.lua`;
-- geração de primitivas: `editor/mesh_frame_primitives.lua`;
-- captura: `editor/mesh_frame_capture.lua`;
-- binding de preview: `src/lua-wrap/render-table/mesh-debug-lua.cpp`;
-- documentação geral da API Lua: [`docs/lua-api.md`](lua-api.md);
-- inventário de editores: [`docs/editors.md`](editors.md).
+- Entry point: `editor/mesh_frame_editor.lua`;
+- project model: `editor/mesh_frame_model.lua`;
+- primitive generation: `editor/mesh_frame_primitives.lua`;
+- capture: `editor/mesh_frame_capture.lua`;
+- preview binding: `src/lua-wrap/render-table/mesh-debug-lua.cpp`;
+- general Lua API documentation: [`docs/lua-api.md`](lua-api.md);
+- editor inventory: [`docs/editors.md`](editors.md).
