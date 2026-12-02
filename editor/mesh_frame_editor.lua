@@ -656,8 +656,7 @@ local function applyUvPreviewRuntime()
     end
     if failed then
         State.uvPreviewOnly = false
-        State.status = L('mfe_uv_preview_failed')
-        setStatus(State.status, true)
+        setWarningStatus(L('mfe_uv_preview_failed'))
     end
 end
 
@@ -1869,7 +1868,7 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
     normalizeSelection()
     resetTransformDraft()
     State.modified = true
-    State.status = L('mfe_mesh_loaded') .. ': ' .. tUtil.getShortName(sourcePath)
+    setStatus(L('mfe_mesh_loaded') .. ': ' .. tUtil.getShortName(sourcePath))
     return true
 end
 
@@ -1879,7 +1878,7 @@ reloadProjectAsset = function()
     end
     local loaded, errorMessage = loadSource(State.project.sourcePath, false, false, false)
     if not loaded then
-        State.status = tostring(errorMessage)
+        setWarningStatus(errorMessage)
         return false
     end
     return true
@@ -2009,7 +2008,7 @@ local function refreshNormalPreview(before)
     if not loaded then
         State.project = before
         reloadProjectAsset()
-        State.status = L('mfe_transform_failed') .. ': ' .. tostring(loadError or '')
+        setWarningStatus(L('mfe_transform_failed') .. ': ' .. tostring(loadError or ''))
         return false
     end
     State.normalPages = {}
@@ -2031,20 +2030,20 @@ local function setNormalMode(mode)
     if not refreshNormalPreview(before) then return false end
     History.commit(State.history, before)
     State.modified = true
-    State.status = mode == 'remove' and L('remove_normals') or L('add_normals')
+    setStatus(mode == 'remove' and L('remove_normals') or L('add_normals'))
     return true
 end
 
 local function applyNormalAction(action, scope, targetFrame, targetSubset)
     if hasPendingTransform() then return false end
     if not normalHasNormals() then
-        State.status = L('mfe_normal_no_target')
+        setWarningStatus(L('mfe_normal_no_target'))
         return false
     end
     local targets = targetFrame and {normalTargetRef(targetFrame, targetSubset)} or normalTargets(scope)
     if targets[1] == nil then targets = {} end
     if #targets == 0 then
-        State.status = L('mfe_normal_no_target')
+        setWarningStatus(L('mfe_normal_no_target'))
         return false
     end
     local before = Model.copy(State.project)
@@ -2059,13 +2058,13 @@ local function applyNormalAction(action, scope, targetFrame, targetSubset)
         changed = changed + count
     end
     if changed == 0 then
-        State.status = string.format(L('mfe_normal_changed_fmt'), 0)
+        setStatus(string.format(L('mfe_normal_changed_fmt'), 0))
         return false
     end
     if not refreshNormalPreview(before) then return false end
     History.commit(State.history, before)
     State.modified = true
-    State.status = string.format(L('mfe_normal_changed_fmt'), changed)
+    setStatus(string.format(L('mfe_normal_changed_fmt'), changed))
     return true
 end
 
@@ -2205,12 +2204,12 @@ local function applyTransform()
         end
     end
     if not changed then
-        State.status = L('mfe_transform_failed')
+        setWarningStatus(L('mfe_transform_failed'))
         return false
     end
     History.commit(State.history, before)
     State.modified = true
-    State.status = L('mfe_transform_applied')
+    setStatus(L('mfe_transform_applied'))
     debugLog(string.format('[mesh_frame_editor] applied transform to %d instance(s) frame=%d subset=%d frameScope=%s subsetScope=%s',
         targetCount, selectedFrame, selectedSubset, tostring(State.project.frameScope),
         tostring(State.project.subsetScope)))
@@ -2277,7 +2276,7 @@ local function applyInversion()
         end
     end
     if not changed then
-        State.status = L('mfe_transform_failed')
+        setWarningStatus(L('mfe_transform_failed'))
         return false
     end
     local loaded, loadError = reloadProjectAsset()
@@ -2285,12 +2284,12 @@ local function applyInversion()
         State.project = before
         reloadProjectAsset()
         State.invertDraft = appliedDraft
-        State.status = L('mfe_transform_failed') .. ': ' .. tostring(loadError or '')
+        setWarningStatus(L('mfe_transform_failed') .. ': ' .. tostring(loadError or ''))
         return false
     end
     History.commit(State.history, before)
     State.modified = true
-    State.status = L('mfe_inversion_applied')
+    setStatus(L('mfe_inversion_applied'))
     debugLog(string.format('[mesh_frame_editor] applied inversion to %d instance(s) frame=%d subset=%d frameScope=%s subsetScope=%s',
         targetCount, selectedFrame, selectedSubset, tostring(State.project.frameScope),
         tostring(State.project.subsetScope)))
@@ -2403,11 +2402,11 @@ local function queueMergeSelectedSubsets()
         targetFrame = frame
     end
     if #selected < 2 then
-        State.status = L('mfe_merge_select_at_least_two')
+        setWarningStatus(L('mfe_merge_select_at_least_two'))
         return false
     end
     if frameCount ~= 1 then
-        State.status = L('mfe_merge_same_frame_only')
+        setWarningStatus(L('mfe_merge_same_frame_only'))
         return false
     end
     for _, instance in ipairs(selected) do
@@ -2424,7 +2423,7 @@ local function queueMergeSelectedSubsets()
     State.frameMergeSelection = {}
     History.commit(State.history, before)
     State.modified = true
-    State.status = string.format(L('mfe_merge_queued_fmt'), targetFrame, #selected)
+    setStatus(string.format(L('mfe_merge_queued_fmt'), targetFrame, #selected))
     return true
 end
 
@@ -2441,7 +2440,7 @@ local function removeQueuedMerge(group)
     if not removed then return false end
     History.commit(State.history, before)
     State.modified = true
-    State.status = L('mfe_merge_queue_removed')
+    setStatus(L('mfe_merge_queue_removed'))
     return true
 end
 
@@ -2480,7 +2479,7 @@ local function setInstanceRemoved(frame, subset, removed)
     if primitiveInstance(instance) then
         local loaded, loadError = reloadProjectAsset()
         if not loaded then
-            State.status = tostring(loadError or L('mfe_preview_failed'))
+            setWarningStatus(tostring(loadError or L('mfe_preview_failed')))
             return false
         end
     end
@@ -2490,7 +2489,7 @@ local function setInstanceRemoved(frame, subset, removed)
         resetTransformDraft()
         applyDraftToPreview()
     end
-    State.status = removed and L('mfe_subset_removed') or L('mfe_subset_restored')
+    setStatus(removed and L('mfe_subset_removed') or L('mfe_subset_restored'))
     return true
 end
 
@@ -2525,7 +2524,7 @@ local function moveSelectedSubsetUp()
     Model.setSubsetOrder(previous, currentPosition)
     History.commit(State.history, before)
     State.modified = true
-    State.status = L('mfe_subset_moved')
+    setStatus(L('mfe_subset_moved'))
     return true
 end
 
@@ -2563,7 +2562,7 @@ local function moveInstanceToFrame(instance, targetFrame)
     if not loaded then
         State.project = before
         reloadProjectAsset()
-        State.status = L('mfe_transform_failed') .. ': ' .. tostring(loadError or '')
+        setWarningStatus(L('mfe_transform_failed') .. ': ' .. tostring(loadError or ''))
         return false
     end
     State.normalPages = {}
@@ -2573,7 +2572,7 @@ local function moveInstanceToFrame(instance, targetFrame)
     if State.normalViz then State.normalViz.dirty = true end
     History.commit(State.history, before)
     State.modified = true
-    State.status = L('mfe_subset_frame_changed')
+    setStatus(L('mfe_subset_frame_changed'))
     showSelectedMarker()
     State.gizmoDirty = true
     return true
@@ -2956,13 +2955,13 @@ local function buildPrimitiveOnlyBinary()
     end
     History.commit(State.history, before)
     State.modified = true
-    State.status = L('mfe_binary_updated') .. ': ' .. tUtil.getShortName(outputPath)
+    setStatus(L('mfe_binary_updated') .. ': ' .. tUtil.getShortName(outputPath))
     return true
 end
 
 local function updateBinary()
     if not State.asset then
-        State.status = L('mfe_update_binary_failed') .. ': ' .. L('mfe_no_source')
+        setWarningStatus(L('mfe_update_binary_failed') .. ': ' .. L('mfe_no_source'))
         return false
     end
     if State.project.sourcePath == '' then return buildPrimitiveOnlyBinary() end
@@ -3191,12 +3190,12 @@ local function updateBinary()
     if not loaded then
         State.project = before
         reloadProjectAsset()
-        State.status = L('mfe_update_binary_failed') .. ': ' .. tostring(loadError)
+        setWarningStatus(L('mfe_update_binary_failed') .. ': ' .. tostring(loadError))
         return false
     end
     History.commit(State.history, before)
     State.modified = true
-    State.status = L('mfe_binary_updated') .. ': ' .. tUtil.getShortName(outputPath)
+    setStatus(L('mfe_binary_updated') .. ': ' .. tUtil.getShortName(outputPath))
     return true
 end
 
@@ -3232,7 +3231,7 @@ local function newProject()
     State.history = History.new()
     State.projectPath = ''
     State.modified = false
-    State.status = L('mfe_new_project_created')
+    setStatus(L('mfe_new_project_created'))
     resetTransformDraft()
     applyCamera()
     applyLighting()
@@ -3245,19 +3244,19 @@ local function saveProject(path)
         return ProjectIO.save(State.project, path, tUtil.save)
     end)
     if not ok then
-        State.status = L('mfe_project_save_failed') .. ': ' .. tostring(errorMessage)
+        setWarningStatus(L('mfe_project_save_failed') .. ': ' .. tostring(errorMessage))
         return false
     end
     State.projectPath = path
     State.modified = false
-    State.status = L('mfe_project_saved') .. ': ' .. tUtil.getShortName(path)
+    setStatus(L('mfe_project_saved') .. ': ' .. tUtil.getShortName(path))
     return true
 end
 
 local function openProject(path)
     local ok, project = dpCall(ProjectIO.load, path)
     if not ok or not project then
-        State.status = L('mfe_project_load_failed') .. ': ' .. tostring(project)
+        setWarningStatus(L('mfe_project_load_failed') .. ': ' .. tostring(project))
         return false
     end
     State.uvPreviewOnly = false
@@ -3278,14 +3277,14 @@ local function openProject(path)
     applyLighting()
     if project.sourcePath ~= '' then
         local loaded, errorMessage = loadSource(project.sourcePath, false, false, false)
-        if not loaded then State.status = tostring(errorMessage) end
+        if not loaded then setWarningStatus(tostring(errorMessage)) end
         State.modified = false
     else
         local loaded, errorMessage = reloadProjectAsset()
         if not loaded then
-            State.status = tostring(errorMessage)
+            setWarningStatus(tostring(errorMessage))
         else
-            State.status = L('mfe_project_loaded') .. ': ' .. tUtil.getShortName(path)
+            setStatus(L('mfe_project_loaded') .. ': ' .. tUtil.getShortName(path))
         end
         State.modified = false
     end
@@ -3300,19 +3299,19 @@ local function addMesh()
         local before = Model.copy(State.project)
         local resetProject = #(State.project.instances or {}) == 0
         local loaded, loadError = loadSource(path, true, resetProject, true)
-        if loaded then History.commit(State.history, before) else State.status = tostring(loadError) end
+        if loaded then History.commit(State.history, before) else setWarningStatus(tostring(loadError)) end
         return loaded
     end
     local source = meshDebug:new()
     local loaded, loadError = dpCall(function() return source:load(path) end)
     if not loaded then
-        State.status = L('mfe_import_failed') .. ': ' .. tostring(loadError or path)
+        setWarningStatus(L('mfe_import_failed') .. ': ' .. tostring(loadError or path))
         return false
     end
     local sourceFrameOk, sourceFrameCount = dpCall(function() return source:getTotalFrame() end)
     sourceFrameCount = sourceFrameOk and sourceFrameCount or 0
     if sourceFrameCount < 1 then
-        State.status = L('mfe_import_failed')
+        setWarningStatus(L('mfe_import_failed'))
         return false
     end
     local destinationFrame = projectFrameCount() + 1
@@ -3335,7 +3334,7 @@ local function addMesh()
     for frame = 1, sourceFrameCount do
         local subsetOk, subsetCount = dpCall(function() return source:getTotalSubset(frame) end)
         if not subsetOk or not subsetCount or subsetCount < 1 then
-            State.status = L('mfe_import_failed')
+            setWarningStatus(L('mfe_import_failed'))
             State.project = before
             return false
         end
@@ -3352,13 +3351,13 @@ local function addMesh()
     if not previewOk then
         State.project = before
         reloadProjectAsset()
-        State.status = L('mfe_import_failed') .. ': ' .. tostring(previewError)
+        setWarningStatus(L('mfe_import_failed') .. ': ' .. tostring(previewError))
         return false
     end
     History.commit(State.history, before)
     State.modified = true
     showSelectedMarker()
-    State.status = string.format(L('mfe_mesh_added'), tUtil.getShortName(path))
+    setStatus(string.format(L('mfe_mesh_added'), tUtil.getShortName(path)))
     return true
 end
 
@@ -3410,7 +3409,7 @@ local function addSubset()
     if not previewOk then
         State.project = before
         reloadProjectAsset()
-        State.status = L('mfe_import_failed') .. ': ' .. tostring(previewError)
+        setWarningStatus(L('mfe_import_failed') .. ': ' .. tostring(previewError))
         return false
     end
     History.commit(State.history, before)
@@ -3418,7 +3417,7 @@ local function addSubset()
     showSelectedMarker()
     debugLog(string.format('[mesh_frame_editor] added subset destination frame %d subset %d <- %s frame %d subset %d',
         targetFrame, targetSubset, tostring(path), sourceFrame, sourceSubset))
-    State.status = L('mfe_subset_added')
+    setStatus(L('mfe_subset_added'))
     return true
 end
 
@@ -3451,11 +3450,17 @@ local function showEditMenu()
     if not tImGui.BeginMenu(L('menu_edit')) then return end
     if tImGui.MenuItem(L('undo'), 'Ctrl+Z', false, History.canUndo(State.history)) then
         local project = History.undo(State.history, State.project)
-        if project then restoreProject(project) end
+        if project then
+            restoreProject(project)
+            setStatus(L('mfe_undo_done'))
+        end
     end
     if tImGui.MenuItem(L('redo'), 'Ctrl+Y', false, History.canRedo(State.history)) then
         local project = History.redo(State.history, State.project)
-        if project then restoreProject(project) end
+        if project then
+            restoreProject(project)
+            setStatus(L('mfe_redo_done'))
+        end
     end
     tImGui.EndMenu()
 end
@@ -3648,7 +3653,7 @@ local function createPrimitive()
             State.primitive.kind ~= PrimitiveOps.KIND_CAPSULE and
             State.primitive.kind ~= PrimitiveOps.KIND_FRUSTUM and
             State.primitive.kind ~= PrimitiveOps.KIND_TUBE then
-        State.status = L('mfe_primitive_pending')
+        setStatus(L('mfe_primitive_pending'))
         return false
     end
     local targetIsFrame = State.primitive.target == 1
@@ -3665,7 +3670,7 @@ local function createPrimitive()
     if not loaded then
         State.project = before
         reloadProjectAsset()
-        State.status = L('mfe_preview_failed') .. ': ' .. tostring(loadError or '')
+        setWarningStatus(L('mfe_preview_failed') .. ': ' .. tostring(loadError or ''))
         return false
     end
     History.commit(State.history, before)
@@ -3673,7 +3678,7 @@ local function createPrimitive()
     State.primitive.preview = false
     State.primitive.editPoints = false
     destroyPrimitiveDraftPreview()
-    State.status = L('mfe_primitive_created')
+    setStatus(L('mfe_primitive_created'))
     showSelectedMarker()
     State.gizmoDirty = true
     return true
@@ -4668,7 +4673,7 @@ showBoundariesWorktree = function()
         if loaded then
             History.commit(State.history, before)
             State.modified = true
-            State.status = L('mfe_boundaries_reset_done')
+            setStatus(L('mfe_boundaries_reset_done'))
         else
             State.project = before
             reloadProjectAsset()
@@ -4868,7 +4873,7 @@ local function applyUvAction(scope)
     if scope == 'all' and State.project.frameScope ~= 'all' then return false end
     local targets = scope == 'subset' and {normalSelectedTarget()} or normalTargets(scope)
     if not targets[1] then
-        State.status = L('mfe_uv_no_target')
+        setWarningStatus(L('mfe_uv_no_target'))
         return false
     end
     local before = Model.copy(State.project)
@@ -4880,12 +4885,12 @@ local function applyUvAction(scope)
     if not loaded then
         State.project = before
         reloadProjectAsset()
-        State.status = L('mfe_transform_failed') .. ': ' .. tostring(loadError or '')
+        setWarningStatus(L('mfe_transform_failed') .. ': ' .. tostring(loadError or ''))
         return false
     end
     History.commit(State.history, before)
     State.modified = true
-    State.status = string.format(L('mfe_uv_changed_fmt'), #targets)
+    setStatus(string.format(L('mfe_uv_changed_fmt'), #targets))
     return true
 end
 
@@ -5022,12 +5027,12 @@ end
 local function applyTextureAction(clear)
     if hasPendingTransform() then return false end
     if State.textureTarget.stage ~= 0 then
-        State.status = L('mfe_texture_stage_unavailable')
+        setWarningStatus(L('mfe_texture_stage_unavailable'))
         return false
     end
     local targets = textureTargetsFromControls()
     if #targets == 0 then
-        State.status = L('mfe_texture_no_target')
+        setWarningStatus(L('mfe_texture_no_target'))
         return false
     end
     local value = clear and '' or (State.textureDraft.filename or '')
@@ -5045,13 +5050,13 @@ local function applyTextureAction(clear)
     if not loaded then
         State.project = before
         reloadProjectAsset()
-        State.status = L('mfe_transform_failed') .. ': ' .. tostring(loadError or '')
+        setWarningStatus(L('mfe_transform_failed') .. ': ' .. tostring(loadError or ''))
         return false
     end
     History.commit(State.history, before)
     State.modified = true
-    State.status = string.format(L(clear and 'mfe_texture_cleared_fmt' or 'mfe_texture_set_fmt'),
-        role, #targets)
+    setStatus(string.format(L(clear and 'mfe_texture_cleared_fmt' or 'mfe_texture_set_fmt'),
+        role, #targets))
     return true
 end
 
@@ -5065,13 +5070,13 @@ local function applyMaterialAction()
     if not loaded then
         State.project = before
         reloadProjectAsset()
-        State.status = L('mfe_material_apply_failed') .. ': ' .. tostring(loadError or '')
+        setWarningStatus(L('mfe_material_apply_failed') .. ': ' .. tostring(loadError or ''))
         return false
     end
     State.materialDraft = Material.copy(State.project.material)
     History.commit(State.history, before)
     State.modified = true
-    State.status = L('mfe_material_applied')
+    setStatus(L('mfe_material_applied'))
     return true
 end
 
@@ -5292,7 +5297,7 @@ BinaryImport.showResolutionWindow = function()
         if tImGui.Button(L('cancel') .. '##mfeImportResolutionCancel') then
             State.binaryImportPrompt = nil
             State.pendingBinaryOutputPath = nil
-            State.status = L('mfe_import_resolution_cancelled')
+            setStatus(L('mfe_import_resolution_cancelled'))
         end
     end
     tImGui.End()
@@ -5557,7 +5562,8 @@ function onInitScene()
     applyCamera()
     applyLighting()
     applyBackground()
-    tUtil.bRightSide = true
+    tUtil.bRightSide = false
+    tUtil.bCenterTop = true
     tUtil.sMessageOverlay = L('mfe_welcome')
     tUtil.tTimerOverlay:start()
 end
@@ -5577,6 +5583,7 @@ end
 
 function onEndScene()
     destroyPreview()
+    tUtil.bCenterTop = false
 end
 
 function onTouchDown(key, x, y)
@@ -5802,10 +5809,16 @@ function onKeyDown(key)
         if path then saveProject(path) end
     elseif key == mbm.getKeyCode('Z') then
         local project = History.undo(State.history, State.project)
-        if project then restoreProject(project) end
+        if project then
+            restoreProject(project)
+            setStatus(L('mfe_undo_done'))
+        end
     elseif key == mbm.getKeyCode('Y') then
         local project = History.redo(State.history, State.project)
-        if project then restoreProject(project) end
+        if project then
+            restoreProject(project)
+            setStatus(L('mfe_redo_done'))
+        end
     end
 end
 
