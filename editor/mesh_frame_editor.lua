@@ -814,6 +814,8 @@ end
 
 frameBounds = function(frame)
     if not State.asset then return nil end
+    frame = tonumber(frame) or 0
+    if frame < 1 then return nil end
     State.frameBoundsCache = State.frameBoundsCache or {}
     if State.frameBoundsCache[frame] then return State.frameBoundsCache[frame] end
     local baseFrameCount = State.project.sourcePath ~= '' and State.asset:getTotalFrame() or 0
@@ -930,6 +932,8 @@ local function importedInstancesForFrame(frame)
 end
 
 local function projectFrameSubsetCount(frame)
+    frame = tonumber(frame) or 0
+    if frame < 1 then return 0 end
     local count = 0
     local baseFrameCount = State.project.sourcePath ~= '' and State.asset and
         (State.asset:getTotalFrame() or 0) or 0
@@ -3372,6 +3376,10 @@ local function showSelectionContext()
     end
 
     local frameCount = projectFrameCount()
+    if frameCount < 1 then
+        tImGui.TextDisabled(L('mfe_no_selection'))
+        return
+    end
     local frameItems = selectionItems(frameCount)
     tImGui.PushItemWidth(180)
     local selectionLocked = hasPendingTransform()
@@ -4297,7 +4305,7 @@ local function showFrameWorktree()
         tImGui.TableSetupColumn(L('select'), tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 48)
         tImGui.TableSetupColumn(L('frame'))
         tImGui.TableSetupColumn(L('subset'))
-        tImGui.TableSetupColumn(L('visible'))
+        tImGui.TableSetupColumn(L('visible'), tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 54)
         tImGui.TableSetupColumn(L('actions'))
         tImGui.TableHeadersRow()
         for frame = 1, frameCount do
@@ -4320,7 +4328,7 @@ local function showFrameWorktree()
                 end
                 rowHovered = rowHovered or tImGui.IsItemHovered()
                 tImGui.TableSetColumnIndex(1)
-                tImGui.PushItemWidth(72)
+                tImGui.PushItemWidth(60)
                 local frameChanged, destinationFrame = tImGui.Combo(
                     '##mfeSubsetFrame' .. frame .. '_' .. subset, frame, frameItems)
                 tImGui.PopItemWidth()
