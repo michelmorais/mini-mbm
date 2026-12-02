@@ -1170,10 +1170,15 @@ local function showTableHover(frame, subset)
 end
 
 local function transformPoint(bounds, x, y, z, transform)
+    local transformedX, transformedY, transformedZ = transformLocalPoint(x, y, z, transform)
+    if transform.invertX or transform.invertY or transform.invertZ then
+        return transformedX + (transform.dx or 0),
+            transformedY + (transform.dy or 0),
+            transformedZ + (transform.dz or 0)
+    end
     local pivotX = (bounds.minX + bounds.maxX) * 0.5
     local pivotY = (bounds.minY + bounds.maxY) * 0.5
     local pivotZ = (bounds.minZ + bounds.maxZ) * 0.5
-    local transformedX, transformedY, transformedZ = transformLocalPoint(x, y, z, transform)
     local pivotTransformedX, pivotTransformedY, pivotTransformedZ =
         transformLocalPoint(pivotX, pivotY, pivotZ, transform)
     return transformedX + pivotX - pivotTransformedX + (transform.dx or 0),
@@ -2223,10 +2228,23 @@ local function applyInversion()
         if not instanceRemoved(instance) and frameMatches and subsetMatches then
             local base = instance.transform or Operations.newTransform()
             local frame = instanceFrame(instance)
-            local pivot = inversionPivots[frame]
-            if pivot == nil then
-                pivot = sourceFramePivot(frame) or false
-                inversionPivots[frame] = pivot
+            local pivot
+            if editAllSubsets then
+                pivot = inversionPivots[frame]
+                if pivot == nil then
+                    pivot = sourceFramePivot(frame) or false
+                    inversionPivots[frame] = pivot
+                end
+                if pivot == false then pivot = nil end
+            else
+                local bounds = sourceBoundsForInstance(instance)
+                if bounds then
+                    pivot = {
+                        x = (bounds.minX + bounds.maxX) * 0.5,
+                        y = (bounds.minY + bounds.maxY) * 0.5,
+                        z = (bounds.minZ + bounds.maxZ) * 0.5,
+                    }
+                end
             end
             instance.transform = pivot and applyGlobalFrameTransform(instance, base, inversion, pivot) or
                 composeTransforms(base, inversion)
