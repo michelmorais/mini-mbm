@@ -266,5 +266,5 @@ Image Mesh entries reuse the project's source, residual compensation and generat
 settings. Ordinary mesh entries require an explicit height image and frame/subset
 selection; generation is additive and leaves geometry unchanged. Generated pixel
 strength is independent of runtime material strength (set to 1 on application).
-See [the generator manual](normal-map-editor.md#geração-no-meshdebug) for staging,
+See [the generator manual](normal-map-editor.md#meshdebug-generation) for staging,
 Undo, project persistence and temporary texture ownership.

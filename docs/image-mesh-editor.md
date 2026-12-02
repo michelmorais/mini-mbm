@@ -20,7 +20,7 @@ bin/debug/linux_x86/mini-mbm --scene editor/image_mesh_editor.lua --disable_sele
 
 The editor requires Lua and ImGui. General editor coverage below uses Linux/OpenGL ES.
 The normal-map integration coverage includes Windows/OpenGL ES/DX9/DX11 and
-macOS/Metal; see the [generator validation](normal-map-editor.md#validação)
+macOS/Metal; see the [generator validation](normal-map-editor.md#validation)
 for the tested scope and interaction limits.
 
 1. Open an image from the File menu.
@@ -235,7 +235,7 @@ reached. `targetQuality` records the selected surface metrics or `retainedSource
 `reached` and `attempts`. The selected radius is derived, not written over the manual
 project setting. Saving, reopening and exporting use the same shared build pipeline.
 
-After a completed result, **Confirm Automatic Target / Confirmar Meta Automática**
+After a completed result, **Confirm Automatic Target**
 copies the winning settings into the selected module and disables automatic targeting.
 It preserves the exact QEM ratio, method/order, detail and boundary settings, CGAL
 and remesh settings, and the chosen smoothing radius. A retained-source result instead
@@ -284,7 +284,7 @@ simplification disabled, bounded fallback when the target is constrained, and st
 without normal mapping or with additive normals. The target panel also runs in the
 engine fixture; actual click/drag input is not automated.
 Automated coverage and manual macOS verification are summarized in the
-[generator manual](normal-map-editor.md#validação).
+[generator manual](normal-map-editor.md#validation).
 
 ## Workspace and navigation
 

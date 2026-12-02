@@ -1,91 +1,69 @@
-# Gerador de Normal Map
+# Normal Map Generator
 
-Editor independente com módulos Lua compartilhados com Image Mesh e MeshDebug.
-O Image Mesh preserva o relevo geométrico ao acrescentar normal map e oferece
-**Detalhe residual (frente)**: uma aproximação
-pela diferença entre a altura processada e a superfície da malha final. O módulo
-Lua reutilizável `normal_map_residual.generate(image, vertices, indices, domain,
-settings, tick)` rasteriza triângulos com índices Lua (base 1), preserva diferenças
-assinadas em floats e devolve o mesmo resultado RGBA do gerador compartilhado.
-`domain` informa `imageWidth`, `imageHeight`, origem do recorte `x/y`, dimensões
-físicas `width/height` e multiplicador `scale` da altura normalizada; os vértices
-contêm `u/v/z`. `settings` usa os ajustes de `height_map_source`, e `tick(progress)`
-pode ceder execução para cancelamento cooperativo. UVs são os da imagem completa;
-as dimensões de `image` são as do recorte processado. O módulo não depende da engine.
-`height_map_source.blur` também aceita mapas de floats assinados;
-`normal_map_generator.fromMap` permite escalas físicas diferentes por eixo.
-`normal_map_baker.generate(image, vertices, indices, corners, domain,
-settings, tick)` acrescenta compensação na base tangente interpolada. Usa o mesmo
-`domain`, com a orientação frontal do Image Mesh (X e Y decrescem com U e V),
-vértices com `nx/ny/nz` e uma tangente `{x,y,z,sign}` por canto de triângulo.
-As tangentes podem ser obtidas de `meshDebug:getNormalMapCorners(frame, subset)`.
-O resultado contém `bytes`, `width`, `height` e `options`. O módulo é Lua puro,
-com execução cooperativa por `tick`; não depende de ImGui ou da engine.
-**Meta automatica de triangulos** fica em um painel próprio do Image
-Mesh e funciona sem normal map. A redução QEM busca atingir a meta; a busca de raios para
-separação de detalhe só participa quando normal map residual e compensação estão
-ativos. O ajuste manual de separação continua em **Normal map e tangentes**.
+This independent editor shares Lua modules with Image Mesh and MeshDebug. Image
+Mesh can preserve geometric relief while adding a normal map and provides
+**Residual detail (front)**, an approximation based on the difference between
+processed height and the final mesh surface.
 
-O Image Mesh oferece **Separacao de detalhe (px)**: raio opcional de
-filtro na geometria, preservando a altura original no normal map residual.
-A filtragem pesada roda no núcleo, reutilizável pela opção `geometryBlurRadius`
-de `generateImageMesh`/`startImageMesh`; o projeto usa `normalMapGeometryBlur`.
-O controle está disponível para fontes contínuas de imagem, manual e mista.
-Com residual e compensação ativos, a meta automática busca um raio de separação,
-contando frente, verso e laterais após simplificação. Testa 0/1/2/4/8/16/32 px
-e informa quando não consegue atingir a meta. A meta automática ativa a simplificação
-QEM implicitamente e calcula a redução pela meta, preservando as restrições
-de detalhes/contornos. Raio, método e proporção manuais ficam preservados; consulte as limitações no [Image Mesh](image-mesh-editor.md#normal-map-relief).
+The reusable modules `normal_map_residual.generate` and
+`normal_map_baker.generate` rasterize triangles, preserve signed float
+differences and return RGBA results. Their domains contain image dimensions,
+crop origin, physical dimensions and normalized-height scale. Vertices contain
+UVs and, for tangent baking, normals and tangent data. These modules are pure
+Lua, yield through `tick` and do not depend on ImGui or the engine.
 
-## Uso
+Image Mesh also provides **Automatic triangle target** and **Detail separation
+(px)**. Automatic targeting can enable QEM simplification and searches
+separation radii of 0/1/2/4/8/16/32 px when residual and compensation are
+active. The manual radius, method and ratio remain preserved. See the
+[Image Mesh](image-mesh-editor.md#normal-map-relief) limitations.
 
-Selecione **Normal Map Generator / Gerador de Normal Map** no launcher desktop,
-ou execute a partir da raiz do repositório:
+## Usage
+
+Select **Normal Map Generator** in the desktop launcher, or run:
 
 ```sh
 ./bin/debug/linux_x86/mini-mbm --scene editor/normal_map_editor.lua \
   --disable_select_monitor --nosplash -w 1180 -h 800
 ```
 
-1. Abra uma imagem. O editor interpreta luminância ou um canal como altura.
-2. Ajuste níveis, curva, inversão, suavização e intensidade.
-3. Selecione a convenção `+Y/-Y` e o tratamento de bordas.
-4. Compare original, altura, normais e superfície iluminada. Azimute e elevação
-   movimentam a luz; a opção de normal map permite comparar com uma superfície plana.
-5. Exporte PNG na resolução original. Salve um projeto `.normalmap` para guardar
-   fonte e parâmetros e reproduzir a geração depois.
+1. Open an image; luminance or one channel is interpreted as height.
+2. Adjust levels, curve, inversion, smoothing and strength.
+3. Select the `+Y/-Y` convention and edge handling.
+4. Compare original, height, normals and lit surface. Azimuth and elevation
+   move the light; the normal-map option compares against a flat surface.
+5. Export a PNG at source resolution or save a `.normalmap` project containing
+   source and parameters.
 
-Os diálogos sugerem a pasta e o nome base da textura: `pedra.png` resulta em
-`pedra_normal.png` para a imagem e `pedra.normalmap` para o projeto. A exportação
-continua em PNG mesmo quando a fonte usa outra extensão. Projetos já abertos ou
-salvos mantêm seu caminho como sugestão. Os nomes podem ser editados no diálogo.
+Dialogs suggest `stone_normal.png` and `stone.normalmap` for `stone.png`.
+Export remains PNG regardless of source extension. Existing project paths are
+used as the next suggestion and names can be edited.
 
-O preview tem no máximo 384 pixels no maior eixo e usa amostragem pelo centro do
-pixel mais próximo. Detalhes abaixo dessa resolução podem diferir da exportação.
-O projeto referencia a imagem original; não a incorpora. Mover ou modificar a
-fonte pode impedir a reabertura ou alterar o resultado. Quando a fonte está sob a
-pasta do projeto, o arquivo armazena um caminho relativo.
+The preview is at most 384 pixels on its largest axis and uses nearest
+center-of-pixel sampling. Details below that resolution may differ from export.
+The project references rather than embeds the source image, so moving or
+changing it can prevent reopening or change the result. Sources below the
+project directory are stored with relative paths.
 
-A iluminação do preview é uma referência CPU sobre uma superfície plana, com
-luz direcional difusa e ambiente. Não é uma simulação completa do material 3D da
-engine. Nenhuma geometria, silhueta ou colisão é alterada. Cores escuras da fonte
-podem produzir cavidades indesejadas; inspecione a altura antes de exportar.
+Preview lighting is a CPU reference on a flat surface with diffuse directional
+and ambient light. It is not a complete simulation of the engine's 3D material.
+No geometry, silhouette or collision changes. Dark source colors can produce
+unwanted cavities; inspect height before exporting.
 
-## Módulos reutilizáveis
+## Reusable modules
 
-Todos ficam em `editor/`. Fonte, geração e persistência independem de ImGui e das
-variáveis globais de uma cena; o painel recebe explicitamente UI, tradutor e opções.
+All modules are in `editor/`. They are independent of ImGui and scene globals.
 
-| Módulo | Contrato |
+| Module | Contract |
 |---|---|
-| `height_map_source` | `image(rgba,w,h)` valida RGBA8; `settings(options)` valida e copia as opções; `build(image,options,limit,tick)` produz altura em linhas de floats compactados |
-| `normal_map_generator` | `generate(image,options,limit,tick)` retorna resultado; `start(image,options,limit)` cria job cooperativo; `job(fn)` permite tarefas cooperativas auxiliares |
-| `normal_map_preview` | `light(result,azimuth,elevation,enabled,tick)` ilumina as normais existentes; `new(temporaryPath)` cria um conjunto privado de slots GPU para a UI |
-| `normal_map_panel` | `draw(ui,translate,options,processedHeight?)` altera opções e retorna se houve mudança; `processedHeight=true` omite canal/níveis/inversão já aplicados pela fonte; chamar dentro de uma janela ImGui aberta |
-| `normal_map_project` | `save(path,source,options)` e `load(path)` persistem fonte/opções; load retorna fonte resolvida e opções validadas |
-| `normal_map_editor` | Cena independente, com callbacks da engine; não é um módulo de lógica para importar em outros editores |
+| `height_map_source` | Validates RGBA8 input, copies options and builds compact float height rows |
+| `normal_map_generator` | Generates a result or starts a cooperative job |
+| `normal_map_preview` | Lights existing normals and creates private GPU preview slots |
+| `normal_map_panel` | Edits generator options and reports changes inside an ImGui window |
+| `normal_map_project` | Saves and loads source/options with validation |
+| `normal_map_editor` | Independent scene and engine callbacks |
 
-Exemplo de geração sem interface:
+Example generation without the interface:
 
 ```lua
 local Height = require 'height_map_source'
@@ -95,75 +73,65 @@ assert(bytes, w)
 local image = Height.image(bytes, w, h)
 local job = Generator.start(image, {strength=2, blur=3, convention='+Y'})
 
--- No loop da ferramenta: executar apenas enquanto estiver processando.
 job:step(0.006)
 if job.state == 'completed' then
     local result = job.result
     assert(mbm.writeImagePixels('/absolute/normal.png',
         result.bytes, result.width, result.height))
-    -- Consumir uma vez e remover o job do estado da ferramenta.
 elseif job.state == 'failed' then
     error(job.error)
 end
 ```
 
-O resultado contém `bytes` (normal RGBA8), `heightBytes` (altura em cinza RGBA8),
-`diffuse` (fonte na resolução de saída), `width`, `height` e `options` (snapshot).
-Os jobs expõem `state`, `progress`, `result`, `error`, `step(seconds)` e `cancel()`.
-Estados: `running`, `completed`, `failed`, `cancelled`. Não são threads: cedem
-execução entre linhas, verificando o orçamento de CPU nesses pontos. Cancelar
-descarta o coroutine e seu resultado. Trate a imagem de entrada como imutável.
+Results contain `bytes`, `heightBytes`, `diffuse`, `width`, `height` and an
+`options` snapshot. Jobs expose `state`, `progress`, `result`, `error`,
+`step(seconds)` and `cancel()`. States are `running`, `completed`, `failed` and
+`cancelled`. These are cooperative coroutines, not threads. Cancellation
+discards the coroutine and result. Treat input images as immutable.
 
-## Convenções e filtros
+## Conventions and filters
 
-- Imagens usam bytes RGBA de 0 a 255, linhas de cima para baixo, limite de
-  16.777.216 pixels e 16.384 pixels por eixo no gerador. Alfa ausente na leitura vira 255.
-- Luminância usa pesos 0,2126 / 0,7152 / 0,0722 nos canais codificados; não aplica
-  conversão sRGB para luz linear.
-- A altura é normalizada entre preto e branco, limitada a `[0,1]`, elevada à
-  curva e opcionalmente invertida. Branco deve ser maior que preto.
-- Suavização usa filtro box separável, ponderado por alfa. O raio é expresso em
-  pixels da fonte, escalado e arredondado na resolução do preview.
-- Normais usam diferenças centrais. Intensidade 1 representa amplitude de altura
-  de `max(1,min(width,height)-1)/32` pixels na resolução de saída. Assim, a escala
-  aproximada do relevo acompanha o tamanho da imagem; não é uma unidade de mundo.
-- A normal aponta para `+Z`; `+Y` aponta para cima na imagem. `-Y` inverte apenas
-  o canal verde. Ao atribuir ao material, use a mesma convenção para interpretá-lo.
-- Pixels totalmente transparentes produzem normal neutra; ao derivar um pixel
-  visível, vizinhos transparentes usam sua altura central. O alfa original é
-  preservado. Semitransparência pondera a suavização, sem reduzir a altura em si.
-- `clamp` replica a borda; `repeat` consulta o lado oposto. Repetição não transforma
-  automaticamente uma fonte descontínua em textura sem costura.
-- PNG exportado contém os vetores codificados, sem iluminação ou correção de cor.
-  A normal neutra quantizada é aproximadamente `(128,128,255)`.
+- Images use RGBA bytes from 0 to 255, top-to-bottom rows, a 16,777,216-pixel
+  limit and a 16,384-pixel-per-axis generator limit. Missing alpha becomes 255.
+- Luminance uses weights 0.2126 / 0.7152 / 0.0722 on encoded channels; no sRGB
+  to linear-light conversion is applied.
+- Height is normalized between black and white, clamped to `[0,1]`, raised to
+  the curve and optionally inverted. White must be greater than black.
+- Smoothing uses a separable alpha-weighted box filter. Radius is expressed in
+  source pixels and scaled to preview resolution.
+- Normals use central differences. Strength 1 represents height amplitude of
+  `max(1,min(width,height)-1)/32` output pixels; this is not a world unit.
+- The normal points toward `+Z`; `+Y` points up in the image. `-Y` inverts only
+  green. Use the same convention in the material.
+- Transparent pixels produce a neutral normal, while transparent neighbors of a
+  visible pixel use their center height. Original alpha is preserved.
+- `clamp` repeats the edge; `repeat` samples the opposite side. Repeat does not
+  make a discontinuous source seamless automatically.
+- Exported PNG contains encoded vectors without lighting or color correction;
+  neutral is approximately `(128,128,255)`.
 
-Opções aceitas: `channel` (`luminance/r/g/b/a`), `black` e `white` (`0..1`),
-`curve` (`0.1..8`), `invert` (booleano), `blur` (`0..32`), `strength` (`0..16`),
-`convention` (`+Y/-Y`) e `edge` (`clamp/repeat`).
+Accepted options are `channel` (`luminance/r/g/b/a`), `black` and `white`
+(`0..1`), `curve` (`0.1..8`), `invert`, `blur` (`0..32`), `strength` (`0..16`),
+`convention` (`+Y/-Y`) and `edge` (`clamp/repeat`).
 
-## Persistência, recursos e custo
+## Persistence, resources and cost
 
-O projeto usa formato textual versionado, com caminho codificado em hexadecimal
-e pares chave/valor. `save` exige caminho absoluto da fonte (como o seletor de
-arquivos fornece), evitando reinterpretar caminhos relativos ao mover o projeto. Não executa Lua ao abrir; rejeita versões, chaves, valores
-inválidos e arquivos acima de 16 KiB. Não persiste caches, jobs ou handles GPU.
+The project is a versioned text format with a hexadecimal-encoded source path
+and key/value pairs. `save` requires an absolute source path. Opening does not
+execute Lua and rejects unsupported versions, invalid keys/values and files over
+16 KiB. Caches, jobs and GPU handles are not persisted.
 
-O editor aguarda 150 ms após mudanças para iniciar a geração e cancela trabalhos
-anteriores. Mudar a luz reutiliza a normal já gerada. Quatro slots temporários
-(original, altura, normal e iluminado) são recarregados no lugar, evitando crescer
-o cache a cada ajuste. Ao trocar a fonte/encerrar, libera suas imagens GPU e remove
-os arquivos. Os pequenos objetos de cache permanecem sob propriedade da engine.
+The editor waits 150 ms after changes before generation and cancels previous
+jobs. Changing light reuses the generated normal. Four temporary slots (original,
+height, normal and lit) are reloaded in place, avoiding cache growth. Changing
+source or closing releases GPU images and removes temporary files.
 
-Use `preview:clear()` no encerramento. As operações `textureInfo:reload/release`
-afetam a textura compartilhada; use apenas caminhos temporários privados nesse
-fluxo. O editor mantém esses arquivos enquanto desenha seus respectivos previews.
+Use `preview:clear()` when closing. `textureInfo:reload/release` affects shared
+textures; only private temporary paths should be used in this flow. File
+reading, final concatenation, PNG encoding and upload are synchronous, so large
+images can still pause those stages.
 
-A geração Lua é cooperativa e utiliza linhas compactadas para limitar o custo de
-tabelas numéricas. Leitura de arquivo, concatenação final, codificação PNG e upload
-são síncronos; imagens grandes ainda podem causar pausas nessas etapas. Exportação
-em resolução original prioriza a conclusão do arquivo, sem prometer latência fixa.
-
-## Validação
+## Validation
 
 ```sh
 ./bin/debug/linux_x86/lua-5.4.1.exe src/test-lib/normal_map_generator_test.lua
@@ -175,97 +143,34 @@ timeout -s KILL 35 ./bin/debug/linux_x86/mini-mbm \
   --disable_select_monitor --nosplash -w 1180 -h 800
 ```
 
-O teste gráfico exige display e build com `USE_MISSING_DIALOG_FOR_FILES=0`.
-O teste de launcher usa `__onLoadScene` da engine e verifica a inicialização antes
-de desenhar os painéis. A cena usa callbacks globais e não retorna uma tabela:
-retornar uma tabela faria o launcher selecionar o contrato de cena por métodos.
-Fixtures e PNG exportado ficam em `mini-mbm-normal-smoke` sob `TEMP`, `TMPDIR`
-ou `/tmp` (nessa ordem) para inspeção.
-Verifique os marcadores `NORMAL MAP LAUNCHER SMOKE PASS` e
-`NORMAL MAP EDITOR SMOKE PASS` nos respectivos testes e a ausência de erros no log;
-o código de saída da engine sozinho não comprova ausência de erros Lua.
+The graphics test requires a display and `USE_MISSING_DIALOG_FOR_FILES=0`.
+Check `NORMAL MAP LAUNCHER SMOKE PASS` and `NORMAL MAP EDITOR SMOKE PASS` and
+inspect logs; engine exit code alone does not prove the absence of Lua errors.
+Coverage includes ramps, inversion, transparency, repeat, 1x1 images,
+independent jobs, cancellation, projects, lossless PNG, write failure, GPU
+reload/release, rendered preview and no generation/upload during idle time.
 
-A cobertura automatizada inclui altura constante, rampas X/Y, inversão,
-transparência com/sem suavização, repetição, imagem 1x1, jobs independentes,
-cancelamento, projeto, PNG sem perda, falha de escrita, recarga/liberação GPU,
-preview renderizado e ausência de geração/upload durante oito segundos ociosos.
-O teste prepara uma malha 3D, aplica o PNG exportado e compara capturas com
-normal mapping ativado e com intensidade zero para verificar seu consumo real.
-
-A validação desktop cobre Linux/GLES, Windows/OpenGL ES/DX9/DX11 e macOS/Metal.
-O fluxo manual dos editores no macOS também está verificado. Os smokes exercitam
-operações programaticamente e desenham os painéis; cliques, arrastes, atalhos e
-diálogos nativos são verificações manuais, não testes automatizados.
-Plataformas móveis não fazem parte dessa cobertura do editor.
+Desktop validation covers Linux/GLES, Windows/OpenGL ES/DX9/DX11 and macOS/
+Metal. Mobile platforms are outside editor coverage. Manual clicks, drags,
+shortcuts and native dialogs are not automated by the smoke tests.
 
 ### Windows (MSVC Debug/Win32)
 
-A cobertura inclui build, launcher, gerador, Image Mesh e MeshDebug nos três
-backends. Testes nativos verificam preparação/persistência, argumentos UTF-8 e
-recursos GPU; DirectX 11 também usa a camada de debug para validar seu ciclo de vida.
-Execute os testes gráficos em uma sessão de desktop com acesso ao dispositivo.
+Coverage includes build, launcher, generator, Image Mesh and MeshDebug on all
+three backends. The OpenGL ES build must link `libEGL.dll.lib` and
+`libGLESv2.dll.lib` in `core_mbm`; copying DLLs to the output is insufficient.
+Use a desktop session with device access for graphics tests and do not mix DLLs
+from different backends.
 
-O build OpenGL ES precisa vincular `libEGL.dll.lib` e `libGLESv2.dll.lib` no
-projeto `core_mbm`; copiar as DLLs para a saída não substitui essa dependência.
-Os testes nativos também usam duas funções do bridge privado de normal mapping
-exportadas pela DLL. A conversão dos argumentos do launcher preserva o armazenamento
-das strings UTF-8 até terminar o parsing, incluindo flags curtas e caminhos acentuados.
-
-Para compilar com o Visual Studio mais recente instalado, em PowerShell na raiz:
-
-```powershell
-$vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
-$vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-& "$vs/MSBuild/Current/Bin/MSBuild.exe" platform-msvs/mini-mbm.sln `
-  /p:Configuration=Debug /p:Platform=x86 /p:MbmBackend=OpenGLES `
-  /p:MbmMissingDialogForFiles=false /m:4
-```
-
-`MbmMissingDialogForFiles=false` desativa o diálogo de arquivo ausente apenas nesse
-build de testes. Use `DirectX11` ou `DirectX9` em `MbmBackend` para os outros
-backends; ao alternar, reconstrua os projetos dependentes ou use saídas e objetos
-isolados. Não misture DLLs de backends diferentes.
-
-```powershell
-& ./platform-msvs/Debug/libTest.exe --launcher-args-test
-& ./platform-msvs/Debug/mini_mbm.exe --scene src/test-lib/normal_map_editor_smoke.lua `
-  --disable_select_monitor --nosplash -w 1180 -h 800
-```
-
-O smoke encerra sozinho e deve imprimir `NORMAL MAP EDITOR SMOKE PASS`. Execute
-também `normal_map_launcher_smoke.lua`, `image_mesh_normal_map_smoke.lua` e
-`mesh_debug_normal_generator_smoke.lua`, verificando seus marcadores de sucesso.
-Para automação, acrescente um timeout externo de 45 s para o gerador, 135 s para
-Image Mesh e 80 s para MeshDebug, encerrando somente o processo lançado pelo teste.
-O caso de meta impossível do Image Mesh usa uma grade pequena para manter as sete
-tentativas de raio viáveis no MSVC sem otimização; restaura a grade original antes
-de verificar a preservação dos parâmetros manuais.
+The missing-file dialog can be disabled only in test builds with
+`MbmMissingDialogForFiles=false`. Use the platform's Visual Studio solution and
+run `normal_map_editor_smoke.lua`, `normal_map_launcher_smoke.lua`,
+`image_mesh_normal_map_smoke.lua` and `mesh_debug_normal_generator_smoke.lua`.
 
 ### macOS (Metal Debug/arm64)
 
-A configuração verificada usa Apple M4, arm64, Retina 2x, Debug, normal mapping
-habilitado, limite compilado de quatro luzes e `MTL_DEBUG_LAYER=1`.
-
-| Verificação | Cobertura |
-|---|---|
-| Build | Engine, ImGui e testLib |
-| Lua puro | Gerador, residual, baker, modelo Image Mesh e políticas de normais |
-| Launcher | Carregamento da cena do gerador por `__onLoadScene` |
-| Gerador | PNG, reload/release GPU, material 3D e oito segundos ociosos |
-| Image Mesh | Residual/base tangente, laterais, comparações, meta automática, exportação, desfazer e cancelamento |
-| MeshDebug | Frames/subsets, `.msh`/`.imesh`, aplicação, falha de leitura, desfazer, limpeza e painel ocioso |
-| Runtime | Preparação, persistência, recursos/pipelines Metal, leitura de pixels e renderização com/sem índices |
-| Interface | Fluxos manuais dos três editores verificados |
-
-Os smokes exigem marcadores de sucesso, código 0 e ausência de diagnósticos de
-falha da validação Metal. O caso de cancelamento do Image Mesh imprime
-`ime_generation_cancelled`; o caso de fonte inexistente do MeshDebug imprime
-`Invalid image or more than 16 million pixels`. São falhas provocadas pelo teste,
-que também verifica a preservação da malha anterior.
-As capturas `material-mapped.png`/`material-flat.png` verificam a diferença de
-iluminação entre o mapa aplicado e intensidade zero.
-
-Para reproduzir a partir da raiz:
+The verified configuration uses Apple M4, arm64, Retina 2x, Debug, normal
+mapping enabled, four compiled lights and `MTL_DEBUG_LAYER=1`.
 
 ```sh
 cmake -S . -B build/macos_debug -DPLAT=MacOs -DUSE_ALL=1 \
@@ -273,85 +178,22 @@ cmake -S . -B build/macos_debug -DPLAT=MacOs -DUSE_ALL=1 \
 cmake --build build/macos_debug -j 8
 ```
 
-Metal é o backend padrão. O CMake habilita Objective-C++ após resolver o backend,
-incluindo a compilação de `normal-map-native-resource-tests.cpp` como `OBJCXX`.
+Metal is the default backend. The editor, Image Mesh and MeshDebug smoke flows,
+Metal resource validation and manual Retina UI flows are covered. The runtime
+matrix does not include macOS/OpenGL ES, Intel or Release builds. Native reports,
+logs and captures are written by `run-normal-map-tests.py` to its selected output
+directory.
 
-O CMake atual gera o executável Lua isolado somente no Linux. No macOS, compile
-o interpretador das fontes incluídas e vincule a biblioteca recém-construída:
+## Image Mesh integration
 
-```sh
-cc -g -I third-party/lua-5.4.1 third-party/lua-5.4.1/lua.c \
-  -L bin/debug/arm64 -llua-5.4.1 -Wl,-rpath,"$PWD/bin/debug/arm64" \
-  -o /tmp/normal-map-lua-5.4.1
-for test in normal_map_generator_test normal_map_residual_test normal_map_baker_test \
-  image_mesh_model_test mesh_debug_normals_test; do
-  /tmp/normal-map-lua-5.4.1 "src/test-lib/$test.lua" || break
-done
-```
+Image Mesh reuses `normal_map_generator` and `normal_map_panel` through
+`image_mesh_normal_map.lua`. Height comes from Image Mesh's native rasterizer,
+without duplicating channel and level controls. The result is applied to front
+and sides by mesh strip or repeated texture, with per-surface tangents and
+runtime lighting. See the
+[flow, persistence and export](image-mesh-editor.md#normal-map-relief).
 
-Execute os smokes no desktop macOS. Este exemplo usa Python 3 para aplicar o
-timeout externo sem depender do comando GNU `timeout`; guarda um log por teste
-e exige o marcador, código de saída e ausência de diagnósticos fatais:
-
-```sh
-python3 - <<'PY'
-import importlib.util, os, subprocess, tempfile
-from pathlib import Path
-spec = importlib.util.spec_from_file_location('runner', 'src/test-lib/run-normal-map-tests.py')
-runner = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(runner)
-output = Path(tempfile.mkdtemp(prefix='normal-map-macos-editors-'))
-print('Logs:', output, flush=True)
-env = dict(os.environ, MTL_DEBUG_LAYER='1')
-cases = [
-    ('normal_map_launcher_smoke', 'NORMAL MAP LAUNCHER SMOKE PASS', 20),
-    ('normal_map_editor_smoke', 'NORMAL MAP EDITOR SMOKE PASS', 45),
-    ('image_mesh_normal_map_smoke', 'IMAGE MESH NORMAL PASS', 135),
-    ('mesh_debug_normal_generator_smoke', 'MESH DEBUG NORMAL GENERATOR PASS', 80),
-]
-for name, marker, seconds in cases:
-    command = ['bin/debug/arm64/mini-mbm', '--scene', 'src/test-lib/' + name + '.lua',
-               '--disable_select_monitor', '--nosplash', '-w', '1180', '-h', '800']
-    with (output / (name + '.log')).open('wb') as log:
-        result = subprocess.run(command, env=env, stdout=log,
-                                stderr=subprocess.STDOUT, timeout=seconds)
-    text = (output / (name + '.log')).read_text(errors='replace')
-    failure = runner.verdict(result.returncode, text, marker)
-    assert failure is None, (name, failure)
-    assert 'Metal API Validation Enabled' in text, name
-    print(name, 'PASS', flush=True)
-PY
-```
-
-Para a suíte nativa/runtime, escolha um diretório de saída que ainda não exista:
-
-```sh
-python3 src/test-lib/run-normal-map-tests.py \
-  --test-lib bin/debug/arm64/testLib --engine bin/debug/arm64/mini-mbm \
-  --backend metal --normal 1 --lights 4 --require-native-validation \
-  --output /tmp/normal-map-macos-runtime
-```
-
-O runner grava `report.json`, logs e capturas no diretório escolhido.
-
-Para verificar a interface, abra `editor/normal_map_editor.lua`,
-`editor/image_mesh_editor.lua` e `editor/mesh_debug.lua` com o mesmo executável.
-O roteiro manual inclui seleção/salvamento com caminhos acentuados, controles de
-normal map, arrastes e posicionamento dos painéis em Retina, desfazer e reabertura
-dos arquivos exportados. A cobertura dos editores não inclui macOS/OpenGL ES,
-Intel ou Release; a matriz do runtime é documentada em
-[Normal mapping](normal-mapping.md#validation-scope).
-
-## Integração ao Image Mesh
-
-O Image Mesh reutiliza `normal_map_generator` e `normal_map_panel` através de
-`image_mesh_normal_map.lua`. A altura vem do raster nativo do próprio Image Mesh,
-sem repetir níveis/canais no painel compartilhado. O resultado é aplicado
-à frente e às laterais por faixa ou textura repetida da malha 3D, com tangentes próprias de cada
-superfície e iluminação do runtime. Consulte o
-[fluxo, persistência e exportação](image-mesh-editor.md#normal-map-relief).
-
-Teste da integração:
+Integration test:
 
 ```sh
 timeout -s KILL 135 ./bin/debug/linux_x86/mini-mbm \
@@ -359,50 +201,39 @@ timeout -s KILL 135 ./bin/debug/linux_x86/mini-mbm \
   --disable_select_monitor --nosplash -w 1180 -h 800
 ```
 
-Marcador esperado: `IMAGE MESH NORMAL PASS`. A mensagem
-`ime_generation_cancelled` faz parte do caso de cancelamento intencional.
+Expected marker: `IMAGE MESH NORMAL PASS`. `ime_generation_cancelled` belongs to
+the intentional cancellation case.
 
-## Geração no MeshDebug
+## MeshDebug generation
 
-O treenode **Gerar normal map** complementa o painel existente de material e
-preparação de tangentes. Os controles são rascunhos: **Gerar e aplicar** inicia
-um trabalho cooperativo, mantém a malha atual enquanto processa uma cópia e só
-publica o resultado ao terminar. Cancelamento e falhas não aplicam a cópia.
-O editor suspende suas outras operações durante esse trabalho; leitura de pixels,
-salvamento PNG e preparação nativa de tangentes continuam com etapas síncronas.
+The **Generate normal map** tree complements the material and tangent
+preparation panel. **Generate and apply** starts a cooperative job, keeps the
+current mesh while processing a copy and publishes the result only when done.
+Cancellation and failures do not apply the copy. Other editor operations are
+held during the job; pixel reads, PNG saving and native tangent preparation have
+synchronous stages.
 
-Para entradas provenientes de **`.imesh`**, usa o projeto em memória e a região
-selecionada, com a fonte/altura já configurada. Reutiliza os controles de habilitação,
-suavização, intensidade, convenção, bordas, residual, compensação e separação manual,
-além do painel de meta automática de triângulos. A região é reconstruída pelo mesmo
-pipeline do Image Mesh, portanto edições feitas somente na malha são substituídas.
-Os parâmetros aplicados atualizam os overrides da região em memória. O botão
-**Salvar projeto Image Mesh aplicado como...** persiste o projeto explicitamente;
-carregar ou aplicar não sobrescreve o `.imesh` de origem. Rascunhos não aplicados
-não são incluídos nesse salvamento. Outras regiões permanecem inalteradas.
+For **`.imesh`** inputs, the editor uses the in-memory project and selected
+region, reusing its configured source/height, enable, smoothing, strength,
+convention, edge, residual, compensation and separation controls. Applying
+updates region overrides in memory; loading or applying does not overwrite the
+source `.imesh`. Unapplied drafts are not saved, and other regions remain
+unchanged.
 
-Para **`.msh`** e outras entradas de malha sem projeto Image Mesh, selecione uma
-imagem de altura alinhada aos UVs e os frames/subsets (0 significa todos). Estão
-disponíveis canal, níveis, curva, inversão, suavização, intensidade, convenção e
-tratamento das bordas. O resultado é aditivo: não pressupõe uma altura original
-nem permite residual/compensação de Image Mesh em uma malha arbitrária. Posições,
-índices e UVs são preservados; os materiais selecionados recebem a textura normal
-e suas tangentes são preparadas. A intensidade é gravada nos pixels, e a intensidade
-do material resultante fica em 1. Os ajustes de material existentes continuam
-independentes. **Exportar PNG gerado...** grava uma cópia do último mapa aplicado.
-Esses rascunhos de fonte/parâmetros não são incorporados ao formato `.msh`.
+For **`.msh`** and other meshes without an Image Mesh project, select a height
+image aligned to UVs and frames/subsets (`0` means all). Channel, levels, curve,
+inversion, smoothing, strength, convention and edge handling are available.
+The result is additive and does not provide Image Mesh residual/compensation for
+arbitrary meshes. Positions, indices and UVs are preserved; selected materials
+receive the normal texture and prepared tangents. Generated maps are private to
+the entry and are released when the entry, list or scene is closed.
 
-O desfazer existente restaura a malha anterior e, para `.imesh`, os overrides da
-região correspondentes àquela operação. Mapas gerados são privados à entrada e
-mantidos enquanto ela existe, inclusive para suportar desfazer e materiais de
-frames/subsets não substituídos. Para persistir a malha, salve/exporte também suas
-texturas (por exemplo, **Save All to Folder**); o arquivo de malha referencia PNGs.
-Remover a entrada, limpar a lista ou encerrar a cena libera os recursos privados.
-Nenhuma geração, leitura de fonte ou gravação é disparada apenas por desenhar o painel.
+The existing undo restores the previous mesh and, for `.imesh`, the related
+region overrides. Save/export textures separately, for example with **Save All
+to Folder**, because the MSH references PNG files. Drawing the panel alone does
+not trigger generation, source reads or writes.
 
-O teste `src/test-lib/mesh_debug_normal_generator_smoke.lua` exercita o MeshDebug
-real: seleção individual/todos, material com intensidade 1, tangentes, cancelamento,
-falha de leitura, desfazer, projeto `.imesh` separado da origem, recarga de malha,
-limpeza dos temporários e painéis ociosos. Validado em Linux/GLES e em
-Windows/OpenGL ES/DX9/DX11 e macOS/Metal. A interação no macOS também tem
-verificação manual; cliques e arrastes não são automatizados pelo smoke.
+`src/test-lib/mesh_debug_normal_generator_smoke.lua` exercises individual/all
+selection, material strength 1, tangents, cancellation, read failure, undo,
+separate `.imesh` projects, mesh reload, temporary cleanup and idle panels. It
+is validated on Linux/GLES, Windows/OpenGL ES/DX9/DX11 and macOS/Metal.

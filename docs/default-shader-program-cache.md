@@ -158,7 +158,7 @@ runs.
 - **Windows, DirectX9 backend** (manually selected in `Debug|Win32`; user-verified the *bug* independently by manually
   switching backends before this fix landed there, then re-verified the fix after it landed): same
   ~20s+ stall reproduced pre-fix, confirming the same root cause applied; post-fix, the 400-mesh fill
-  is "quase instantâneo" (near-instant), matching the OpenGL ES and Metal results.
+  is "near-instant", matching the OpenGL ES and Metal results.
 - **macOS, Metal backend** (user-verified): confirmed working correctly after being ported by
   code-reading/mirroring the DirectX9 refcounting approach (Metal's `MBMPSOPair` retain/release
   semantics are structurally the same as D3D9 COM `AddRef`/`Release`) -- this session had no macOS
