@@ -130,11 +130,11 @@ end
 
 function M.drawInvert(imgui, lang, xf, id)
     imgui.Separator()
-    xf.invertX = imgui.Checkbox(lang.L('transform_invert_x') .. '##' .. id, xf.invertX or false)
+    xf.invertX = imgui.Checkbox(lang.L('transform_invert_x') .. '##' .. id .. '-X', xf.invertX == true)
     imgui.SameLine()
-    xf.invertY = imgui.Checkbox(lang.L('transform_invert_y') .. '##' .. id, xf.invertY or false)
+    xf.invertY = imgui.Checkbox(lang.L('transform_invert_y') .. '##' .. id .. '-Y', xf.invertY == true)
     imgui.SameLine()
-    xf.invertZ = imgui.Checkbox(lang.L('transform_invert_z') .. '##' .. id, xf.invertZ or false)
+    xf.invertZ = imgui.Checkbox(lang.L('transform_invert_z') .. '##' .. id .. '-Z', xf.invertZ == true)
     imgui.BeginDisabled(not (xf.invertX or xf.invertY or xf.invertZ))
     local apply = imgui.Button(lang.L('transform_apply_invert') .. '##' .. id)
     imgui.EndDisabled()
@@ -175,10 +175,34 @@ local function collectInvertTargets(meshD, xf)
     return targets
 end
 
+-- Mesh Frame previews keep the reflection as a negative render scale. For an odd
+-- number of reflected axes, the preview asset still needs its triangle order
+-- repaired or back-face culling sees every selected triangle from behind. This
+-- helper deliberately changes only winding; coordinates and normals remain under
+-- the render object's signed scale, while the final MSH bake uses invertGeometry.
+local function applyWindingTargets(meshD, targets)
+    local mode = meshD:getModeDraw()
+    for _, target in ipairs(targets) do
+        local count = target.count
+        if target.indices then
+            local indices = target.indices
+            for i = 1, #indices - 2, 3 do
+                indices[i + 1], indices[i + 2] = indices[i + 2], indices[i + 1]
+            end
+            if #indices > 0 then meshD:addIndex(target.frame, target.subset, indices) end
+        elseif mode == 'TRIANGLES' then
+            for i = 1, count - 2, 3 do
+                local b = meshD:getVertex(target.frame, target.subset, i + 1)
+                local c = meshD:getVertex(target.frame, target.subset, i + 2)
+                meshD:setVertex(target.frame, target.subset, i + 1, c)
+                meshD:setVertex(target.frame, target.subset, i + 2, b)
+            end
+        end
+    end
+end
+
 local function applyInvertTargets(meshD, xf, targets)
     local sx, sy, sz = xf.invertX and -1 or 1, xf.invertY and -1 or 1, xf.invertZ and -1 or 1
-    local reverse = sx * sy * sz < 0
-    local mode = meshD:getModeDraw()
     for _, target in ipairs(targets) do
         local f, sub, count = target.frame, target.subset, target.count
         -- Preserve UVs and authored smooth/hard normals rather than recomputing them.
@@ -188,20 +212,8 @@ local function applyInvertTargets(meshD, xf, targets)
             vertex.nx, vertex.ny, vertex.nz = vertex.nx*sx, vertex.ny*sy, vertex.nz*sz
             meshD:setVertex(f, sub, v, vertex)
         end
-        if reverse and mode == 'TRIANGLES' then
-            if target.indices then
-                local indices = target.indices
-                for i = 1, #indices-2, 3 do indices[i+1], indices[i+2] = indices[i+2], indices[i+1] end
-                if #indices > 0 then meshD:addIndex(f, sub, indices) end
-            else
-                for i = 1, count-2, 3 do
-                    local b, c = meshD:getVertex(f, sub, i+1), meshD:getVertex(f, sub, i+2)
-                    meshD:setVertex(f, sub, i+1, c)
-                    meshD:setVertex(f, sub, i+2, b)
-                end
-            end
-        end
     end
+    if sx * sy * sz < 0 then applyWindingTargets(meshD, targets) end
 end
 
 local function invertGeometry(meshD, xf)
@@ -273,6 +285,15 @@ function M.apply(meshD, operation, xf)
     end
     if translate then meshD:translateFrame(frame, xf.dx, xf.dy, xf.dz, subset) end
     if centralize then meshD[operation](meshD, frame, subset) end
+end
+
+function M.applyPreviewWinding(meshD, xf)
+    local sx = xf.invertX and -1 or 1
+    local sy = xf.invertY and -1 or 1
+    local sz = xf.invertZ and -1 or 1
+    if sx * sy * sz >= 0 then return end
+    local targets = collectInvertTargets(meshD, xf)
+    applyWindingTargets(meshD, targets)
 end
 
 return M

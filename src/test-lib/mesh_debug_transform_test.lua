@@ -272,3 +272,27 @@ local frameDot = (frameUy * frameVz - frameUz * frameVy) * frameA.nx +
     (frameUz * frameVx - frameUx * frameVz) * frameA.ny +
     (frameUx * frameVy - frameUy * frameVx) * frameA.nz
 assert(frameDot > 0, 'Mesh Frame inversion did not repair triangle winding')
+
+local previewWindingMesh = geometryFixture(false)
+local previewBefore = previewWindingMesh:getVertex(2, 1, 1)
+Transform.applyPreviewWinding(previewWindingMesh, {frame=2, subset=1, invertZ=true})
+local previewAfter = previewWindingMesh:getVertex(2, 1, 1)
+assert(previewBefore.x == previewAfter.x and previewBefore.y == previewAfter.y and
+    previewBefore.z == previewAfter.z, 'preview winding changed vertex coordinates')
+local previewA = previewWindingMesh:getVertex(2, 1, 1)
+local previewB = previewWindingMesh:getVertex(2, 1, 2)
+local previewC = previewWindingMesh:getVertex(2, 1, 3)
+local previewUx, previewUy, previewUz = previewB.x - previewA.x, previewB.y - previewA.y, previewB.z - previewA.z
+local previewVx, previewVy, previewVz = previewC.x - previewA.x, previewC.y - previewA.y, previewC.z - previewA.z
+-- The render object supplies the Z reflection; test the winding after that
+-- signed scale and its corresponding normal transform.
+previewA.z, previewB.z, previewC.z = -previewA.z, -previewB.z, -previewC.z
+local previewDot = (previewUy * (previewC.z - previewA.z) - (previewB.z - previewA.z) * previewVy) * previewA.nx +
+    ((previewB.z - previewA.z) * previewVx - previewUx * (previewC.z - previewA.z)) * previewA.ny +
+    (previewUx * previewVy - previewUy * previewVx) * (-previewA.nz)
+assert(previewDot > 0, 'preview winding was not repaired')
+
+local indexedPreviewMesh = geometryFixture(true)
+Transform.applyPreviewWinding(indexedPreviewMesh, {frame=2, subset=1, invertZ=true})
+assert(table.concat(indexedPreviewMesh:getIndex(2, 1), ',') == '1,3,2',
+    'indexed preview winding was not repaired')

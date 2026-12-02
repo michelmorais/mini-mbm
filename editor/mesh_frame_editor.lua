@@ -699,9 +699,14 @@ local function destroyPreview()
         dpCall(function() meshDebug:fakeRelease(path) end)
         os.remove(path)
     end
+    for _, path in pairs(State.invertedPreviewPaths or {}) do
+        dpCall(function() meshDebug:fakeRelease(path) end)
+        os.remove(path)
+    end
     State.primitiveAssets = {}
     State.primitiveInstanceBounds = {}
     State.primitivePreviewPaths = {}
+    State.invertedPreviewPaths = {}
     State.hoveredSubset = nil
     State.hoveredFrame = false
     State.tableHoverFrame = nil
@@ -1429,6 +1434,40 @@ local function buildPrimitivePreview(instance)
     return asset, path
 end
 
+local function inversionNeedsPreviewWinding(transform)
+    if not transform then return false end
+    local count = (transform.invertX and 1 or 0) + (transform.invertY and 1 or 0) +
+        (transform.invertZ and 1 or 0)
+    return count % 2 == 1
+end
+
+local function buildWindingPreview(sourceAsset, sourceFrame, sourceSubset, transform)
+    local sourcePath, sourceError = saveAssetPreview(sourceAsset)
+    if not sourcePath then return nil, sourceError end
+
+    local copy = meshDebug:new()
+    local loaded, loadError = dpCall(function() return copy:load(sourcePath) end)
+    os.remove(sourcePath)
+    if not loaded then return nil, tostring(loadError or L('mfe_preview_failed')) end
+
+    local applied, applyError = dpCall(function()
+        MeshTransform.applyPreviewWinding(copy, {
+            frame = sourceFrame,
+            subset = sourceSubset,
+            invertX = transform.invertX,
+            invertY = transform.invertY,
+            invertZ = transform.invertZ,
+        })
+        return true
+    end)
+    if not applied then return nil, tostring(applyError or L('mfe_preview_failed')) end
+
+    local previewPath, saveError = saveAssetPreview(copy)
+    copy = nil
+    if not previewPath then return nil, tostring(saveError or L('mfe_preview_failed')) end
+    return previewPath
+end
+
 local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath, fitCamera)
     destroyPreview()
     State.asset = asset
@@ -1441,6 +1480,7 @@ local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath
     State.primitiveAssets = {}
     State.primitiveInstanceBounds = {}
     State.primitivePreviewPaths = {}
+    State.invertedPreviewPaths = {}
     State.assetBounds = cacheAllFrameBounds()
     local frameCount = asset:getTotalFrame() or 0
     if sourcePath ~= '' then
@@ -1513,6 +1553,20 @@ local function installPreview(sourcePath, previewAssetPath, asset, temporaryPath
             instancePreviewPath = State.externalPreviewPaths[sourcePath] or sourcePath
             State.externalInstanceBounds[Model.instanceKey(instanceFrame(instance), instanceSubset(instance))] =
                 boundsOfAsset(sourceAsset, sourceFrame, sourceSubset)
+        end
+        local instanceTransform = instance.transform
+        if inversionNeedsPreviewWinding(instanceTransform) then
+            local invertedPreview, inversionError = buildWindingPreview(sourceAsset, sourceFrame,
+                sourceSubset, instanceTransform)
+            if not invertedPreview then
+                local message = L('mfe_preview_failed') .. ': ' .. tostring(inversionError or '')
+                setStatus(message, true)
+                destroyPreview()
+                return false, message
+            end
+            local instanceKey = Model.instanceKey(instanceFrame(instance), instanceSubset(instance))
+            State.invertedPreviewPaths[instanceKey] = invertedPreview
+            instancePreviewPath = invertedPreview
         end
         local subsetCount = sourceAsset:getTotalSubset(sourceFrame) or 0
         if sourceFrame <= (sourceAsset:getTotalFrame() or 0) and sourceSubset <= subsetCount then
@@ -2119,6 +2173,11 @@ local function applyInversion()
         return false
     end
     local before = Model.copy(State.project)
+    local appliedDraft = {
+        invertX = draft.invertX == true,
+        invertY = draft.invertY == true,
+        invertZ = draft.invertZ == true,
+    }
     local changed = false
     local targetCount = 0
     local selectedFrame = tonumber(State.project.selectedFrame) or 0
@@ -2143,6 +2202,14 @@ local function applyInversion()
         State.status = L('mfe_transform_failed')
         return false
     end
+    local loaded, loadError = reloadProjectAsset()
+    if not loaded then
+        State.project = before
+        reloadProjectAsset()
+        State.invertDraft = appliedDraft
+        State.status = L('mfe_transform_failed') .. ': ' .. tostring(loadError or '')
+        return false
+    end
     History.commit(State.history, before)
     State.modified = true
     State.status = L('mfe_inversion_applied')
@@ -2151,8 +2218,10 @@ local function applyInversion()
         tostring(State.project.subsetScope)))
     State.gizmoDirty = true
     showSelectedMarker()
-    resetTransformDraft()
-    applyDraftToPreview()
+    -- reloadProjectAsset rebuilds odd-axis preview assets with corrected winding.
+    -- Keep the axis choices visible so the action behaves like Mesh Debug; applying
+    -- the same choices again toggles the committed inversion back.
+    State.invertDraft = appliedDraft
     return true
 end
 
@@ -4823,6 +4892,7 @@ function onInitScene()
         primitiveAssets = {},
         primitiveInstanceBounds = {},
         primitivePreviewPaths = {},
+        invertedPreviewPaths = {},
         primitiveDraftPreview = nil,
         primitiveDraftPath = nil,
         primitiveDraftActive = false,
