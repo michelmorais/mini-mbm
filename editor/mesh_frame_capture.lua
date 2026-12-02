@@ -344,8 +344,14 @@ end
 
 local function restoreSkeletalWeights(asset, subsets, dpCall)
     if not subsets then return true end
-    local okRemove = dpCall(function() return asset:removeSkeletalVertexWeights() end)
-    if not okRemove then return false end
+    local okHas, hasWeights = dpCall(function() return asset:hasSkeletalVertexWeights() end)
+    if not okHas then return false end
+    if hasWeights then
+        local okRemove = dpCall(function() return asset:removeSkeletalVertexWeights() end)
+        if not okRemove then return false end
+    end
+    local okInitialize = dpCall(function() return asset:initializeSkeletalVertexWeights(1) end)
+    if not okInitialize then return false end
     local edits = {}
     for subset, weights in ipairs(subsets) do
         for vertex, weight in ipairs(weights) do
