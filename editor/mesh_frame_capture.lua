@@ -314,11 +314,60 @@ local function setTextures(asset, frame, subset, data)
     for role, value in pairs(data.materialTextures or {}) do asset:setMaterialTexture(frame, subset, role, value) end
 end
 
+local function snapshotSkeletalWeights(asset, dpCall)
+    local okHas, hasWeights = dpCall(function() return asset:hasSkeletalVertexWeights() end)
+    if not okHas then return nil, 'capture_weights_failed' end
+    if not hasWeights then return nil end
+    local okSubsets, totalSubsets = dpCall(function() return asset:getTotalSubset(1) end)
+    if not okSubsets or not totalSubsets then return nil, 'capture_weights_failed' end
+    local subsets = {}
+    for subset = 1, totalSubsets do
+        local weights = {}
+        local okVertices, totalVertices = dpCall(function()
+            return asset:getTotalVertex(1, subset)
+        end)
+        if not okVertices or not totalVertices then return nil, 'capture_weights_failed' end
+        for vertex = 1, totalVertices do
+            local okWeight, name1, weight1, name2, weight2, name3, weight3, name4, weight4 = dpCall(function()
+                return asset:getSkeletalVertexWeight(vertex, subset)
+            end)
+            if not okWeight or not name1 then return nil, 'capture_weights_failed' end
+            weights[vertex] = {
+                [1] = name1, [2] = weight1, [3] = name2, [4] = weight2,
+                [5] = name3, [6] = weight3, [7] = name4, [8] = weight4,
+            }
+        end
+        subsets[subset] = weights
+    end
+    return subsets
+end
+
+local function restoreSkeletalWeights(asset, subsets, dpCall)
+    if not subsets then return true end
+    local okRemove = dpCall(function() return asset:removeSkeletalVertexWeights() end)
+    if not okRemove then return false end
+    local edits = {}
+    for subset, weights in ipairs(subsets) do
+        for vertex, weight in ipairs(weights) do
+            edits[#edits + 1] = {
+                subset = subset, [1] = vertex,
+                [2] = weight[1], [3] = weight[2], [4] = weight[3], [5] = weight[4],
+                [6] = weight[5], [7] = weight[6], [8] = weight[7], [9] = weight[8],
+            }
+        end
+    end
+    local okSet, setResult = dpCall(function()
+        return asset:setSkeletalVertexWeightsBatch(edits)
+    end)
+    return okSet and setResult == true
+end
+
 function M.apply(asset, resolved, dpCall)
     if not asset or not resolved or not resolved.groups or #resolved.groups == 0 then return nil, 'capture_no_faces' end
-    local okWeights, hasWeights = dpCall(function() return asset:hasSkeletalVertexWeights() end)
-    if okWeights and hasWeights then return nil, 'capture_weights_failed' end
     local groupData = resolved.groups[1]
+    local weightSubsets, weightError = snapshotSkeletalWeights(asset, dpCall)
+    if weightError then return nil, weightError end
+    if weightSubsets and groupData.frame ~= 1 then return nil, 'capture_weights_failed' end
     local selected = {}
     for _, triangle in ipairs(groupData.triangles or {}) do selected[table.concat(triangle, ':')] = true end
     local outside = {}
@@ -326,12 +375,23 @@ function M.apply(asset, resolved, dpCall)
         local triangle = {groupData.indices[index], groupData.indices[index + 1], groupData.indices[index + 2]}
         if not selected[table.concat(triangle, ':')] then outside[#outside + 1] = triangle end
     end
+    local sourceWeights = weightSubsets and table.remove(weightSubsets, groupData.subset) or nil
+    if weightSubsets and not sourceWeights then return nil, 'capture_weights_failed' end
+    if weightSubsets then
+        local okRemove = dpCall(function() return asset:removeSkeletalVertexWeights() end)
+        if not okRemove then return nil, 'capture_weights_failed' end
+    end
     local function append(triangles)
-        local vertices, indices = group(groupData.vertices, triangles)
+        local vertices, indices, sources = group(groupData.vertices, triangles)
         local subset = asset:addSubSet(groupData.frame)
         asset:addVertex(groupData.frame, subset, vertices)
         asset:addIndex(groupData.frame, subset, indices)
         setTextures(asset, groupData.frame, subset, groupData)
+        if weightSubsets then
+            local weights = {}
+            for _, sourceIndex in ipairs(sources) do weights[#weights + 1] = sourceWeights[sourceIndex] end
+            weightSubsets[#weightSubsets + 1] = weights
+        end
         return subset
     end
     local sourceSubset = groupData.subset
@@ -341,6 +401,9 @@ function M.apply(asset, resolved, dpCall)
     if #outside > 0 then append(outside) end
     local created = {}
     for _, partition in ipairs(partitions) do created[#created + 1] = append(partition) end
+    if weightSubsets and not restoreSkeletalWeights(asset, weightSubsets, dpCall) then
+        return nil, 'capture_weights_failed'
+    end
     local okValid, valid = dpCall(function() return asset:check() end)
     if not okValid or not valid then return nil, 'capture_analysis_failed' end
     return {created = created, beforeCount = beforeCount, faces = resolved.faces, subsets = #created}

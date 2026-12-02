@@ -724,8 +724,11 @@ aplica as capturas ao MSH final e limpa as receitas ja consolidadas.
 Nesta primeira integracao, a captura exige uma mesh fonte carregada e atua sobre
 subsets da mesh base. Subsets importados e primitivas permanecem bloqueados no
 worktree ate que seu mapeamento de fonte seja definido. Meshes com pesos esqueleticos
-sao recusadas nesta primeira fatia para evitar descartar pesos; a captura sera liberada
-quando o remapeamento de pesos das novas partes estiver integrado.
+nao sao mais recusadas: durante a captura, os pesos canonicos do frame 1 sao
+temporariamente destacados, remapeados para os vertices dos subsets resultantes e
+restaurados por lote. O esqueleto e as animacoes permanecem intactos. Como a API de
+pesos canonicos e indexada pelo frame 1, uma captura ponderada em outro frame continua
+sendo rejeitada com seguranca.
 
 O usuário deve poder importar uma mesh ou selecionar outra mesh carregada e
 escolher:
