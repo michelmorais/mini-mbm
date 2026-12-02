@@ -704,7 +704,9 @@ O worktree `Capture` separa faces triangulares de um subset selecionado da mesh 
 O volume de captura pode ser um cubo, uma esfera ou um cilindro alinhado ao eixo Z. O
 usuario ajusta centro e tamanho, marca `Start Capture` e, ao encerrar, escolhe o
 algoritmo de selecao: centro da face, face inteira, qualquer vertice ou face em
-interseccao. A tabela informa faces e vertices encontrados antes de enfileirar a acao.
+interseccao. A tabela informa faces e vertices encontrados antes de enfileirar a acao,
+e um wireframe ciano sobrepoe os triangulos selecionados na viewport para tornar o
+resultado verificavel visualmente.
 
 `AutoCapture` analisa as ilhas de conectividade do subset e pode criar um subset por
 ilha aceita, usando indices, posicoes de vertices ou arestas compartilhadas, com

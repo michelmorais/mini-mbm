@@ -350,12 +350,16 @@ function M.validate(project)
         assert(type(capture.sourcePath) == 'string' and capture.sourcePath ~= '',
             'mesh_frame_invalid_capture')
         assert(capture.auto == true or capture.auto == false, 'mesh_frame_invalid_capture')
+        assert(type(capture.volume) == 'table' and type(capture.volume.type) == 'string',
+            'mesh_frame_invalid_capture')
+        assert(capture.volume.type == 'cube' or capture.volume.type == 'sphere' or
+            capture.volume.type == 'cylinder', 'mesh_frame_invalid_capture')
+        for _, field in ipairs({'x', 'y', 'z', 'width', 'height', 'depth'}) do
+            assert(finite(capture.volume[field]), 'mesh_frame_invalid_capture')
+        end
+        assert(capture.volume.width > 0 and capture.volume.height > 0 and capture.volume.depth > 0,
+            'mesh_frame_invalid_capture')
         if not capture.auto then
-            assert(type(capture.volume) == 'table' and type(capture.volume.type) == 'string',
-                'mesh_frame_invalid_capture')
-            for _, field in ipairs({'x', 'y', 'z', 'width', 'height', 'depth'}) do
-                assert(finite(capture.volume[field]), 'mesh_frame_invalid_capture')
-            end
             assert(capture.algorithm == 'center' or capture.algorithm == 'entire' or
                 capture.algorithm == 'vertex' or capture.algorithm == 'intersect',
                 'mesh_frame_invalid_capture')

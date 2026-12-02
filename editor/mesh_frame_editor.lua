@@ -46,6 +46,7 @@ local MeshTransform = require 'mesh_debug_transform'
 local BinaryImport = {}
 BinaryImport.Boundaries = require 'mesh_frame_boundaries'
 BinaryImport.Capture = require 'mesh_frame_capture'
+BinaryImport.CaptureWire = require 'mesh_debug_capture_wireframe'
 local State
 
 local function instanceSubset(instance)
@@ -703,6 +704,9 @@ end
 
 local function destroyPreview()
     destroyPrimitiveDraftPreview()
+    if BinaryImport.CaptureWire and State and State.captureWire then
+        BinaryImport.CaptureWire.release(State.captureWire)
+    end
     NormalVisual.destroy(State, dpCall)
     local objects = {}
     for object in pairs(previewObjects) do objects[#objects + 1] = object end
@@ -1278,7 +1282,7 @@ end
 local function updateSelectionMarkers()
     if not State.markerDirty then return end
     State.markerDirty = false
-    if State.openWorktree == 'capture' and State.capture and State.capture.active then
+    if State.openWorktree == 'capture' then
         if State.selectedMarker then State.selectedMarker.visible = false end
         if State.hoverMarker then State.hoverMarker.visible = false end
         return
@@ -3634,6 +3638,7 @@ local function openWorktree(key, label)
         end
         if nextWorktree == 'material' then State.materialDraft = Material.copy(projectMaterial()) end
         State.openWorktree = nextWorktree
+        State.markerDirty = true
         State.gizmoDirty = true
     end
     return isOpen
@@ -4779,18 +4784,75 @@ BinaryImport.CaptureVisual = BinaryImport.CaptureVisual or {}
 BinaryImport.CaptureVisual.destroy = function()
     local visual = State.captureVisual
     if not visual then return end
+    if BinaryImport.CaptureWire and State.captureWire then
+        BinaryImport.CaptureWire.release(State.captureWire)
+    end
     PrimitiveGizmo.destroy(visual.gizmoEntry)
     if visual.shape then visual.shape:destroy(); visual.shape = nil end
     if visual.line then visual.line:destroy(); visual.line = nil end
-    visual.key = nil
+    visual.key, visual.geometryKey = nil, nil
+end
+
+BinaryImport.CaptureVisual.initializeForTarget = function(target)
+    if not target or not target.instance then return end
+    local capture = State.capture
+    local key = tostring(target.sourcePath or State.project.sourcePath) .. ':' ..
+        Model.instanceKey(target.destinationFrame, target.destinationSubset) .. ':' ..
+        tostring(target.sourceFrame) .. ':' .. tostring(target.sourceSubset)
+    if capture.volumeTargetKey == key then return end
+    local bounds = boundsOfAsset(target.asset, target.sourceFrame, target.sourceSubset)
+    if not bounds then return end
+    local volume = capture.volume
+    volume.x, volume.y, volume.z = bounds.centerX, bounds.centerY, bounds.centerZ
+    volume.width = math.max((bounds.maxX - bounds.minX) * 0.25, 0.01)
+    volume.height = math.max((bounds.maxY - bounds.minY) * 0.25, 0.01)
+    volume.depth = math.max((bounds.maxZ - bounds.minZ) * 0.25, 0.01)
+    capture.volumeTargetKey = key
+    capture.analysis = nil
+end
+
+BinaryImport.CaptureVisual.updateWire = function(resolved, target)
+    if not resolved or not target or not target.instance then
+        if State.captureWire then BinaryImport.CaptureWire.release(State.captureWire) end
+        return
+    end
+    BinaryImport.CaptureWire.update(State.captureWire, resolved)
+    local wireObject = State.captureWire.captureWire and State.captureWire.captureWire.wireObject
+    if wireObject then
+        local bounds = sourceBoundsForInstance(target.instance)
+        local transform = effectiveInstanceTransform(target.instance)
+        applyPreviewTransform(wireObject, bounds, transform)
+        wireObject.alwaysOnTop = true
+        wireObject.alwaysRender = true
+        wireObject.visible = true
+    end
 end
 
 BinaryImport.CaptureVisual.rebuild = function(volume)
     local visual = State.captureVisual
     if not visual or not volume then return end
+    volume.width = math.max(0.01, tonumber(volume.width) or 0.01)
+    volume.height = math.max(0.01, tonumber(volume.height) or 0.01)
+    volume.depth = math.max(0.01, tonumber(volume.depth) or 0.01)
+    local geometryKey = string.format('%s:%.6f:%.6f:%.6f', volume.type,
+        volume.width, volume.height, volume.depth)
     local key = string.format('%s:%.6f:%.6f:%.6f:%.6f:%.6f:%.6f', volume.type,
         volume.x, volume.y, volume.z, volume.width, volume.height, volume.depth)
     if visual.key == key and visual.shape and visual.line then return end
+    if visual.geometryKey == geometryKey and visual.shape and visual.line then
+        -- Moving the gizmo changes only the object origins. Keep the generated
+        -- sphere/cylinder/cube buffers and the line strips; rebuilding those
+        -- buffers on every mouse event makes large previews saturate the CPU.
+        visual.shape.x, visual.shape.y, visual.shape.z = volume.x, volume.y, volume.z
+        visual.line.x, visual.line.y, visual.line.z = volume.x, volume.y, volume.z
+        PrimitiveGizmo.rebuild(visual.gizmoEntry,
+            {minX = -volume.width * 0.5, minY = -volume.height * 0.5, minZ = -volume.depth * 0.5,
+             maxX = volume.width * 0.5, maxY = volume.height * 0.5, maxZ = volume.depth * 0.5},
+            {dx = volume.x, dy = volume.y, dz = volume.z, sx = 1, sy = 1, sz = 1,
+             rx = 0, ry = 0, rz = 0}, true)
+        visual.key = key
+        return
+    end
     BinaryImport.CaptureVisual.destroy()
     local vertices
     if volume.type == 'cube' then
@@ -4801,6 +4863,7 @@ BinaryImport.CaptureVisual.rebuild = function(volume)
     visual.shape = shape:new('3d', volume.x, volume.y, volume.z)
     visual.shape:create(BinaryImport.Capture.doubleSided(vertices), nil, 'mesh_frame_capture_volume')
     visual.shape:setColor(1, 0.65, 0.05, 0.12)
+    visual.shape.alwaysOnTop = true
     visual.shape.alwaysRender = true
     visual.line = line:new('3d', volume.x, volume.y, volume.z)
     if volume.type == 'cube' then
@@ -4817,25 +4880,7 @@ BinaryImport.CaptureVisual.rebuild = function(volume)
          maxX = volume.width * 0.5, maxY = volume.height * 0.5, maxZ = volume.depth * 0.5},
         {dx = volume.x, dy = volume.y, dz = volume.z, sx = 1, sy = 1, sz = 1,
          rx = 0, ry = 0, rz = 0}, true)
-    visual.key = key
-end
-
-BinaryImport.CaptureVisual.pointOnViewPlane = function(x, y, volume)
-    local ok, ox, oy, oz, dx, dy, dz = dpCall(mbm.getPickRay, x, y)
-    if not ok then return nil end
-    local camera = State.project.viewport
-    local cameraX = camera.focusX + camera.distance * math.cos(camera.elevation) * math.sin(camera.azimuth)
-    local cameraY = camera.focusY + camera.distance * math.sin(camera.elevation)
-    local cameraZ = camera.focusZ + camera.distance * math.cos(camera.elevation) * math.cos(camera.azimuth)
-    local nx, ny, nz = volume.x - cameraX, volume.y - cameraY, volume.z - cameraZ
-    local length = math.sqrt(nx * nx + ny * ny + nz * nz)
-    if length < 1e-6 then return nil end
-    nx, ny, nz = nx / length, ny / length, nz / length
-    local denominator = dx * nx + dy * ny + dz * nz
-    if math.abs(denominator) < 1e-8 then return nil end
-    local distance = ((volume.x - ox) * nx + (volume.y - oy) * ny + (volume.z - oz) * nz) / denominator
-    if distance < 0 then return nil end
-    return ox + dx * distance, oy + dy * distance, oz + dz * distance
+    visual.geometryKey, visual.key = geometryKey, key
 end
 
 showCaptureWorktree = function()
@@ -4858,6 +4903,7 @@ showCaptureWorktree = function()
         return
     end
     local capture = State.capture
+    BinaryImport.CaptureVisual.initializeForTarget(target)
     local volume = capture.volume
     tImGui.TextWrapped(L('mfe_capture_hint'))
     tImGui.PushItemWidth(180)
@@ -4876,13 +4922,6 @@ showCaptureWorktree = function()
         capture.analysis = nil
         State.markerDirty = true
         if active then
-            local bounds = boundsOfAsset(target.asset, target.sourceFrame, target.sourceSubset)
-            if bounds then
-                volume.x, volume.y, volume.z = bounds.centerX, bounds.centerY, bounds.centerZ
-                volume.width = math.max((bounds.maxX - bounds.minX) * 0.25, 0.01)
-                volume.height = math.max((bounds.maxY - bounds.minY) * 0.25, 0.01)
-                volume.depth = math.max((bounds.maxZ - bounds.minZ) * 0.25, 0.01)
-            end
             BinaryImport.CaptureVisual.rebuild(volume)
         else
             local operation = BinaryImport.Capture.newOperation(target.sourceFrame, target.sourceSubset, volume,
@@ -4897,7 +4936,11 @@ showCaptureWorktree = function()
     end
     local function captureInput(field, label)
         local changed, value = tImGui.DragFloat(label .. '##mfeCapture' .. field, volume[field], 1, 0.01, 0, '%.2f')
-        if changed then volume[field] = value; capture.analysis = nil; BinaryImport.CaptureVisual.rebuild(volume) end
+        if changed then
+            volume[field] = math.max(0.01, value)
+            capture.analysis = nil
+            BinaryImport.CaptureVisual.rebuild(volume)
+        end
     end
     if capture.active then
         captureInput('x', 'X'); captureInput('y', 'Y'); captureInput('z', 'Z')
@@ -4913,6 +4956,7 @@ showCaptureWorktree = function()
         capture.autoMode = capture.autoMode or 'edges'
         local autoModes = {'indices', 'vertices', 'edges'}
         local autoIndex = capture.autoMode == 'indices' and 1 or capture.autoMode == 'vertices' and 2 or 3
+        tImGui.PushItemWidth(180)
         local changedMode, nextMode = tImGui.Combo(L('capture_auto_connectivity') .. '##mfeCaptureAutoMode', autoIndex,
             {L('capture_auto_indices'), L('capture_auto_vertices'), L('capture_auto_edges')})
         if changedMode then capture.autoMode = autoModes[nextMode]; capture.analysis = nil end
@@ -4922,6 +4966,7 @@ showCaptureWorktree = function()
         local changedMin, minFaces = tImGui.InputInt(L('capture_auto_min_faces') .. '##mfeCaptureMinFaces',
             capture.minFaces or 1, 1, 10, 0)
         if changedMin then capture.minFaces = math.max(1, minFaces); capture.analysis = nil end
+        tImGui.PopItemWidth()
         if tImGui.Button(L('mfe_capture_auto_run') .. '##mfeCaptureAutoRun') then
             local operation = BinaryImport.Capture.newOperation(target.sourceFrame, target.sourceSubset, volume,
                 target.destinationFrame)
@@ -4936,6 +4981,7 @@ showCaptureWorktree = function()
     end
 
     local analysis = capture.analysis
+    if not analysis then BinaryImport.CaptureVisual.updateWire(nil, nil) end
     if analysis then
         tImGui.Separator()
         tImGui.Text(L('capture_results'))
@@ -4969,6 +5015,7 @@ showCaptureWorktree = function()
         end
         local selected = analysis.algorithms[analysis.selected or 1]
         local resolved = selected and selected.resolved
+        BinaryImport.CaptureVisual.updateWire(resolved, target)
         tImGui.BeginDisabled(not resolved or (resolved.faces or 0) <= 0 or hasPendingTransform())
         if tImGui.Button(L('mfe_capture_queue') .. '##mfeCaptureQueue') then
             local operation = BinaryImport.Capture.newOperation(target.sourceFrame, target.sourceSubset, volume)
@@ -5900,6 +5947,7 @@ function onInitScene()
             volume = {type = 'cube', x = 0, y = 0, z = 0, width = 100, height = 100, depth = 100},
         },
         captureVisual = {shape = nil, line = nil, key = nil, gizmoEntry = {}},
+        captureWire = {},
     }
     -- Register the realtime UV shader before the first viewport interaction.
     -- Loading it lazily at checkbox time can race the first mesh shader load

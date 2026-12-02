@@ -218,8 +218,14 @@ local function resolve(data, operation, triangles)
 end
 
 function M.newOperation(frame, subset, volume, destinationFrame)
+    local safeVolume = copy(volume or {})
+    safeVolume.type = safeVolume.type == 'sphere' and 'sphere' or
+        safeVolume.type == 'cylinder' and 'cylinder' or 'cube'
+    for _, field in ipairs({'width', 'height', 'depth'}) do
+        safeVolume[field] = math.max(0.01, tonumber(safeVolume[field]) or 0.01)
+    end
     return {frame = frame, subset = subset, destinationFrame = destinationFrame or frame,
-        volume = copy(volume), algorithm = 'center',
+        volume = safeVolume, algorithm = 'center',
         filterIslands = false, threshold = 10, auto = false, autoMode = 'edges',
         tolerance = 0, minFaces = 1}
 end
