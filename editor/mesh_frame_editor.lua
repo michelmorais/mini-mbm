@@ -43,6 +43,7 @@ local UVPreview = require 'mesh_frame_uv_preview'
 local TextureOps = require 'mesh_frame_textures'
 local Material = require 'mesh_frame_material'
 local MeshTransform = require 'mesh_debug_transform'
+local BinaryImport = {}
 local State
 
 local function instanceSubset(instance)
@@ -86,7 +87,6 @@ local camera3d
 local axisX
 local axisY
 local axisZ
-local primitivePreviewTextureName
 local previewObjects = {}
 local rebuildPrimitiveDraftPreview
 local rebuildPrimitivePointHandles
@@ -112,8 +112,9 @@ local function dpCall(fn, ...)
 end
 
 local function ensurePrimitivePreviewTexture()
-    if primitivePreviewTextureName and mbm.existTexture(primitivePreviewTextureName) then
-        return primitivePreviewTextureName
+    local textureName = State.primitivePreviewTextureName
+    if textureName and mbm.existTexture(textureName) then
+        return textureName
     end
 
     local width, height, channels = 128, 128, 3
@@ -139,8 +140,8 @@ local function ensurePrimitivePreviewTexture()
         return mbm.createTexture(pixels, width, height, channels, 'mesh_frame_primitive_clay_preview')
     end)
     if created and type(textureName) == 'string' and textureName ~= '' then
-        primitivePreviewTextureName = textureName
-        return primitivePreviewTextureName
+        State.primitivePreviewTextureName = textureName
+        return textureName
     end
     print('[mesh_frame_editor] could not create primitive preview texture')
     return nil
@@ -2295,6 +2296,47 @@ local function transformTargetBounds()
     return transformedFrameBounds(selectedFrame)
 end
 
+BinaryImport.articulatedPartAt = function(asset, frame, subset)
+    if not asset or frame < 1 or subset < 1 then return nil end
+    local okTotal, total = dpCall(function()
+        return asset:getTotalArticulatedParts()
+    end)
+    if not okTotal or type(total) ~= 'number' or total < 1 then return nil end
+    for index = 1, total do
+        local okPart, partId, partFrame, partSubset, name = dpCall(function()
+            return asset:getArticulatedPart(index)
+        end)
+        if okPart and partFrame == frame and partSubset == subset then
+            return {id = partId, name = name or ''}
+        end
+    end
+    return nil
+end
+
+BinaryImport.articulatedPartForInstance = function(instance)
+    if not instance or primitiveInstance(instance) then return nil end
+    local origin = instance.origin or {}
+    local asset = State.asset
+    local frame = instanceFrame(instance)
+    local subset = instanceSubset(instance)
+    if importedInstance(instance) then
+        asset = State.externalAssets and State.externalAssets[origin.path]
+        frame = tonumber(origin.frame) or 0
+        subset = tonumber(origin.subset) or 0
+    elseif origin.group == 'base' then
+        frame = tonumber(origin.frame) or frame
+        subset = tonumber(origin.subset) or subset
+    end
+    return BinaryImport.articulatedPartAt(asset, frame, subset)
+end
+
+BinaryImport.mergeArticulatedError = function(instance, part)
+    local partName = part and part.name or ''
+    local suffix = partName ~= '' and (' (' .. partName .. ')') or ''
+    return string.format(L('mfe_merge_articulated_unsupported'),
+        instanceFrame(instance), instanceSubset(instance), suffix)
+end
+
 local function clearInstanceMergeGroup(instance)
     local group = instance and instance.mergeGroup
     if group == nil then return false end
@@ -2348,6 +2390,13 @@ local function queueMergeSelectedSubsets()
     if frameCount ~= 1 then
         State.status = L('mfe_merge_same_frame_only')
         return false
+    end
+    for _, instance in ipairs(selected) do
+        local part = BinaryImport.articulatedPartForInstance(instance)
+        if part then
+            setWarningStatus(BinaryImport.mergeArticulatedError(instance, part))
+            return false
+        end
     end
 
     local before = Model.copy(State.project)
@@ -2605,6 +2654,14 @@ local function applyPendingSubsetMerges(working)
                 end
                 currentSubsets[#currentSubsets + 1] = currentSubset
             end
+            for _, subset in ipairs(currentSubsets) do
+                local part = BinaryImport.articulatedPartAt(working, group.frame, subset)
+                if part then
+                    local partName = part.name ~= '' and (' (' .. part.name .. ')') or ''
+                    return false, string.format(L('mfe_merge_binary_articulated_unsupported'),
+                        group.frame, subset, partName)
+                end
+            end
             local okMerge, merged = dpCall(function()
                 return working:mergeSubsets(group.frame, currentSubsets)
             end)
@@ -2667,6 +2724,7 @@ local function hasPendingBinaryUpdate()
     if uvPreviewChanged() then return true end
     if texturePreviewChanged() then return true end
     for _, instance in ipairs(State.project.instances or {}) do
+        if importedInstance(instance) and not instanceRemoved(instance) then return true end
         if primitiveInstance(instance) and not instanceRemoved(instance) then return true end
         if instanceRemoved(instance) or not Operations.isIdentity(instance.transform or Operations.newTransform()) then
             return true
@@ -2676,6 +2734,64 @@ local function hasPendingBinaryUpdate()
         end
     end
     return false
+end
+
+BinaryImport.setPrompt = function(working, source, instance, sourceFrame, sourceSubset,
+        targetFrame, targetSubset, errorMessage)
+    local bones = {}
+    local okReport, report = dpCall(function()
+        return working:getSkeletonBindReport(false)
+    end)
+    if okReport and type(report) == 'table' and type(report.bones) == 'table' then
+        bones = report.bones
+    end
+    local okTargetWeights, targetHasWeights = dpCall(function()
+        return working:hasSkeletalVertexWeights()
+    end)
+    local okSourceWeights, sourceHasWeights = dpCall(function()
+        return source:hasSkeletalVertexWeights()
+    end)
+    local hasSourceWeights = okSourceWeights and sourceHasWeights == true
+    local hasTargetWeights = okTargetWeights and targetHasWeights == true
+    if not hasSourceWeights and not hasTargetWeights then return false end
+    State.binaryImportPrompt = {
+        instance = instance,
+        sourcePath = instance.origin and instance.origin.path or '',
+        sourceFrame = sourceFrame,
+        sourceSubset = sourceSubset,
+        targetFrame = targetFrame,
+        targetSubset = targetSubset,
+        errorMessage = tostring(errorMessage or ''),
+        sourceHasWeights = hasSourceWeights,
+        targetHasWeights = hasTargetWeights,
+        bones = bones,
+        mode = instance.importMode or 'compatible',
+        targetBone = instance.targetBone or 1,
+    }
+end
+
+BinaryImport.copySubset = function(working, source, instance, targetFrame, targetSubset)
+    local origin = instance.origin
+    local sourceFrame = tonumber(origin.frame) or 0
+    local sourceSubset = tonumber(origin.subset) or 0
+    local mode = instance.importMode or 'compatible'
+    local copied, copyError
+    if mode == 'rigid' then
+        copied, copyError = working:copySubsetFromRigid(targetFrame, source, sourceFrame,
+            sourceSubset, math.max(1, tonumber(instance.targetBone) or 1))
+    elseif mode == 'unskinned' then
+        copied, copyError = working:copySubsetFromUnskinned(targetFrame, source,
+            sourceFrame, sourceSubset)
+    else
+        copied, copyError = working:copySubsetFrom(targetFrame, source, sourceFrame, sourceSubset)
+    end
+    if copied and copied ~= 0 and copied ~= 4294967295 then return copied, nil end
+    if mode == 'compatible' then
+        copyError = copyError or L('mfe_import_compatible_failed')
+        BinaryImport.setPrompt(working, source, instance, sourceFrame, sourceSubset,
+            targetFrame, targetSubset, copyError)
+    end
+    return copied, copyError
 end
 
 local function buildPrimitiveBinaryAsset(instance)
@@ -2775,6 +2891,8 @@ local function buildPrimitiveOnlyBinary()
     State.project.operations = {}
     State.project.instances = {}
     State.frameMergeSelection = {}
+    State.pendingBinaryOutputPath = nil
+    State.binaryImportPrompt = nil
     local loaded, loadError = loadSource(outputPath, true, true, false)
     if not loaded then
         State.project = before
@@ -2794,7 +2912,10 @@ local function updateBinary()
         return false
     end
     if State.project.sourcePath == '' then return buildPrimitiveOnlyBinary() end
-    local outputPath = mbm.saveFile('mesh-frame-updated.msh', 'msh')
+    local outputPath = State.pendingBinaryOutputPath
+    if not outputPath or outputPath == '' then
+        outputPath = mbm.saveFile('mesh-frame-updated.msh', 'msh')
+    end
     if not outputPath or outputPath == '' then return false end
 
     local before = Model.copy(State.project)
@@ -2910,13 +3031,13 @@ local function updateBinary()
             if instanceFrame(instance) > working:getTotalFrame() then
                 return false, L('mfe_import_failed') .. ': ' .. L('mfe_invalid_destination_frame')
             end
-            local copied, copyError = working:copySubsetFrom(instanceFrame(instance), source,
-                origin.frame, origin.subset)
+            local copied, copyError = BinaryImport.copySubset(working, source, instance,
+                instanceFrame(instance), destinationSubset(instance))
             if not copied or copied == 0 or copied == 4294967295 then
-                copied, copyError = working:copySubsetFromUnskinned(instanceFrame(instance), source,
-                    origin.frame, origin.subset)
-            end
-            if not copied or copied == 0 or copied == 4294967295 then
+                if State.binaryImportPrompt then
+                    return false, State.binaryImportPrompt.errorMessage or
+                        L('mfe_binary_import_resolution_required')
+                end
                 return false, L('mfe_import_failed') .. ': ' .. tostring(copyError or origin.path)
             end
             local targetSubset = destinationSubset(instance)
@@ -2998,7 +3119,9 @@ local function updateBinary()
     end)
     working = nil
     if not callOk or not saved then
-        State.status = L('mfe_update_binary_failed') .. ': ' .. tostring(errorMessage or saved or '')
+        if State.binaryImportPrompt then State.pendingBinaryOutputPath = outputPath
+        else State.pendingBinaryOutputPath = nil end
+        setWarningStatus(L('mfe_update_binary_failed') .. ': ' .. tostring(errorMessage or saved or ''))
         return false
     end
 
@@ -3006,6 +3129,8 @@ local function updateBinary()
     State.project.operations = {}
     State.project.instances = {}
     State.frameMergeSelection = {}
+    State.pendingBinaryOutputPath = nil
+    State.binaryImportPrompt = nil
     local loaded, loadError = loadSource(outputPath, true, true, false)
     if not loaded then
         State.project = before
@@ -3022,6 +3147,8 @@ end
 local function restoreProject(project)
     State.project = project
     State.frameMergeSelection = {}
+    State.binaryImportPrompt = nil
+    State.pendingBinaryOutputPath = nil
     State.scaleDraft.selectionKey = nil
     State.materialDraft = Material.copy(projectMaterial())
     State.binaryMaterial = nil
@@ -3041,6 +3168,8 @@ local function newProject()
     destroyPreview()
     State.project = Model.new()
     State.frameMergeSelection = {}
+    State.binaryImportPrompt = nil
+    State.pendingBinaryOutputPath = nil
     State.scaleDraft.selectionKey = nil
     State.materialDraft = Material.copy(State.project.material)
     State.binaryMaterial = nil
@@ -3080,6 +3209,8 @@ local function openProject(path)
     destroyPreview()
     State.project = project
     State.frameMergeSelection = {}
+    State.binaryImportPrompt = nil
+    State.pendingBinaryOutputPath = nil
     State.materialDraft = Material.copy(projectMaterial())
     State.binaryMaterial = nil
     Model.ensureSelection(State.project)
@@ -4980,6 +5111,68 @@ local function showTextureWorktree()
     tImGui.TreePop()
 end
 
+BinaryImport.showResolutionWindow = function()
+    local prompt = State.binaryImportPrompt
+    if not prompt then return end
+    tUtil.setInitialWindowPositionLeft('mfe_binary_import_resolution', 370, 40, 520, 640, 300)
+    local opened = tImGui.Begin(L('mfe_binary_import_resolution_title'), false,
+        tImGui.Flags('ImGuiWindowFlags_NoCollapse', 'ImGuiWindowFlags_AlwaysAutoResize'))
+    if opened then
+        tImGui.TextWrapped(L('mfe_binary_import_resolution_help'))
+        tImGui.TextWrapped(string.format(L('mfe_binary_import_resolution_source_fmt'),
+            tUtil.getShortName(prompt.sourcePath), prompt.sourceFrame, prompt.sourceSubset,
+            prompt.targetFrame, prompt.targetSubset))
+        if prompt.errorMessage ~= '' then tImGui.TextDisabled(prompt.errorMessage) end
+
+        local mode = prompt.mode == 'rigid' and 2 or prompt.mode == 'unskinned' and 3 or 1
+        mode = tImGui.RadioButton(L('mfe_import_compatible') .. '##mfeImportCompatible', mode, 1)
+        mode = tImGui.RadioButton(L('mfe_import_rigid') .. '##mfeImportRigid', mode, 2)
+        mode = tImGui.RadioButton(L('mfe_import_unskinned') .. '##mfeImportUnskinned', mode, 3)
+        prompt.mode = mode == 2 and 'rigid' or mode == 3 and 'unskinned' or 'compatible'
+
+        local boneLabels = {}
+        for index, bone in ipairs(prompt.bones or {}) do
+            boneLabels[index] = string.format('%d: %s', index, bone.name or '')
+        end
+        local validBone = #boneLabels > 0
+        if prompt.mode == 'rigid' then
+            if not validBone then
+                tImGui.TextDisabled(L('mfe_import_rigid_requires_bones'))
+            else
+                prompt.targetBone = math.max(1, math.min(#boneLabels,
+                    tonumber(prompt.targetBone) or 1))
+                tImGui.PushItemWidth(220)
+                local changedBone, targetBone = tImGui.Combo(
+                    L('mesh_import_target_bone') .. '##mfeBinaryImportBone',
+                    prompt.targetBone, boneLabels)
+                tImGui.PopItemWidth()
+                if changedBone then prompt.targetBone = targetBone end
+            end
+        end
+
+        local canContinue = prompt.mode ~= 'rigid' or validBone
+        tImGui.BeginDisabled(not canContinue)
+        if tImGui.Button(L('mfe_import_resolution_retry') .. '##mfeImportResolutionRetry') then
+            local before = Model.copy(State.project)
+            prompt.instance.importMode = prompt.mode
+            if prompt.mode == 'rigid' then prompt.instance.targetBone = prompt.targetBone
+            else prompt.instance.targetBone = nil end
+            History.commit(State.history, before)
+            State.modified = true
+            State.binaryImportPrompt = nil
+            updateBinary()
+        end
+        tImGui.EndDisabled()
+        tImGui.SameLine()
+        if tImGui.Button(L('cancel') .. '##mfeImportResolutionCancel') then
+            State.binaryImportPrompt = nil
+            State.pendingBinaryOutputPath = nil
+            State.status = L('mfe_import_resolution_cancelled')
+        end
+    end
+    tImGui.End()
+end
+
 local function updateTransformGizmo()
     if not State.gizmoDirty then return end
     State.gizmoDirty = false
@@ -5015,7 +5208,7 @@ local function showOperationsPanel()
         if tImGui.Button(L('mfe_add_subset') .. '##mfeAddSubset') then addSubset() end
         tImGui.EndDisabled()
         tImGui.EndDisabled()
-        tImGui.BeginDisabled(not State.asset or hasPendingTransform())
+        tImGui.BeginDisabled(not State.asset or hasPendingTransform() or State.binaryImportPrompt ~= nil)
         local binaryUpdatePending = hasPendingBinaryUpdate()
         if binaryUpdatePending then
             tImGui.PushStyleColor('ImGuiCol_Text', {r = 1, g = 1, b = 1, a = 1})
@@ -5188,6 +5381,8 @@ function onInitScene()
         uvDraftKey = nil,
         uvPreviewOnly = false,
         uvPreviewDirty = false,
+        binaryImportPrompt = nil,
+        pendingBinaryOutputPath = nil,
         textureDraft = {role = 'primary', filename = ''},
         textureDraftTargetKey = nil,
         textureTarget = {stage = 0, frame = 0, subset = 0},
@@ -5195,6 +5390,7 @@ function onInitScene()
         externalSourceHasNormals = {},
         externalPreviewPaths = {},
         primitiveAssets = {},
+        primitivePreviewTextureName = nil,
         primitiveInstanceBounds = {},
         primitivePreviewPaths = {},
         invertedPreviewPaths = {},
@@ -5243,6 +5439,7 @@ end
 function onLoop(delta)
     showMainMenu()
     showOperationsPanel()
+    BinaryImport.showResolutionWindow()
     showCameraPanel()
     showLightPanel()
     updateTransformGizmo()

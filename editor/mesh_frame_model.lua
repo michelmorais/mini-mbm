@@ -359,6 +359,15 @@ function M.validate(project)
                     math.tointeger(instance.mergeGroup) == instance.mergeGroup and
                     instance.mergeGroup >= 1, 'mesh_frame_invalid_merge_group')
             end
+            if instance.importMode ~= nil then
+                assert(instance.importMode == 'compatible' or instance.importMode == 'rigid' or
+                    instance.importMode == 'unskinned', 'mesh_frame_invalid_import_mode')
+            end
+            if instance.targetBone ~= nil then
+                assert(type(instance.targetBone) == 'number' and
+                    math.tointeger(instance.targetBone) == instance.targetBone and
+                    instance.targetBone >= 1, 'mesh_frame_invalid_target_bone')
+            end
             if instance.textures ~= nil then
                 assert(type(instance.textures) == 'table', 'mesh_frame_invalid_instance_textures')
                 for _, role in ipairs({'primary', 'normal', 'specular', 'emissive', 'mask'}) do

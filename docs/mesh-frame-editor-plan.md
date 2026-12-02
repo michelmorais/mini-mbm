@@ -619,6 +619,17 @@ continua persistido mesmo que os checkboxes sejam desmarcados ou o projeto
 seja reaberto. Cada entrada pode ser removida individualmente antes do
 `Update Binary`.
 
+Subsets que possuem `Articulated Parts` nao podem ser mesclados. O editor
+valida essa condicao no momento do enfileiramento e novamente antes de chamar
+`mergeSubsets`, evitando gerar um MSH invalido por duas partes articuladas
+ocuparem o mesmo subset resultante.
+
+Ao consolidar um subset externo com pesos esqueléticos incompatíveis, o
+`Update Binary` interrompe a gravação e abre a janela de resolução. Ela oferece
+três caminhos explícitos: exigir esqueleto/pesos compatíveis, anexar todos os
+vertices a um osso canonico do destino ou importar sem skinning. A escolha é
+registrada na instancia e o binario só é refeito depois da confirmação.
+
 ### Primeiro milestone de UV
 
 O worktree `UV` edita o subset atual e pode aplicar a mesma configuracao ao
