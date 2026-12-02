@@ -101,7 +101,6 @@ function M.rebuild(state, options)
     good:setColor(0, 1, 0)
     bad:setColor(1, 0, 0)
     good.alwaysRender, bad.alwaysRender = true, true
-    good.alwaysOnTop, bad.alwaysOnTop = true, true
     local sampleStride = math.max(1, math.ceil(totalVertices / MAX_SEGMENTS))
     local globalVertex = 0
     local segments = 0

@@ -697,9 +697,6 @@ local function createAxisLines()
     axisX:setColor(1, 0, 0)
     axisY:setColor(0, 1, 0)
     axisZ:setColor(0, 0, 1)
-    axisX.alwaysOnTop = true
-    axisY.alwaysOnTop = true
-    axisZ.alwaysOnTop = true
 end
 
 local function destroyPreview()
