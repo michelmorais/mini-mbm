@@ -26,7 +26,7 @@ local M = {}
 local Material = require 'mesh_frame_material'
 
 M.SCHEMA = 'mini-mbm-mesh-frame'
-M.VERSION = 5
+M.VERSION = 6
 
 local function copy(value)
     if type(value) ~= 'table' then return value end
@@ -114,6 +114,17 @@ function M.ensureUvs(project)
     if type(project.uv) ~= 'table' then project.uv = M.newUvs() end
     if type(project.uv.edits) ~= 'table' then project.uv.edits = {} end
     return project.uv
+end
+
+function M.newBoundaries()
+    return {shapes = {}, sources = {}}
+end
+
+function M.ensureBoundaries(project)
+    if type(project.boundaries) ~= 'table' then project.boundaries = M.newBoundaries() end
+    if type(project.boundaries.shapes) ~= 'table' then project.boundaries.shapes = {} end
+    if type(project.boundaries.sources) ~= 'table' then project.boundaries.sources = {} end
+    return project.boundaries
 end
 
 function M.instanceKey(frame, subset)
@@ -234,6 +245,7 @@ function M.new()
         operations = {},
         normals = M.newNormals(),
         uv = M.newUvs(),
+        boundaries = M.newBoundaries(),
         frames = {},
         instances = {},
         selectedFrame = 0,
@@ -307,6 +319,23 @@ function M.validate(project)
         end
         if edit.flipU ~= nil then assert(type(edit.flipU) == 'boolean', 'mesh_frame_invalid_uv') end
         if edit.flipV ~= nil then assert(type(edit.flipV) == 'boolean', 'mesh_frame_invalid_uv') end
+    end
+    assert(type(project.boundaries) == 'table', 'mesh_frame_invalid_boundaries')
+    assert(type(project.boundaries.shapes) == 'table', 'mesh_frame_invalid_boundaries')
+    assert(type(project.boundaries.sources) == 'table', 'mesh_frame_invalid_boundaries')
+    for _, shape in ipairs(project.boundaries.shapes) do
+        assert(type(shape) == 'table' and type(shape.type) == 'string',
+            'mesh_frame_invalid_boundary_shape')
+    end
+    for key, source in pairs(project.boundaries.sources) do
+        assert(type(key) == 'string' and type(source) == 'table',
+            'mesh_frame_invalid_boundary_source')
+        local shapes = source.shapes or source
+        assert(type(shapes) == 'table', 'mesh_frame_invalid_boundary_source')
+        for _, shape in ipairs(shapes) do
+            assert(type(shape) == 'table' and type(shape.type) == 'string',
+                'mesh_frame_invalid_boundary_shape')
+        end
     end
     assert(type(project.frames) == 'table', 'mesh_frame_invalid_frames')
     if project.instances then

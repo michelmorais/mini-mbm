@@ -684,6 +684,20 @@ adicionadas depois nao substituem o material do projeto. Se o projeto iniciar
 somente com primitivas, o material padrao do editor permanece ativo ate que o
 usuario o altere no worktree `Material`.
 
+### Worktree Fronteiras
+
+O worktree `Fronteiras` apresenta as formas de fisica/boundaries usadas pelo asset para
+delimitar a mesh e auxiliar verificacoes de frustum. As formas sao desenhadas como wireframe
+na viewport enquanto o worktree esta aberto. A acao `Reset to mesh bounds` substitui as formas
+atuais por um cubo baseado nos limites transformados da geometria e essa alteracao fica no
+projeto ate o `Update Binary`.
+
+As fronteiras da mesh base sao capturadas ao importar o primeiro MSH. Quando uma mesh completa
+e adicionada posteriormente, suas formas sao preservadas por grupo de importacao no projeto;
+subsets isolados nao copiam a fisica global da mesh de origem. O `Update Binary` combina as formas
+persistidas e grava a lista final no MSH. Assim, salvar o projeto preserva a autoria das fronteiras
+sem modificar o binario, enquanto atualizar o binario materializa o cubo ou as formas atuais.
+
 O usuário deve poder importar uma mesh ou selecionar outra mesh carregada e
 escolher:
 

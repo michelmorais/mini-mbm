@@ -44,6 +44,7 @@ local TextureOps = require 'mesh_frame_textures'
 local Material = require 'mesh_frame_material'
 local MeshTransform = require 'mesh_debug_transform'
 local BinaryImport = {}
+BinaryImport.Boundaries = require 'mesh_frame_boundaries'
 local State
 
 local function instanceSubset(instance)
@@ -710,6 +711,8 @@ local function destroyPreview()
         pcall(function() object:destroy() end)
         previewObjects[object] = nil
     end
+    BinaryImport.Boundaries.destroy(State.boundaryVisual)
+    if State.boundaryVisual then State.boundaryVisual.dirty = true end
     State.previewInstances = {}
     State.previewInstanceList = {}
     State.asset = nil
@@ -1687,6 +1690,10 @@ local function reloadPrimitiveOnlyProject()
         asset = meshDebug:new()
     end
     applyProjectMaterial(asset)
+    local boundaryState = BinaryImport.Boundaries.ensureState(State.project)
+    if #boundaryState.shapes > 0 then
+        dpCall(function() asset:setPhysics(BinaryImport.Boundaries.copyShapes(boundaryState.shapes)) end)
+    end
     local loaded, loadError = installPreview('', '', asset, nil, false)
     if not loaded then
         return false, loadError
@@ -1767,6 +1774,18 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
     local sourceMaterialOk, sourceMaterial = dpCall(function()
         return asset:getMaterial()
     end)
+    local sourceBoundaries = BinaryImport.Boundaries.fetch(asset, dpCall) or {}
+    local boundaryState = BinaryImport.Boundaries.ensureState(State.project)
+    local adoptSourceBoundaries = resetOperations or
+        (State.project.sourcePath == '' and #boundaryState.shapes == 0)
+    if adoptSourceBoundaries then
+        boundaryState.shapes = BinaryImport.Boundaries.copyShapes(sourceBoundaries)
+        boundaryState.sources = {}
+    end
+    local boundariesChanged = not BinaryImport.Boundaries.equal(boundaryState.shapes, sourceBoundaries)
+    if #boundaryState.shapes > 0 then
+        dpCall(function() asset:setPhysics(BinaryImport.Boundaries.copyShapes(boundaryState.shapes)) end)
+    end
     if resetOperations and sourceMaterialOk and sourceMaterial then
         State.project.material = Material.copy(sourceMaterial)
         State.materialDraft = Material.copy(State.project.material)
@@ -1818,7 +1837,7 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
     end
     local previewPath = sourcePath
     local temporaryPath
-    if materialChanged or #(State.project.operations or {}) > 0 or normalPreviewChanged() or
+    if materialChanged or boundariesChanged or #(State.project.operations or {}) > 0 or normalPreviewChanged() or
             uvPreviewChanged() or texturePreviewChanged() then
         previewPath, applyError = saveAssetPreview(asset)
         if not previewPath then
@@ -2862,6 +2881,8 @@ local function buildPrimitiveOnlyBinary()
         working:setMaterial(Material.copy(projectMaterial()))
         if normalState().mode ~= 'remove' then working:addNormals() end
         working:enableUv(true, false)
+        local boundaryShapes = BinaryImport.Boundaries.combined(BinaryImport.Boundaries.ensureState(State.project))
+        if #boundaryShapes > 0 then working:setPhysics(boundaryShapes) end
 
         local lastFrame = 0
         for _, instance in ipairs(State.project.instances or {}) do
@@ -3148,6 +3169,8 @@ local function updateBinary()
         end
         local merged, mergeError = applyPendingSubsetMerges(working)
         if not merged then return false, mergeError or L('mfe_merge_binary_failed') end
+        local boundaryShapes = BinaryImport.Boundaries.combined(BinaryImport.Boundaries.ensureState(State.project))
+        if #boundaryShapes > 0 then working:setPhysics(boundaryShapes) end
         return working:save(outputPath, false, false, true)
     end)
     working = nil
@@ -3303,6 +3326,12 @@ local function addMesh()
     end
     group = 'mesh:' .. tostring(group + 1)
     local before = Model.copy(State.project)
+    local boundaryState = BinaryImport.Boundaries.ensureState(State.project)
+    local sourceBoundaries = BinaryImport.Boundaries.fetch(source, dpCall) or {}
+    boundaryState.sources[group] = {
+        path = path,
+        shapes = sourceBoundaries,
+    }
     for frame = 1, sourceFrameCount do
         local subsetOk, subsetCount = dpCall(function() return source:getTotalSubset(frame) end)
         if not subsetOk or not subsetCount or subsetCount < 1 then
@@ -3499,6 +3528,9 @@ local function openWorktree(key, label)
         if State.openWorktree == 'uv' and nextWorktree ~= 'uv' then
             State.uvPreviewOnly = false
             State.uvPreviewDirty = true
+        end
+        if State.openWorktree == 'boundaries' and nextWorktree ~= 'boundaries' then
+            BinaryImport.Boundaries.destroy(State.boundaryVisual)
         end
         if nextWorktree == 'transform' then
             normalizeSelection()
@@ -4589,6 +4621,65 @@ local function showFrameWorktree()
     if pendingMove then moveInstanceToFrame(pendingMove.instance, pendingMove.targetFrame) end
 end
 
+showBoundariesWorktree = function()
+    local isOpen = openWorktree('boundaries', L('mfe_boundaries_worktree') .. '##mfeBoundariesWorktree')
+    if not isOpen then
+        if State.openWorktree ~= 'boundaries' then BinaryImport.Boundaries.destroy(State.boundaryVisual) end
+        return
+    end
+    if not State.asset then
+        BinaryImport.Boundaries.destroy(State.boundaryVisual)
+        tImGui.TextWrapped(L('mfe_empty_project_help'))
+        tImGui.TreePop()
+        return
+    end
+
+    local boundaryState = BinaryImport.Boundaries.ensureState(State.project)
+    local shapes = BinaryImport.Boundaries.combined(boundaryState)
+    if State.boundaryVisual.dirty or not State.boundaryVisual.line then
+        BinaryImport.Boundaries.rebuild(State.boundaryVisual, shapes)
+    end
+    if #shapes == 0 then
+        tImGui.TextDisabled(L('mfe_boundaries_none'))
+    else
+        local counts = BinaryImport.Boundaries.countTypes(shapes)
+        tImGui.Text(L('mfe_boundaries_current'))
+        for kind, count in pairs(counts) do
+            tImGui.Text(string.format('%s: %d', kind, count))
+        end
+        tImGui.TextWrapped(L('mfe_boundaries_hint'))
+    end
+
+    tImGui.Separator()
+    local bounds
+    for _, instance in ipairs(State.project.instances or {}) do
+        if instanceRenderable(instance) then
+            bounds = mergeBounds(bounds, instanceBounds(instance, false))
+        end
+    end
+    bounds = finalizeBounds(bounds) or State.assetBounds
+    tImGui.BeginDisabled(not bounds or hasPendingTransform())
+    if tImGui.Button(L('mfe_boundaries_reset') .. '##mfeBoundariesReset') then
+        local before = Model.copy(State.project)
+        boundaryState.shapes = BinaryImport.Boundaries.cubeFromBounds(bounds) or {}
+        boundaryState.sources = {}
+        State.boundaryVisual.dirty = true
+        local loaded, loadError = reloadProjectAsset()
+        if loaded then
+            History.commit(State.history, before)
+            State.modified = true
+            State.status = L('mfe_boundaries_reset_done')
+        else
+            State.project = before
+            reloadProjectAsset()
+            setWarningStatus(L('mfe_boundaries_reset_failed') .. ': ' .. tostring(loadError or ''))
+        end
+    end
+    tImGui.EndDisabled()
+    showTooltip(L('mfe_boundaries_reset_hint'))
+    tImGui.TreePop()
+end
+
 local function showNormalSubsetWorktree(frame, subset, hasNormals, normals)
     local target = normalTargetRef(frame, subset)
     if not target then return end
@@ -5267,6 +5358,7 @@ local function showOperationsPanel()
         tImGui.Separator()
         showTransformWorktree()
         showFrameWorktree()
+        showBoundariesWorktree()
         showNormalWorktree()
         showUvWorktree()
         showTextureWorktree()
@@ -5451,6 +5543,7 @@ function onInitScene()
         frameMergeSelection = {},
         previewInstances = {},
         previewInstanceList = {},
+        boundaryVisual = {line = nil, dirty = true, count = 0},
     }
     -- Register the realtime UV shader before the first viewport interaction.
     -- Loading it lazily at checkbox time can race the first mesh shader load
