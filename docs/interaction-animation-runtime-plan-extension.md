@@ -41,6 +41,22 @@ The editor will provide a way to simulate condition values during preview.
 Changing a simulated value should restart or rebuild the preview state so the
 conditional event is evaluated deterministically.
 
+## Global timeline
+
+The interaction will continue to use one global timeline. This is the model
+already used by the editor and runtime: every event has an absolute time in the
+interaction timeline, and the master clock is not reset when a branch is
+selected.
+
+For example, if a conditional event is reached at `0.8` seconds, an event in
+either selected branch at `1.2` seconds is executed at `1.2` seconds. The
+branch selection changes which events are eligible; it does not create a new
+local clock.
+
+This preserves the current timeline editor behavior, keeps event comparison
+and scrubbing predictable, and avoids having two meanings for the existing
+`time` field.
+
 ## Planned branch model
 
 Conditional branches should be represented by named timelines or segments,
@@ -72,61 +88,70 @@ may look like this:
 }
 ```
 
-The first implementation should keep the branch graph simple and validate:
+The first implementation should support any practical number and nesting depth
+of branches. There should be no arbitrary limit on the number of conditional
+events or levels of nested conditions.
+
+The runtime and editor must still validate:
 
 - referenced timelines exist;
 - conditional destinations are valid;
-- event times are valid for their timeline;
-- unreachable or cyclic branches are rejected unless explicitly supported;
+- event times are valid in the global interaction timeline;
+- a child branch is not used before its parent condition can select it;
 - event identifiers remain unique across the complete definition.
 
-Whether branches can reconverge is still an open design decision. The initial
-implementation should prefer terminal branches if reconvergence would make the
-runtime state model ambiguous.
+Cycles are not part of the initial concept. A cycle would be a loop or jump in
+control flow, not merely a nested condition, and would require separate rules
+for repeated events and callbacks.
 
-## Direction is reserved, not implemented
+### Reconvergence
 
-The interaction definition should reserve the following future concept:
+Reconvergence means that two different paths later return to one common path.
+For example:
 
-```lua
-direction = "forward"
+```text
+main -> defended -> finish
+     -> killed   -> finish
 ```
 
-The intended future values are `forward` and `reverse`. At this stage,
-`direction` must not change runtime behavior and the editor must not expose a
-working reverse mode.
+The current plan does not require reconvergence for the first implementation.
+It remains an explicit design decision because it affects event identity,
+repeated callbacks and the representation of the active branch path.
 
-The current implementation remains forward-only:
+Nested branches, however, are required from the beginning:
 
-- the runtime starts at time zero;
-- events are consumed in ascending timeline order;
-- animations are controlled by their normal engine playback;
-- `conditional` decisions are evaluated while moving forward.
+```text
+main -> defended -> counter_attack -> finish
+     -> killed   -> finish
+```
 
-The reserved field may be ignored by older runtimes for compatibility. When
-direction support is eventually implemented, an invalid value should be
-reported during definition validation rather than silently selecting reverse
-playback.
+The condition in `defended` may select another branch without changing the
+global time.
 
-## Why reverse playback is deferred
+## Condition defaults
 
-The plugin should not emulate reverse animation by repeatedly seeking mesh
-animations. That would make the interaction runtime responsible for details of
-skeletal, facial, articulated and static animation playback, including clip
-time, looping, layers and blending.
+Conditions are boolean. If gameplay has not set a condition, its value is
+`false`. Therefore, the editor should make it natural to author the false path
+as the default or safe path. A condition becomes true only after gameplay
+explicitly supplies `true` through the runtime API or the initial condition
+table.
 
-Direction will be implemented only after the engine provides native negative
-animation playback. This keeps the responsibilities separated:
+This default must be deterministic in both the runtime and editor preview.
 
-- the engine owns animation playback direction and interpolation;
-- the interaction plugin owns event timing, branching and interaction poses;
-- the editor authors the direction setting but does not reproduce animation
-  internals itself.
+## Callback event context
 
-When native negative playback exists, the runtime can derive the authored time
-from elapsed time and direction, then use the same event scheduler for both
-directions. The implementation must still define how conditional events are
-sampled, how callbacks are ordered, and how `restart()` behaves in reverse.
+The runtime is callback-driven, so every dispatched event must include the
+branch context in its event table. The exact field names will be finalized
+during implementation, but the payload must identify at least:
+
+- the global event time;
+- the active timeline or branch;
+- the selected branch path, including nested branches;
+- for a conditional event, the condition name, evaluated boolean value and
+  selected destination.
+
+This gives ordinary events enough context for gameplay callbacks and makes a
+conditional decision observable without requiring a separate callback type.
 
 ## Implementation order
 
@@ -136,17 +161,20 @@ sampled, how callbacks are ordered, and how `restart()` behaves in reverse.
 4. Update the editor model, branch UI, preview simulation and serialization.
 5. Preserve loading of existing linear project files.
 6. Add runtime, editor and serialization regression tests.
-7. Implement `direction` only after native negative animation playback is
-   available in the engine.
+7. Define and implement `direction` separately only after native negative
+   animation playback is available in the engine; direction is documented in
+   `interaction-animation-runtime.md` but is not part of the current format.
 
 ## Decisions still open for conditional branches
 
 The following items must be resolved before implementation:
 
 1. Whether true and false timelines may reconverge.
-2. Whether an unset condition defaults to `false` or is a runtime error.
-3. Whether condition values are strictly boolean or may carry other gameplay
-   values in a later extension.
-4. Whether a conditional event should expose its selected timeline through the
-   `onEvent` callback.
+2. The exact field names for the active timeline and nested branch path in the
+   callback event table.
+3. Whether a conditional event should expose any additional decision metadata
+   through the `onEvent` callback beyond condition name, value and destination.
+4. The deterministic order for events that share the same global timestamp,
+   especially when a conditional event and an event from its selected branch
+   use the same time.
 

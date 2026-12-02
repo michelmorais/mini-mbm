@@ -50,6 +50,25 @@ The runtime validates that each bound mesh is still alive before using it. If an
 actor is destroyed while the interaction is running, the instance stops safely
 and no longer accesses that actor.
 
+## Future playback direction
+
+Playback direction is reserved as a future runtime concept. The intended values
+are `forward` and `reverse`, but the current runtime is forward-only and the
+current interaction definition does not expose a direction field or API.
+
+Reverse playback will be implemented only after the engine supports native
+negative animation playback. The interaction plugin should not emulate reverse
+animation by seeking skeletal, facial, articulated or static animations every
+frame. Keeping direction in the engine preserves the separation between engine
+animation playback and interaction event scheduling.
+
+Until that engine capability exists:
+
+- interactions start at time zero;
+- events are consumed in ascending global timeline order;
+- animations use their normal forward playback;
+- conditional decisions are evaluated while moving forward.
+
 ## Instance control
 
 ```lua
