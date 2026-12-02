@@ -28,6 +28,7 @@
 tImGui = require 'ImGui'
 tUtil = require 'editor_utils'
 local Animation = require 'mesh_to_sprite_animation'
+local Branches = require 'interaction_animation_branches'
 
 local actorSlots = {}
 
@@ -66,6 +67,9 @@ local S = {
     continueClipsAfterTimeline = false,
     playing = false,
     events = {},
+    conditions = {},
+    activeTimelinePath = {'main'},
+    activeTimelineSet = {main = true},
     selectedEvent = 0,
     projectPath = '',
     status = '',
@@ -227,6 +231,16 @@ local function cloneTable(value)
     local copy = {}
     for key, item in pairs(value) do copy[key] = cloneTable(item) end
     return copy
+end
+
+local function refreshActiveTimelinePath(time)
+    local path, pathSet = Branches.pathAt(S.events, time, S.conditions)
+    S.activeTimelinePath = path
+    S.activeTimelineSet = pathSet
+end
+
+local function eventIsActive(event)
+    return Branches.isActive(event, S.activeTimelineSet)
 end
 
 -- At time zero the editable pose is the project's base pose. At any later
@@ -1694,13 +1708,8 @@ local function selectedClip(id)
 end
 
 local function refreshDefaultTimelineDuration()
-    if S.timelineDurationExplicit then return end
-    local maximum = 0
-    for _, id in ipairs(S.actorOrder) do
-        local clip = selectedClip(id)
-        maximum = math.max(maximum, clip.duration or 0)
-    end
-    S.timelineDuration = math.max(0.01, maximum)
+    -- The interaction timeline is always an explicit global duration. Clip
+    -- lengths are displayed as asset information only and never drive it.
 end
 
 projectDuration = function()
@@ -1749,7 +1758,15 @@ local function normalizeTransition(event, maximumTime)
 end
 
 local function normalizeEventDefaults(event)
-    if type(event) ~= 'table' or event.action ~= 'transform' then return end
+    if type(event) ~= 'table' then return end
+    if event.timeline == nil or event.timeline == '' then event.timeline = 'main' end
+    if event.action == 'conditional' then
+        if event.condition == nil then event.condition = '' end
+        if event.onTrue == nil then event.onTrue = '' end
+        if event.onFalse == nil then event.onFalse = '' end
+        return
+    end
+    if event.action ~= 'transform' then return end
     if event.x == nil then event.x = 0 end
     if event.y == nil then event.y = 0 end
     if event.z == nil then event.z = 0 end
@@ -1787,7 +1804,8 @@ end
 function Bezier.otherTranslation(target, time, excluded)
     local result = {x = 0, y = 0, z = 0}
     for _, event in ipairs(S.events) do
-        if event ~= excluded and event.action == 'transform' and event.target == target then
+        if event ~= excluded and event.action == 'transform' and event.target == target and
+            eventIsActive(event) then
             local translation = Bezier.translationAtTime(event, time)
             result.x = result.x + translation.x
             result.y = result.y + translation.y
@@ -1798,6 +1816,7 @@ function Bezier.otherTranslation(target, time, excluded)
 end
 
 local function applyEvent(event, progress)
+    if event.action == 'conditional' or not eventIsActive(event) then return end
     local entry = actor(event.target)
     if not entry then return end
     if event.action == 'transform' then
@@ -1854,6 +1873,7 @@ end
 
 seekAll = function(time, keepPlaying)
     S.time = math.max(0, math.min(time or 0, projectDuration()))
+    refreshActiveTimelinePath(S.time)
     for _, id in ipairs(S.actorOrder) do
         local entry = actor(id)
         if entry then
@@ -1874,9 +1894,10 @@ seekAll = function(time, keepPlaying)
         applyTransform(entry)
     end
     for _, event in ipairs(S.events) do
-        if event.action == 'transform' then
+        if eventIsActive(event) and event.action == 'transform' then
             applyEvent(event, transformProgress(event, S.time))
-        elseif (event.time or 0) <= S.time then
+        elseif eventIsActive(event) and event.action ~= 'conditional' and
+            (event.time or 0) <= S.time then
             applyEvent(event)
         end
     end
@@ -1885,20 +1906,10 @@ end
 
 local function sortEvents()
     local selected = S.events[S.selectedEvent]
-    local indexed = {}
-    for index, event in ipairs(S.events) do
-        indexed[index] = {event = event, index = index}
-    end
-    table.sort(indexed, function(left, right)
-        local leftTime = left.event.time or 0
-        local rightTime = right.event.time or 0
-        if leftTime == rightTime then return left.index < right.index end
-        return leftTime < rightTime
-    end)
+    Branches.sortEvents(S.events)
     local selectedIndex = 0
-    for index, item in ipairs(indexed) do
-        S.events[index] = item.event
-        if item.event == selected then selectedIndex = index end
+    for index, event in ipairs(S.events) do
+        if event == selected then selectedIndex = index end
     end
     S.selectedEvent = selectedIndex > 0 and selectedIndex or math.min(S.selectedEvent, #S.events)
 end
@@ -2001,7 +2012,7 @@ local function serializeProject()
     local maximumTime = projectDuration()
     for _, event in ipairs(events) do normalizeTransition(event, maximumTime) end
     local project = {
-        version = 15,
+        version = 16,
         language = tLang.getLanguage(),
         baseReference = cloneTable(S.baseReference),
         actors = {},
@@ -2045,10 +2056,17 @@ local function clearActorSlots()
     S.timelineDuration = 0.01
     S.timelineDurationExplicit = false
     S.continueClipsAfterTimeline = false
+    S.conditions = {}
+    S.activeTimelinePath = {'main'}
+    S.activeTimelineSet = {main = true}
 end
 
 local function applyProject(project)
     if type(project) ~= 'table' then error(L('invalid_project')) end
+    if tonumber(project.version) ~= 16 then error(L('invalid_project_version')) end
+    if tonumber(project.duration) == nil or tonumber(project.duration) <= 0 then
+        error(L('validation_duration'))
+    end
     if project.language == 'en' or project.language == 'pt_br' then
         tLang.setLanguage(project.language)
         refreshWindowTitles()
@@ -2092,18 +2110,15 @@ local function applyProject(project)
         loadSavedActor(item.id, item.saved)
     end
     rebuildActorOrder()
-    S.timelineDurationExplicit = tonumber(project.version or 0) >= 7 and tonumber(project.duration) ~= nil
-    if S.timelineDurationExplicit then
-        S.timelineDuration = math.max(0.01, tonumber(project.duration) or 0)
-    else
-        refreshDefaultTimelineDuration()
-    end
+    S.timelineDurationExplicit = true
+    S.timelineDuration = math.max(0.01, tonumber(project.duration) or 0)
     S.baseReference = cloneTable(project.baseReference) or buildBaseReference()
     local anchorActor = project.anchorActor
     local clockActor = project.clockActor
     S.anchorActor = actor(anchorActor) and anchorActor or S.actorOrder[1]
     S.clockActor = actor(clockActor) and clockActor or S.actorOrder[1]
     S.events = cloneTable(project.events or {})
+    S.conditions = {}
     for _, event in ipairs(S.events) do
         normalizeEventDefaults(event)
         if event.action == 'play' or event.action == 'stop' then
@@ -2116,8 +2131,7 @@ local function applyProject(project)
     S.gizmo.axesWorld = nil
     S.clockKey = project.clockKey or ''
     if S.clockKey == '' and actor(S.clockActor) then S.clockKey = actor(S.clockActor).clipKey or '' end
-    if not S.timelineDurationExplicit then refreshDefaultTimelineDuration() end
-    S.timelineDuration = math.max(projectDuration(), maximumEventTime())
+    S.timelineDuration = projectDuration()
     S.continueClipsAfterTimeline = project.continueClipsAfterTimeline == true
     local maximumTime = projectDuration()
     for _, event in ipairs(S.events) do normalizeTransition(event, maximumTime) end
@@ -2177,9 +2191,11 @@ local function validateProject(forExport)
     for _, event in ipairs(S.events) do normalizeEventDefaults(event) end
     if not validateEventIds() then return false end
     local duration = S.timelineDuration
-    if not finite(duration) or duration <= 0 then
+    if not S.timelineDurationExplicit or not finite(duration) or duration <= 0 then
         return fail('validation_duration')
     end
+    local branchesValid, branchError = Branches.validate(S.events, duration)
+    if not branchesValid then return fail(branchError or 'validation_branch_graph') end
 
     local seenActors = {}
     local actorCount = 0
@@ -2225,14 +2241,15 @@ local function validateProject(forExport)
         if type(event.action) ~= 'string' or
             (event.action ~= 'transform' and event.action ~= 'play' and
                 event.action ~= 'stop' and event.action ~= 'stop_all' and
-                event.action ~= 'notify' and event.action ~= 'visibility') then
+                event.action ~= 'notify' and event.action ~= 'visibility' and
+                event.action ~= 'conditional') then
             return fail('validation_event_action', label)
         end
         local time = tonumber(event.time)
         if not checkNumber(time, 'validation_event_time', label) or time < 0 or time > duration then
             return fail('validation_event_time', label)
         end
-        if event.action ~= 'notify' and not actor(event.target) then
+        if event.action ~= 'notify' and event.action ~= 'conditional' and not actor(event.target) then
             return fail('validation_event_target', label)
         end
         if event.action == 'play' or event.action == 'stop' then
@@ -2392,11 +2409,19 @@ local function exportSpec(path)
     end
 end
 
-local function previewDriverSource(projectPath)
+local function previewConditionsSource()
+    local output = {}
+    tUtil.save('previewConditions', cloneTable(S.conditions), output)
+    local source = table.concat(output, '\n')
+    return source:gsub('^previewConditions', 'local previewConditions', 1)
+end
+
+local function previewDriverSource(projectPath, conditionsSource)
     local cameraX, cameraY, cameraZ = cameraPosition()
     local focusX, focusY, focusZ = S.cameraOrbit.fx, S.cameraOrbit.fy, S.cameraOrbit.fz
     local poseExampleActor = S.actorOrder[1] or ''
     return string.format([[
+%s
 local project = dofile(%q)
 local reactionRuntime = require 'interaction_animation_runtime'
 local actors = {}
@@ -2427,6 +2452,7 @@ function onInitScene()
     end
     reactionRuntime.start {
         definition = project,
+        conditions = previewConditions,
         actors = actors,
         callbacks = {
             onStart = function(instance)
@@ -2457,13 +2483,13 @@ end
 function onKeyDown(key)
     if key == mbm.getKeyCode('ESC') then mbm.quit() end
 end
-]], projectPath, cameraX, cameraY, cameraZ, focusX, focusY, focusZ,
+]], conditionsSource, projectPath, cameraX, cameraY, cameraZ, focusX, focusY, focusZ,
         poseExampleActor, poseExampleActor)
 end
 
 local function writePreviewFiles(projectPath, driverPath)
     if not saveLua(projectPath, 'interactionProject', serializeProject(), true) then return false end
-    local driver = previewDriverSource(projectPath)
+    local driver = previewDriverSource(projectPath, previewConditionsSource())
     local file, err = io.open(driverPath, 'w')
     if not file then
         setStatus(tostring(err), true)
@@ -2510,9 +2536,16 @@ local function savePreviewAs()
 end
 
 local function eventLabel(event, index)
+    local timelineLabel = event.timeline and (' [' .. event.timeline .. ']') or ''
+    if event.action == 'conditional' then
+        local identifier = event.id and event.id ~= '' and (' [' .. event.id .. ']') or ''
+        return string.format('%d: %.3fs%s%s %s -> %s / %s', index, event.time or 0,
+            identifier, timelineLabel, L('conditional_event'), event.onTrue or '', event.onFalse or '')
+    end
     if event.action == 'notify' then
         local identifier = event.id and event.id ~= '' and (' [' .. event.id .. ']') or ''
-        return string.format('%d: %.3fs%s %s', index, event.time or 0, identifier, L('notify_event'))
+        return string.format('%d: %.3fs%s%s %s', index, event.time or 0, identifier,
+            timelineLabel, L('notify_event'))
     end
     local targetEntry = actor(event.target)
     local target = targetEntry and actorName(event.target, targetEntry) or string.format(L('actor_default'), 0)
@@ -2528,7 +2561,7 @@ local function eventLabel(event, index)
     else
         timeLabel = string.format('%.3fs', event.time or 0)
     end
-    return string.format('%d: %s%s %s %s', index, timeLabel, identifier, target, action)
+    return string.format('%d: %s%s%s %s %s', index, timeLabel, identifier, timelineLabel, target, action)
 end
 
 local function captureTransformEvent()
@@ -2689,6 +2722,7 @@ end
 local function addEventAtTime(time, target)
     local event = {
         id = nextEventId(),
+        timeline = S.activeTimelinePath[#S.activeTimelinePath] or 'main',
         time = clamp(time or S.time, 0, projectDuration()),
         target = actor(target) and target or S.selectedActor or S.clockActor,
         action = 'transform',
@@ -2753,10 +2787,12 @@ local function updatePlayback(delta)
         S.time = projectDuration()
         reachedTimelineEnd = true
     end
+    refreshActiveTimelinePath(S.time)
     for _, event in ipairs(S.events) do
         local eventTime = event.time or 0
-        if (event.action == 'play' or event.action == 'stop' or event.action == 'stop_all' or
-            event.action == 'visibility') and
+        if eventIsActive(event) and
+            (event.action == 'play' or event.action == 'stop' or event.action == 'stop_all' or
+                event.action == 'visibility') and
             eventTime > previousTime and eventTime <= S.time then
             applyEvent(event)
         end
@@ -2806,7 +2842,7 @@ local function updatePlayback(delta)
     -- animation operations update the selected frame/player state, so the
     -- final object transform must be the last write in the playback pass.
     for _, event in ipairs(S.events) do
-        if event.action == 'transform' then
+        if eventIsActive(event) and event.action == 'transform' then
             applyEvent(event, transformProgress(event, S.time))
         end
     end
@@ -3055,6 +3091,19 @@ local function showEvents()
                 S.modified = true
                 validateEventIds()
             end
+            local timelineNames = Branches.timelineNames(S.events)
+            local timelineNamesIndex = 1
+            for index, name in ipairs(timelineNames) do
+                if name == (event.timeline or 'main') then timelineNamesIndex = index end
+            end
+            tImGui.SetNextItemWidth(210)
+            local timelineChanged, nextTimeline = tImGui.Combo(
+                L('event_timeline'), timelineNamesIndex, timelineNames)
+            if timelineChanged then
+                event.timeline = timelineNames[nextTimeline]
+                S.modified = true
+                seekAll(S.time, false)
+            end
             if Bezier.isTimed(event) then
                 local _, finish = transitionRange(event, projectDuration())
                 tImGui.Text(string.format(L('transition_end_value'), finish))
@@ -3075,7 +3124,7 @@ local function showEvents()
                     setEventTimeToTimeline(event)
                 end
             end
-            if event.action ~= 'notify' then
+            if event.action ~= 'notify' and event.action ~= 'conditional' then
                 local targetIds, targetNames, targetIndex = activeActorIds(), {}, 1
                 for index, id in ipairs(targetIds) do
                     targetNames[index] = actorName(id, actor(id))
@@ -3094,20 +3143,35 @@ local function showEvents()
             tImGui.SetNextItemWidth(210)
             local actionIndex = event.action == 'play' and 2 or
                 event.action == 'stop' and 3 or event.action == 'stop_all' and 4 or
-                event.action == 'notify' and 5 or event.action == 'visibility' and 6 or 1
+                event.action == 'notify' and 5 or event.action == 'visibility' and 6 or
+                event.action == 'conditional' and 7 or 1
             local actionChanged, nextActionIndex = tImGui.Combo(
                 L('event_action'), actionIndex,
                 {L('transform'), L('play'), L('stop_animation'), L('stop_all_animation'),
-                    L('notify_event'), L('visibility')})
+                    L('notify_event'), L('visibility'), L('conditional_event')})
             if actionChanged then
                 event.action = nextActionIndex == 2 and 'play' or
                     nextActionIndex == 3 and 'stop' or
                     nextActionIndex == 4 and 'stop_all' or
                     nextActionIndex == 5 and 'notify' or
-                    nextActionIndex == 6 and 'visibility' or 'transform'
+                    nextActionIndex == 6 and 'visibility' or
+                    nextActionIndex == 7 and 'conditional' or 'transform'
                 if event.action == 'notify' then
                     event.target = nil
                     event.clipKey = ''
+                    event.transition = 'instant'
+                    event.transitionStart = nil
+                    event.transitionEnd = nil
+                    event.duration = nil
+                    event.bezier = nil
+                elseif event.action == 'conditional' then
+                    event.target = nil
+                    event.clipKey = ''
+                    event.playAs = nil
+                    event.layerWeight = nil
+                    event.condition = event.condition or ''
+                    event.onTrue = event.onTrue or ((event.id or 'branch') .. '_true')
+                    event.onFalse = event.onFalse or ((event.id or 'branch') .. '_false')
                     event.transition = 'instant'
                     event.transitionStart = nil
                     event.transitionEnd = nil
@@ -3146,7 +3210,42 @@ local function showEvents()
                 seekAll(S.time, false)
                 showEventHighlight(event)
             end
-            if event.action == 'play' or event.action == 'stop' then
+            if event.action == 'conditional' then
+                tImGui.SetNextItemWidth(210)
+                local conditionChanged, conditionName = tImGui.InputText(
+                    L('condition') .. '##iae_condition_name', event.condition or '')
+                if conditionChanged then
+                    event.condition = conditionName:gsub('[%z\1-\31\127]', '')
+                    S.modified = true
+                    seekAll(S.time, false)
+                end
+                if event.condition and event.condition ~= '' then
+                    local conditionValue = S.conditions[event.condition] == true
+                    local conditionChangedValue = tImGui.Checkbox(
+                        L('condition_value') .. '##iae_condition_value', conditionValue)
+                    if conditionChangedValue ~= conditionValue then
+                        S.conditions[event.condition] = conditionChangedValue
+                        S.modified = true
+                        seekAll(S.time, false)
+                    end
+                end
+                tImGui.SetNextItemWidth(210)
+                local trueChanged, trueTimeline = tImGui.InputText(
+                    L('condition_true_timeline') .. '##iae_condition_true', event.onTrue or '')
+                if trueChanged then
+                    event.onTrue = trueTimeline:gsub('[%z\1-\31\127]', '')
+                    S.modified = true
+                    seekAll(S.time, false)
+                end
+                tImGui.SetNextItemWidth(210)
+                local falseChanged, falseTimeline = tImGui.InputText(
+                    L('condition_false_timeline') .. '##iae_condition_false', event.onFalse or '')
+                if falseChanged then
+                    event.onFalse = falseTimeline:gsub('[%z\1-\31\127]', '')
+                    S.modified = true
+                    seekAll(S.time, false)
+                end
+            elseif event.action == 'play' or event.action == 'stop' then
                 local target = actor(event.target)
                 local clips, names, current = clipList(target), {}, 1
                 for index, clip in ipairs(clips) do names[index] = clip.label; if clip.key == event.clipKey then current = index end end

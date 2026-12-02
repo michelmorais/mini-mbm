@@ -6,11 +6,13 @@ This document records the design decisions for adding conditional branches to
 the Interaction Animation Runtime and for reserving a future playback direction
 field.
 
-The decisions here are planning constraints. They do not implement the feature.
+The decisions here were the implementation constraints for the conditional
+extension. The conditional feature is now implemented in the editor and C++
+runtime; this document remains the design record for the format and migration.
 
 ## Conditional events
 
-`conditional` will be a new interaction event. When the runtime reaches the
+`conditional` is an interaction event. When the runtime reaches the
 event, it reads a boolean condition supplied by gameplay and selects one of two
 event timelines.
 
@@ -19,7 +21,7 @@ later change to the gameplay flag does not change a decision that has already
 been made. Restarting the interaction clears the previous decisions and allows
 the conditions to be checked again.
 
-The planned gameplay API is:
+The implemented gameplay API is:
 
 ```lua
 interaction:setCondition("defended", true)
@@ -37,7 +39,7 @@ runtime.start {
 }
 ```
 
-The editor will provide a way to simulate condition values during preview.
+The editor provides a checkbox to simulate condition values during preview.
 Changing a simulated value should restart or rebuild the preview state so the
 conditional event is evaluated deterministically.
 
@@ -88,38 +90,51 @@ projects:
 - `/home/michel/Ratworks/logic/chomp_eat-interaction.lua`;
 - `/home/michel/Ratworks/logic/terminal-save-rat-interaction.lua`.
 
-## Planned branch model
+## Branch model
 
-Conditional branches should be represented by named timelines or segments,
-rather than by adding a boolean field to every event. A conceptual definition
-may look like this:
+Conditional branches are represented by named timelines. The serialized
+definition keeps one global `events` list; each event identifies the timeline to
+which it belongs. This keeps the existing global-time model while allowing
+nested branches without introducing a second clock structure.
+
+The concrete definition shape is:
 
 ```lua
 {
-    timelines = {
-        main = {
-            events = {
-                {
-                    id = "check_defense",
-                    action = "conditional",
-                    time = 0.8,
-                    condition = "defended",
-                    onTrue = "defended",
-                    onFalse = "killed"
-                }
-            }
+    version = 16,
+    duration = 2.0,
+    events = {
+        {
+            id = "check_defense",
+            timeline = "main",
+            action = "conditional",
+            time = 0.8,
+            condition = "defended",
+            onTrue = "defended",
+            onFalse = "killed"
         },
-        defended = {
-            events = {}
+        {
+            id = "defended_hit",
+            timeline = "defended",
+            action = "notify",
+            time = 1.2
         },
-        killed = {
-            events = {}
+        {
+            id = "killed_hit",
+            timeline = "killed",
+            action = "notify",
+            time = 1.2
         }
     }
 }
 ```
 
-The first implementation should support any practical number and nesting depth
+The implicit root timeline is always named `main`. A timeline name becomes
+known when it appears in an event's `timeline`, `onTrue` or `onFalse` field.
+Empty terminal timelines are valid and finish when the global duration is
+reached.
+
+The implementation supports any practical number and nesting depth
 of branches. There should be no arbitrary limit on the number of conditional
 events or levels of nested conditions.
 
@@ -145,7 +160,7 @@ main -> defended -> finish
      -> killed   -> finish
 ```
 
-The first implementation will not use reconvergence. Each selected branch must
+The implementation does not use reconvergence. Each selected branch must
 continue to its own intended final state. The branch path ends when its final
 timeline finishes.
 
@@ -175,13 +190,12 @@ This default must be deterministic in both the runtime and editor preview.
 ## Callback event context
 
 The runtime is callback-driven, so every dispatched event must include the
-branch context in its event table. The exact field names will be finalized
-during implementation, but the payload must identify at least:
+branch context in its event table. The implemented payload identifies:
 
 - the global event time;
-- the active timeline or branch;
-- the selected branch path, including nested branches;
-- for a conditional event, the condition name, evaluated boolean value and
+- `timeline`, the event timeline;
+- `branchPath`, the selected branch path, including nested branches;
+- for a conditional event, `condition`, `conditionValue` and
   selected destination.
 
 This gives ordinary events enough context for gameplay callbacks and makes a
@@ -198,24 +212,23 @@ When multiple conditional events share the same timestamp, they are processed
 in the stable order authored by the editor. This order is part of the
 serialized event sequence and must not depend on hash-map or filesystem order.
 
-## Implementation order
+## Implementation status
 
-1. Define and validate the conditional timeline format.
-2. Add conditional parsing and forward-only branch execution to the C++ plugin.
-3. Add condition setters/getters and initial condition values to the Lua API.
-4. Update the editor model, branch UI, preview simulation and serialization.
-5. Migrate the two Ratworks interaction projects and their exported modules.
-6. Add runtime, editor and serialization regression tests.
-7. Define and implement `direction` separately only after native negative
-   animation playback is available in the engine; direction is documented in
-   `interaction-animation-runtime.md` but is not part of the current format.
+- Format validation, forward-only branch execution and same-timestamp ordering
+  are implemented.
+- `setCondition`, `getCondition` and initial `conditions` are implemented.
+- Editor branch editing, preview simulation, serialization and explicit global
+  duration are implemented in project version 16.
+- The two Ratworks source projects and their two exported modules were migrated
+  to version 16 with explicit `timeline = "main"` event fields.
+- Runtime and pure editor branch logic smoke checks cover the current workflow.
 
-## Decisions still open for conditional branches
+The callback fields are finalized as `timeline`, `branchPath`, `condition`,
+`conditionValue` and `selectedTimeline`. No conditional branch decisions remain
+open for this extension.
 
-The following items must be resolved before implementation:
-
-1. The exact field names for the active timeline and nested branch path in the
-   callback event table.
-2. Whether a conditional event should expose any additional decision metadata
-   through the `onEvent` callback beyond condition name, value and destination.
+`direction` remains reserved only in `interaction-animation-runtime.md`. It is
+not serialized, exposed by the editor or interpreted by the runtime. It will be
+implemented separately after the engine supports native negative animation
+playback.
 

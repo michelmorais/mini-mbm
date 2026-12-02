@@ -28,10 +28,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstddef>
 #include <limits>
 #include <list>
 #include <string>
+#include <unordered_set>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -79,13 +81,18 @@ enum class ACTION : uint8_t
     STOP_ALL,
     NOTIFY,
     VISIBILITY,
+    CONDITIONAL,
 };
 
 struct EVENT
 {
     std::string id;
+    std::string timeline = "main";
     std::string target;
     std::string clipKey;
+    std::string condition;
+    std::string onTrue;
+    std::string onFalse;
     std::string playAs = "base";
     double layerWeight = 1.0;
     std::string transition = "instant";
@@ -127,6 +134,7 @@ struct DEFINITION
     std::vector<ACTOR_DEFINITION> actors;
     std::unordered_map<std::string, std::size_t> actorIndex;
     std::vector<EVENT> events;
+    std::vector<std::size_t> schedule;
     std::string anchorActor;
     std::string clockActor;
     std::string clockKey;
@@ -310,6 +318,7 @@ const char *actionName(const ACTION action)
         case ACTION::STOP_ALL: return "stop_all";
         case ACTION::NOTIFY: return "notify";
         case ACTION::VISIBILITY: return "visibility";
+        case ACTION::CONDITIONAL: return "conditional";
     }
     return "unknown";
 }
@@ -381,6 +390,9 @@ class INTERACTION_INSTANCE
     bool running = true;
     std::vector<bool> fired;
     std::vector<bool> notified;
+    std::vector<int8_t> conditionResults;
+    std::unordered_map<std::string, bool> conditions;
+    std::vector<std::string> activeTimelinePath;
 
     INTERACTION_RUNTIME_PLUGIN *runtime = nullptr;
     bool destroyedByRuntime = false;
@@ -395,8 +407,9 @@ class INTERACTION_INSTANCE
     void applyTransforms();
     void applyVisibility();
     void rebaseToAnchor(bool applyPosition, bool applyRotation);
-    void applyPlayEvents(double previousTime, double currentTime, bool includeInitial);
-    void notifyEvents(double previousTime, double currentTime, bool includeInitial);
+    void processEvents(double previousTime, double currentTime, bool includeInitial);
+    bool isTimelineActive(const std::string &timeline) const noexcept;
+    void selectTimeline(const EVENT &event, std::size_t eventIndex);
     void resetInstance();
     void finish();
     void callCallback(int reference, const EVENT *event, std::size_t eventIndex);
@@ -431,6 +444,21 @@ void INTERACTION_INSTANCE::initializeAxes()
     axes[0] = row(matrix, 0);
     axes[1] = row(matrix, 1);
     axes[2] = row(matrix, 2);
+}
+
+bool INTERACTION_INSTANCE::isTimelineActive(const std::string &timeline) const noexcept
+{
+    return std::find(activeTimelinePath.begin(), activeTimelinePath.end(), timeline) !=
+        activeTimelinePath.end();
+}
+
+void INTERACTION_INSTANCE::selectTimeline(const EVENT &event, const std::size_t eventIndex)
+{
+    const bool value = conditions.find(event.condition) != conditions.end() &&
+        conditions.at(event.condition);
+    conditionResults[eventIndex] = value ? 1 : 0;
+    const std::string &selected = value ? event.onTrue : event.onFalse;
+    if (!isTimelineActive(selected)) activeTimelinePath.push_back(selected);
 }
 
 void INTERACTION_INSTANCE::playClip(ACTOR_INSTANCE &actor, const std::string &key,
@@ -590,6 +618,7 @@ void INTERACTION_INSTANCE::applyTransforms()
     for (const EVENT &event : definition.events)
     {
         if (event.action != ACTION::TRANSFORM) continue;
+        if (!isTimelineActive(event.timeline)) continue;
         const auto found = actorIndex.find(event.target);
         if (found == actorIndex.end()) continue;
         const double parameter = transitionParameter(event, time);
@@ -639,7 +668,8 @@ void INTERACTION_INSTANCE::applyVisibility()
     }
     for (const EVENT &event : definition.events)
     {
-        if (event.action != ACTION::VISIBILITY || event.time > time) continue;
+        if (event.action != ACTION::VISIBILITY || event.time > time ||
+            !isTimelineActive(event.timeline)) continue;
         const auto found = actorIndex.find(event.target);
         if (found != actorIndex.end())
         {
@@ -705,28 +735,60 @@ void INTERACTION_INSTANCE::rebaseToAnchor(const bool applyPosition,
     applyVisibility();
 }
 
-void INTERACTION_INSTANCE::applyPlayEvents(const double previousTime, const double currentTime,
-                                           const bool includeInitial)
+void INTERACTION_INSTANCE::processEvents(const double previousTime, const double currentTime,
+                                         const bool includeInitial)
 {
-    for (std::size_t index = 0; index < definition.events.size(); ++index)
+    bool repeat = true;
+    while (repeat)
     {
-        const EVENT &event = definition.events[index];
-        if ((event.action != ACTION::PLAY && event.action != ACTION::STOP &&
-             event.action != ACTION::STOP_ALL) || fired[index]) continue;
-        const bool reached = includeInitial ? event.time <= currentTime
-            : event.time > previousTime && event.time <= currentTime;
-        if (!reached) continue;
-        const auto found = actorIndex.find(event.target);
-        if (found != actorIndex.end())
+        repeat = false;
+        for (const std::size_t index : definition.schedule)
         {
-            if (event.action == ACTION::PLAY)
-                playClip(actors[found->second], event.clipKey, event.playAs, event.layerWeight);
-            else if (event.action == ACTION::STOP)
-                stopClip(actors[found->second], event.clipKey, event.playAs);
-            else
-                stopAllClips(actors[found->second]);
+            const EVENT &event = definition.events[index];
+            if (!isTimelineActive(event.timeline)) continue;
+            const double triggerTime = eventTriggerTime(event);
+            const bool reached = includeInitial ? triggerTime <= currentTime
+                : triggerTime > previousTime && triggerTime <= currentTime;
+            if (!reached) continue;
+
+            if (event.action == ACTION::CONDITIONAL)
+            {
+                if (fired[index]) continue;
+                selectTimeline(event, index);
+                fired[index] = true;
+                repeat = true;
+                if (!notified[index])
+                {
+                    notified[index] = true;
+                    callCallback(onEventReference, &event, index);
+                }
+                continue;
+            }
+
+            if ((event.action == ACTION::PLAY || event.action == ACTION::STOP ||
+                 event.action == ACTION::STOP_ALL) && !fired[index])
+            {
+                const auto found = actorIndex.find(event.target);
+                if (found != actorIndex.end())
+                {
+                    if (event.action == ACTION::PLAY)
+                        playClip(actors[found->second], event.clipKey, event.playAs, event.layerWeight);
+                    else if (event.action == ACTION::STOP)
+                        stopClip(actors[found->second], event.clipKey, event.playAs);
+                    else
+                        stopAllClips(actors[found->second]);
+                }
+                fired[index] = true;
+                repeat = true;
+            }
+
+            if (!notified[index])
+            {
+                notified[index] = true;
+                repeat = true;
+                callCallback(onEventReference, &event, index);
+            }
         }
-        fired[index] = true;
     }
 }
 
@@ -741,6 +803,7 @@ void INTERACTION_INSTANCE::callCallback(const int reference, const EVENT *event,
     {
         lua_newtable(lua);
         lua_pushstring(lua, event->id.c_str()); lua_setfield(lua, -2, "id");
+        lua_pushstring(lua, event->timeline.c_str()); lua_setfield(lua, -2, "timeline");
         pushLuaNumber(lua, event->time); lua_setfield(lua, -2, "time");
         lua_pushstring(lua, actionName(event->action)); lua_setfield(lua, -2, "action");
         lua_pushstring(lua, event->target.c_str()); lua_setfield(lua, -2, "target");
@@ -760,6 +823,25 @@ void INTERACTION_INSTANCE::callCallback(const int reference, const EVENT *event,
         pushLuaNumber(lua, event->sy); lua_setfield(lua, -2, "sy");
         pushLuaNumber(lua, event->sz); lua_setfield(lua, -2, "sz");
         lua_pushboolean(lua, event->visible); lua_setfield(lua, -2, "visible");
+        lua_newtable(lua);
+        for (std::size_t pathIndex = 0; pathIndex < activeTimelinePath.size(); ++pathIndex)
+        {
+            lua_pushstring(lua, activeTimelinePath[pathIndex].c_str());
+            lua_rawseti(lua, -2, static_cast<lua_Integer>(pathIndex + 1));
+        }
+        lua_setfield(lua, -2, "branchPath");
+        if (event->action == ACTION::CONDITIONAL)
+        {
+            lua_pushstring(lua, event->condition.c_str());
+            lua_setfield(lua, -2, "condition");
+            const bool conditionValue = eventIndex < conditionResults.size() &&
+                conditionResults[eventIndex] == 1;
+            lua_pushboolean(lua, conditionValue);
+            lua_setfield(lua, -2, "conditionValue");
+            const std::string &selectedTimeline = conditionValue ? event->onTrue : event->onFalse;
+            lua_pushstring(lua, selectedTimeline.c_str());
+            lua_setfield(lua, -2, "selectedTimeline");
+        }
         if (event->transition == "bezier")
         {
             lua_newtable(lua);
@@ -809,22 +891,6 @@ void INTERACTION_INSTANCE::pushInstanceTable()
     lua_remove(lua, -2);
 }
 
-void INTERACTION_INSTANCE::notifyEvents(const double previousTime, const double currentTime,
-                                        const bool includeInitial)
-{
-    for (std::size_t index = 0; index < definition.events.size(); ++index)
-    {
-        const EVENT &event = definition.events[index];
-        if (notified[index]) continue;
-        const double triggerTime = eventTriggerTime(event);
-        const bool reached = includeInitial ? triggerTime <= currentTime
-            : triggerTime > previousTime && triggerTime <= currentTime;
-        if (!reached) continue;
-        notified[index] = true;
-        callCallback(onEventReference, &event, index);
-    }
-}
-
 void INTERACTION_INSTANCE::resetInstance()
 {
     for (ACTOR_INSTANCE &actor : actors)
@@ -837,6 +903,9 @@ void INTERACTION_INSTANCE::resetInstance()
     time = 0.0;
     fired.assign(definition.events.size(), false);
     notified.assign(definition.events.size(), false);
+    conditionResults.assign(definition.events.size(), -1);
+    activeTimelinePath.clear();
+    activeTimelinePath.push_back("main");
     finished = false;
     running = true;
     for (ACTOR_INSTANCE &actor : actors)
@@ -845,8 +914,7 @@ void INTERACTION_INSTANCE::resetInstance()
         if (actor.definition.id == definition.clockActor) key = definition.clockKey;
         if (!key.empty()) playClip(actor, key, "base", 1.0);
     }
-    applyPlayEvents(-0.0001, 0.0, true);
-    notifyEvents(-0.0001, 0.0, true);
+    processEvents(-0.0001, 0.0, true);
     applyTransforms();
     applyVisibility();
 }
@@ -871,8 +939,7 @@ void INTERACTION_INSTANCE::update(const double delta)
     const double previousTime = time;
     const double amount = std::max(0.0, delta);
     time = std::min(definition.duration, previousTime + amount);
-    applyPlayEvents(previousTime, time, false);
-    notifyEvents(previousTime, time, false);
+    processEvents(previousTime, time, false);
     applyTransforms();
     applyVisibility();
     callUpdateCallback(amount);
@@ -1151,8 +1218,12 @@ void parseEvent(lua_State *lua, const int table, const double duration, EVENT &e
     else if (action == "stop_all") event.action = ACTION::STOP_ALL;
     else if (action == "notify") event.action = ACTION::NOTIFY;
     else if (action == "visibility") event.action = ACTION::VISIBILITY;
+    else if (action == "conditional") event.action = ACTION::CONDITIONAL;
     else luaL_error(lua, "Unknown interaction event action: %s", action.c_str());
     event.id = stringField(lua, table, "id");
+    event.timeline = stringField(lua, table, "timeline", "main");
+    if (event.timeline.empty())
+        luaL_error(lua, "Interaction event '%s' has an empty timeline", event.id.c_str());
     event.target = stringField(lua, table, "target");
     event.clipKey = stringField(lua, table, "clipKey");
     event.playAs = stringField(lua, table, "playAs", "base");
@@ -1210,6 +1281,14 @@ void parseEvent(lua_State *lua, const int table, const double duration, EVENT &e
     }
     if (event.action == ACTION::VISIBILITY)
         event.visible = booleanField(lua, table, "visible", true);
+    if (event.action == ACTION::CONDITIONAL)
+    {
+        event.condition = stringField(lua, table, "condition");
+        event.onTrue = stringField(lua, table, "onTrue");
+        event.onFalse = stringField(lua, table, "onFalse");
+        if (event.condition.empty() || event.onTrue.empty() || event.onFalse.empty())
+            luaL_error(lua, "Interaction conditional event '%s' is incomplete", event.id.c_str());
+    }
 }
 
 DEFINITION parseDefinition(lua_State *lua, const int table)
@@ -1217,6 +1296,9 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
     DEFINITION definition;
     const int definitionTable = lua_absindex(lua, table);
     luaL_checktype(lua, definitionTable, LUA_TTABLE);
+    const double version = numberField(lua, definitionTable, "version", -1.0);
+    if (version != 16.0)
+        luaL_error(lua, "Unsupported interaction definition version: %g", version);
     lua_getfield(lua, definitionTable, "actors");
     const int actorsTable = lua_absindex(lua, -1);
     luaL_checktype(lua, actorsTable, LUA_TTABLE);
@@ -1283,24 +1365,23 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
         lua, definitionTable, "continueClipsAfterTimeline", false);
     const double requestedDuration = numberField(
         lua, definitionTable, "duration", -1.0);
+    if (requestedDuration <= 0.0 || !std::isfinite(requestedDuration))
+        luaL_error(lua, "Interaction definition requires a finite positive duration");
     lua_getfield(lua, definitionTable, "events");
     const int eventsTable = lua_absindex(lua, -1);
     if (!lua_isnil(lua, eventsTable)) luaL_checktype(lua, eventsTable, LUA_TTABLE);
     const std::size_t eventCount = lua_istable(lua, eventsTable) ? lua_rawlen(lua, eventsTable) : 0;
-    double maximumEventTime = 0.0;
     for (std::size_t index = 1; index <= eventCount; ++index)
     {
         lua_rawgeti(lua, eventsTable, static_cast<lua_Integer>(index));
         luaL_checktype(lua, -1, LUA_TTABLE);
         EVENT event;
         parseEvent(lua, -1, std::numeric_limits<double>::infinity(), event);
-        maximumEventTime = std::max(maximumEventTime, event.time);
         definition.events.push_back(std::move(event));
         lua_pop(lua, 1);
     }
     lua_pop(lua, 1);
-    definition.duration = requestedDuration >= 0.0 ? requestedDuration : maximumEventTime;
-    if (definition.duration <= 0.0) definition.duration = std::numeric_limits<double>::infinity();
+    definition.duration = requestedDuration;
     if (findActor(definition, definition.anchorActor) == std::numeric_limits<std::size_t>::max())
         luaL_error(lua, "Interaction anchor actor does not exist: %s", definition.anchorActor.c_str());
     if (findActor(definition, definition.clockActor) == std::numeric_limits<std::size_t>::max())
@@ -1310,6 +1391,69 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
         const std::size_t clockIndex = findActor(definition, definition.clockActor);
         definition.clockKey = definition.actors[clockIndex].clipKey;
     }
+    std::unordered_set<std::string> timelines;
+    timelines.insert("main");
+    for (const EVENT &event : definition.events)
+    {
+        timelines.insert(event.timeline);
+        if (event.action == ACTION::CONDITIONAL)
+        {
+            timelines.insert(event.onTrue);
+            timelines.insert(event.onFalse);
+        }
+    }
+
+    std::unordered_map<std::string, double> timelineEntryTime;
+    std::unordered_set<std::string> visitedTimelines;
+    std::vector<std::string> pendingTimelines{"main"};
+    while (!pendingTimelines.empty())
+    {
+        const std::string timeline = pendingTimelines.back();
+        pendingTimelines.pop_back();
+        if (!visitedTimelines.insert(timeline).second) continue;
+        const auto parent = timelineEntryTime.find(timeline);
+        const double entryTime = parent == timelineEntryTime.end() ? 0.0 : parent->second;
+        const EVENT *conditional = nullptr;
+        for (const EVENT &event : definition.events)
+        {
+            if (event.timeline != timeline) continue;
+            if (event.time < entryTime || event.time > definition.duration)
+                luaL_error(lua, "Interaction event '%s' is outside timeline '%s'",
+                           event.id.c_str(), timeline.c_str());
+            if (event.action != ACTION::CONDITIONAL) continue;
+            if (conditional)
+                luaL_error(lua, "Timeline '%s' has more than one conditional event",
+                           timeline.c_str());
+            conditional = &event;
+            const char *destinations[2] = {event.onTrue.c_str(), event.onFalse.c_str()};
+            for (const char *destination : destinations)
+            {
+                if (std::string(destination) == timeline ||
+                    destination == std::string("main"))
+                    luaL_error(lua, "Interaction timeline graph contains a cycle");
+                if (visitedTimelines.find(destination) != visitedTimelines.end() ||
+                    timelineEntryTime.find(destination) != timelineEntryTime.end())
+                    luaL_error(lua, "Interaction timeline '%s' has multiple incoming branches or a cycle",
+                               destination);
+                timelineEntryTime.emplace(destination, event.time);
+                pendingTimelines.emplace_back(destination);
+            }
+        }
+        if (conditional)
+        {
+            for (const EVENT &event : definition.events)
+            {
+                if (event.timeline == timeline && &event != conditional &&
+                    event.time >= conditional->time)
+                    luaL_error(lua, "Timeline '%s' continues after its conditional event",
+                               timeline.c_str());
+            }
+        }
+    }
+
+    if (visitedTimelines.size() != timelines.size())
+        luaL_error(lua, "Interaction definition contains an unreachable timeline");
+
     for (EVENT &event : definition.events)
     {
         if (event.time > definition.duration ||
@@ -1345,6 +1489,20 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
                 luaL_error(lua, "Interaction event '%s' has an invalid layerWeight", event.id.c_str());
         }
     }
+    for (std::size_t index = 0; index < definition.events.size(); ++index)
+        definition.schedule.push_back(index);
+    std::stable_sort(definition.schedule.begin(), definition.schedule.end(),
+        [&definition](const std::size_t left, const std::size_t right)
+        {
+            const EVENT &leftEvent = definition.events[left];
+            const EVENT &rightEvent = definition.events[right];
+            if (leftEvent.time != rightEvent.time)
+                return leftEvent.time < rightEvent.time;
+            const bool leftConditional = leftEvent.action == ACTION::CONDITIONAL;
+            const bool rightConditional = rightEvent.action == ACTION::CONDITIONAL;
+            if (leftConditional != rightConditional) return leftConditional;
+            return left < right;
+        });
     return definition;
 }
 
@@ -1461,6 +1619,25 @@ int onInstanceStop(lua_State *lua)
     return 1;
 }
 
+int onInstanceSetConditionLua(lua_State *lua)
+{
+    INTERACTION_INSTANCE *instance = getInstance(lua);
+    const char *name = luaL_checkstring(lua, 2);
+    luaL_checktype(lua, 3, LUA_TBOOLEAN);
+    instance->conditions[name] = lua_toboolean(lua, 3) != 0;
+    lua_pushvalue(lua, 1);
+    return 1;
+}
+
+int onInstanceGetConditionLua(lua_State *lua)
+{
+    INTERACTION_INSTANCE *instance = getInstance(lua);
+    const char *name = luaL_checkstring(lua, 2);
+    const auto found = instance->conditions.find(name);
+    lua_pushboolean(lua, found != instance->conditions.end() && found->second);
+    return 1;
+}
+
 int onInstanceIsFinished(lua_State *lua)
 {
     lua_pushboolean(lua, getInstance(lua)->isFinished());
@@ -1526,6 +1703,21 @@ int onStartInteractionLua(lua_State *lua)
     else luaL_checktype(lua, bindingsTable, LUA_TTABLE);
     auto *instance = new INTERACTION_INSTANCE(lua, plugin);
     instance->definition = std::move(definition);
+    lua_getfield(lua, config, "conditions");
+    if (!lua_isnil(lua, -1))
+    {
+        const int conditions = lua_absindex(lua, -1);
+        luaL_checktype(lua, conditions, LUA_TTABLE);
+        lua_pushnil(lua);
+        while (lua_next(lua, conditions) != 0)
+        {
+            const char *name = luaL_checkstring(lua, -2);
+            luaL_checktype(lua, -1, LUA_TBOOLEAN);
+            instance->conditions[name] = lua_toboolean(lua, -1) != 0;
+            lua_pop(lua, 1);
+        }
+    }
+    lua_pop(lua, 1);
     instance->actors.reserve(instance->definition.actors.size());
     for (const ACTOR_DEFINITION &actorDefinition : instance->definition.actors)
     {
@@ -1602,6 +1794,8 @@ int onStartInteractionLua(lua_State *lua)
     lua_newtable(lua);
     lua_pushcfunction(lua, onInstanceRestart); lua_setfield(lua, -2, "restart");
     lua_pushcfunction(lua, onInstanceStop); lua_setfield(lua, -2, "stop");
+    lua_pushcfunction(lua, onInstanceSetConditionLua); lua_setfield(lua, -2, "setCondition");
+    lua_pushcfunction(lua, onInstanceGetConditionLua); lua_setfield(lua, -2, "getCondition");
     lua_pushcfunction(lua, onInstanceIsFinished); lua_setfield(lua, -2, "isFinished");
     lua_pushcfunction(lua, onInstanceGetActorPoseLua); lua_setfield(lua, -2, "getActorPose");
     lua_pushcfunction(lua, onInstanceRebaseToAnchorLua); lua_setfield(lua, -2, "rebaseToAnchor");
