@@ -45,6 +45,7 @@ local Material = require 'mesh_frame_material'
 local MeshTransform = require 'mesh_debug_transform'
 local BinaryImport = {}
 BinaryImport.Boundaries = require 'mesh_frame_boundaries'
+BinaryImport.Capture = require 'mesh_frame_capture'
 local State
 
 local function instanceSubset(instance)
@@ -911,6 +912,7 @@ importedInstance = function(instance)
     if type(origin) ~= 'table' or type(origin.path) ~= 'string' then return false end
     if origin.group == 'base' then return false end
     local group = tostring(origin.group or '')
+    if group:match('^capture:') then return false end
     if group:match('^mesh:') or group:match('^subset:') then return true end
     return tonumber(instanceFrame(instance)) ~= tonumber(origin.frame) or
         tonumber(instanceSubset(instance)) ~= tonumber(origin.subset)
@@ -1761,6 +1763,69 @@ rebuildPrimitiveDraftPreview = function()
     return true
 end
 
+BinaryImport.ensureCaptureInstances = function(sourcePath, captureIndex, captureResult)
+    local operation = State.project.captures[captureIndex]
+    if not operation or not captureResult then return end
+    for _, subset in ipairs(captureResult.created or {}) do
+        local destinationFrame = operation.destinationFrame or operation.frame
+        local instance = Model.findInstance(State.project, destinationFrame, subset)
+        if not instance then
+            instance = Model.newInstance(destinationFrame, subset)
+            instance.origin = {
+                path = sourcePath,
+                frame = destinationFrame,
+                subset = subset,
+                group = 'capture:' .. tostring(captureIndex),
+            }
+            State.project.instances[#State.project.instances + 1] = instance
+        end
+    end
+end
+
+BinaryImport.clearCaptureInstances = function()
+    local retained = {}
+    for _, instance in ipairs(State.project.instances or {}) do
+        local group = tostring(instance.origin and instance.origin.group or '')
+        if not group:match('^capture:') then retained[#retained + 1] = instance end
+    end
+    State.project.instances = retained
+end
+
+BinaryImport.applyCaptures = function(asset, sourcePath, syncInstances)
+    local captures = Model.ensureCaptures(State.project)
+    for index, operation in ipairs(captures) do
+        if operation.sourcePath == sourcePath then
+            local okAnalysis, analysis, analysisError = dpCall(BinaryImport.Capture.analyze,
+                asset, operation, dpCall)
+            if not okAnalysis or not analysis then
+                return false, tostring(analysisError or analysis or L('mfe_capture_analysis_failed'))
+            end
+            local selected
+            if operation.auto then
+                selected = analysis.algorithms[1] and analysis.algorithms[1].resolved
+            else
+                for _, algorithm in ipairs(analysis.algorithms or {}) do
+                    if algorithm.id == operation.algorithm then selected = algorithm.resolved; break end
+                end
+            end
+            if not selected or not selected.groups or #selected.groups == 0 or selected.faces <= 0 then
+                return false, L('mfe_capture_no_faces')
+            end
+            local okApply, result, applyError = dpCall(BinaryImport.Capture.apply,
+                asset, selected, dpCall)
+            if not okApply or not result then
+                local message = applyError == 'capture_weights_failed' and L('capture_weights_failed') or
+                    applyError or result or L('mfe_capture_apply_failed')
+                return false, tostring(message)
+            end
+            operation.resultFaces = result.faces
+            operation.resultSubsets = result.subsets
+            if syncInstances then BinaryImport.ensureCaptureInstances(sourcePath, index, result) end
+        end
+    end
+    return true
+end
+
 local function loadSource(path, resetSelection, resetOperations, fitCamera)
     local sourcePath = path
     local directory = sourcePath:match('^(.*)[/\\]')
@@ -1796,6 +1861,7 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
         State.project.operations = {}
         State.project.normals = Model.newNormals()
         State.project.uv = Model.newUvs()
+        State.project.captures = Model.newCaptures()
         State.project.instances = {}
     end
     local applied, applyError = dpCall(function()
@@ -1805,6 +1871,11 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
     if not applied then
         asset = nil
         return false, tostring(applyError or L('mfe_load_failed'))
+    end
+    local capturesApplied, capturesError = dpCall(BinaryImport.applyCaptures, asset, sourcePath, true)
+    if not capturesApplied then
+        asset = nil
+        return false, tostring(capturesError or L('mfe_capture_apply_failed'))
     end
     local sourceInfoOk, sourceInfo = dpCall(function()
         return meshDebug:getInfo(sourcePath)
@@ -1836,8 +1907,9 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
     end
     local previewPath = sourcePath
     local temporaryPath
-    if materialChanged or boundariesChanged or #(State.project.operations or {}) > 0 or normalPreviewChanged() or
-            uvPreviewChanged() or texturePreviewChanged() then
+    if materialChanged or boundariesChanged or #(State.project.operations or {}) > 0 or
+            #(State.project.captures or {}) > 0 or normalPreviewChanged() or uvPreviewChanged() or
+            texturePreviewChanged() then
         previewPath, applyError = saveAssetPreview(asset)
         if not previewPath then
             asset = nil
@@ -1919,8 +1991,9 @@ local function normalTargetRef(frame, subset)
             kind = 'imported',
         }
     end
-    local sourceFrame = origin and origin.group == 'base' and origin.frame or frame
-    local sourceSubset = origin and origin.group == 'base' and origin.subset or subset
+    local captureOrigin = origin and tostring(origin.group or ''):match('^capture:') ~= nil
+    local sourceFrame = origin and (origin.group == 'base' or captureOrigin) and origin.frame or frame
+    local sourceSubset = origin and (origin.group == 'base' or captureOrigin) and origin.subset or subset
     return {
         instance = instance,
         asset = State.asset,
@@ -1929,7 +2002,7 @@ local function normalTargetRef(frame, subset)
         sourcePath = State.project.sourcePath,
         sourceFrame = sourceFrame,
         sourceSubset = sourceSubset,
-        kind = 'base',
+        kind = origin and origin.group == 'base' and 'base' or 'capture',
     }
 end
 
@@ -2738,6 +2811,7 @@ local function hasPendingBinaryUpdate()
     end
     if not State.binaryMaterial or not Material.equal(projectMaterial(), State.binaryMaterial) then return true end
     if #(State.project.operations or {}) > 0 then return true end
+    if #(State.project.captures or {}) > 0 then return true end
     if normalPreviewChanged() then return true end
     if uvPreviewChanged() then return true end
     if texturePreviewChanged() then return true end
@@ -2942,6 +3016,7 @@ local function buildPrimitiveOnlyBinary()
 
     State.project.sourcePath = outputPath
     State.project.operations = {}
+    State.project.captures = Model.newCaptures()
     State.project.instances = {}
     State.frameMergeSelection = {}
     State.pendingBinaryOutputPath = nil
@@ -2979,6 +3054,9 @@ local function updateBinary()
         end
         working:setMaterial(Material.copy(projectMaterial()))
         Operations.applyAll(working, State.project.operations)
+        local capturesApplied, capturesError = BinaryImport.applyCaptures(working,
+            State.project.sourcePath, false)
+        if not capturesApplied then return false, capturesError or L('mfe_capture_apply_failed') end
         applyProjectNormals(working, State.project.sourcePath, 'base')
         applyProjectUvs(working, State.project.sourcePath, 'base')
         applyProjectTextures(working, State.project.sourcePath, 'base')
@@ -3182,6 +3260,7 @@ local function updateBinary()
 
     State.project.sourcePath = outputPath
     State.project.operations = {}
+    State.project.captures = Model.newCaptures()
     State.project.instances = {}
     State.frameMergeSelection = {}
     State.pendingBinaryOutputPath = nil
@@ -3536,6 +3615,11 @@ local function openWorktree(key, label)
         end
         if State.openWorktree == 'boundaries' and nextWorktree ~= 'boundaries' then
             BinaryImport.Boundaries.destroy(State.boundaryVisual)
+        end
+        if State.openWorktree == 'capture' and nextWorktree ~= 'capture' then
+            BinaryImport.CaptureVisual.destroy()
+            State.capture.active = false
+            State.capture.analysis = nil
         end
         if nextWorktree == 'transform' then
             normalizeSelection()
@@ -4685,6 +4769,249 @@ showBoundariesWorktree = function()
     tImGui.TreePop()
 end
 
+BinaryImport.CaptureVisual = BinaryImport.CaptureVisual or {}
+BinaryImport.CaptureVisual.destroy = function()
+    local visual = State.captureVisual
+    if not visual then return end
+    if visual.shape then visual.shape:destroy(); visual.shape = nil end
+    if visual.line then visual.line:destroy(); visual.line = nil end
+    visual.key = nil
+end
+
+BinaryImport.CaptureVisual.rebuild = function(volume)
+    local visual = State.captureVisual
+    if not visual or not volume then return end
+    local key = string.format('%s:%.6f:%.6f:%.6f:%.6f:%.6f:%.6f', volume.type,
+        volume.x, volume.y, volume.z, volume.width, volume.height, volume.depth)
+    if visual.key == key and visual.shape and visual.line then return end
+    BinaryImport.CaptureVisual.destroy()
+    local vertices
+    if volume.type == 'cube' then
+        vertices = BinaryImport.Capture.cubeGeometry(volume.width, volume.height, volume.depth)
+    else
+        vertices = select(1, BinaryImport.Capture.volumeGeometry(volume))
+    end
+    visual.shape = shape:new('3d', volume.x, volume.y, volume.z)
+    visual.shape:create(BinaryImport.Capture.doubleSided(vertices), nil, 'mesh_frame_capture_volume')
+    visual.shape:setColor(1, 0.65, 0.05, 0.12)
+    visual.shape.alwaysRender = true
+    visual.line = line:new('3d', volume.x, volume.y, volume.z)
+    if volume.type == 'cube' then
+        visual.line:drawBounding(visual.shape, false)
+    else
+        local _, curvedLines = BinaryImport.Capture.volumeGeometry(volume)
+        for _, points in ipairs(curvedLines or {}) do visual.line:add(points) end
+    end
+    visual.line:setColor(1, 0.75, 0.1, 1)
+    visual.line.alwaysRender = true
+    visual.key = key
+end
+
+BinaryImport.CaptureVisual.pointOnViewPlane = function(x, y, volume)
+    local ok, ox, oy, oz, dx, dy, dz = dpCall(mbm.getPickRay, x, y)
+    if not ok then return nil end
+    local camera = State.project.viewport
+    local cameraX = camera.focusX + camera.distance * math.cos(camera.elevation) * math.sin(camera.azimuth)
+    local cameraY = camera.focusY + camera.distance * math.sin(camera.elevation)
+    local cameraZ = camera.focusZ + camera.distance * math.cos(camera.elevation) * math.cos(camera.azimuth)
+    local nx, ny, nz = volume.x - cameraX, volume.y - cameraY, volume.z - cameraZ
+    local length = math.sqrt(nx * nx + ny * ny + nz * nz)
+    if length < 1e-6 then return nil end
+    nx, ny, nz = nx / length, ny / length, nz / length
+    local denominator = dx * nx + dy * ny + dz * nz
+    if math.abs(denominator) < 1e-8 then return nil end
+    local distance = ((volume.x - ox) * nx + (volume.y - oy) * ny + (volume.z - oz) * nz) / denominator
+    if distance < 0 then return nil end
+    return ox + dx * distance, oy + dy * distance, oz + dz * distance
+end
+
+showCaptureWorktree = function()
+    local isOpen = openWorktree('capture', L('mfe_capture_worktree') .. '##mfeCaptureWorktree')
+    if not isOpen then
+        BinaryImport.CaptureVisual.destroy()
+        return
+    end
+    if not State.asset or State.project.sourcePath == '' then
+        BinaryImport.CaptureVisual.destroy()
+        tImGui.TextWrapped(L('mfe_capture_source_required'))
+        tImGui.TreePop()
+        return
+    end
+    local target = normalSelectedTarget()
+    if not target or target.kind ~= 'base' then
+        BinaryImport.CaptureVisual.destroy()
+        tImGui.TextWrapped(L('mfe_capture_base_only'))
+        tImGui.TreePop()
+        return
+    end
+    local capture = State.capture
+    local volume = capture.volume
+    tImGui.TextWrapped(L('mfe_capture_hint'))
+    tImGui.PushItemWidth(180)
+    local types = {'cube', 'sphere', 'cylinder'}
+    local typeIndex = volume.type == 'sphere' and 2 or volume.type == 'cylinder' and 3 or 1
+    local changedType, nextType = tImGui.Combo(L('capture_volume_cube') .. '##mfeCaptureVolume', typeIndex,
+        {L('capture_volume_cube'), L('capture_volume_sphere'), L('capture_volume_cylinder')})
+    if changedType then
+        volume.type = types[nextType]
+        capture.analysis = nil
+        BinaryImport.CaptureVisual.rebuild(volume)
+    end
+    local active = tImGui.Checkbox(L('mfe_capture_start') .. '##mfeCaptureStart', capture.active == true)
+    if active ~= (capture.active == true) then
+        capture.active = active
+        capture.analysis = nil
+        if active then
+            local bounds = boundsOfAsset(target.asset, target.sourceFrame, target.sourceSubset)
+            if bounds then
+                volume.x, volume.y, volume.z = bounds.centerX, bounds.centerY, bounds.centerZ
+                volume.width = math.max((bounds.maxX - bounds.minX) * 0.25, 0.01)
+                volume.height = math.max((bounds.maxY - bounds.minY) * 0.25, 0.01)
+                volume.depth = math.max((bounds.maxZ - bounds.minZ) * 0.25, 0.01)
+            end
+            BinaryImport.CaptureVisual.rebuild(volume)
+        else
+            local operation = BinaryImport.Capture.newOperation(target.sourceFrame, target.sourceSubset, volume,
+                target.destinationFrame)
+            operation.sourcePath = State.project.sourcePath
+            local ok, analysis, errorMessage = dpCall(BinaryImport.Capture.analyze,
+                target.asset, operation, dpCall)
+            capture.analysis = ok and analysis or nil
+            if not capture.analysis then setWarningStatus(errorMessage or L('mfe_capture_analysis_failed')) end
+            BinaryImport.CaptureVisual.destroy()
+        end
+    end
+    local function captureInput(field, label)
+        local changed, value = tImGui.DragFloat(label .. '##mfeCapture' .. field, volume[field], 1, 0.01, 0, '%.2f')
+        if changed then volume[field] = value; capture.analysis = nil; BinaryImport.CaptureVisual.rebuild(volume) end
+    end
+    if capture.active then
+        captureInput('x', 'X'); captureInput('y', 'Y'); captureInput('z', 'Z')
+        captureInput('width', L('mfe_capture_width')); captureInput('height', L('mfe_capture_height'))
+        captureInput('depth', L('mfe_capture_depth'))
+        BinaryImport.CaptureVisual.rebuild(volume)
+    end
+    tImGui.PopItemWidth()
+
+    if not capture.active then
+        tImGui.Separator()
+        tImGui.Text(L('capture_auto'))
+        capture.autoMode = capture.autoMode or 'edges'
+        local autoModes = {'indices', 'vertices', 'edges'}
+        local autoIndex = capture.autoMode == 'indices' and 1 or capture.autoMode == 'vertices' and 2 or 3
+        local changedMode, nextMode = tImGui.Combo(L('capture_auto_connectivity') .. '##mfeCaptureAutoMode', autoIndex,
+            {L('capture_auto_indices'), L('capture_auto_vertices'), L('capture_auto_edges')})
+        if changedMode then capture.autoMode = autoModes[nextMode]; capture.analysis = nil end
+        local changedTolerance, tolerance = tImGui.InputFloat(L('capture_auto_tolerance') .. '##mfeCaptureTolerance',
+            capture.tolerance or 0, 0, 0, '%.6f', 0)
+        if changedTolerance then capture.tolerance = math.max(0, tolerance); capture.analysis = nil end
+        local changedMin, minFaces = tImGui.InputInt(L('capture_auto_min_faces') .. '##mfeCaptureMinFaces',
+            capture.minFaces or 1, 1, 10, 0)
+        if changedMin then capture.minFaces = math.max(1, minFaces); capture.analysis = nil end
+        if tImGui.Button(L('mfe_capture_auto_run') .. '##mfeCaptureAutoRun') then
+            local operation = BinaryImport.Capture.newOperation(target.sourceFrame, target.sourceSubset, volume,
+                target.destinationFrame)
+            operation.sourcePath = State.project.sourcePath
+            operation.auto, operation.autoMode = true, capture.autoMode
+            operation.tolerance, operation.minFaces = capture.tolerance or 0, capture.minFaces or 1
+            local ok, analysis, errorMessage = dpCall(BinaryImport.Capture.analyze,
+                target.asset, operation, dpCall)
+            capture.analysis = ok and analysis or nil
+            if not capture.analysis then setWarningStatus(errorMessage or L('mfe_capture_analysis_failed')) end
+        end
+    end
+
+    local analysis = capture.analysis
+    if analysis then
+        tImGui.Separator()
+        tImGui.Text(L('capture_results'))
+        if tImGui.BeginTable('mfeCaptureResults', 6,
+                tImGui.Flags('ImGuiTableFlags_Borders', 'ImGuiTableFlags_RowBg')) then
+            tImGui.TableSetupColumn(L('select'), tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 42)
+            tImGui.TableSetupColumn(L('capture_algorithm'))
+            tImGui.TableSetupColumn(L('capture_faces'), tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 60)
+            tImGui.TableSetupColumn(L('capture_vertices'), tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 70)
+            tImGui.TableSetupColumn(L('capture_islands'), tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 60)
+            tImGui.TableSetupColumn(L('capture_removed'), tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 70)
+            tImGui.TableHeadersRow()
+            for index, algorithm in ipairs(analysis.algorithms or {}) do
+                local result = algorithm.resolved or {}
+                tImGui.TableNextRow()
+                tImGui.TableSetColumnIndex(0)
+                analysis.selected = tImGui.RadioButton('##mfeCaptureAlgorithm' .. index,
+                    analysis.selected, index)
+                tImGui.TableSetColumnIndex(1); tImGui.Text(algorithm.label)
+                tImGui.TableSetColumnIndex(2); tImGui.Text(tostring(result.faces or 0))
+                tImGui.TableSetColumnIndex(3); tImGui.Text(tostring(result.vertices or 0))
+                tImGui.TableSetColumnIndex(4); tImGui.Text(tostring(result.islands or 0))
+                tImGui.TableSetColumnIndex(5); tImGui.Text(tostring(result.removed or 0))
+            end
+            tImGui.EndTable()
+        end
+        if analysis.auto then
+            local result = analysis.algorithms[1] and analysis.algorithms[1].resolved or {}
+            tImGui.TextWrapped(string.format(L('mfe_capture_auto_result_fmt'), result.subsets or 0,
+                result.faces or 0, result.islands or 0))
+        end
+        local selected = analysis.algorithms[analysis.selected or 1]
+        local resolved = selected and selected.resolved
+        tImGui.BeginDisabled(not resolved or (resolved.faces or 0) <= 0 or hasPendingTransform())
+        if tImGui.Button(L('mfe_capture_queue') .. '##mfeCaptureQueue') then
+            local operation = BinaryImport.Capture.newOperation(target.sourceFrame, target.sourceSubset, volume)
+            operation.sourcePath = State.project.sourcePath
+            operation.auto = analysis.auto == true
+            operation.autoMode = capture.autoMode or 'edges'
+            operation.tolerance = capture.tolerance or 0
+            operation.minFaces = capture.minFaces or 1
+            if operation.auto then operation.algorithm = 'center'
+            else operation.algorithm = selected and selected.id or 'center' end
+            operation.filterIslands = false
+            local before = Model.copy(State.project)
+            State.project.captures[#State.project.captures + 1] = operation
+            local loaded, loadError = reloadProjectAsset()
+            if not loaded then
+                State.project = before
+                reloadProjectAsset()
+                setWarningStatus(L('mfe_capture_apply_failed') .. ': ' .. tostring(loadError or ''))
+            else
+                History.commit(State.history, before)
+                State.modified = true
+                capture.analysis = nil
+                setStatus(L('mfe_capture_queued'))
+            end
+        end
+        tImGui.EndDisabled()
+    end
+    if #(State.project.captures or {}) > 0 then
+        tImGui.Separator()
+        tImGui.Text(string.format(L('mfe_capture_queued_count'), #State.project.captures))
+        tImGui.TextWrapped(L('mfe_capture_update_hint'))
+        for index, operation in ipairs(State.project.captures) do
+            tImGui.Text(string.format('%d: frame %d, subset %d, %s', index, operation.destinationFrame or
+                operation.frame, operation.subset, operation.auto and 'AutoCapture' or operation.algorithm))
+            tImGui.SameLine()
+            if tImGui.SmallButton(L('mfe_remove_queued_action') .. '##mfeCaptureRemove' .. index) then
+                local before = Model.copy(State.project)
+                BinaryImport.clearCaptureInstances()
+                table.remove(State.project.captures, index)
+                local loaded, loadError = reloadProjectAsset()
+                if loaded then
+                    History.commit(State.history, before)
+                    State.modified = true
+                    capture.analysis = nil
+                    setStatus(L('mfe_capture_removed'))
+                else
+                    State.project = before
+                    reloadProjectAsset()
+                    setWarningStatus(L('mfe_capture_apply_failed') .. ': ' .. tostring(loadError or ''))
+                end
+                break
+            end
+        end
+    end
+    tImGui.TreePop()
+end
+
 local function showNormalSubsetWorktree(frame, subset, hasNormals, normals)
     local target = normalTargetRef(frame, subset)
     if not target then return end
@@ -5363,6 +5690,7 @@ local function showOperationsPanel()
         tImGui.Separator()
         showTransformWorktree()
         showFrameWorktree()
+        showCaptureWorktree()
         showBoundariesWorktree()
         showNormalWorktree()
         showUvWorktree()
@@ -5549,6 +5877,15 @@ function onInitScene()
         previewInstances = {},
         previewInstanceList = {},
         boundaryVisual = {line = nil, dirty = true, count = 0},
+        capture = {
+            active = false,
+            analysis = nil,
+            autoMode = 'edges',
+            tolerance = 0,
+            minFaces = 1,
+            volume = {type = 'cube', x = 0, y = 0, z = 0, width = 100, height = 100, depth = 100},
+        },
+        captureVisual = {shape = nil, line = nil, key = nil},
     }
     -- Register the realtime UV shader before the first viewport interaction.
     -- Loading it lazily at checkbox time can race the first mesh shader load
@@ -5583,6 +5920,7 @@ end
 
 function onEndScene()
     destroyPreview()
+    BinaryImport.CaptureVisual.destroy()
     tUtil.bCenterTop = false
 end
 
@@ -5590,6 +5928,23 @@ function onTouchDown(key, x, y)
     State.mouseX, State.mouseY = x, y
     if tImGui.IsAnyWindowHovered() then return end
     if key ~= 0 and key ~= 1 then return end
+    if key == 0 and State.openWorktree == 'capture' and State.capture.active then
+        local volume = State.capture.volume
+        local ok, ox, oy, oz, dx, dy, dz = dpCall(mbm.getPickRay, x, y)
+        local bounds = {
+            minX = volume.x - volume.width * 0.5, minY = volume.y - volume.height * 0.5,
+            minZ = volume.z - volume.depth * 0.5, maxX = volume.x + volume.width * 0.5,
+            maxY = volume.y + volume.height * 0.5, maxZ = volume.z + volume.depth * 0.5,
+        }
+        if ok and rayBoundsDistance(ox, oy, oz, dx, dy, dz, bounds) then
+            local pointX, pointY, pointZ = BinaryImport.CaptureVisual.pointOnViewPlane(x, y, volume)
+            if pointX then
+                State.drag = {kind = 'capture_volume', button = key,
+                    initialVolume = Model.copy(volume), initialPoint = {x = pointX, y = pointY, z = pointZ}}
+                return
+            end
+        end
+    end
     if key == 0 and State.openWorktree == 'primitive' then
         local endpointKey, endpointAxis = pickPrimitiveEndpoint(x, y)
         local endpoint = endpointKey and primitiveEndpointPoint(endpointKey) or nil
@@ -5642,6 +5997,19 @@ end
 
 function onTouchMove(key, x, y)
     State.mouseX, State.mouseY = x, y
+    if State.drag and State.drag.kind == 'capture_volume' then
+        local volume = State.capture.volume
+        local pointX, pointY, pointZ = BinaryImport.CaptureVisual.pointOnViewPlane(x, y, volume)
+        if pointX then
+            local initial = State.drag.initialVolume
+            volume.x = initial.x + pointX - State.drag.initialPoint.x
+            volume.y = initial.y + pointY - State.drag.initialPoint.y
+            volume.z = initial.z + pointZ - State.drag.initialPoint.z
+            State.capture.analysis = nil
+            BinaryImport.CaptureVisual.rebuild(volume)
+        end
+        return
+    end
     if State.drag and State.drag.kind == 'primitive_endpoint' then
         local dx, dy, dz = PrimitiveGizmo.updateDrag(State.drag.gizmoDrag, x, y, 0)
         local endpoint = primitiveEndpointPoint(State.drag.endpoint)
@@ -5724,6 +6092,10 @@ end
 
 function onTouchUp(key, x, y)
     State.mouseX, State.mouseY = x, y
+    if State.drag and State.drag.kind == 'capture_volume' then
+        State.drag = nil
+        return
+    end
     if State.drag and State.drag.kind == 'primitive_endpoint' then
         State.drag = nil
         return

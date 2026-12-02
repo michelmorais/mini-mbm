@@ -582,7 +582,7 @@ a geometria que deve ser carregada no preview. A mudanca e persistida no
 destino estiver sendo visualizado. O frame de origem deixa de recriar
 automaticamente essa instancia base durante a sincronizacao do projeto.
 
-O schema `mini-mbm-mesh-frame` esta na versao 5 e e estrito durante este branch
+O schema `mini-mbm-mesh-frame` esta na versao 7 e e estrito durante este branch
 de desenvolvimento. Nao ha
 retrocompatibilidade com projetos anteriores: arquivos com outra versao ou
 com `instance.frame`/`instance.subset` no lugar de `instance.destination` devem
@@ -697,6 +697,30 @@ e adicionada posteriormente, suas formas sao preservadas por grupo de importacao
 subsets isolados nao copiam a fisica global da mesh de origem. O `Update Binary` combina as formas
 persistidas e grava a lista final no MSH. Assim, salvar o projeto preserva a autoria das fronteiras
 sem modificar o binario, enquanto atualizar o binario materializa o cubo ou as formas atuais.
+
+### Worktree Capture
+
+O worktree `Capture` separa faces triangulares de um subset selecionado da mesh base.
+O volume de captura pode ser um cubo, uma esfera ou um cilindro alinhado ao eixo Z. O
+usuario ajusta centro e tamanho, marca `Start Capture` e, ao encerrar, escolhe o
+algoritmo de selecao: centro da face, face inteira, qualquer vertice ou face em
+interseccao. A tabela informa faces e vertices encontrados antes de enfileirar a acao.
+
+`AutoCapture` analisa as ilhas de conectividade do subset e pode criar um subset por
+ilha aceita, usando indices, posicoes de vertices ou arestas compartilhadas, com
+tolerancia e minimo de faces. As faces nao capturadas permanecem no restante da mesh.
+
+Uma captura enfileirada e persistida como receita em `project.captures`, contendo a
+fonte, frame/subset, volume e algoritmo. O projeto nao persiste o caminho de uma mesh
+temporaria. Ao reabrir, o editor recarrega a fonte e reaplica as receitas em memoria;
+ao salvar o projeto, o binario original continua intacto. Somente `Update Binary`
+aplica as capturas ao MSH final e limpa as receitas ja consolidadas.
+
+Nesta primeira integracao, a captura exige uma mesh fonte carregada e atua sobre
+subsets da mesh base. Subsets importados e primitivas permanecem bloqueados no
+worktree ate que seu mapeamento de fonte seja definido. Meshes com pesos esqueleticos
+sao recusadas nesta primeira fatia para evitar descartar pesos; a captura sera liberada
+quando o remapeamento de pesos das novas partes estiver integrado.
 
 O usuário deve poder importar uma mesh ou selecionar outra mesh carregada e
 escolher:

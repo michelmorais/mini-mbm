@@ -26,7 +26,7 @@ local M = {}
 local Material = require 'mesh_frame_material'
 
 M.SCHEMA = 'mini-mbm-mesh-frame'
-M.VERSION = 6
+M.VERSION = 7
 
 local function copy(value)
     if type(value) ~= 'table' then return value end
@@ -118,6 +118,15 @@ end
 
 function M.newBoundaries()
     return {shapes = {}, sources = {}}
+end
+
+function M.newCaptures()
+    return {}
+end
+
+function M.ensureCaptures(project)
+    if type(project.captures) ~= 'table' then project.captures = M.newCaptures() end
+    return project.captures
 end
 
 function M.ensureBoundaries(project)
@@ -246,6 +255,7 @@ function M.new()
         normals = M.newNormals(),
         uv = M.newUvs(),
         boundaries = M.newBoundaries(),
+        captures = M.newCaptures(),
         frames = {},
         instances = {},
         selectedFrame = 0,
@@ -326,6 +336,33 @@ function M.validate(project)
     for _, shape in ipairs(project.boundaries.shapes) do
         assert(type(shape) == 'table' and type(shape.type) == 'string',
             'mesh_frame_invalid_boundary_shape')
+    end
+    assert(type(project.captures) == 'table', 'mesh_frame_invalid_captures')
+    for _, capture in ipairs(project.captures) do
+        assert(type(capture) == 'table' and type(capture.frame) == 'number' and capture.frame >= 1,
+            'mesh_frame_invalid_capture')
+        assert(type(capture.subset) == 'number' and capture.subset >= 1,
+            'mesh_frame_invalid_capture')
+        if capture.destinationFrame ~= nil then
+            assert(type(capture.destinationFrame) == 'number' and capture.destinationFrame >= 1,
+                'mesh_frame_invalid_capture')
+        end
+        assert(type(capture.sourcePath) == 'string' and capture.sourcePath ~= '',
+            'mesh_frame_invalid_capture')
+        assert(capture.auto == true or capture.auto == false, 'mesh_frame_invalid_capture')
+        if not capture.auto then
+            assert(type(capture.volume) == 'table' and type(capture.volume.type) == 'string',
+                'mesh_frame_invalid_capture')
+            for _, field in ipairs({'x', 'y', 'z', 'width', 'height', 'depth'}) do
+                assert(finite(capture.volume[field]), 'mesh_frame_invalid_capture')
+            end
+            assert(capture.algorithm == 'center' or capture.algorithm == 'entire' or
+                capture.algorithm == 'vertex' or capture.algorithm == 'intersect',
+                'mesh_frame_invalid_capture')
+        end
+        for _, field in ipairs({'threshold', 'tolerance', 'minFaces'}) do
+            if capture[field] ~= nil then assert(finite(capture[field]), 'mesh_frame_invalid_capture') end
+        end
     end
     for key, source in pairs(project.boundaries.sources) do
         assert(type(key) == 'string' and type(source) == 'table',
