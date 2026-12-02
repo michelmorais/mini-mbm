@@ -326,6 +326,19 @@ namespace mbm
                               buffer->fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR_UV);
         }
 
+        static TEXTURE *getBoundTextureForRoleD3D11(const BUFFER_GL *buffer,
+                                                    const uint32_t subsetIndex,
+                                                    const TEXTURE_ROLE role)
+        {
+            if (buffer == nullptr)
+                return nullptr;
+            const uint32_t stage = static_cast<uint32_t>(getTextureRoleBackendSlot(role));
+            TEXTURE *texture = buffer->getTextureByStage(stage, subsetIndex);
+            if (texture)
+                return texture;
+            return TEXTURE_MANAGER::getInstance()->getFallbackTexture(role);
+        }
+
         struct ScopedRenderizableContextD3D11
         {
             DEVICE *device;
@@ -1525,9 +1538,17 @@ namespace mbm
             if (!shaderData->usesLineColor)
             {
                 ID3D11ShaderResourceView *textureViews[6] = {};
+                static constexpr TEXTURE_ROLE textureRoles[] = {
+                    TEXTURE_ROLE_DIFFUSE,
+                    TEXTURE_ROLE_ANIMATION_EFFECT,
+                    TEXTURE_ROLE_NORMAL,
+                    TEXTURE_ROLE_SPECULAR,
+                    TEXTURE_ROLE_EMISSIVE,
+                    TEXTURE_ROLE_MASK,
+                };
                 for (uint32_t stage = 0; stage < 6; ++stage)
                 {
-                    TEXTURE *texture = pBufferId->getTextureByStage(stage, subset);
+                    TEXTURE *texture = getBoundTextureForRoleD3D11(pBufferId, subset, textureRoles[stage]);
                     textureViews[stage] = texture ?
                         static_cast<ID3D11ShaderResourceView *>(texture->getBackendTexturePointer()) : nullptr;
                 }
