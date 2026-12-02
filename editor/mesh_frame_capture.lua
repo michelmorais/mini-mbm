@@ -314,6 +314,16 @@ local function setTextures(asset, frame, subset, data)
     for role, value in pairs(data.materialTextures or {}) do asset:setMaterialTexture(frame, subset, role, value) end
 end
 
+function M.validateTopologySupport(asset, dpCall)
+    local okFacial, facialTargets = dpCall(function() return asset:getTotalFacialTargets() end)
+    if not okFacial then return false, 'mfe_capture_facial_unsupported' end
+    if (tonumber(facialTargets) or 0) > 0 then return false, 'mfe_capture_facial_unsupported' end
+    local okArticulated, articulatedParts = dpCall(function() return asset:getTotalArticulatedParts() end)
+    if not okArticulated then return false, 'mfe_capture_articulated_unsupported' end
+    if (tonumber(articulatedParts) or 0) > 0 then return false, 'mfe_capture_articulated_unsupported' end
+    return true
+end
+
 local function snapshotSkeletalWeights(asset, dpCall)
     local okHas, hasWeights = dpCall(function() return asset:hasSkeletalVertexWeights() end)
     if not okHas then return nil, 'capture_weights_failed' end
@@ -370,6 +380,8 @@ end
 
 function M.apply(asset, resolved, dpCall)
     if not asset or not resolved or not resolved.groups or #resolved.groups == 0 then return nil, 'capture_no_faces' end
+    local topologySupported, topologyError = M.validateTopologySupport(asset, dpCall)
+    if not topologySupported then return nil, topologyError end
     local groupData = resolved.groups[1]
     local weightSubsets, weightError = snapshotSkeletalWeights(asset, dpCall)
     if weightError then return nil, weightError end

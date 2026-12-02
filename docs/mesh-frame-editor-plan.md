@@ -730,6 +730,12 @@ restaurados por lote. O esqueleto e as animacoes permanecem intactos. Como a API
 pesos canonicos e indexada pelo frame 1, uma captura ponderada em outro frame continua
 sendo rejeitada com seguranca.
 
+Meshes com alvos faciais ou partes articuladas sao bloqueadas pelo worktree Capture.
+Alvos faciais dependem da topologia e da ordem global dos vertices, enquanto partes
+articuladas dependem do mapeamento entre frame, subset, part ID e tracks de animacao.
+O MeshDebug tambem nao remapeia esses dados no split capture; liberar a operacao exige
+uma transacao especifica para cada formato.
+
 O usuário deve poder importar uma mesh ou selecionar outra mesh carregada e
 escolher:
 

@@ -1824,6 +1824,8 @@ BinaryImport.applyCaptures = function(asset, sourcePath, syncInstances)
                 asset, selected, dpCall)
             if not okApply or not result then
                 local message = applyError == 'capture_weights_failed' and L('capture_weights_failed') or
+                    applyError == 'mfe_capture_facial_unsupported' and L('mfe_capture_facial_unsupported') or
+                    applyError == 'mfe_capture_articulated_unsupported' and L('mfe_capture_articulated_unsupported') or
                     applyError or result or L('mfe_capture_apply_failed')
                 return false, tostring(message)
             end
@@ -4920,6 +4922,17 @@ showCaptureWorktree = function()
         return
     end
     local capture = State.capture
+    if capture.topologyAsset ~= State.asset then
+        capture.topologyAsset = State.asset
+        capture.topologySupported, capture.topologyError =
+            BinaryImport.Capture.validateTopologySupport(State.asset, dpCall)
+    end
+    if not capture.topologySupported then
+        BinaryImport.CaptureVisual.destroy()
+        tImGui.TextWrapped(L(capture.topologyError or 'mfe_capture_apply_failed'))
+        tImGui.TreePop()
+        return
+    end
     BinaryImport.CaptureVisual.initializeForTarget(target)
     local volume = capture.volume
     tImGui.TextWrapped(L('mfe_capture_hint'))
@@ -5989,6 +6002,9 @@ function onInitScene()
             minFaces = 1,
             meshScale = nil,
             volumeTargetKey = nil,
+            topologyAsset = nil,
+            topologySupported = nil,
+            topologyError = nil,
             volume = {type = 'cube', x = 0, y = 0, z = 0, width = 100, height = 100, depth = 100},
         },
         captureVisual = {shape = nil, line = nil, key = nil, gizmoEntry = {}},
