@@ -4834,8 +4834,7 @@ BinaryImport.CaptureVisual.rebuild = function(volume)
     volume.width = math.max(0.01, tonumber(volume.width) or 0.01)
     volume.height = math.max(0.01, tonumber(volume.height) or 0.01)
     volume.depth = math.max(0.01, tonumber(volume.depth) or 0.01)
-    local geometryKey = string.format('%s:%.6f:%.6f:%.6f', volume.type,
-        volume.width, volume.height, volume.depth)
+    local geometryKey = tostring(volume.type)
     local key = string.format('%s:%.6f:%.6f:%.6f:%.6f:%.6f:%.6f', volume.type,
         volume.x, volume.y, volume.z, volume.width, volume.height, volume.depth)
     if visual.key == key and visual.shape and visual.line then return end
@@ -4845,6 +4844,8 @@ BinaryImport.CaptureVisual.rebuild = function(volume)
         -- buffers on every mouse event makes large previews saturate the CPU.
         visual.shape.x, visual.shape.y, visual.shape.z = volume.x, volume.y, volume.z
         visual.line.x, visual.line.y, visual.line.z = volume.x, volume.y, volume.z
+        visual.shape:setScale(volume.width, volume.height, volume.depth)
+        visual.line:setScale(volume.width, volume.height, volume.depth)
         PrimitiveGizmo.rebuild(visual.gizmoEntry,
             {minX = -volume.width * 0.5, minY = -volume.height * 0.5, minZ = -volume.depth * 0.5,
              maxX = volume.width * 0.5, maxY = volume.height * 0.5, maxZ = volume.depth * 0.5},
@@ -4856,9 +4857,11 @@ BinaryImport.CaptureVisual.rebuild = function(volume)
     BinaryImport.CaptureVisual.destroy()
     local vertices
     if volume.type == 'cube' then
-        vertices = BinaryImport.Capture.cubeGeometry(volume.width, volume.height, volume.depth)
+        vertices = BinaryImport.Capture.cubeGeometry(1, 1, 1)
     else
-        vertices = select(1, BinaryImport.Capture.volumeGeometry(volume))
+        vertices = select(1, BinaryImport.Capture.volumeGeometry({
+            type = volume.type, width = 1, height = 1, depth = 1,
+        }))
     end
     visual.shape = shape:new('3d', volume.x, volume.y, volume.z)
     visual.shape:create(BinaryImport.Capture.doubleSided(vertices), nil, 'mesh_frame_capture_volume')
@@ -4869,11 +4872,15 @@ BinaryImport.CaptureVisual.rebuild = function(volume)
     if volume.type == 'cube' then
         visual.line:drawBounding(visual.shape, false)
     else
-        local _, curvedLines = BinaryImport.Capture.volumeGeometry(volume)
+        local _, curvedLines = BinaryImport.Capture.volumeGeometry({
+            type = volume.type, width = 1, height = 1, depth = 1,
+        })
         for _, points in ipairs(curvedLines or {}) do visual.line:add(points) end
     end
     visual.line:setColor(1, 0.75, 0.1, 1)
     visual.line.alwaysRender = true
+    visual.shape:setScale(volume.width, volume.height, volume.depth)
+    visual.line:setScale(volume.width, volume.height, volume.depth)
     visual.gizmoEntry = visual.gizmoEntry or {}
     PrimitiveGizmo.rebuild(visual.gizmoEntry,
         {minX = -volume.width * 0.5, minY = -volume.height * 0.5, minZ = -volume.depth * 0.5,
