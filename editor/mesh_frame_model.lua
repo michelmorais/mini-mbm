@@ -354,6 +354,11 @@ function M.validate(project)
                 'mesh_frame_invalid_instance_visible') end
             if instance.removed ~= nil then assert(type(instance.removed) == 'boolean',
                 'mesh_frame_invalid_instance_removed') end
+            if instance.mergeGroup ~= nil then
+                assert(type(instance.mergeGroup) == 'number' and
+                    math.tointeger(instance.mergeGroup) == instance.mergeGroup and
+                    instance.mergeGroup >= 1, 'mesh_frame_invalid_merge_group')
+            end
             if instance.textures ~= nil then
                 assert(type(instance.textures) == 'table', 'mesh_frame_invalid_instance_textures')
                 for _, role in ipairs({'primary', 'normal', 'specular', 'emissive', 'mask'}) do

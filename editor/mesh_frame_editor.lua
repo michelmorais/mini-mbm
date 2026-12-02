@@ -2291,6 +2291,88 @@ local function transformTargetBounds()
     return transformedFrameBounds(selectedFrame)
 end
 
+local function clearInstanceMergeGroup(instance)
+    local group = instance and instance.mergeGroup
+    if group == nil then return false end
+    for _, candidate in ipairs(State.project.instances or {}) do
+        if candidate.mergeGroup == group then candidate.mergeGroup = nil end
+    end
+    return true
+end
+
+local function mergeSelectionKey(instance)
+    return Model.instanceKey(instanceFrame(instance), instanceSubset(instance))
+end
+
+local function isMergeSelected(instance)
+    return instance and State.frameMergeSelection[mergeSelectionKey(instance)] == true
+end
+
+local function selectedMergeInstances()
+    local selected = {}
+    local frames = {}
+    for _, instance in ipairs(State.project.instances or {}) do
+        if not instanceRemoved(instance) and isMergeSelected(instance) then
+            selected[#selected + 1] = instance
+            frames[instanceFrame(instance)] = true
+        end
+    end
+    return selected, frames
+end
+
+local function nextMergeGroup()
+    local highest = 0
+    for _, instance in ipairs(State.project.instances or {}) do
+        highest = math.max(highest, tonumber(instance.mergeGroup) or 0)
+    end
+    return highest + 1
+end
+
+local function queueMergeSelectedSubsets()
+    if hasPendingTransform() then return false end
+    local selected, frames = selectedMergeInstances()
+    local frameCount = 0
+    local targetFrame
+    for frame in pairs(frames) do
+        frameCount = frameCount + 1
+        targetFrame = frame
+    end
+    if #selected < 2 then
+        State.status = L('mfe_merge_select_at_least_two')
+        return false
+    end
+    if frameCount ~= 1 then
+        State.status = L('mfe_merge_same_frame_only')
+        return false
+    end
+
+    local before = Model.copy(State.project)
+    local group = nextMergeGroup()
+    for _, instance in ipairs(selected) do instance.mergeGroup = group end
+    State.frameMergeSelection = {}
+    History.commit(State.history, before)
+    State.modified = true
+    State.status = string.format(L('mfe_merge_queued_fmt'), targetFrame, #selected)
+    return true
+end
+
+local function removeQueuedMerge(group)
+    if not group or group.id == nil then return false end
+    local before = Model.copy(State.project)
+    local removed = false
+    for _, instance in ipairs(State.project.instances or {}) do
+        if instance.mergeGroup == group.id then
+            instance.mergeGroup = nil
+            removed = true
+        end
+    end
+    if not removed then return false end
+    History.commit(State.history, before)
+    State.modified = true
+    State.status = L('mfe_merge_queue_removed')
+    return true
+end
+
 local function setInstanceVisible(frame, subset, visible)
     if hasPendingTransform() then return false end
     local instance = Model.findInstance(State.project, frame, subset)
@@ -2313,6 +2395,7 @@ local function setInstanceRemoved(frame, subset, removed)
     local instance = Model.findInstance(State.project, frame, subset)
     if not instance or instanceRemoved(instance) == removed then return false end
     local before = Model.copy(State.project)
+    if removed then clearInstanceMergeGroup(instance) end
     instance.removed = removed
     local entry = State.previewInstances[Model.instanceKey(frame, subset)]
     if entry and entry.object then entry.object.visible = instanceViewportRenderable(instance) end
@@ -2383,6 +2466,8 @@ local function moveInstanceToFrame(instance, targetFrame)
 
     local targetSubset = projectFrameSubsetCount(targetFrame) + 1
     local before = Model.copy(State.project)
+    clearInstanceMergeGroup(instance)
+    State.frameMergeSelection = {}
     Model.setDestinationFrame(instance, targetFrame)
     Model.setSubsetOrder(instance, targetSubset)
 
@@ -2457,6 +2542,81 @@ local function binaryDestinationSubset(instance)
     return target
 end
 
+local function pendingMergeGroups()
+    local byGroup = {}
+    for _, instance in ipairs(State.project.instances or {}) do
+        if not instanceRemoved(instance) and instance.mergeGroup ~= nil then
+            local group = byGroup[instance.mergeGroup]
+            if not group then
+                group = {id = instance.mergeGroup, frame = instanceFrame(instance), instances = {}}
+                byGroup[instance.mergeGroup] = group
+            elseif group.frame ~= instanceFrame(instance) then
+                return nil, L('mfe_merge_same_frame_only')
+            end
+            group.instances[#group.instances + 1] = instance
+        end
+    end
+    local result = {}
+    for _, group in pairs(byGroup) do
+        if #group.instances >= 2 then result[#result + 1] = group end
+    end
+    table.sort(result, function(left, right)
+        if left.frame == right.frame then return left.id < right.id end
+        return left.frame < right.frame
+    end)
+    return result
+end
+
+local function applyPendingSubsetMerges(working)
+    local groups, groupError = pendingMergeGroups()
+    if not groups then return false, groupError end
+    local applied = {}
+    for _, group in ipairs(groups) do
+        local originalSubsets = {}
+        for _, instance in ipairs(group.instances) do
+            originalSubsets[#originalSubsets + 1] = destinationSubset(instance)
+        end
+        table.sort(originalSubsets)
+        local uniqueSubsets = {}
+        for _, subset in ipairs(originalSubsets) do
+            if subset < 1 or subset > (working:getTotalSubset(group.frame) or 0) then
+                return false, string.format(L('mfe_merge_binary_failed'), group.frame)
+            end
+            if uniqueSubsets[#uniqueSubsets] ~= subset then
+                uniqueSubsets[#uniqueSubsets + 1] = subset
+            end
+        end
+        if #uniqueSubsets >= 2 then
+            local currentSubsets = {}
+            for _, originalSubset in ipairs(uniqueSubsets) do
+                local currentSubset = originalSubset
+                for _, previous in ipairs(applied) do
+                    if previous.frame == group.frame then
+                        for subsetIndex = 2, #previous.subsets do
+                            if previous.subsets[subsetIndex] < originalSubset then
+                                currentSubset = currentSubset - 1
+                            end
+                        end
+                    end
+                end
+                currentSubsets[#currentSubsets + 1] = currentSubset
+            end
+            local okMerge, merged = dpCall(function()
+                return working:mergeSubsets(group.frame, currentSubsets)
+            end)
+            if not okMerge or not merged then
+                return false, string.format(L('mfe_merge_binary_failed'), group.frame)
+            end
+            applied[#applied + 1] = {
+                frame = group.frame,
+                first = uniqueSubsets[1],
+                subsets = uniqueSubsets,
+            }
+        end
+    end
+    return true
+end
+
 local function reorderBaseFrameInBinary(working, frame)
     local entries = {}
     for _, instance in ipairs(State.project.instances or {}) do
@@ -2489,6 +2649,8 @@ end
 
 local function hasPendingBinaryUpdate()
     if not State.asset then return false end
+    local mergeGroups = pendingMergeGroups()
+    if not mergeGroups or #mergeGroups > 0 then return true end
     if State.project.sourcePath == '' then
         for _, instance in ipairs(State.project.instances or {}) do
             if primitiveInstance(instance) and not instanceRemoved(instance) then return true end
@@ -2587,6 +2749,8 @@ local function buildPrimitiveOnlyBinary()
                 end
             end
         end
+        local merged, mergeError = applyPendingSubsetMerges(working)
+        if not merged then return false, mergeError or L('mfe_merge_binary_failed') end
         for frame = 1, lastFrame do
             local animation = working:addAnim(string.format('Frame %d', frame), frame, frame, 0.0, 0)
             if not animation then
@@ -2606,6 +2770,7 @@ local function buildPrimitiveOnlyBinary()
     State.project.sourcePath = outputPath
     State.project.operations = {}
     State.project.instances = {}
+    State.frameMergeSelection = {}
     local loaded, loadError = loadSource(outputPath, true, true, false)
     if not loaded then
         State.project = before
@@ -2823,6 +2988,8 @@ local function updateBinary()
                 Operations.apply(working, transform)
             end
         end
+        local merged, mergeError = applyPendingSubsetMerges(working)
+        if not merged then return false, mergeError or L('mfe_merge_binary_failed') end
         return working:save(outputPath, false, false, true)
     end)
     working = nil
@@ -2834,6 +3001,7 @@ local function updateBinary()
     State.project.sourcePath = outputPath
     State.project.operations = {}
     State.project.instances = {}
+    State.frameMergeSelection = {}
     local loaded, loadError = loadSource(outputPath, true, true, false)
     if not loaded then
         State.project = before
@@ -2849,6 +3017,7 @@ end
 
 local function restoreProject(project)
     State.project = project
+    State.frameMergeSelection = {}
     State.scaleDraft.selectionKey = nil
     State.materialDraft = Material.copy(projectMaterial())
     State.binaryMaterial = nil
@@ -2867,6 +3036,7 @@ local function newProject()
     State.uvPreviewDirty = false
     destroyPreview()
     State.project = Model.new()
+    State.frameMergeSelection = {}
     State.scaleDraft.selectionKey = nil
     State.materialDraft = Material.copy(State.project.material)
     State.binaryMaterial = nil
@@ -2905,6 +3075,7 @@ local function openProject(path)
     State.uvPreviewDirty = false
     destroyPreview()
     State.project = project
+    State.frameMergeSelection = {}
     State.materialDraft = Material.copy(projectMaterial())
     State.binaryMaterial = nil
     Model.ensureSelection(State.project)
@@ -4121,8 +4292,9 @@ local function showFrameWorktree()
     end
     tImGui.Text(string.format(L('mfe_instance_count_fmt'), #(State.project.instances or {})))
     tImGui.BeginDisabled(hasPendingTransform())
-    if tImGui.BeginTable('mfeFrameSubsetTable', 4,
+    if tImGui.BeginTable('mfeFrameSubsetTable', 5,
             tImGui.Flags('ImGuiTableFlags_Borders', 'ImGuiTableFlags_RowBg')) then
+        tImGui.TableSetupColumn(L('select'), tImGui.Flags('ImGuiTableColumnFlags_WidthFixed'), 48)
         tImGui.TableSetupColumn(L('frame'))
         tImGui.TableSetupColumn(L('subset'))
         tImGui.TableSetupColumn(L('visible'))
@@ -4138,6 +4310,16 @@ local function showFrameWorktree()
                 local rowHovered = false
                 tImGui.TableNextRow()
                 tImGui.TableSetColumnIndex(0)
+                local mergeChecked = isMergeSelected(instance)
+                tImGui.BeginDisabled(removed or instance.mergeGroup ~= nil)
+                local nextMergeChecked = tImGui.Checkbox(
+                    '##mfeMergeSelect' .. frame .. '_' .. subset, mergeChecked)
+                tImGui.EndDisabled()
+                if nextMergeChecked ~= mergeChecked then
+                    State.frameMergeSelection[mergeSelectionKey(instance)] = nextMergeChecked or nil
+                end
+                rowHovered = rowHovered or tImGui.IsItemHovered()
+                tImGui.TableSetColumnIndex(1)
                 tImGui.PushItemWidth(72)
                 local frameChanged, destinationFrame = tImGui.Combo(
                     '##mfeSubsetFrame' .. frame .. '_' .. subset, frame, frameItems)
@@ -4146,7 +4328,7 @@ local function showFrameWorktree()
                     State.pendingFrameMove = {instance = instance, targetFrame = destinationFrame}
                 end
                 rowHovered = rowHovered or tImGui.IsItemHovered()
-                tImGui.TableSetColumnIndex(1)
+                tImGui.TableSetColumnIndex(2)
                 local label = string.format(L('mfe_subset_label'), subset) ..
                     '##mfeSubsetRow' .. frame .. '_' .. subset
                 if tImGui.Selectable(label, selected) then
@@ -4155,13 +4337,13 @@ local function showFrameWorktree()
                     selectionChanged()
                 end
                 rowHovered = rowHovered or tImGui.IsItemHovered()
-                tImGui.TableSetColumnIndex(2)
+                tImGui.TableSetColumnIndex(3)
                 local visible = instanceVisible(instance) or false
                 local nextVisible = tImGui.Checkbox(
                     '##mfeSubsetVisible' .. frame .. '_' .. subset, visible)
                 if nextVisible ~= visible then setInstanceVisible(frame, subset, nextVisible) end
                 rowHovered = rowHovered or tImGui.IsItemHovered()
-                tImGui.TableSetColumnIndex(3)
+                tImGui.TableSetColumnIndex(4)
                 tImGui.BeginDisabled(rowIndex <= 1)
                 if tImGui.SmallButton(L('move_subset_up') .. '##mfeSubsetUp' .. frame .. '_' .. subset) then
                     State.project.selectedFrame = frame
@@ -4192,6 +4374,42 @@ local function showFrameWorktree()
         tImGui.EndTable()
     end
     tImGui.EndDisabled()
+    local mergeSelected, mergeFrames = selectedMergeInstances()
+    local mergeFrameCount = 0
+    for _ in pairs(mergeFrames) do mergeFrameCount = mergeFrameCount + 1 end
+    local canMerge = #mergeSelected >= 2 and mergeFrameCount == 1 and not hasPendingTransform()
+    tImGui.BeginDisabled(not canMerge)
+    if tImGui.Button(L('mfe_merge_selected_subsets') .. '##mfeMergeSelectedSubsets') then
+        queueMergeSelectedSubsets()
+    end
+    tImGui.EndDisabled()
+    if #mergeSelected > 0 and mergeFrameCount > 1 then
+        tImGui.TextDisabled(L('mfe_merge_same_frame_only'))
+    else
+        showTooltip(L('mfe_merge_project_only_hint'))
+    end
+    local queuedMerges, queuedMergeError = pendingMergeGroups()
+    tImGui.Separator()
+    tImGui.Text(L('mfe_queued_actions'))
+    if queuedMerges and #queuedMerges > 0 then
+        for index, group in ipairs(queuedMerges) do
+            local subsets = {}
+            for _, instance in ipairs(group.instances) do
+                subsets[#subsets + 1] = tostring(instanceSubset(instance))
+            end
+            table.sort(subsets, function(left, right) return tonumber(left) < tonumber(right) end)
+            tImGui.Text(string.format(L('mfe_merge_queue_entry_fmt'), group.frame,
+                table.concat(subsets, ', ')))
+            tImGui.SameLine()
+            if tImGui.SmallButton(L('mfe_remove_queued_action') .. '##mfeRemoveQueued' .. index) then
+                removeQueuedMerge(group)
+            end
+        end
+    elseif queuedMergeError then
+        tImGui.TextDisabled(queuedMergeError)
+    else
+        tImGui.TextDisabled(L('mfe_merge_queue_empty'))
+    end
     tImGui.TreePop()
     local pendingMove = State.pendingFrameMove
     State.pendingFrameMove = nil
@@ -4993,6 +5211,7 @@ function onInitScene()
         tableHoverFrame = nil,
         tableHoverSubset = nil,
         tableHoverRemaining = 0,
+        frameMergeSelection = {},
         previewInstances = {},
         previewInstanceList = {},
     }

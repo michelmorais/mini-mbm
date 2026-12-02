@@ -477,6 +477,10 @@ Migrar o fluxo autoral do worktree Frame:
 - adicionar e remover subset;
 - reordenar subsets;
 - mesclar subsets compatíveis;
+- selecionar dois ou mais subsets na tabela somente quando pertencem ao mesmo
+  frame;
+- manter a mesclagem como estado do projeto, sem alterar a preview, e
+  consolidá-la somente no `Update Binary`;
 - importar frame de outra mesh;
 - importar subset de outra mesh;
 - escolher entre importação compatível, rígida ou sem skinning quando aplicável;
@@ -599,6 +603,21 @@ Uma instancia com `removed = true` nao pode permanecer como alvo ativo de
 transformacao. Ao remover o subset selecionado, o editor escolhe outro subset
 ativo do mesmo frame; se nao houver um, o gizmo e as operacoes de transformacao
 ficam sem alvo.
+
+Quando dois ou mais subsets do mesmo frame sao marcados na tabela e a acao
+`Merge selected subsets` e confirmada, cada instancia recebe um `mergeGroup`
+numerico. Esse campo representa uma operacao pendente do projeto: nao altera a
+preview, nao troca a ordem logica das instancias e nao deve ser aplicado a
+subsets de frames diferentes. No `Update Binary`, o editor converte cada grupo
+em uma chamada `mergeSubsets(frame, subsets)` usando a ordem atual do projeto.
+Depois que o binario e reconstruido, o projeto e recarregado a partir do novo
+MSH e os grupos pendentes deixam de existir.
+
+As selecoes dos checkboxes sao apenas temporarias para montar uma nova acao.
+Depois que o merge e confirmado, ele aparece na lista `Acoes enfileiradas` e
+continua persistido mesmo que os checkboxes sejam desmarcados ou o projeto
+seja reaberto. Cada entrada pode ser removida individualmente antes do
+`Update Binary`.
 
 ### Primeiro milestone de UV
 
