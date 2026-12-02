@@ -2794,6 +2794,32 @@ BinaryImport.copySubset = function(working, source, instance, targetFrame, targe
     return copied, copyError
 end
 
+BinaryImport.suggestOutputName = function()
+    local sourcePath = State.project and State.project.sourcePath or ''
+    if sourcePath ~= '' then
+        local sourceName = tUtil.getShortName(sourcePath)
+        local stem = sourceName:gsub('%.[mM][sS][hH]$', '')
+        stem = stem:gsub('[%-_]updated$', '')
+        if stem ~= '' then return stem .. '-updated.msh' end
+    end
+
+    local primitiveNames = {
+        [1] = 'cube', [2] = 'sphere', [3] = 'cylinder', [4] = 'cone',
+        [5] = 'pyramid', [6] = 'plane', [7] = 'torus', [8] = 'hemisphere',
+        [9] = 'capsule', [10] = 'frustum', [11] = 'tube', [12] = 'revolution',
+        [13] = 'extrusion',
+    }
+    local primitiveKind
+    for _, instance in ipairs(State.project and State.project.instances or {}) do
+        if primitiveInstance(instance) and not instanceRemoved(instance) then
+            primitiveKind = instance.primitive and instance.primitive.kind
+            break
+        end
+    end
+    primitiveKind = primitiveKind or (State.primitive and State.primitive.kind)
+    return (primitiveNames[tonumber(primitiveKind)] or 'mesh') .. '-updated.msh'
+end
+
 local function buildPrimitiveBinaryAsset(instance)
     local buildOk, asset, buildError = dpCall(function()
         return PrimitiveOps.build(function() return meshDebug:new() end, instance.primitive)
@@ -2817,7 +2843,7 @@ local function buildPrimitiveBinaryAsset(instance)
 end
 
 local function buildPrimitiveOnlyBinary()
-    local outputPath = mbm.saveFile('mesh-frame-updated.msh', 'msh')
+    local outputPath = mbm.saveFile(BinaryImport.suggestOutputName(), 'msh')
     if not outputPath or outputPath == '' then return false end
 
     local before = Model.copy(State.project)
@@ -2914,7 +2940,7 @@ local function updateBinary()
     if State.project.sourcePath == '' then return buildPrimitiveOnlyBinary() end
     local outputPath = State.pendingBinaryOutputPath
     if not outputPath or outputPath == '' then
-        outputPath = mbm.saveFile('mesh-frame-updated.msh', 'msh')
+        outputPath = mbm.saveFile(BinaryImport.suggestOutputName(), 'msh')
     end
     if not outputPath or outputPath == '' then return false end
 
@@ -5199,7 +5225,6 @@ local function showOperationsPanel()
         else
             tImGui.TextDisabled(L('mfe_saved'))
         end
-        if tImGui.Button(L('mfe_new_project') .. '##mfeNew') then newProject() end
         tImGui.NewLine()
         tImGui.BeginDisabled(hasPendingTransform())
         if tImGui.Button(L('mfe_add_mesh') .. '##mfeAddMesh') then addMesh() end
