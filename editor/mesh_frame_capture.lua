@@ -168,6 +168,54 @@ local function readSubset(asset, frame, subset, dpCall)
         texture = okTexture and texture or '', materialTextures = materialTextures}
 end
 
+function M.measureScale(asset, frame, subset, dpCall)
+    local okVertices, vertexCount = dpCall(function() return asset:getTotalVertex(frame, subset) end)
+    if not okVertices or not vertexCount or vertexCount < 1 then return nil end
+    local okData, loaded = dpCall(function()
+        return asset:getVertex(frame, subset, 1, vertexCount)
+    end)
+    if not okData or not loaded then return nil end
+    local vertices = vertexCount == 1 and {loaded} or loaded
+    if type(vertices) ~= 'table' then return nil end
+    local minX, minY, minZ = math.huge, math.huge, math.huge
+    local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
+    for _, vertex in ipairs(vertices) do
+        minX, minY, minZ = math.min(minX, vertex.x), math.min(minY, vertex.y), math.min(minZ, vertex.z)
+        maxX, maxY, maxZ = math.max(maxX, vertex.x), math.max(maxY, vertex.y), math.max(maxZ, vertex.z)
+    end
+    local okIndices, indexCount = dpCall(function() return asset:getTotalIndex(frame, subset) end)
+    local indices = {}
+    if okIndices and indexCount and indexCount > 0 then
+        local ok, value = dpCall(function() return asset:getIndex(frame, subset) end)
+        if not ok or type(value) ~= 'table' then return nil end
+        indices = value
+    else
+        for index = 1, #vertices do indices[index] = index end
+    end
+    local edgeTotal, edgeCount, edgeMinimum = 0, 0, math.huge
+    local function addEdge(first, second)
+        local a, b = vertices[first], vertices[second]
+        if not a or not b then return end
+        local dx, dy, dz = a.x - b.x, a.y - b.y, a.z - b.z
+        local length = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if length > 1e-9 then
+            edgeTotal, edgeCount = edgeTotal + length, edgeCount + 1
+            edgeMinimum = math.min(edgeMinimum, length)
+        end
+    end
+    for index = 1, #indices - 2, 3 do
+        addEdge(indices[index], indices[index + 1])
+        addEdge(indices[index + 1], indices[index + 2])
+        addEdge(indices[index + 2], indices[index])
+    end
+    local diagonal = math.sqrt((maxX - minX) ^ 2 + (maxY - minY) ^ 2 + (maxZ - minZ) ^ 2)
+    return {
+        diagonal = diagonal,
+        edgeMean = edgeCount > 0 and edgeTotal / edgeCount or 0,
+        edgeMinimum = edgeCount > 0 and edgeMinimum or 0,
+    }
+end
+
 local function selectedTriangles(data, operation)
     local triangles = {}
     for index = 1, #data.indices - 2, 3 do

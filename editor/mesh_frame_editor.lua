@@ -4802,6 +4802,13 @@ BinaryImport.CaptureVisual.initializeForTarget = function(target)
     if capture.volumeTargetKey == key then return end
     local bounds = boundsOfAsset(target.asset, target.sourceFrame, target.sourceSubset)
     if not bounds then return end
+    capture.meshScale = BinaryImport.Capture.measureScale(target.asset, target.sourceFrame,
+        target.sourceSubset, dpCall)
+    if not capture.meshScale then
+        capture.meshScale = {diagonal = bounds.diagonal or 0, edgeMean = 0, edgeMinimum = 0}
+    end
+    capture.tolerance = 0
+    capture.tolerancePreset = 1
     local volume = capture.volume
     volume.x, volume.y, volume.z = bounds.centerX, bounds.centerY, bounds.centerZ
     volume.width = math.max((bounds.maxX - bounds.minX) * 0.25, 0.01)
@@ -4957,36 +4964,6 @@ showCaptureWorktree = function()
     end
     tImGui.PopItemWidth()
 
-    if not capture.active then
-        tImGui.Separator()
-        tImGui.Text(L('capture_auto'))
-        capture.autoMode = capture.autoMode or 'edges'
-        local autoModes = {'indices', 'vertices', 'edges'}
-        local autoIndex = capture.autoMode == 'indices' and 1 or capture.autoMode == 'vertices' and 2 or 3
-        tImGui.PushItemWidth(180)
-        local changedMode, nextMode = tImGui.Combo(L('capture_auto_connectivity') .. '##mfeCaptureAutoMode', autoIndex,
-            {L('capture_auto_indices'), L('capture_auto_vertices'), L('capture_auto_edges')})
-        if changedMode then capture.autoMode = autoModes[nextMode]; capture.analysis = nil end
-        local changedTolerance, tolerance = tImGui.InputFloat(L('capture_auto_tolerance') .. '##mfeCaptureTolerance',
-            capture.tolerance or 0, 0, 0, '%.6f', 0)
-        if changedTolerance then capture.tolerance = math.max(0, tolerance); capture.analysis = nil end
-        local changedMin, minFaces = tImGui.InputInt(L('capture_auto_min_faces') .. '##mfeCaptureMinFaces',
-            capture.minFaces or 1, 1, 10, 0)
-        if changedMin then capture.minFaces = math.max(1, minFaces); capture.analysis = nil end
-        tImGui.PopItemWidth()
-        if tImGui.Button(L('mfe_capture_auto_run') .. '##mfeCaptureAutoRun') then
-            local operation = BinaryImport.Capture.newOperation(target.sourceFrame, target.sourceSubset, volume,
-                target.destinationFrame)
-            operation.sourcePath = State.project.sourcePath
-            operation.auto, operation.autoMode = true, capture.autoMode
-            operation.tolerance, operation.minFaces = capture.tolerance or 0, capture.minFaces or 1
-            local ok, analysis, errorMessage = dpCall(BinaryImport.Capture.analyze,
-                target.asset, operation, dpCall)
-            capture.analysis = ok and analysis or nil
-            if not capture.analysis then setWarningStatus(errorMessage or L('mfe_capture_analysis_failed')) end
-        end
-    end
-
     local analysis = capture.analysis
     if not analysis then BinaryImport.CaptureVisual.updateWire(nil, nil) end
     if analysis then
@@ -5049,6 +5026,61 @@ showCaptureWorktree = function()
             end
         end
         tImGui.EndDisabled()
+    end
+    if not capture.active then
+        tImGui.Separator()
+        tImGui.Text(L('capture_auto'))
+        capture.autoMode = capture.autoMode or 'edges'
+        local autoModes = {'indices', 'vertices', 'edges'}
+        local autoIndex = capture.autoMode == 'indices' and 1 or capture.autoMode == 'vertices' and 2 or 3
+        tImGui.PushItemWidth(180)
+        local changedMode, nextMode = tImGui.Combo(L('capture_auto_connectivity') .. '##mfeCaptureAutoMode', autoIndex,
+            {L('capture_auto_indices'), L('capture_auto_vertices'), L('capture_auto_edges')})
+        if changedMode then capture.autoMode = autoModes[nextMode]; capture.analysis = nil end
+        local scale = capture.meshScale
+        if scale then
+            tImGui.Text(string.format(L('mfe_capture_mesh_diagonal_fmt'), scale.diagonal or 0))
+            tImGui.Text(string.format(L('mfe_capture_mesh_edge_fmt'), scale.edgeMean or 0,
+                scale.edgeMinimum or 0))
+            local preset = capture.tolerancePreset or 1
+            local changedPreset, nextPreset = tImGui.Combo(
+                L('mfe_capture_tolerance_preset') .. '##mfeCaptureTolerancePreset', preset,
+                {L('mfe_capture_tolerance_exact'), L('mfe_capture_tolerance_small'),
+                 L('mfe_capture_tolerance_medium'), L('mfe_capture_tolerance_large'),
+                 L('mfe_capture_tolerance_custom')})
+            if changedPreset then
+                capture.tolerancePreset = nextPreset
+                local fractions = {[1] = 0, [2] = 0.001, [3] = 0.01, [4] = 0.05}
+                if fractions[nextPreset] ~= nil then
+                    local reference = (scale.edgeMean and scale.edgeMean > 0 and scale.edgeMean) or
+                        (scale.diagonal or 0)
+                    capture.tolerance = reference * fractions[nextPreset]
+                    capture.analysis = nil
+                end
+            end
+        end
+        local changedTolerance, tolerance = tImGui.InputFloat(L('capture_auto_tolerance') .. '##mfeCaptureTolerance',
+            capture.tolerance or 0, 0, 0, '%.6f', 0)
+        if changedTolerance then
+            capture.tolerance = math.max(0, tolerance)
+            capture.tolerancePreset = 5
+            capture.analysis = nil
+        end
+        local changedMin, minFaces = tImGui.InputInt(L('capture_auto_min_faces') .. '##mfeCaptureMinFaces',
+            capture.minFaces or 1, 1, 10, 0)
+        if changedMin then capture.minFaces = math.max(1, minFaces); capture.analysis = nil end
+        tImGui.PopItemWidth()
+        if tImGui.Button(L('mfe_capture_auto_run') .. '##mfeCaptureAutoRun') then
+            local operation = BinaryImport.Capture.newOperation(target.sourceFrame, target.sourceSubset, volume,
+                target.destinationFrame)
+            operation.sourcePath = State.project.sourcePath
+            operation.auto, operation.autoMode = true, capture.autoMode
+            operation.tolerance, operation.minFaces = capture.tolerance or 0, capture.minFaces or 1
+            local ok, analysis, errorMessage = dpCall(BinaryImport.Capture.analyze,
+                target.asset, operation, dpCall)
+            capture.analysis = ok and analysis or nil
+            if not capture.analysis then setWarningStatus(errorMessage or L('mfe_capture_analysis_failed')) end
+        end
     end
     if #(State.project.captures or {}) > 0 then
         tImGui.Separator()
@@ -5950,7 +5982,10 @@ function onInitScene()
             analysis = nil,
             autoMode = 'edges',
             tolerance = 0,
+            tolerancePreset = 1,
             minFaces = 1,
+            meshScale = nil,
+            volumeTargetKey = nil,
             volume = {type = 'cube', x = 0, y = 0, z = 0, width = 100, height = 100, depth = 100},
         },
         captureVisual = {shape = nil, line = nil, key = nil, gizmoEntry = {}},

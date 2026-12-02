@@ -710,7 +710,10 @@ resultado verificavel visualmente.
 
 `AutoCapture` analisa as ilhas de conectividade do subset e pode criar um subset por
 ilha aceita, usando indices, posicoes de vertices ou arestas compartilhadas, com
-tolerancia e minimo de faces. As faces nao capturadas permanecem no restante da mesh.
+tolerancia e minimo de faces. O editor mostra o diagonal, a aresta tipica e a menor
+aresta do subset, oferecendo presets de tolerancia como fracoes da aresta tipica;
+o valor tambem pode ser editado manualmente nas unidades da mesh. As faces nao
+capturadas permanecem no restante da mesh.
 
 Uma captura enfileirada e persistida como receita em `project.captures`, contendo a
 fonte, frame/subset, volume e algoritmo. O projeto nao persiste o caminho de uma mesh
