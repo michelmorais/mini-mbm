@@ -419,6 +419,7 @@ define o raio da revolução. O usuário escolhe:
 
 - os pontos inicial e final do eixo no plano;
 - o ângulo de 0 a 360 graus;
+- a quantidade de segmentos da revolução;
 - o modo de UV.
 
 O mapeamento usa `U` ao redor do eixo e `V` herdado da posição do plano. A
@@ -431,6 +432,8 @@ A primeira versão deve suportar extrusão do plano atual ao longo do vetor que
 parte da origem e termina no ponto final 3D escolhido pelo usuário:
 
 - ponto final X/Y/Z editável na GUI e por gizmo;
+- escala da secao final: `0` colapsa todos os pontos no endpoint, `1` preserva
+  a proporcao e valores maiores que `1` abrem a extrusao;
 - tampas da frente e do fim;
 - UV planar nas tampas e UV longitudinal nas paredes.
 

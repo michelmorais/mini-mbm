@@ -2246,6 +2246,9 @@ local function applyInversion()
                     }
                 end
             end
+            -- A subset individual must be inverted around its own AABB center.
+            -- The frame pivot is used only when the whole frame is the target;
+            -- using the origin here makes the mesh and its gizmo move apart.
             instance.transform = pivot and applyGlobalFrameTransform(instance, base, inversion, pivot) or
                 composeTransforms(base, inversion)
             changed = true
@@ -3834,10 +3837,17 @@ local function showPrimitiveWorktree()
                 L('mfe_plane_extrusion_end_y') .. '##mfePlaneExtrusionEndY', endpoint.y, 1, 0, 0, '%.2f', 0)
             local changedZ, z = tImGui.DragFloat(
                 L('mfe_plane_extrusion_end_z') .. '##mfePlaneExtrusionEndZ', endpoint.z, 1, 0, 0, '%.2f', 0)
+            local changedScale, scale = tImGui.DragFloat(
+                L('mfe_plane_extrusion_scale') .. '##mfePlaneExtrusionScale',
+                State.primitive.planeExtrusionScale or 1, 0.01, 0, 0, '%.3f', 0)
             tImGui.PopItemWidth()
             if changedX then endpoint.x = x; parametersChanged = true end
             if changedY then endpoint.y = y; parametersChanged = true end
             if changedZ then endpoint.z = z; parametersChanged = true end
+            if changedScale then
+                State.primitive.planeExtrusionScale = math.max(0, scale)
+                parametersChanged = true
+            end
         end
         tImGui.BeginDisabled(State.primitive.planeExtrusion == true)
         local revolution = tImGui.Checkbox(L('mfe_plane_revolution') .. '##mfePlaneRevolution',
@@ -3863,12 +3873,19 @@ local function showPrimitiveWorktree()
             local changedAngle, angle = tImGui.DragFloat(
                 L('mfe_plane_revolution_angle') .. '##mfePlaneRevolutionAngle',
                 State.primitive.planeRevolutionAngle or 360, 1, 0.001, 360, '%.1f', 0)
+            local changedSegments, segments = tImGui.InputInt(
+                L('mfe_plane_revolution_segments') .. '##mfePlaneRevolutionSegments',
+                State.primitive.planeRevolutionSegments or 32, 1, 4, 0)
             tImGui.PopItemWidth()
             if changedStartX then startPoint.x = startX; parametersChanged = true end
             if changedStartY then startPoint.y = startY; parametersChanged = true end
             if changedEndX then endPoint.x = endX; parametersChanged = true end
             if changedEndY then endPoint.y = endY; parametersChanged = true end
             if changedAngle then State.primitive.planeRevolutionAngle = angle; parametersChanged = true end
+            if changedSegments then
+                State.primitive.planeRevolutionSegments = math.max(3, math.min(255, segments))
+                parametersChanged = true
+            end
         end
     end
     local supported = State.primitive.kind == PrimitiveOps.KIND_CUBE or
@@ -3996,7 +4013,6 @@ local function showTransformWorktree()
             local ratioAxis = MeshTransform.ratioAxis(scaleDraft)
             local function exactScaleRow(axis, field, labelKey, currentSize)
                 tImGui.Text(L(labelKey))
-                tImGui.SameLine()
                 tImGui.SetNextItemWidth(125)
                 local inputChanged, value = tImGui.InputFloat('##mfeExactScale' .. axis,
                     scaleDraft[field], 1, 10, '%.3f', 0)
@@ -4899,6 +4915,7 @@ function onInitScene()
             planeSegmentsX = 1, planeSegmentsY = 1,
             planePoints = nil, editPoints = false,
             planeExtrusion = false, planeExtrusionEnd = {x = 0, y = 0, z = 100},
+            planeExtrusionScale = 1,
             planeRevolution = false, planeRevolutionStart = {x = -50, y = 60},
             planeRevolutionEnd = {x = 50, y = 60}, planeRevolutionAngle = 360,
             planeRevolutionSegments = 32,

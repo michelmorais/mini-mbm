@@ -313,6 +313,7 @@ function M.definition(kind, values)
         local revolutionEnabled = values.planeRevolution == true or revolutionValues.enabled == true
         local extrusionEnd = copyPoint3(extrusionValues.endPoint or values.planeExtrusionEnd,
             {x = 0, y = 0, z = 100})
+        local extrusionScale = number(extrusionValues.scale or values.planeExtrusionScale, 1, 0)
         local revolutionStart = copyPoint2(revolutionValues.start or values.planeRevolutionStart,
             {x = -width * 0.5, y = height * 0.5 + 10})
         local revolutionEnd = copyPoint2(revolutionValues['end'] or values.planeRevolutionEnd,
@@ -330,7 +331,7 @@ function M.definition(kind, values)
             planeSegmentsX = segmentsX,
             planeSegmentsY = segmentsY,
             points = points,
-            extrusion = {enabled = extrusionEnabled, endPoint = extrusionEnd},
+            extrusion = {enabled = extrusionEnabled, endPoint = extrusionEnd, scale = extrusionScale},
             revolution = {
                 enabled = revolutionEnabled, start = revolutionStart, ['end'] = revolutionEnd,
                 angle = revolutionAngle, segments = revolutionSegments,
@@ -484,17 +485,29 @@ end
 
 local function planeExtrusion(definition)
     local points, endPoint = definition.points, definition.extrusion.endPoint
+    local extrusionScale = math.max(0, tonumber(definition.extrusion.scale) or 1)
     local count = #points
     local uv = planeUv(points)
     local indices, boundary = planeBoundaryEdges(definition)
     local vx, vy, vz = normalized3(endPoint.x, endPoint.y, endPoint.z)
     if vx == 0 and vy == 0 and vz == 0 then vz = 1 end
+    local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+    for _, point in ipairs(points) do
+        minX, minY = math.min(minX, point.x), math.min(minY, point.y)
+        maxX, maxY = math.max(maxX, point.x), math.max(maxY, point.y)
+    end
+    local centerX, centerY = (minX + maxX) * 0.5, (minY + maxY) * 0.5
+    local function finalPoint(point)
+        return endPoint.x + (point.x - centerX) * extrusionScale,
+            endPoint.y + (point.y - centerY) * extrusionScale, endPoint.z
+    end
     local vertices = {}
     for index, point in ipairs(points) do
         vertices[#vertices + 1] = normalPoint(point.x, point.y, 0, uv[index].u, uv[index].v, -vx, -vy, -vz)
     end
     for index, point in ipairs(points) do
-        vertices[#vertices + 1] = normalPoint(point.x + endPoint.x, point.y + endPoint.y, endPoint.z,
+        local x, y, z = finalPoint(point)
+        vertices[#vertices + 1] = normalPoint(x, y, z,
             uv[index].u, uv[index].v, vx, vy, vz)
     end
     local result = {}
@@ -504,15 +517,17 @@ local function planeExtrusion(definition)
     end
     for _, edge in ipairs(boundary) do
         local first, second = points[edge.first], points[edge.second]
+        local firstX, firstY, firstZ = finalPoint(first)
+        local secondX, secondY, secondZ = finalPoint(second)
         local ex, ey, ez = second.x - first.x, second.y - first.y, 0
         local nx, ny, nz = normalized3(ey * endPoint.z, -ex * endPoint.z,
             ex * endPoint.y - ey * endPoint.x)
         local base = #vertices + 1
         vertices[#vertices + 1] = normalPoint(first.x, first.y, 0, 0, 1, nx, ny, nz)
         vertices[#vertices + 1] = normalPoint(second.x, second.y, 0, 1, 1, nx, ny, nz)
-        vertices[#vertices + 1] = normalPoint(second.x + endPoint.x, second.y + endPoint.y, endPoint.z,
+        vertices[#vertices + 1] = normalPoint(secondX, secondY, secondZ,
             1, 0, nx, ny, nz)
-        vertices[#vertices + 1] = normalPoint(first.x + endPoint.x, first.y + endPoint.y, endPoint.z,
+        vertices[#vertices + 1] = normalPoint(firstX, firstY, firstZ,
             0, 0, nx, ny, nz)
         addTriangle(result, base, base + 1, base + 2)
         addTriangle(result, base, base + 2, base + 3)

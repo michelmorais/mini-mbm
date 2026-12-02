@@ -91,8 +91,44 @@ function M.rebuild(entry,bounds,transform,visible)
         M.destroy(entry)
         return
     end
-    minX,minY,minZ,maxX,maxY,maxZ=transformedBounds(
-        minX,minY,minZ,maxX,maxY,maxZ,transform)
+    if transform.invertX or transform.invertY or transform.invertZ then
+        -- Inverted previews use the object origin directly: the signed scale
+        -- and translation are already composed around the selected subset or
+        -- frame pivot by the editor. Do not apply the regular AABB-centered
+        -- transform here or the gizmo will move away from the mesh.
+        local sx = transform.invertX and -(tonumber(transform.sx) or 1) or
+            (tonumber(transform.sx) or 1)
+        local sy = transform.invertY and -(tonumber(transform.sy) or 1) or
+            (tonumber(transform.sy) or 1)
+        local sz = transform.invertZ and -(tonumber(transform.sz) or 1) or
+            (tonumber(transform.sz) or 1)
+        local rx = math.rad(tonumber(transform.rx) or 0)
+        local ry = math.rad(tonumber(transform.ry) or 0)
+        local rz = math.rad(tonumber(transform.rz) or 0)
+        local dx = tonumber(transform.dx) or 0
+        local dy = tonumber(transform.dy) or 0
+        local dz = tonumber(transform.dz) or 0
+        local outMinX,outMinY,outMinZ,outMaxX,outMaxY,outMaxZ
+        for _,x in ipairs({minX,maxX}) do
+            for _,y in ipairs({minY,maxY}) do
+                for _,z in ipairs({minZ,maxZ}) do
+                    local tx,ty,tz=x*sx,y*sy,z*sz
+                    tx,ty,tz=rotatePoint(tx,ty,tz,rx,ry,rz)
+                    tx,ty,tz=tx+dx,ty+dy,tz+dz
+                    outMinX=not outMinX and tx or math.min(outMinX,tx)
+                    outMinY=not outMinY and ty or math.min(outMinY,ty)
+                    outMinZ=not outMinZ and tz or math.min(outMinZ,tz)
+                    outMaxX=not outMaxX and tx or math.max(outMaxX,tx)
+                    outMaxY=not outMaxY and ty or math.max(outMaxY,ty)
+                    outMaxZ=not outMaxZ and tz or math.max(outMaxZ,tz)
+                end
+            end
+        end
+        minX,minY,minZ,maxX,maxY,maxZ=outMinX,outMinY,outMinZ,outMaxX,outMaxY,outMaxZ
+    else
+        minX,minY,minZ,maxX,maxY,maxZ=transformedBounds(
+            minX,minY,minZ,maxX,maxY,maxZ,transform)
+    end
     local cx=(minX+maxX)*0.5
     local cy=(minY+maxY)*0.5
     local cz=(minZ+maxZ)*0.5
