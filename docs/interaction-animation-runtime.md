@@ -64,24 +64,11 @@ local defended = interaction:getCondition("defended")
 If a condition is absent, its value is `false`. The runtime samples a condition
 once at its event and does not revisit that decision until `restart()`.
 
-## Future playback direction
+## Playback direction
 
-Playback direction is reserved as a future runtime concept. The intended values
-are `forward` and `reverse`, but the current runtime is forward-only and the
-current interaction definition does not expose a direction field or API.
-
-Reverse playback will be implemented only after the engine supports native
-negative animation playback. The interaction plugin should not emulate reverse
-animation by seeking skeletal, facial, articulated or static animations every
-frame. Keeping direction in the engine preserves the separation between engine
-animation playback and interaction event scheduling.
-
-Until that engine capability exists:
-
-- interactions start at time zero;
-- events are consumed in ascending global timeline order;
-- animations use their normal forward playback;
-- conditional decisions are evaluated while moving forward.
+The runtime plays interactions forward from time zero. The interaction
+definition does not expose a playback direction field or API, and reverse
+playback is not supported.
 
 ## Instance control
 

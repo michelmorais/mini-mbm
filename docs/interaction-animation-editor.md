@@ -224,8 +224,10 @@ has the value `false`. The decision is sampled once and remains fixed until
 Events in the selected destination use the same global time. Branch timelines
 may contain another conditional, with no artificial nesting limit. A branch
 timeline must not reconverge with another branch, cycle back to an existing
-timeline, or contain events at or after its own conditional event. Empty
-destination timelines are valid terminal paths.
+timeline, or contain events at or after its own conditional event. For a smooth
+or Bezier transform in a branch, its `transitionStart` must also be at or after
+the conditional event that creates that branch. Empty destination timelines are
+valid terminal paths.
 
 The editor's condition checkbox is only a preview simulation; the game must
 provide the runtime value. At one timestamp, conditional events are processed
