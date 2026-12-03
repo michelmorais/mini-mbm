@@ -47,6 +47,7 @@ local BinaryImport = {}
 BinaryImport.Boundaries = require 'mesh_frame_boundaries'
 BinaryImport.Capture = require 'mesh_frame_capture'
 BinaryImport.CaptureWire = require 'mesh_debug_capture_wireframe'
+BinaryImport.MeshInfo = require 'mesh_frame_info'
 local State
 
 local function instanceSubset(instance)
@@ -720,6 +721,8 @@ local function destroyPreview()
     State.previewInstances = {}
     State.previewInstanceList = {}
     State.asset = nil
+    State.sourceInfo = nil
+    State.meshInfoCache = nil
     State.bounds = nil
     State.assetBounds = nil
     State.frameBoundsCache = {}
@@ -1948,6 +1951,7 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
         State.project.selectedSubset = 1
     end
     if resetOperations then State.binaryMaterial = Material.copy(projectMaterial()) end
+    State.sourceInfo = sourceInfoOk and sourceInfo or {}
     normalizeSelection()
     resetTransformDraft()
     State.modified = true
@@ -5804,6 +5808,7 @@ local function showOperationsPanel()
         showSelectionContext()
 
         tImGui.Separator()
+        BinaryImport.MeshInfo.show(State, openWorktree, L, dpCall)
         showTransformWorktree()
         showFrameWorktree()
         showCaptureWorktree()
@@ -5960,6 +5965,8 @@ function onInitScene()
         textureDraft = {role = 'primary', filename = ''},
         textureDraftTargetKey = nil,
         textureTarget = {stage = 0, frame = 0, subset = 0},
+        sourceInfo = nil,
+        meshInfoCache = nil,
         sourceHasNormals = false,
         externalSourceHasNormals = {},
         externalPreviewPaths = {},
@@ -5973,7 +5980,7 @@ function onInitScene()
         primitiveDraftActive = false,
         primitivePointHandles = {},
         primitiveGizmoEntries = {},
-        openWorktree = 'transform',
+        openWorktree = 'meshinfo',
         gizmoEntry = {},
         gizmoDirty = false,
         drag = nil,
