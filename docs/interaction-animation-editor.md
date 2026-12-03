@@ -83,6 +83,16 @@ editor, and the main script can be used as an independent test base.
 
 The language selected in the `Options` menu is saved in the project.
 
+The editor layout keeps actors and camera controls in the left column. The
+camera orbit panel is below the actors panel. The interaction events panel uses
+the taller right column and is wider than the actor panels. Its `Flow` selector
+can show all events or filter the list to one named timeline. The active runtime
+path is shown above the list, while editing an event's timeline automatically
+selects that flow. Selecting a specific flow also makes that flow active in the
+editor preview, overriding simulated condition values only for preview. New
+events and context-menu duplicates are created in the selected flow when one is
+active.
+
 ## `.iae.lua` project
 
 The project is a Lua file assigning a table to `interactionProject`. Main fields
@@ -308,7 +318,10 @@ event `time` and reorders the list.
 ```
 
 The `Capture transform` button calculates these values from the actor base pose
-and its current visual pose.
+and its current visual pose. When the pose was changed with a rotation gizmo,
+the captured value preserves the gizmo axis and angle. This avoids introducing
+unintended X/Z tilt when a base pose is close to an Euler gimbal position; a
+smooth rotation around Y therefore remains a smooth rotation around Y.
 
 ### `play`
 

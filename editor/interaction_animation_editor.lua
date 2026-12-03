@@ -70,6 +70,7 @@ local S = {
     conditions = {},
     activeTimelinePath = {'main'},
     activeTimelineSet = {main = true},
+    selectedEventTimeline = '*',
     selectedEvent = 0,
     projectPath = '',
     status = '',
@@ -234,13 +235,22 @@ local function cloneTable(value)
 end
 
 local function refreshActiveTimelinePath(time)
-    local path, pathSet = Branches.pathAt(S.events, time, S.conditions)
+    local path, pathSet
+    if S.selectedEventTimeline ~= '*' then
+        path, pathSet = Branches.pathTo(S.events, S.selectedEventTimeline)
+    end
+    if not path then path, pathSet = Branches.pathAt(S.events, time, S.conditions) end
     S.activeTimelinePath = path
     S.activeTimelineSet = pathSet
 end
 
 local function eventIsActive(event)
     return Branches.isActive(event, S.activeTimelineSet)
+end
+
+local function eventBelongsToSelectedTimeline(event)
+    return S.selectedEventTimeline == '*' or
+        (event.timeline or 'main') == S.selectedEventTimeline
 end
 
 -- At time zero the editable pose is the project's base pose. At any later
@@ -523,6 +533,10 @@ end
 local function capturedRotationAngle(raw, reference)
     if reference == nil or math.abs(reference) <= 180 then return raw end
     return unwrapAngleDegrees(raw, reference)
+end
+
+local function isEulerHalfTurn(value)
+    return math.abs(math.abs(value) - 180) < 0.01
 end
 
 local function rotationToAnchorEuler(matrix)
@@ -2059,6 +2073,7 @@ local function clearActorSlots()
     S.conditions = {}
     S.activeTimelinePath = {'main'}
     S.activeTimelineSet = {main = true}
+    S.selectedEventTimeline = '*'
 end
 
 local function applyProject(project)
@@ -2119,6 +2134,7 @@ local function applyProject(project)
     S.clockActor = actor(clockActor) and clockActor or S.actorOrder[1]
     S.events = cloneTable(project.events or {})
     S.conditions = {}
+    S.selectedEventTimeline = '*'
     for _, event in ipairs(S.events) do
         normalizeEventDefaults(event)
         if event.action == 'play' or event.action == 'stop' then
@@ -2624,6 +2640,9 @@ local function captureTransformEvent()
         rz = current.rz - origin.rz,
     }
     local rotationIntent = entry.rotationIntent
+    local rx = capturedRotationAngle(rawRx, rotationReference.rx)
+    local ry = capturedRotationAngle(rawRy, rotationReference.ry)
+    local rz = capturedRotationAngle(rawRz, rotationReference.rz)
     if rotationIntent then
         local field = rotationIntent.axisName == 'x' and 'rx' or
             rotationIntent.axisName == 'y' and 'ry' or 'rz'
@@ -2631,25 +2650,27 @@ local function captureTransformEvent()
         if event then
             intendedAngle = intendedAngle + (event[field] or 0) * transformProgress(event, S.time)
         end
-        local otherA, otherB
+        -- A base pose close to an Euler gimbal position can turn a pure
+        -- gizmo rotation into a mathematically equivalent X/Y/Z triplet.
+        -- Preserve the axis the user actually dragged so a smooth event does
+        -- not introduce an unintended tilt between its endpoints.
         if field == 'rx' then
-            otherA, otherB = rawRy, rawRz
+            rx = intendedAngle
+            if isEulerHalfTurn(rawRy) and isEulerHalfTurn(rawRz) then ry, rz = 0, 0 end
         elseif field == 'ry' then
-            otherA, otherB = rawRx, rawRz
+            ry = intendedAngle
+            if isEulerHalfTurn(rawRx) and isEulerHalfTurn(rawRz) then rx, rz = 0, 0 end
         else
-            otherA, otherB = rawRx, rawRy
-        end
-        if math.abs(otherA) < 0.001 and math.abs(otherB) < 0.001 then
-            rotationReference[field] = intendedAngle
+            rz = intendedAngle
+            if isEulerHalfTurn(rawRx) and isEulerHalfTurn(rawRy) then rx, ry = 0, 0 end
         end
     end
-    local rx = capturedRotationAngle(rawRx, rotationReference.rx)
-    local ry = capturedRotationAngle(rawRy, rotationReference.ry)
-    local rz = capturedRotationAngle(rawRz, rotationReference.rz)
     local isNewEvent = not event
     if isNewEvent then
         event = {
             id = nextEventId(),
+            timeline = S.selectedEventTimeline ~= '*' and S.selectedEventTimeline or
+                (S.activeTimelinePath[#S.activeTimelinePath] or 'main'),
             time = S.time,
             target = id,
             action = 'transform',
@@ -2719,10 +2740,11 @@ local function transformCaptureNeedsAttention(event)
     return entry and entry.previewBase ~= nil or false
 end
 
-local function addEventAtTime(time, target)
+local function addEventAtTime(time, target, timeline)
     local event = {
         id = nextEventId(),
-        timeline = S.activeTimelinePath[#S.activeTimelinePath] or 'main',
+        timeline = timeline or (S.selectedEventTimeline ~= '*' and S.selectedEventTimeline or
+            (S.activeTimelinePath[#S.activeTimelinePath] or 'main')),
         time = clamp(time or S.time, 0, projectDuration()),
         target = actor(target) and target or S.selectedActor or S.clockActor,
         action = 'transform',
@@ -2750,14 +2772,17 @@ local function addEventContextMenu(event, index, pending)
         if tImGui.MenuItem(string.format(L('create_event_transition_start'), start)) then
             pending.time = start
             pending.target = target
+            pending.timeline = event.timeline
         end
         if tImGui.MenuItem(string.format(L('create_event_transition_end'), finish)) then
             pending.time = finish
             pending.target = target
+            pending.timeline = event.timeline
         end
     elseif tImGui.MenuItem(L('create_event_same_time')) then
         pending.time = event.time or 0
         pending.target = target
+        pending.timeline = event.timeline
     end
     tImGui.EndPopup()
 end
@@ -2937,7 +2962,7 @@ local function actorPanel(id)
 end
 
 local function showActors()
-    tUtil.setInitialWindowPositionLeft(S.windows.actors, 0, 20, 380)
+    tUtil.setInitialWindowPositionLeft(S.windows.actors, 0, 20, 400, 420, 420)
     local opened = tImGui.Begin(S.windows.actors, true, 0)
     if opened then
         tImGui.Text(L('actors'))
@@ -3030,7 +3055,7 @@ local function showActors()
 end
 
 local function showCameraPanel()
-    tUtil.setInitialWindowPositionRight(S.windows.camera, 0, 20, 330, 360, 360)
+    tUtil.setInitialWindowPositionLeft(S.windows.camera, 0, 450, 400, 420, 360)
     local opened = tImGui.Begin(S.windows.camera, true, 0)
     if opened then
         tImGui.Text(L('camera'))
@@ -3054,32 +3079,62 @@ local function showCameraPanel()
 end
 
 local function showEvents()
-    tUtil.setInitialWindowPositionRight(S.windows.events, 0, 390, 330, 360, 560)
+    tUtil.setInitialWindowPositionRight(S.windows.events, 0, 20, 460, 520)
     local opened = tImGui.Begin(S.windows.events, true, 0)
     if opened then
         tImGui.Text(L('events'))
+        local flowValues = {'*'}
+        local flowLabels = {L('all_flows')}
+        for _, timeline in ipairs(Branches.timelineNames(S.events)) do
+            table.insert(flowValues, timeline)
+            table.insert(flowLabels, timeline)
+        end
+        local flowIndex = 1
+        for index, timeline in ipairs(flowValues) do
+            if timeline == S.selectedEventTimeline then flowIndex = index end
+        end
+        tImGui.SetNextItemWidth(260)
+        local flowChanged, nextFlow = tImGui.Combo(L('flow'), flowIndex, flowLabels)
+        if flowChanged then
+            S.selectedEventTimeline = flowValues[nextFlow]
+            S.selectedEvent = 0
+            S.playing = false
+            seekAll(S.time, false)
+        end
+        local activePath = table.concat(S.activeTimelinePath, ' -> ')
+        tImGui.Text(string.format(L('active_flow_path'), activePath))
+        tImGui.Text(string.format(L('flow_selected'),
+            S.selectedEventTimeline == '*' and L('all_flows') or S.selectedEventTimeline))
+        if S.selectedEventTimeline ~= '*' then
+            tImGui.TextWrapped(L('flow_preview_override'))
+        end
         if tImGui.Button(L('add_event')) then addEvent() end
         tImGui.SameLine()
         if tImGui.Button(L('remove_event')) then removeSelectedEvent() end
         local pendingEvent = {}
         for index, event in ipairs(S.events) do
-            if tImGui.Selectable(eventLabel(event, index), index == S.selectedEvent) then
-                S.selectedEvent = index
-                S.bezierOverlay.selectedPoint = -1
-                S.bezierOverlay.signature = nil
-                S.playing = false
-                local eventTime = event.time or 0
-                if Bezier.isTimed(event) then
-                    local _, transitionEnd = transitionRange(event, projectDuration())
-                    eventTime = transitionEnd
+            if eventBelongsToSelectedTimeline(event) then
+                if tImGui.Selectable(eventLabel(event, index), index == S.selectedEvent) then
+                    S.selectedEvent = index
+                    if S.selectedEventTimeline == '*' then
+                        S.selectedEventTimeline = event.timeline or 'main'
+                    end
+                    S.bezierOverlay.selectedPoint = -1
+                    S.bezierOverlay.signature = nil
+                    S.playing = false
+                    local eventTime = event.time or 0
+                    if Bezier.isTimed(event) then
+                        local _, transitionEnd = transitionRange(event, projectDuration())
+                        eventTime = transitionEnd
+                    end
+                    seekAll(eventTime, false)
+                    showEventHighlight(event)
                 end
-                seekAll(eventTime, false)
-                showEventHighlight(event)
+                addEventContextMenu(event, index, pendingEvent)
             end
-            addEventContextMenu(event, index, pendingEvent)
         end
         if pendingEvent.time ~= nil then
-            addEventAtTime(pendingEvent.time, pendingEvent.target)
+            addEventAtTime(pendingEvent.time, pendingEvent.target, pendingEvent.timeline)
         end
         local event = S.events[S.selectedEvent]
         if event then
@@ -3101,6 +3156,7 @@ local function showEvents()
                 L('event_timeline'), timelineNamesIndex, timelineNames)
             if timelineChanged then
                 event.timeline = timelineNames[nextTimeline]
+                S.selectedEventTimeline = event.timeline
                 S.modified = true
                 seekAll(S.time, false)
             end
@@ -3417,7 +3473,7 @@ local function showEvents()
 end
 
 local function showTimeline()
-    tUtil.setInitialWindowPositionDown(S.windows.timeline, 390, 0.16, 390)
+    tUtil.setInitialWindowPositionDown(S.windows.timeline, 420, 0.16, 480)
     local opened = tImGui.Begin(S.windows.timeline, true, 0)
     if opened then
         local maxTime = projectDuration()

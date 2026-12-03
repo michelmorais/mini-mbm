@@ -72,6 +72,38 @@ function M.isActive(event, pathSet)
     return pathSet[timelineOf(event)] == true
 end
 
+function M.pathTo(events, target)
+    if target == 'main' then return {'main'}, {main = true} end
+    if type(target) ~= 'string' or target == '' then return nil end
+
+    local parent = {}
+    for _, event in ipairs(events) do
+        if event.action == 'conditional' then
+            if event.onTrue and event.onTrue ~= '' then parent[event.onTrue] = timelineOf(event) end
+            if event.onFalse and event.onFalse ~= '' then parent[event.onFalse] = timelineOf(event) end
+        end
+    end
+
+    local reversePath = {target}
+    local visited = {[target] = true}
+    local current = target
+    while current ~= 'main' do
+        current = parent[current]
+        if not current or visited[current] then return nil end
+        visited[current] = true
+        table.insert(reversePath, current)
+    end
+
+    local path = {}
+    local pathSet = {}
+    for index = #reversePath, 1, -1 do
+        local timeline = reversePath[index]
+        table.insert(path, timeline)
+        pathSet[timeline] = true
+    end
+    return path, pathSet
+end
+
 function M.pathAt(events, time, conditions)
     local path = {'main'}
     local pathSet = {main = true}
