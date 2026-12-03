@@ -28,6 +28,7 @@
 tImGui = require 'ImGui'
 tUtil = require 'editor_utils'
 local Animation = require 'mesh_to_sprite_animation'
+local Branches = require 'interaction_animation_branches'
 
 local actorSlots = {}
 
@@ -66,9 +67,17 @@ local S = {
     continueClipsAfterTimeline = false,
     playing = false,
     events = {},
+    conditions = {},
+    conditionalBranchAuto = {},
+    previewSelection = {open = false, timeline = 'main', path = {'main'}, conditions = {}, layout = {}},
+    activeTimelinePath = {'main'},
+    activeTimelineSet = {main = true},
+    selectedEventTimeline = '*',
     selectedEvent = 0,
     projectPath = '',
     status = '',
+    eventDiagnostic = nil,
+    eventDiagnosticPending = false,
     modified = false,
     lastAppliedTime = -1,
     camera = nil,
@@ -102,6 +111,7 @@ local S = {
         events = '',
         timeline = '',
         camera = '',
+        preview = '',
     },
 }
 
@@ -202,6 +212,7 @@ local function refreshWindowTitles()
     S.windows.events = L('events')
     S.windows.timeline = L('timeline')
     S.windows.camera = L('camera')
+    S.windows.preview = L('preview_selection')
 end
 
 local function setStatus(message, warning)
@@ -227,6 +238,25 @@ local function cloneTable(value)
     local copy = {}
     for key, item in pairs(value) do copy[key] = cloneTable(item) end
     return copy
+end
+
+local function refreshActiveTimelinePath(time)
+    local path, pathSet
+    if S.selectedEventTimeline ~= '*' then
+        path, pathSet = Branches.pathTo(S.events, S.selectedEventTimeline)
+    end
+    if not path then path, pathSet = Branches.pathAt(S.events, time, S.conditions) end
+    S.activeTimelinePath = path
+    S.activeTimelineSet = pathSet
+end
+
+local function eventIsActive(event)
+    return Branches.isActive(event, S.activeTimelineSet)
+end
+
+local function eventBelongsToSelectedTimeline(event)
+    return S.selectedEventTimeline == '*' or
+        (event.timeline or 'main') == S.selectedEventTimeline
 end
 
 -- At time zero the editable pose is the project's base pose. At any later
@@ -1171,6 +1201,8 @@ local function beginViewportInteraction(key, x, y)
                     ry = displayBase(entry).ry,
                     rz = displayBase(entry).rz,
                 },
+                rotationIntentBase = cloneTable(entry.rotationIntent and
+                    entry.rotationIntent.angles or {x = 0, y = 0, z = 0}),
                 startX = x,
                 startY = y,
                 moved = false,
@@ -1271,7 +1303,6 @@ local function updateViewportInteraction(x, y)
                     base.x = drag.base.x + drag.axis.x * amount
                     base.y = drag.base.y + drag.axis.y * amount
                     base.z = drag.base.z + drag.axis.z * amount
-                    entry.rotationIntent = nil
                     applyTransform(entry)
                 end
                 drag.moved = true
@@ -1306,10 +1337,12 @@ local function updateViewportInteraction(x, y)
                     local rx, ry, rz = matrixToEulerDegrees(rotated)
                     base.rx, base.ry, base.rz = unwrapEulerDegrees(rx, ry, rz, drag.lastEuler)
                     drag.lastEuler = {rx = base.rx, ry = base.ry, rz = base.rz}
-                    entry.rotationIntent = {
-                        axisName = drag.axisName,
-                        angle = math.deg(drag.accumulatedAngle),
-                    }
+                    local rotationIntent = entry.rotationIntent or {angles = {x = 0, y = 0, z = 0}}
+                    rotationIntent.angles = rotationIntent.angles or {x = 0, y = 0, z = 0}
+                    rotationIntent.angles[drag.axisName] =
+                        (drag.rotationIntentBase[drag.axisName] or 0) +
+                        math.deg(drag.accumulatedAngle)
+                    entry.rotationIntent = rotationIntent
                     applyTransform(entry)
                     drag.moved = true
                     S.modified = true
@@ -1694,13 +1727,8 @@ local function selectedClip(id)
 end
 
 local function refreshDefaultTimelineDuration()
-    if S.timelineDurationExplicit then return end
-    local maximum = 0
-    for _, id in ipairs(S.actorOrder) do
-        local clip = selectedClip(id)
-        maximum = math.max(maximum, clip.duration or 0)
-    end
-    S.timelineDuration = math.max(0.01, maximum)
+    -- The interaction timeline is always an explicit global duration. Clip
+    -- lengths are displayed as asset information only and never drive it.
 end
 
 projectDuration = function()
@@ -1748,8 +1776,40 @@ local function normalizeTransition(event, maximumTime)
     Bezier.ensure(event)
 end
 
+local function conditionalTimelineName(event, condition, suffix)
+    local base = tostring(condition or '')
+    if base == '' then base = tostring(event.id or 'branch') end
+    if base == '' then base = 'branch' end
+    return base .. suffix
+end
+
+local function conditionalBranchAutoState(event)
+    local state = S.conditionalBranchAuto[event]
+    if state then return state end
+    local conditionTrue = conditionalTimelineName(event, event.condition, '_true')
+    local conditionFalse = conditionalTimelineName(event, event.condition, '_false')
+    local idTrue = conditionalTimelineName(event, '', '_true')
+    local idFalse = conditionalTimelineName(event, '', '_false')
+    state = {
+        trueBranch = event.onTrue == nil or event.onTrue == '' or
+            event.onTrue == conditionTrue or event.onTrue == idTrue,
+        falseBranch = event.onFalse == nil or event.onFalse == '' or
+            event.onFalse == conditionFalse or event.onFalse == idFalse,
+    }
+    S.conditionalBranchAuto[event] = state
+    return state
+end
+
 local function normalizeEventDefaults(event)
-    if type(event) ~= 'table' or event.action ~= 'transform' then return end
+    if type(event) ~= 'table' then return end
+    if event.timeline == nil or event.timeline == '' then event.timeline = 'main' end
+    if event.action == 'conditional' then
+        if event.condition == nil then event.condition = '' end
+        if event.onTrue == nil then event.onTrue = '' end
+        if event.onFalse == nil then event.onFalse = '' end
+        return
+    end
+    if event.action ~= 'transform' then return end
     if event.x == nil then event.x = 0 end
     if event.y == nil then event.y = 0 end
     if event.z == nil then event.z = 0 end
@@ -1787,7 +1847,8 @@ end
 function Bezier.otherTranslation(target, time, excluded)
     local result = {x = 0, y = 0, z = 0}
     for _, event in ipairs(S.events) do
-        if event ~= excluded and event.action == 'transform' and event.target == target then
+        if event ~= excluded and event.action == 'transform' and event.target == target and
+            eventIsActive(event) then
             local translation = Bezier.translationAtTime(event, time)
             result.x = result.x + translation.x
             result.y = result.y + translation.y
@@ -1798,6 +1859,7 @@ function Bezier.otherTranslation(target, time, excluded)
 end
 
 local function applyEvent(event, progress)
+    if event.action == 'conditional' or not eventIsActive(event) then return end
     local entry = actor(event.target)
     if not entry then return end
     if event.action == 'transform' then
@@ -1854,6 +1916,7 @@ end
 
 seekAll = function(time, keepPlaying)
     S.time = math.max(0, math.min(time or 0, projectDuration()))
+    refreshActiveTimelinePath(S.time)
     for _, id in ipairs(S.actorOrder) do
         local entry = actor(id)
         if entry then
@@ -1874,9 +1937,10 @@ seekAll = function(time, keepPlaying)
         applyTransform(entry)
     end
     for _, event in ipairs(S.events) do
-        if event.action == 'transform' then
+        if eventIsActive(event) and event.action == 'transform' then
             applyEvent(event, transformProgress(event, S.time))
-        elseif (event.time or 0) <= S.time then
+        elseif eventIsActive(event) and event.action ~= 'conditional' and
+            (event.time or 0) <= S.time then
             applyEvent(event)
         end
     end
@@ -1885,20 +1949,10 @@ end
 
 local function sortEvents()
     local selected = S.events[S.selectedEvent]
-    local indexed = {}
-    for index, event in ipairs(S.events) do
-        indexed[index] = {event = event, index = index}
-    end
-    table.sort(indexed, function(left, right)
-        local leftTime = left.event.time or 0
-        local rightTime = right.event.time or 0
-        if leftTime == rightTime then return left.index < right.index end
-        return leftTime < rightTime
-    end)
+    Branches.sortEvents(S.events)
     local selectedIndex = 0
-    for index, item in ipairs(indexed) do
-        S.events[index] = item.event
-        if item.event == selected then selectedIndex = index end
+    for index, event in ipairs(S.events) do
+        if event == selected then selectedIndex = index end
     end
     S.selectedEvent = selectedIndex > 0 and selectedIndex or math.min(S.selectedEvent, #S.events)
 end
@@ -2001,7 +2055,7 @@ local function serializeProject()
     local maximumTime = projectDuration()
     for _, event in ipairs(events) do normalizeTransition(event, maximumTime) end
     local project = {
-        version = 15,
+        version = 16,
         language = tLang.getLanguage(),
         baseReference = cloneTable(S.baseReference),
         actors = {},
@@ -2045,10 +2099,22 @@ local function clearActorSlots()
     S.timelineDuration = 0.01
     S.timelineDurationExplicit = false
     S.continueClipsAfterTimeline = false
+    S.conditions = {}
+    S.conditionalBranchAuto = {}
+    S.previewSelection = {open = false, timeline = 'main', path = {'main'}, conditions = {}, layout = {}}
+    S.activeTimelinePath = {'main'}
+    S.activeTimelineSet = {main = true}
+    S.selectedEventTimeline = '*'
+    S.eventDiagnostic = nil
+    S.eventDiagnosticPending = false
 end
 
 local function applyProject(project)
     if type(project) ~= 'table' then error(L('invalid_project')) end
+    if tonumber(project.version) ~= 16 then error(L('invalid_project_version')) end
+    if tonumber(project.duration) == nil or tonumber(project.duration) <= 0 then
+        error(L('validation_duration'))
+    end
     if project.language == 'en' or project.language == 'pt_br' then
         tLang.setLanguage(project.language)
         refreshWindowTitles()
@@ -2092,18 +2158,18 @@ local function applyProject(project)
         loadSavedActor(item.id, item.saved)
     end
     rebuildActorOrder()
-    S.timelineDurationExplicit = tonumber(project.version or 0) >= 7 and tonumber(project.duration) ~= nil
-    if S.timelineDurationExplicit then
-        S.timelineDuration = math.max(0.01, tonumber(project.duration) or 0)
-    else
-        refreshDefaultTimelineDuration()
-    end
+    S.timelineDurationExplicit = true
+    S.timelineDuration = math.max(0.01, tonumber(project.duration) or 0)
     S.baseReference = cloneTable(project.baseReference) or buildBaseReference()
     local anchorActor = project.anchorActor
     local clockActor = project.clockActor
     S.anchorActor = actor(anchorActor) and anchorActor or S.actorOrder[1]
     S.clockActor = actor(clockActor) and clockActor or S.actorOrder[1]
     S.events = cloneTable(project.events or {})
+    S.conditions = {}
+    S.conditionalBranchAuto = {}
+    S.previewSelection = {open = false, timeline = 'main', path = {'main'}, conditions = {}, layout = {}}
+    S.selectedEventTimeline = '*'
     for _, event in ipairs(S.events) do
         normalizeEventDefaults(event)
         if event.action == 'play' or event.action == 'stop' then
@@ -2116,8 +2182,7 @@ local function applyProject(project)
     S.gizmo.axesWorld = nil
     S.clockKey = project.clockKey or ''
     if S.clockKey == '' and actor(S.clockActor) then S.clockKey = actor(S.clockActor).clipKey or '' end
-    if not S.timelineDurationExplicit then refreshDefaultTimelineDuration() end
-    S.timelineDuration = math.max(projectDuration(), maximumEventTime())
+    S.timelineDuration = projectDuration()
     S.continueClipsAfterTimeline = project.continueClipsAfterTimeline == true
     local maximumTime = projectDuration()
     for _, event in ipairs(S.events) do normalizeTransition(event, maximumTime) end
@@ -2177,8 +2242,13 @@ local function validateProject(forExport)
     for _, event in ipairs(S.events) do normalizeEventDefaults(event) end
     if not validateEventIds() then return false end
     local duration = S.timelineDuration
-    if not finite(duration) or duration <= 0 then
+    if not S.timelineDurationExplicit or not finite(duration) or duration <= 0 then
         return fail('validation_duration')
+    end
+    local branchesValid, branchError = Branches.validate(S.events, duration)
+    if not branchesValid then
+        S.eventDiagnosticPending = true
+        return fail(branchError or 'validation_branch_graph')
     end
 
     local seenActors = {}
@@ -2225,14 +2295,15 @@ local function validateProject(forExport)
         if type(event.action) ~= 'string' or
             (event.action ~= 'transform' and event.action ~= 'play' and
                 event.action ~= 'stop' and event.action ~= 'stop_all' and
-                event.action ~= 'notify' and event.action ~= 'visibility') then
+                event.action ~= 'notify' and event.action ~= 'visibility' and
+                event.action ~= 'conditional') then
             return fail('validation_event_action', label)
         end
         local time = tonumber(event.time)
         if not checkNumber(time, 'validation_event_time', label) or time < 0 or time > duration then
             return fail('validation_event_time', label)
         end
-        if event.action ~= 'notify' and not actor(event.target) then
+        if event.action ~= 'notify' and event.action ~= 'conditional' and not actor(event.target) then
             return fail('validation_event_target', label)
         end
         if event.action == 'play' or event.action == 'stop' then
@@ -2301,6 +2372,55 @@ local function validateProject(forExport)
         end
     end
     return true
+end
+
+local function diagnoseEventFlows()
+    S.eventDiagnosticPending = false
+    local detail = Branches.diagnose(S.events, projectDuration())
+    if not detail then
+        S.eventDiagnostic = L('diagnose_no_issues')
+        return
+    end
+
+    local event = detail.event
+    local eventIndex = detail.eventIndex
+    if not eventIndex and detail.timeline then
+        for index, candidate in ipairs(S.events) do
+            if (candidate.timeline or 'main') == detail.timeline then
+                eventIndex, event = index, candidate
+                break
+            end
+        end
+    end
+    if eventIndex and S.events[eventIndex] then
+        event = S.events[eventIndex]
+        S.selectedEvent = eventIndex
+        S.selectedEventTimeline = detail.timeline or event.timeline or 'main'
+        S.playing = false
+        S.bezierOverlay.selectedPoint = -1
+        S.bezierOverlay.signature = nil
+        local eventTime = tonumber(event.time) or 0
+        if Bezier.isTimed(event) then
+            local _, transitionEnd = transitionRange(event, projectDuration())
+            eventTime = transitionEnd
+        end
+        seekAll(eventTime, false)
+        showEventHighlight(event)
+    end
+
+    if detail.key == 'validation_child_time' and event and detail.parentEvent then
+        local eventName = event.id and event.id ~= '' and event.id or
+            string.format('event_%d', eventIndex or 0)
+        local parentName = detail.parentEvent.id and detail.parentEvent.id ~= '' and
+            detail.parentEvent.id or 'conditional'
+        S.eventDiagnostic = string.format(L('diagnose_child_time'), eventName,
+            detail.timeline or event.timeline or 'main',
+            tonumber(detail.eventStartTime) or tonumber(event.time) or 0,
+            parentName, detail.parentTimeline or 'main', tonumber(detail.parentTime) or 0)
+    else
+        S.eventDiagnostic = string.format(L('diagnose_generic'),
+            L(detail.key or 'validation_branch_graph'))
+    end
 end
 
 local function saveLua(path, name, value, returnValue)
@@ -2392,11 +2512,19 @@ local function exportSpec(path)
     end
 end
 
-local function previewDriverSource(projectPath)
+local function previewConditionsSource(conditions)
+    local output = {}
+    tUtil.save('previewConditions', cloneTable(conditions or S.conditions), output)
+    local source = table.concat(output, '\n')
+    return source:gsub('^previewConditions', 'local previewConditions', 1)
+end
+
+local function previewDriverSource(projectPath, conditionsSource)
     local cameraX, cameraY, cameraZ = cameraPosition()
     local focusX, focusY, focusZ = S.cameraOrbit.fx, S.cameraOrbit.fy, S.cameraOrbit.fz
     local poseExampleActor = S.actorOrder[1] or ''
     return string.format([[
+%s
 local project = dofile(%q)
 local reactionRuntime = require 'interaction_animation_runtime'
 local actors = {}
@@ -2427,6 +2555,7 @@ function onInitScene()
     end
     reactionRuntime.start {
         definition = project,
+        conditions = previewConditions,
         actors = actors,
         callbacks = {
             onStart = function(instance)
@@ -2457,13 +2586,13 @@ end
 function onKeyDown(key)
     if key == mbm.getKeyCode('ESC') then mbm.quit() end
 end
-]], projectPath, cameraX, cameraY, cameraZ, focusX, focusY, focusZ,
+]], conditionsSource, projectPath, cameraX, cameraY, cameraZ, focusX, focusY, focusZ,
         poseExampleActor, poseExampleActor)
 end
 
-local function writePreviewFiles(projectPath, driverPath)
+local function writePreviewFiles(projectPath, driverPath, conditions)
     if not saveLua(projectPath, 'interactionProject', serializeProject(), true) then return false end
-    local driver = previewDriverSource(projectPath)
+    local driver = previewDriverSource(projectPath, previewConditionsSource(conditions))
     local file, err = io.open(driverPath, 'w')
     if not file then
         setStatus(tostring(err), true)
@@ -2480,7 +2609,7 @@ local function startPreview(driverPath)
     tUtil.newInstance(width, height, width, height, driverPath)
 end
 
-local function runPreview()
+local function launchPreview(conditions)
     if not validateProject(true) then return end
     if #S.actorOrder == 0 then
         setStatus(L('run_preview_no_actors'), true)
@@ -2489,9 +2618,187 @@ local function runPreview()
 
     local projectPath = tUtil.getTemporaryFilePath('_iae_preview_project.lua')
     local driverPath = tUtil.getTemporaryFilePath('_iae_preview_main.lua')
-    if not writePreviewFiles(projectPath, driverPath) then return end
+    if not writePreviewFiles(projectPath, driverPath, conditions) then return end
     startPreview(driverPath)
     setStatus(L('run_preview_started'))
+end
+
+local function selectPreviewTimeline(timeline)
+    local selectedTimeline = timeline
+    local selection = Branches.selectionForTimeline(S.events, selectedTimeline)
+    if not selection then
+        selectedTimeline = 'main'
+        selection = Branches.selectionForTimeline(S.events, selectedTimeline)
+    end
+    if not selection then return false end
+    S.previewSelection.timeline = selectedTimeline
+    S.previewSelection.path = selection.path
+    S.previewSelection.conditions = selection.conditions
+    return true
+end
+
+local function runPreview()
+    if not validateProject(true) then return end
+    if #S.actorOrder == 0 then
+        setStatus(L('run_preview_no_actors'), true)
+        return
+    end
+    S.previewSelection.open = true
+    if not selectPreviewTimeline(S.activeTimelinePath[#S.activeTimelinePath] or 'main') then
+        selectPreviewTimeline('main')
+    end
+end
+
+local function showPreviewSelectionWindow()
+    local selection = S.previewSelection
+    if not selection.open then return end
+    local screenWidth, screenHeight = mbm.getRealSizeScreen()
+    local menuHeight = tImGui.GetMainMenuBarHeight()
+    local left = 420
+    local top = menuHeight + 20
+    local right = 460
+    local bottom = math.floor(screenHeight * 0.84)
+    local initialWidth = math.max(240, screenWidth - left - right)
+    local initialHeight = math.max(180, bottom - top)
+    tImGui.SetNextWindowPos({x = left, y = top}, tImGui.Flags('ImGuiCond_Once'))
+    tImGui.SetNextWindowSize({x = initialWidth, y = initialHeight},
+        tImGui.Flags('ImGuiCond_Once'))
+    local opened, closed = tImGui.Begin(S.windows.preview, true, 0)
+    if closed then selection.open = false end
+    if opened then
+        tImGui.Text(L('preview_graph_help'))
+        local names = Branches.timelineNames(S.events)
+        local parent = {}
+        local edges = {}
+        for _, event in ipairs(S.events) do
+            if event.action == 'conditional' then
+                local source = event.timeline or 'main'
+                for _, branch in ipairs({{name = event.onTrue, value = true},
+                        {name = event.onFalse, value = false}}) do
+                    if branch.name and branch.name ~= '' then
+                        parent[branch.name] = source
+                        edges[#edges + 1] = {
+                            source = source, target = branch.name, value = branch.value,
+                            condition = event.condition or '',
+                        }
+                    end
+                end
+            end
+        end
+        local function depth(name, visiting)
+            if name == 'main' then return 0 end
+            visiting = visiting or {}
+            if visiting[name] then return 0 end
+            visiting[name] = true
+            local source = parent[name]
+            local result = source and depth(source, visiting) + 1 or 0
+            visiting[name] = nil
+            return result
+        end
+        local grouped = {}
+        for _, name in ipairs(names) do
+            local level = depth(name)
+            grouped[level] = grouped[level] or {}
+            grouped[level][#grouped[level] + 1] = name
+        end
+        local available = tImGui.GetContentRegionAvail()
+        local canvasWidth = math.max(260, available.x)
+        local canvasHeight = math.max(180, available.y - 125)
+        local origin = tImGui.GetCursorScreenPos()
+        local nodeWidth, nodeHeight = 170, 32
+        local columnGap, rowGap = 48, 24
+        local pathSet = {}
+        for _, name in ipairs(selection.path or {}) do pathSet[name] = true end
+        local positions = {}
+        local function clampPosition(position)
+            position.x = math.max(0, math.min(math.max(0, canvasWidth - nodeWidth), position.x))
+            position.y = math.max(0, math.min(math.max(0, canvasHeight - nodeHeight), position.y))
+        end
+        for level, levelNames in pairs(grouped) do
+            table.sort(levelNames)
+            for index, name in ipairs(levelNames) do
+                local position = selection.layout[name]
+                if not position then
+                    position = {
+                        x = 10 + level * (nodeWidth + columnGap),
+                        y = 10 + (index - 1) * (nodeHeight + rowGap),
+                    }
+                    selection.layout[name] = position
+                end
+                clampPosition(position)
+                positions[name] = {x = origin.x + position.x, y = origin.y + position.y,
+                    layout = position}
+            end
+        end
+        for _, edge in ipairs(edges) do
+            local source = positions[edge.source]
+            local target = positions[edge.target]
+            if source and target then
+                local highlighted = pathSet[edge.source] and pathSet[edge.target]
+                local color = highlighted and {r = 1, g = 0.8, b = 0.2, a = 1} or
+                    {r = 0.55, g = 0.6, b = 0.68, a = 1}
+                local start = {x = source.x + nodeWidth, y = source.y + nodeHeight * 0.5}
+                local finish = {x = target.x, y = target.y + nodeHeight * 0.5}
+                tImGui.AddLine(start, finish, color, highlighted and 3 or 1)
+            end
+        end
+        for _, name in ipairs(names) do
+            local position = positions[name]
+            if position then
+                local selected = name == selection.timeline
+                local onPath = pathSet[name]
+                local color = selected and {r = 0.2, g = 0.48, b = 0.78, a = 1} or
+                    onPath and {r = 0.18, g = 0.42, b = 0.38, a = 1} or
+                    {r = 0.32, g = 0.34, b = 0.4, a = 1}
+                tImGui.AddRectFilled({x = position.x, y = position.y},
+                    {x = position.x + nodeWidth, y = position.y + nodeHeight}, color, 4)
+                tImGui.AddText({x = position.x + 8, y = position.y + 8},
+                    {r = 1, g = 1, b = 1, a = 1}, name)
+            end
+        end
+        for _, name in ipairs(names) do
+            local position = positions[name]
+            if position then
+                tImGui.SetCursorScreenPos({x = position.x, y = position.y})
+                local clicked = tImGui.InvisibleButton('##iae_preview_flow_' .. name,
+                    {x = nodeWidth, y = nodeHeight})
+                if clicked then selectPreviewTimeline(name) end
+                if tImGui.IsItemActive() then
+                    local delta = tImGui.GetMouseDragDelta(0)
+                    if delta.x ~= 0 or delta.y ~= 0 then
+                        position.layout.x = position.layout.x + delta.x
+                        position.layout.y = position.layout.y + delta.y
+                        clampPosition(position.layout)
+                        tImGui.ResetMouseDragDelta(0)
+                    end
+                end
+            end
+        end
+        tImGui.SetCursorScreenPos({x = origin.x, y = origin.y + canvasHeight})
+        tImGui.Dummy({x = canvasWidth, y = 1})
+        tImGui.Text(string.format(L('preview_selected_flow'), selection.timeline))
+        tImGui.TextWrapped(string.format(L('preview_selected_path'),
+            table.concat(selection.path or {'main'}, ' -> ')))
+        local conditionNames = {}
+        for condition in pairs(selection.conditions or {}) do
+            conditionNames[#conditionNames + 1] = condition
+        end
+        table.sort(conditionNames)
+        local conditionText = {}
+        for _, condition in ipairs(conditionNames) do
+            conditionText[#conditionText + 1] = condition .. '=' ..
+                ((selection.conditions[condition] and 'true') or 'false')
+        end
+        tImGui.TextWrapped(string.format(L('preview_selected_conditions'),
+            #conditionText > 0 and table.concat(conditionText, ', ') or L('preview_no_conditions')))
+        if tImGui.Button(L('preview_run')) then
+            selection.open = false
+            launchPreview(selection.conditions)
+        end
+        tImGui.SameLine()
+        if tImGui.Button(L('preview_cancel')) then selection.open = false end
+    end
+    tImGui.End()
 end
 
 local function savePreviewAs()
@@ -2510,9 +2817,16 @@ local function savePreviewAs()
 end
 
 local function eventLabel(event, index)
+    local timelineLabel = event.timeline and (' [' .. event.timeline .. ']') or ''
+    if event.action == 'conditional' then
+        local identifier = event.id and event.id ~= '' and (' [' .. event.id .. ']') or ''
+        return string.format('%d: %.3fs%s%s %s -> %s', index, event.time or 0,
+            identifier, timelineLabel, L('conditional_event'), event.condition or '')
+    end
     if event.action == 'notify' then
         local identifier = event.id and event.id ~= '' and (' [' .. event.id .. ']') or ''
-        return string.format('%d: %.3fs%s %s', index, event.time or 0, identifier, L('notify_event'))
+        return string.format('%d: %.3fs%s%s %s', index, event.time or 0, identifier,
+            timelineLabel, L('notify_event'))
     end
     local targetEntry = actor(event.target)
     local target = targetEntry and actorName(event.target, targetEntry) or string.format(L('actor_default'), 0)
@@ -2528,7 +2842,31 @@ local function eventLabel(event, index)
     else
         timeLabel = string.format('%.3fs', event.time or 0)
     end
-    return string.format('%d: %s%s %s %s', index, timeLabel, identifier, target, action)
+    return string.format('%d: %s%s%s %s %s', index, timeLabel, identifier, timelineLabel, target, action)
+end
+
+local function eventEndTime(event)
+    if Bezier.isTimed(event) then
+        local _, finish = transitionRange(event, projectDuration())
+        return finish
+    end
+    return tonumber(event.time) or 0
+end
+
+local function defaultSmoothTransition(timeline, finish)
+    local lastEnd = 0
+    local foundPrevious = false
+    for _, event in ipairs(S.events) do
+        if (event.timeline or 'main') == timeline then
+            local eventEnd = eventEndTime(event)
+            if eventEnd <= finish then
+                lastEnd = math.max(lastEnd, eventEnd)
+                foundPrevious = true
+            end
+        end
+    end
+    local start = foundPrevious and lastEnd or math.max(0, finish - 0.2)
+    return math.min(start, finish), finish
 end
 
 local function captureTransformEvent()
@@ -2591,36 +2929,36 @@ local function captureTransformEvent()
         rz = current.rz - origin.rz,
     }
     local rotationIntent = entry.rotationIntent
-    if rotationIntent then
-        local field = rotationIntent.axisName == 'x' and 'rx' or
-            rotationIntent.axisName == 'y' and 'ry' or 'rz'
-        local intendedAngle = rotationIntent.angle
-        if event then
-            intendedAngle = intendedAngle + (event[field] or 0) * transformProgress(event, S.time)
-        end
-        local otherA, otherB
-        if field == 'rx' then
-            otherA, otherB = rawRy, rawRz
-        elseif field == 'ry' then
-            otherA, otherB = rawRx, rawRz
-        else
-            otherA, otherB = rawRx, rawRy
-        end
-        if math.abs(otherA) < 0.001 and math.abs(otherB) < 0.001 then
-            rotationReference[field] = intendedAngle
-        end
-    end
     local rx = capturedRotationAngle(rawRx, rotationReference.rx)
     local ry = capturedRotationAngle(rawRy, rotationReference.ry)
     local rz = capturedRotationAngle(rawRz, rotationReference.rz)
+    if rotationIntent then
+        local intendedAngles = rotationIntent.angles or {x = 0, y = 0, z = 0}
+        rx = intendedAngles.x or 0
+        ry = intendedAngles.y or 0
+        rz = intendedAngles.z or 0
+        if event then
+            local selectedProgress = transformProgress(event, S.time)
+            rx = rx + (event.rx or 0) * selectedProgress
+            ry = ry + (event.ry or 0) * selectedProgress
+            rz = rz + (event.rz or 0) * selectedProgress
+        end
+    end
     local isNewEvent = not event
     if isNewEvent then
+        local eventTimeline = S.selectedEventTimeline ~= '*' and S.selectedEventTimeline or
+            (S.activeTimelinePath[#S.activeTimelinePath] or 'main')
+        local eventTime = S.time
+        local transitionStart, transitionEnd = defaultSmoothTransition(eventTimeline, eventTime)
         event = {
             id = nextEventId(),
-            time = S.time,
+            timeline = eventTimeline,
+            time = eventTime,
             target = id,
             action = 'transform',
-            transition = 'instant',
+            transition = 'smooth',
+            transitionStart = transitionStart,
+            transitionEnd = transitionEnd,
             clipKey = '',
         }
         table.insert(S.events, event)
@@ -2686,14 +3024,21 @@ local function transformCaptureNeedsAttention(event)
     return entry and entry.previewBase ~= nil or false
 end
 
-local function addEventAtTime(time, target)
+local function addEventAtTime(time, target, timeline)
+    local eventTime = clamp(time or S.time, 0, projectDuration())
+    local eventTimeline = timeline or (S.selectedEventTimeline ~= '*' and S.selectedEventTimeline or
+        (S.activeTimelinePath[#S.activeTimelinePath] or 'main'))
+    local transitionStart, transitionEnd = defaultSmoothTransition(eventTimeline, eventTime)
     local event = {
         id = nextEventId(),
-        time = clamp(time or S.time, 0, projectDuration()),
+        timeline = eventTimeline,
+        time = eventTime,
         target = actor(target) and target or S.selectedActor or S.clockActor,
         action = 'transform',
         x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1,
-        transition = 'instant',
+        transition = 'smooth',
+        transitionStart = transitionStart,
+        transitionEnd = transitionEnd,
         clipKey = '',
     }
     table.insert(S.events, event)
@@ -2716,14 +3061,17 @@ local function addEventContextMenu(event, index, pending)
         if tImGui.MenuItem(string.format(L('create_event_transition_start'), start)) then
             pending.time = start
             pending.target = target
+            pending.timeline = event.timeline
         end
         if tImGui.MenuItem(string.format(L('create_event_transition_end'), finish)) then
             pending.time = finish
             pending.target = target
+            pending.timeline = event.timeline
         end
     elseif tImGui.MenuItem(L('create_event_same_time')) then
         pending.time = event.time or 0
         pending.target = target
+        pending.timeline = event.timeline
     end
     tImGui.EndPopup()
 end
@@ -2753,10 +3101,12 @@ local function updatePlayback(delta)
         S.time = projectDuration()
         reachedTimelineEnd = true
     end
+    refreshActiveTimelinePath(S.time)
     for _, event in ipairs(S.events) do
         local eventTime = event.time or 0
-        if (event.action == 'play' or event.action == 'stop' or event.action == 'stop_all' or
-            event.action == 'visibility') and
+        if eventIsActive(event) and
+            (event.action == 'play' or event.action == 'stop' or event.action == 'stop_all' or
+                event.action == 'visibility') and
             eventTime > previousTime and eventTime <= S.time then
             applyEvent(event)
         end
@@ -2806,7 +3156,7 @@ local function updatePlayback(delta)
     -- animation operations update the selected frame/player state, so the
     -- final object transform must be the last write in the playback pass.
     for _, event in ipairs(S.events) do
-        if event.action == 'transform' then
+        if eventIsActive(event) and event.action == 'transform' then
             applyEvent(event, transformProgress(event, S.time))
         end
     end
@@ -2889,7 +3239,9 @@ local function actorPanel(id)
             local changed, value = tImGui.InputFloat(field[2] .. '##base_' .. field[1] .. id,
                 base[field[1]])
             if changed then
-                entry.rotationIntent = nil
+                if field[1] == 'rx' or field[1] == 'ry' or field[1] == 'rz' then
+                    entry.rotationIntent = nil
+                end
                 local edited = editableBase(entry)
                 edited[field[1]] = value
                 applyTransform(entry)
@@ -2901,7 +3253,7 @@ local function actorPanel(id)
 end
 
 local function showActors()
-    tUtil.setInitialWindowPositionLeft(S.windows.actors, 0, 20, 380)
+    tUtil.setInitialWindowPositionLeft(S.windows.actors, 0, 20, 400, 420, 600)
     local opened = tImGui.Begin(S.windows.actors, true, 0)
     if opened then
         tImGui.Text(L('actors'))
@@ -2959,13 +3311,13 @@ local function showActors()
             local base = displayBase(selected)
             tImGui.SetNextItemWidth(105)
             local changed, value = tImGui.InputFloat('POS X##iae_selected_pos_x', base.x)
-            if changed then selected.rotationIntent = nil; local edited = editableBase(selected); edited.x = value; applyTransform(selected); S.modified = true end
+            if changed then local edited = editableBase(selected); edited.x = value; applyTransform(selected); S.modified = true end
             tImGui.SetNextItemWidth(105)
             changed, value = tImGui.InputFloat('POS Y##iae_selected_pos_y', base.y)
-            if changed then selected.rotationIntent = nil; local edited = editableBase(selected); edited.y = value; applyTransform(selected); S.modified = true end
+            if changed then local edited = editableBase(selected); edited.y = value; applyTransform(selected); S.modified = true end
             tImGui.SetNextItemWidth(105)
             changed, value = tImGui.InputFloat('POS Z##iae_selected_pos_z', base.z)
-            if changed then selected.rotationIntent = nil; local edited = editableBase(selected); edited.z = value; applyTransform(selected); S.modified = true end
+            if changed then local edited = editableBase(selected); edited.z = value; applyTransform(selected); S.modified = true end
             tImGui.SetNextItemWidth(105)
             changed, value = tImGui.InputFloat('ROT X##iae_selected_rot_x', base.rx)
             if changed then selected.rotationIntent = nil; local edited = editableBase(selected); edited.rx = value; applyTransform(selected); S.modified = true end
@@ -2977,13 +3329,13 @@ local function showActors()
             if changed then selected.rotationIntent = nil; local edited = editableBase(selected); edited.rz = value; applyTransform(selected); S.modified = true end
             tImGui.SetNextItemWidth(105)
             changed, value = tImGui.InputFloat(L('scale_x') .. '##iae_selected_scale_x', base.sx, 0.05)
-            if changed then selected.rotationIntent = nil; local edited = editableBase(selected); edited.sx = value; applyTransform(selected); S.modified = true end
+            if changed then local edited = editableBase(selected); edited.sx = value; applyTransform(selected); S.modified = true end
             tImGui.SetNextItemWidth(105)
             changed, value = tImGui.InputFloat(L('scale_y') .. '##iae_selected_scale_y', base.sy, 0.05)
-            if changed then selected.rotationIntent = nil; local edited = editableBase(selected); edited.sy = value; applyTransform(selected); S.modified = true end
+            if changed then local edited = editableBase(selected); edited.sy = value; applyTransform(selected); S.modified = true end
             tImGui.SetNextItemWidth(105)
             changed, value = tImGui.InputFloat(L('scale_z') .. '##iae_selected_scale_z', base.sz, 0.05)
-            if changed then selected.rotationIntent = nil; local edited = editableBase(selected); edited.sz = value; applyTransform(selected); S.modified = true end
+            if changed then local edited = editableBase(selected); edited.sz = value; applyTransform(selected); S.modified = true end
             tImGui.TextWrapped(S.transformMode == 'move' and L('move_gizmo_help') or L('rotate_gizmo_help'))
             if math.abs(S.time) > 1e-6 then tImGui.TextWrapped(L('preview_transform_note')) end
         else
@@ -2994,7 +3346,9 @@ local function showActors()
 end
 
 local function showCameraPanel()
-    tUtil.setInitialWindowPositionRight(S.windows.camera, 0, 20, 330, 360, 360)
+    local screenWidth, screenHeight = mbm.getRealSizeScreen()
+    local menuHeight = tImGui.GetMainMenuBarHeight()
+    tUtil.setInitialWindowPositionLeft(S.windows.camera, 0, screenHeight - 380, 400, 420, 360)
     local opened = tImGui.Begin(S.windows.camera, true, 0)
     if opened then
         tImGui.Text(L('camera'))
@@ -3018,32 +3372,67 @@ local function showCameraPanel()
 end
 
 local function showEvents()
-    tUtil.setInitialWindowPositionRight(S.windows.events, 0, 390, 330, 360, 560)
+    local screenWidth, screenHeight = mbm.getRealSizeScreen()
+    local menuHeight = tImGui.GetMainMenuBarHeight()
+    local width, height = 460, screenHeight - menuHeight - 40
+    tImGui.SetNextWindowPos({x = screenWidth - width, y = menuHeight + 20},
+        tImGui.Flags('ImGuiCond_Once'))
+    tImGui.SetNextWindowSize({x = width, y = height}, tImGui.Flags('ImGuiCond_Once'))
     local opened = tImGui.Begin(S.windows.events, true, 0)
     if opened then
         tImGui.Text(L('events'))
+        local flowValues = {'*'}
+        local flowLabels = {L('all_flows')}
+        for _, timeline in ipairs(Branches.timelineNames(S.events)) do
+            table.insert(flowValues, timeline)
+            table.insert(flowLabels, timeline)
+        end
+        local flowIndex = 1
+        for index, timeline in ipairs(flowValues) do
+            if timeline == S.selectedEventTimeline then flowIndex = index end
+        end
+        tImGui.SetNextItemWidth(260)
+        local flowChanged, nextFlow = tImGui.Combo(L('flow'), flowIndex, flowLabels)
+        if flowChanged then
+            S.selectedEventTimeline = flowValues[nextFlow]
+            S.selectedEvent = 0
+            S.playing = false
+            seekAll(S.time, false)
+        end
+        local activePath = table.concat(S.activeTimelinePath, ' -> ')
+        tImGui.Text(string.format(L('active_flow_path'), activePath))
+        tImGui.Text(string.format(L('flow_selected'),
+            S.selectedEventTimeline == '*' and L('all_flows') or S.selectedEventTimeline))
+        if S.selectedEventTimeline ~= '*' then
+            tImGui.TextWrapped(L('flow_preview_override'))
+        end
         if tImGui.Button(L('add_event')) then addEvent() end
         tImGui.SameLine()
         if tImGui.Button(L('remove_event')) then removeSelectedEvent() end
         local pendingEvent = {}
         for index, event in ipairs(S.events) do
-            if tImGui.Selectable(eventLabel(event, index), index == S.selectedEvent) then
-                S.selectedEvent = index
-                S.bezierOverlay.selectedPoint = -1
-                S.bezierOverlay.signature = nil
-                S.playing = false
-                local eventTime = event.time or 0
-                if Bezier.isTimed(event) then
-                    local _, transitionEnd = transitionRange(event, projectDuration())
-                    eventTime = transitionEnd
+            if eventBelongsToSelectedTimeline(event) then
+                if tImGui.Selectable(eventLabel(event, index), index == S.selectedEvent) then
+                    S.selectedEvent = index
+                    if S.selectedEventTimeline == '*' then
+                        S.selectedEventTimeline = event.timeline or 'main'
+                    end
+                    S.bezierOverlay.selectedPoint = -1
+                    S.bezierOverlay.signature = nil
+                    S.playing = false
+                    local eventTime = event.time or 0
+                    if Bezier.isTimed(event) then
+                        local _, transitionEnd = transitionRange(event, projectDuration())
+                        eventTime = transitionEnd
+                    end
+                    seekAll(eventTime, false)
+                    showEventHighlight(event)
                 end
-                seekAll(eventTime, false)
-                showEventHighlight(event)
+                addEventContextMenu(event, index, pendingEvent)
             end
-            addEventContextMenu(event, index, pendingEvent)
         end
         if pendingEvent.time ~= nil then
-            addEventAtTime(pendingEvent.time, pendingEvent.target)
+            addEventAtTime(pendingEvent.time, pendingEvent.target, pendingEvent.timeline)
         end
         local event = S.events[S.selectedEvent]
         if event then
@@ -3054,6 +3443,20 @@ local function showEvents()
                 event.id = identifier:gsub('[%z\1-\31\127]', '')
                 S.modified = true
                 validateEventIds()
+            end
+            local timelineNames = Branches.timelineNames(S.events)
+            local timelineNamesIndex = 1
+            for index, name in ipairs(timelineNames) do
+                if name == (event.timeline or 'main') then timelineNamesIndex = index end
+            end
+            tImGui.SetNextItemWidth(210)
+            local timelineChanged, nextTimeline = tImGui.Combo(
+                L('event_timeline'), timelineNamesIndex, timelineNames)
+            if timelineChanged then
+                event.timeline = timelineNames[nextTimeline]
+                S.selectedEventTimeline = event.timeline
+                S.modified = true
+                seekAll(S.time, false)
             end
             if Bezier.isTimed(event) then
                 local _, finish = transitionRange(event, projectDuration())
@@ -3075,7 +3478,7 @@ local function showEvents()
                     setEventTimeToTimeline(event)
                 end
             end
-            if event.action ~= 'notify' then
+            if event.action ~= 'notify' and event.action ~= 'conditional' then
                 local targetIds, targetNames, targetIndex = activeActorIds(), {}, 1
                 for index, id in ipairs(targetIds) do
                     targetNames[index] = actorName(id, actor(id))
@@ -3094,20 +3497,42 @@ local function showEvents()
             tImGui.SetNextItemWidth(210)
             local actionIndex = event.action == 'play' and 2 or
                 event.action == 'stop' and 3 or event.action == 'stop_all' and 4 or
-                event.action == 'notify' and 5 or event.action == 'visibility' and 6 or 1
+                event.action == 'notify' and 5 or event.action == 'visibility' and 6 or
+                event.action == 'conditional' and 7 or 1
             local actionChanged, nextActionIndex = tImGui.Combo(
                 L('event_action'), actionIndex,
                 {L('transform'), L('play'), L('stop_animation'), L('stop_all_animation'),
-                    L('notify_event'), L('visibility')})
+                    L('notify_event'), L('visibility'), L('conditional_event')})
             if actionChanged then
                 event.action = nextActionIndex == 2 and 'play' or
                     nextActionIndex == 3 and 'stop' or
                     nextActionIndex == 4 and 'stop_all' or
                     nextActionIndex == 5 and 'notify' or
-                    nextActionIndex == 6 and 'visibility' or 'transform'
+                    nextActionIndex == 6 and 'visibility' or
+                    nextActionIndex == 7 and 'conditional' or 'transform'
                 if event.action == 'notify' then
                     event.target = nil
                     event.clipKey = ''
+                    event.transition = 'instant'
+                    event.transitionStart = nil
+                    event.transitionEnd = nil
+                    event.duration = nil
+                    event.bezier = nil
+                elseif event.action == 'conditional' then
+                    event.target = nil
+                    event.clipKey = ''
+                    event.playAs = nil
+                    event.layerWeight = nil
+                    event.condition = event.condition or ''
+                    local autoState = conditionalBranchAutoState(event)
+                    if not event.onTrue or event.onTrue == '' then
+                        event.onTrue = conditionalTimelineName(event, event.condition, '_true')
+                        autoState.trueBranch = true
+                    end
+                    if not event.onFalse or event.onFalse == '' then
+                        event.onFalse = conditionalTimelineName(event, event.condition, '_false')
+                        autoState.falseBranch = true
+                    end
                     event.transition = 'instant'
                     event.transitionStart = nil
                     event.transitionEnd = nil
@@ -3146,7 +3571,56 @@ local function showEvents()
                 seekAll(S.time, false)
                 showEventHighlight(event)
             end
-            if event.action == 'play' or event.action == 'stop' then
+            if event.action == 'conditional' then
+                tImGui.SetNextItemWidth(210)
+                local conditionChanged, conditionName = tImGui.InputText(
+                    L('condition') .. '##iae_condition_name', event.condition or '')
+                if conditionChanged then
+                    local nextCondition = conditionName:gsub('[%z\1-\31\127]', '')
+                    local autoState = conditionalBranchAutoState(event)
+                    if autoState.trueBranch then
+                        event.onTrue = conditionalTimelineName(event, nextCondition, '_true')
+                    end
+                    if autoState.falseBranch then
+                        event.onFalse = conditionalTimelineName(event, nextCondition, '_false')
+                    end
+                    event.condition = nextCondition
+                    S.modified = true
+                    seekAll(S.time, false)
+                end
+                if event.condition and event.condition ~= '' then
+                    local conditionValue = S.conditions[event.condition] == true
+                    local conditionChangedValue = tImGui.Checkbox(
+                        L('condition_value') .. '##iae_condition_value', conditionValue)
+                    if conditionChangedValue ~= conditionValue then
+                        S.conditions[event.condition] = conditionChangedValue
+                        S.modified = true
+                        seekAll(S.time, false)
+                    end
+                end
+                tImGui.SetNextItemWidth(210)
+                local trueChanged, trueTimeline = tImGui.InputText(
+                    L('condition_true_timeline') .. '##iae_condition_true', event.onTrue or '')
+                if trueChanged then
+                    local nextTimeline = trueTimeline:gsub('[%z\1-\31\127]', '')
+                    local autoState = conditionalBranchAutoState(event)
+                    if nextTimeline ~= (event.onTrue or '') then autoState.trueBranch = false end
+                    event.onTrue = nextTimeline
+                    S.modified = true
+                    seekAll(S.time, false)
+                end
+                tImGui.SetNextItemWidth(210)
+                local falseChanged, falseTimeline = tImGui.InputText(
+                    L('condition_false_timeline') .. '##iae_condition_false', event.onFalse or '')
+                if falseChanged then
+                    local nextTimeline = falseTimeline:gsub('[%z\1-\31\127]', '')
+                    local autoState = conditionalBranchAutoState(event)
+                    if nextTimeline ~= (event.onFalse or '') then autoState.falseBranch = false end
+                    event.onFalse = nextTimeline
+                    S.modified = true
+                    seekAll(S.time, false)
+                end
+            elseif event.action == 'play' or event.action == 'stop' then
                 local target = actor(event.target)
                 local clips, names, current = clipList(target), {}, 1
                 for index, clip in ipairs(clips) do names[index] = clip.label; if clip.key == event.clipKey then current = index end end
@@ -3313,12 +3787,30 @@ local function showEvents()
             if tImGui.Button(L('capture_transform')) then captureTransformEvent() end
             if needsCapture then tImGui.PopStyleColor(3) end
         end
+        tImGui.Separator()
+        if S.eventDiagnosticPending then
+            tImGui.PushStyleColor('ImGuiCol_Text', {r = 1, g = 1, b = 1, a = 1})
+            tImGui.PushStyleColor('ImGuiCol_Button', {r = 0.85, g = 0.45, b = 0.05, a = 1})
+            tImGui.PushStyleColor('ImGuiCol_ButtonHovered', {r = 1, g = 0.60, b = 0.10, a = 1})
+        end
+        local diagnosePressed = tImGui.Button(L('diagnose_events'))
+        if S.eventDiagnosticPending then tImGui.PopStyleColor(3) end
+        if tImGui.IsItemHovered(0) then
+            tImGui.SetNextWindowSizeConstraints({x = 280, y = 0}, {x = 460, y = 360})
+            tImGui.BeginTooltip()
+            tImGui.TextWrapped(L('diagnose_events_hint'))
+            tImGui.EndTooltip()
+        end
+        if diagnosePressed then diagnoseEventFlows() end
+        if S.eventDiagnostic then
+            tImGui.TextWrapped(S.eventDiagnostic)
+        end
     end
     tImGui.End()
 end
 
 local function showTimeline()
-    tUtil.setInitialWindowPositionDown(S.windows.timeline, 390, 0.16, 390)
+    tUtil.setInitialWindowPositionDown(S.windows.timeline, 420, 0.16, 480)
     local opened = tImGui.Begin(S.windows.timeline, true, 0)
     if opened then
         local maxTime = projectDuration()
@@ -3403,6 +3895,7 @@ function onLoop(delta)
     showActors()
     showCameraPanel()
     showEvents()
+    showPreviewSelectionWindow()
     showTimeline()
     updateBezierOverlay()
     updateGizmo()

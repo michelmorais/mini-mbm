@@ -64,9 +64,14 @@ The `File` menu provides:
   successful write;
 - `Export require specification`: generates the executable Lua module.
 
-The `Run` menu provides `Run interaction preview` (`F5`). It creates a project
-and main script temporarily in the system temporary directory, loads meshes and
-base poses, and starts a new engine instance using the C++
+The `Run` menu provides `Run interaction preview` (`F5`). It first opens a
+conditional-flow graph. Clicking a flow node selects the path from `main` to
+that flow; nested paths include the required condition values. The selected
+path is shown before execution and is used only for the preview conditions.
+The graph window opens in the central workspace between the actor, event and
+timeline windows and can be resized freely.
+It creates a project and main script temporarily in the system temporary
+directory, loads meshes and base poses, and starts a new engine instance using the C++
 `interaction_animation_runtime` plugin. The interaction starts automatically in
 that instance; `ESC` closes the preview window. Meshes are loaded in that
 instance, while placeholders remain virtual runtime state. Current editor
@@ -83,6 +88,16 @@ editor, and the main script can be used as an independent test base.
 
 The language selected in the `Options` menu is saved in the project.
 
+The editor layout keeps actors and camera controls in the left column. The
+camera orbit panel is below the actors panel. The interaction events panel uses
+the taller right column and is wider than the actor panels. Its `Flow` selector
+can show all events or filter the list to one named timeline. The active runtime
+path is shown above the list, while editing an event's timeline automatically
+selects that flow. Selecting a specific flow also makes that flow active in the
+editor preview, overriding simulated condition values only for preview. New
+events and context-menu duplicates are created in the selected flow when one is
+active.
+
 ## `.iae.lua` project
 
 The project is a Lua file assigning a table to `interactionProject`. Main fields
@@ -90,7 +105,7 @@ include:
 
 ```lua
 interactionProject = {
-    version = 15,
+    version = 16,
     language = "pt_br",
     duration = 2.0,
     continueClipsAfterTimeline = false,
@@ -137,6 +152,7 @@ interactionProject = {
     events = {
         {
             id = "event_1",
+            timeline = "main",
             time = 0.2,
             action = "play",
             target = "actor2",
@@ -148,8 +164,7 @@ interactionProject = {
 }
 ```
 
-`kind` can be `"mesh"` or `"placeholder"`. If absent, the runtime interprets
-the actor as `"mesh"` for compatibility with older projects. `path` and
+`kind` can be `"mesh"` or `"placeholder"`. `path` and
 `clipKey` are used by mesh actors. Placeholders keep only transforms and are not
 rendered by the runtime.
 
@@ -166,10 +181,11 @@ Actor slots are dynamic and must appear in `actorOrder`. `anchorActor` identifie
 the actor that supplies the interaction axes. Relative translations and
 rotations are interpreted in that space.
 
-`clockActor` and `clockKey` identify the clip used as the editor's master clock.
-When the timeline duration is explicitly set, the project may use only
-placeholders or a mesh actor without a clip; the timeline then uses the explicit
-duration. The end of an individual clip does not reduce timeline duration.
+`clockActor` and `clockKey` identify the clip used by the editor preview as the
+master clock. The interaction timeline always has one explicit positive
+`duration` chosen by the user. It is independent of clip durations, and the end
+of an individual clip does not change it. A project without an explicit global
+duration cannot be saved or exported.
 
 At time `0`, selected position, rotation, scale, visibility and animation form
 the base pose. At runtime, actual object transforms are captured when `start`
@@ -182,7 +198,41 @@ base pose and defined events.
 
 ## Events
 
-All events are scheduled using the master timeline. The current actions are:
+All events are scheduled using the one global timeline. The `time` field is
+always an absolute time in that timeline, including events belonging to a
+conditional branch. The current actions are:
+
+### `conditional`
+
+Selects one of two named event timelines when the event is reached. The
+condition is a gameplay-provided boolean; a condition that was never supplied
+has the value `false`. The decision is sampled once and remains fixed until
+`restart()`.
+
+```lua
+{
+    id = "check_defense",
+    timeline = "main",
+    time = 0.8,
+    action = "conditional",
+    condition = "defended",
+    onTrue = "defended",
+    onFalse = "killed"
+}
+```
+
+Events in the selected destination use the same global time. Branch timelines
+may contain another conditional, with no artificial nesting limit. A branch
+timeline must not reconverge with another branch, cycle back to an existing
+timeline, or contain events at or after its own conditional event. For a smooth
+or Bezier transform in a branch, its `transitionStart` must also be at or after
+the conditional event that creates that branch. Empty destination timelines are
+valid terminal paths.
+
+The editor's condition checkbox is only a preview simulation; the game must
+provide the runtime value. At one timestamp, conditional events are processed
+before ordinary events. Multiple conditionals at the same timestamp preserve
+their authored order.
 
 ### `transform`
 
@@ -252,6 +302,11 @@ The `Use current time for start` and `Use current time for end` buttons assign
 the current timeline time to the corresponding limit. If points are defined out
 of order, the editor adjusts the other limit to preserve `start <= end`.
 
+New transform events use a smooth transition by default. The editor starts it
+at the end of the latest event in the selected flow, clamped to the new event
+time. If the flow has no previous event, it falls back to 0.2 seconds before
+the event time. The transition can still be changed to instant or Bezier.
+
 In the event list, right-click opens a context menu to create an event at the
 same instant as the selected event. For smooth or Bezier transforms, it also
 offers creation at the transition start or end.
@@ -275,7 +330,10 @@ event `time` and reorders the list.
 ```
 
 The `Capture transform` button calculates these values from the actor base pose
-and its current visual pose.
+and its current visual pose. When the pose was changed with a rotation gizmo,
+the captured value preserves the gizmo axis and angle. This avoids introducing
+unintended X/Z tilt when a base pose is close to an Euler gimbal position; a
+smooth rotation around Y therefore remains a smooth rotation around Y.
 
 ### `play`
 
@@ -324,6 +382,10 @@ callback at the indicated time, allowing the game to run external logic.
 
 Changes the actor `visible` property at the indicated time. The base-pose
 visibility is restored by `restart()` and `stop()`.
+
+Every event has a `timeline` field. The root timeline is named `main`; branch
+names are introduced by `onTrue` and `onFalse`. The editor displays the active
+path while previewing and includes the timeline in each event row.
 
 Filled events receive suggested IDs such as `event_1`. Non-empty IDs must be
 unique; the editor prevents saving and exporting duplicates. Each event fires

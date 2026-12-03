@@ -2131,6 +2131,7 @@ local runtime = require "interaction_animation_runtime"
 
 local instance = runtime.start {
     definition = definition,
+    conditions = { defended = false },
     actors = {
         actor1 = machine,
         actor2 = rat,
@@ -2152,15 +2153,19 @@ defined in the interaction must have a bound 3D `mesh` object.
 | Call | Returns / behavior |
 |---|---|
 | `runtime.start(config)` | interaction instance; captures each mesh's current transform and starts the base clips |
-| `instance:restart()` | the instance; restores captured transforms, rearms events and starts again |
+| `instance:restart()` | the instance; restores captured transforms, clears sampled condition decisions, rearms events and starts again |
 | `instance:stop()` | the instance; stops active clips, restores captured transforms and finishes |
+| `instance:setCondition(name, value)` | the instance; stores an instance-local boolean for a future conditional event |
+| `instance:getCondition(name)` | boolean; returns `false` when the condition was not supplied |
 | `instance:isFinished()` | boolean |
 
 After `runtime.start(config)`, the C++ runtime plugin registers the instance and
 advances it once per engine frame. The game must not call an update method for
 the interaction. Callbacks are optional. `onEvent(instance,event,index)` is called when an event is
-reached; `event` is a table containing the exported event fields and `index` is
-one-based. The runtime calls callbacks only at lifecycle or event boundaries, not
+reached; `event` is a table containing the exported event fields plus `timeline`
+and the active `branchPath` array. Conditional events also provide `condition`,
+`conditionValue` and `selectedTimeline`. `index` is one-based. The runtime calls
+callbacks only at lifecycle or event boundaries, not
 for every internal interpolation step. The runtime also validates bound mesh
 lifetime before each update; if an actor is destroyed, that instance stops
 safely without accessing the destroyed object.

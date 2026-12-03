@@ -22,6 +22,9 @@ local runtime = require "interaction_animation_runtime"
 
 local interaction = runtime.start {
     definition = definition,
+    conditions = {
+        defended = false,
+    },
     actors = {
         actor1 = machineMesh,
         actor2 = characterMesh,
@@ -50,24 +53,51 @@ The runtime validates that each bound mesh is still alive before using it. If an
 actor is destroyed while the interaction is running, the instance stops safely
 and no longer accesses that actor.
 
+Conditions are instance-local booleans. Gameplay can set them before the
+interaction reaches a conditional event:
+
+```lua
+interaction:setCondition("defended", true)
+local defended = interaction:getCondition("defended")
+```
+
+If a condition is absent, its value is `false`. The runtime samples a condition
+once at its event and does not revisit that decision until `restart()`.
+
+## Playback direction
+
+The runtime plays interactions forward from time zero. The interaction
+definition does not expose a playback direction field or API, and reverse
+playback is not supported.
+
 ## Instance control
 
 ```lua
 interaction:restart()       -- restore the captured base state and replay
 interaction:stop()          -- stop, restore the base state and finish
+interaction:setCondition("defended", true)
+local defended = interaction:getCondition("defended")
 local done = interaction:isFinished()
 local pose = interaction:getActorPose("actor1")
 interaction:rebaseToAnchor() -- optional transform rebasing
 ```
 
 The `onEvent` callback receives the instance, the exported event table and its
-one-based event index. Events are dispatched at lifecycle or event boundaries,
-not once per interpolation step.
+one-based event index. Every event table includes `timeline` and `branchPath`.
+`branchPath` is an array beginning with `"main"` and containing the selected
+nested branch timelines. A `conditional` event additionally includes
+`condition`, `conditionValue` and `selectedTimeline`. Events are dispatched at
+lifecycle or event boundaries, not once per interpolation step.
+
+At equal global times, conditional events are processed before ordinary events;
+conditionals at the same time preserve authored order. The runtime supports
+nested branches without an artificial branch-count limit, but the current
+format rejects cycles and reconvergence.
 
 ## Authoring reference
 
-The project format, actor slots, timeline, transform/bezier/play/notify/
-visibility events and the editor workflow are documented in
+The project format, actor slots, global timeline, conditional/
+transform/bezier/play/notify/visibility events and the editor workflow are documented in
 `interaction-animation-editor.md`. The complete Lua API contract is also in
 the Interaction Animation Runtime section of `lua-api.md`.
 
