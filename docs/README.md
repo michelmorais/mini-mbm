@@ -60,6 +60,7 @@ coverage but no dedicated guide in this repository.
 - [Issue list](Issue-list.md)
 - [Future features](future-features.md)
 - [Future investigation](future_investigation.md)
+- [Native reverse animation playback plan](native-reverse-animation-playback-plan.md)
 - [Realtime skeletal animation future work](realtime-skeletal-animation-future-work-plan.md)
 
 These documents describe plans, investigations, or known limitations. They are not API
