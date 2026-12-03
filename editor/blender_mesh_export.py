@@ -32,6 +32,10 @@ from typing import Any
 
 
 MAX_MBM_SUBSET_VERTICES = 65535
+# Meshy/glTF can carry tiny non-uniform scale noise on otherwise rigid bones.  The runtime's
+# skeletal palette tolerance is 1e-5, so normalize a slightly wider import-boundary epsilon while
+# preserving intentional scales outside this range.
+CANONICAL_UNIT_SCALE_EPSILON = 1.0e-4
 
 # v11 mesh format constants (docs/mesh-v11-format.md, mirrors src/core_mbm/mesh-v11-io.cpp).
 TYPE_MESH_3D = 0
@@ -2495,6 +2499,16 @@ def geometric_mean_scale(scale: Any) -> float:
     return product ** (1.0 / 3.0)
 
 
+def normalize_canonical_scale(scale: Any) -> tuple[float, float, float]:
+    """Remove near-unit scale noise without discarding intentional skeletal scale."""
+    values = (float(scale.x), float(scale.y), float(scale.z))
+    if all(math.isfinite(value) for value in values) and max(
+        abs(value - 1.0) for value in values
+    ) <= CANONICAL_UNIT_SCALE_EPSILON:
+        return (1.0, 1.0, 1.0)
+    return values
+
+
 def extract_canonical_skeleton(scene: Any,
                                rotation_deg: tuple[float, float, float] | None = None) -> dict[str, Any] | None:
     """Extract parent-relative bind-local TRS directly from Blender's armature.
@@ -2584,7 +2598,7 @@ def extract_canonical_skeleton(scene: Any,
             "name": name,
             "translation": (float(translation.x), float(translation.y), float(translation.z)),
             "rotation": (float(rotation.x), float(rotation.y), float(rotation.z), float(rotation.w)),
-            "scale": (float(scale.x), float(scale.y), float(scale.z)),
+            "scale": normalize_canonical_scale(scale),
             "radius": max(0.001, length * 0.15),
             "length": length,
             "tailOffset": (float(tail_local.x), float(tail_local.y), float(tail_local.z)),
@@ -2758,7 +2772,7 @@ def extract_canonical_animations(scene: Any, clips: list[dict[str, Any]], fps: f
                     "time": float(frame - frames[0]) / fps,
                     "translation": (float(translation.x), float(translation.y), float(translation.z)),
                     "rotation": (float(rotation.x), float(rotation.y), float(rotation.z), float(rotation.w)),
-                    "scale": (float(scale.x), float(scale.y), float(scale.z)),
+                    "scale": normalize_canonical_scale(scale),
                 })
         name = str(clip.get("name") or "Bake")
         duration = max(float(int(clip.get("frameEnd", frames[-1])) -

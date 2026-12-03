@@ -282,6 +282,7 @@ function onInitScene()
         nImportAngleX = -90,
         nImportAngleY = 0,
         nImportAngleZ = 0,
+        nImportUniformScale = 25,
         iLargeMeshMode = 1,
         iUnweightedMeshMode = 1,
         bReducePolygons = false,
@@ -2207,6 +2208,11 @@ local function blenderImportCoroutine()
         importOptions.importAngleX = st.nImportAngleX
         importOptions.importAngleY = st.nImportAngleY
         importOptions.importAngleZ = st.nImportAngleZ
+        if st.bImportPostProcess then
+            local uniformScale = tonumber(st.nImportUniformScale) or 25
+            if uniformScale ~= uniformScale or uniformScale <= 0 then uniformScale = 25 end
+            importOptions.uniformScale = uniformScale
+        end
         importOptions.largeMeshMode = tBlender.getLargeMeshModeArg()
         if st.bReducePolygons then
             importOptions.decimateRatio = math.max(0.01, math.min(1.0, tonumber(st.nReducePolygonRatio) or 0.5))
@@ -3053,6 +3059,13 @@ function showBlenderImportDialog()
     tImGui.SameLine()
     local rzChanged, newRz = tImGui.InputFloat(tLang.L('blender_import_rotation_z'), st.nImportAngleZ, 1, 15, '%.1f', 0)
     if rzChanged and newRz then st.nImportAngleZ = newRz end
+    local scaleChanged, newScale = tImGui.InputFloat(
+        tLang.L('blender_import_scale_xyz'), st.nImportUniformScale, 1, 10, '%.2f', 0)
+    if scaleChanged and newScale then
+        st.nImportUniformScale = math.max(0.0001, newScale)
+    end
+    tImGui.SameLine()
+    tImGui.HelpMarker(tLang.L('blender_import_scale_xyz_help'))
     tImGui.PopItemWidth()
     tImGui.EndDisabled()
     tImGui.PushItemWidth(120)

@@ -205,6 +205,23 @@ class BlenderMeshExportTests(unittest.TestCase):
         aligned = EXPORTER.align_facial_vertices(base, evaluated, "Body", "jawOpen")
         self.assertEqual([v["x"] for v in aligned], [10.0, 20.0])
 
+    def test_canonical_scale_normalizes_meshy_near_unit_noise(self) -> None:
+        scale = SimpleNamespace(x=1.000047, y=1.000006, z=1.000001)
+
+        self.assertEqual(EXPORTER.normalize_canonical_scale(scale), (1.0, 1.0, 1.0))
+
+    def test_canonical_scale_preserves_intentional_scale(self) -> None:
+        for scale in (
+            SimpleNamespace(x=1.0002, y=1.0002, z=1.0002),
+            SimpleNamespace(x=1.1, y=1.0, z=1.0),
+            SimpleNamespace(x=-1.0, y=1.0, z=1.0),
+        ):
+            with self.subTest(scale=scale):
+                self.assertEqual(
+                    EXPORTER.normalize_canonical_scale(scale),
+                    (float(scale.x), float(scale.y), float(scale.z)),
+                )
+
     def test_material_ignores_image_node_without_pixel_data_or_file(self) -> None:
         image = SimpleNamespace(has_data=False, filepath="", packed_file=None)
         image.save = mock.Mock(side_effect=AssertionError("empty image must not be saved"))
