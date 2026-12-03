@@ -7,9 +7,10 @@ skeletal, facial, and articulated animation runtimes. It is a design proposal,
 not an API contract and not an implementation checklist for the current PR.
 
 The main future consumer is the Interaction Animation Runtime, which currently
-plays every interaction forward from time zero. The runtime should consume
-native playback controls after this capability is delivered; it should not
-simulate reverse playback by repeatedly seeking an object.
+plays every interaction forward from time zero. Depending on the decision made
+when the feature is needed, the runtime may consume native playback controls or
+resolve an interaction to an offline-generated reverse clip. Neither strategy
+should simulate reverse playback by repeatedly seeking an object.
 
 ## 1. Goals
 
@@ -105,6 +106,98 @@ The temporal changes belong in the core animation update and sampling code.
 OpenGL ES, DirectX 9, DirectX 11, Metal, CPU skinning, GPU LBS/DQS, and facial
 GPU upload paths consume the resulting palettes, transforms, and morph weights.
 They should not implement independent reverse-time logic.
+
+### 3.6 Alternative: offline-generated reverse clips
+
+For the limited cases currently expected, a simpler solution may be preferable:
+the skeletal or articulated editor can create a derived reverse clip from the
+selected clip and save both clips in the `.msh`. The Interaction Animation
+Runtime then receives a direction/reverse attribute and plays the derived clip
+forward through the existing runtime API.
+
+This is not native reverse playback. It is an authoring-time transformation
+that turns a reverse request into ordinary forward playback of a different
+clip. It has several useful properties:
+
+- no change to the MSH binary layout is required because skeletal and
+  articulated clips already use persisted tracks and keys;
+- no signed time, reverse completion, reverse loop, or reverse root-motion
+  logic is required in the core runtime;
+- no render backend changes are required;
+- skeletal and articulated composition continues to use the existing playback
+  paths;
+- only assets that actually need reverse behavior pay the storage and runtime
+  memory cost of the additional clip.
+
+The current mesh-debug authoring APIs already expose the operations needed to
+read and create skeletal and articulated clips, tracks, and keys. A high-level
+editor action should still perform the operation transactionally from the
+user's perspective, participate in undo/redo, and be safe to repeat by
+regenerating the derived clip.
+
+#### Reverse-clip transformation
+
+For a source clip with duration `D`, each key at time `t` becomes a key at
+`D - t`. The resulting keys must be sorted in ascending time while preserving
+their transforms. The transformation must also reverse the timing curve for
+each segment:
+
+- `EASE_IN` becomes `EASE_OUT`;
+- `EASE_OUT` becomes `EASE_IN`;
+- symmetric easing modes retain their mode;
+- cubic Bezier control points are mirrored so the reversed segment has the
+  same timing viewed from the opposite direction.
+
+The generated clip should preserve duration, loop state, track targets,
+channel masks, and the authored articulated metadata such as priority, blend
+mode, and speed. Its correctness should be tested
+with the invariant that sampling the generated clip at `t` produces the same
+pose as sampling the source clip at `D - t`.
+
+This operation should be available directly in the skeletal and articulated
+editors when the corresponding asset is being authored. There is no requirement
+to hide derived clips from the editor's animation selectors. Showing them is
+useful for inspection, manual playback, comparison, and debugging. A naming
+convention such as `Original__reverse` may still be useful for recognizing or
+regenerating a pair, but visibility in the normal clip list is intentional.
+
+#### Plugin integration
+
+The interaction event can remain explicit, for example:
+
+```lua
+{
+    action = "play",
+    clipKey = "skeletal:OpenDoor",
+    direction = "reverse"
+}
+```
+
+The plugin resolves the logical clip to the derived clip and calls the normal
+forward `play` API. It must retain the resolved physical clip name for later
+`stop`, `pause`, `resume`, and `seek` operations. The interaction editor can
+also expose the derived clip as an ordinary selectable clip; the `direction`
+field is only needed when the project wants to express a logical forward/reverse
+pair.
+
+This alternative does not reverse the interaction timeline itself. Event
+ordering, conditions, callbacks, and actor restoration remain forward-facing.
+It is appropriate for cases such as an `OpenDoor` action followed by a
+`CloseDoor`/reverse action, or a known skeletal reaction that must play back
+to its starting pose. It is not sufficient when arbitrary runtime direction
+switching or full interaction-timeline reversal is required.
+
+Facial clips could use the same offline approach later, while static/frame
+animations already have decreasing playback modes and do not need a duplicate
+clip for this purpose.
+
+#### Decision rule
+
+Prefer the offline-generated approach when reverse use is rare, known during
+authoring, and limited to complete clip traversals. Reconsider native signed
+playback when the product requires arbitrary clips to reverse at runtime,
+mid-clip direction switches, reverse interaction timelines, or avoiding
+duplicated asset data becomes more important than implementation simplicity.
 
 ## 4. Recommended temporal model
 
@@ -409,13 +502,13 @@ palindromic clip can hide boundary and direction errors.
   `src/core_mbm/animation.cpp`
 - Skeletal public API and player state: `include/render/mesh.h`,
   `include/core_mbm/mesh-manager.h`, and
-  `src/core_mbm/private/mesh-manager-impl.h`
+  `src/core_mbm/mesh-manager-impl.h`
 - Skeletal sampling and advancement:
   `src/core_mbm/private/skeletal-animation-foundation.*`
 - Skeletal runtime update and root motion: `src/core_mbm/mesh-manager.cpp`
 - Facial data and sampling: `src/core_mbm/private/facial-animation.*` and
   `src/core_mbm/private/facial-render-state.h`
-- Articulated state and runtime: `src/core_mbm/private/mesh-manager-impl.h` and
+- Articulated state and runtime: `src/core_mbm/mesh-manager-impl.h` and
   `src/core_mbm/mesh-manager.cpp`
 - Lua mesh bindings: `src/lua-wrap/render-table/mesh-lua.cpp`
 - Skeletal/facial API reference: `docs/realtime-skeletal-animation.md` and
