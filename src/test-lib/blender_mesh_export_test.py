@@ -222,6 +222,53 @@ class BlenderMeshExportTests(unittest.TestCase):
                     (float(scale.x), float(scale.y), float(scale.z)),
                 )
 
+    def test_uniform_scale_if_small_uses_any_dimension_below_three(self) -> None:
+        self.assertTrue(EXPORTER.should_apply_uniform_scale_if_small((2.99, 8.0, 12.0)))
+        self.assertTrue(EXPORTER.should_apply_uniform_scale_if_small((8.0, 2.0, 12.0)))
+        self.assertTrue(EXPORTER.should_apply_uniform_scale_if_small((8.0, 12.0, 0.5)))
+        self.assertFalse(EXPORTER.should_apply_uniform_scale_if_small((3.0, 8.0, 12.0)))
+        self.assertFalse(EXPORTER.should_apply_uniform_scale_if_small((8.0, 12.0, 20.0)))
+
+    def test_uniform_scale_if_small_flag_is_opt_in_for_cli(self) -> None:
+        base = EXPORTER.parse_args(["--input", "source.fbx", "--output", "mesh.msh"])
+        enabled = EXPORTER.parse_args([
+            "--input", "source.fbx", "--output", "mesh.msh", "--uniform-scale-if-small",
+        ])
+
+        self.assertFalse(base.uniform_scale_if_small)
+        self.assertTrue(enabled.uniform_scale_if_small)
+
+    def test_scene_mesh_dimensions_use_evaluated_world_bounds(self) -> None:
+        class IdentityMatrix:
+            def __matmul__(self, value):
+                return value
+
+        vertices = [
+            SimpleNamespace(co=SimpleNamespace(x=-1.0, y=-2.0, z=-3.0)),
+            SimpleNamespace(co=SimpleNamespace(x=4.0, y=6.0, z=5.0)),
+        ]
+        mesh = SimpleNamespace(vertices=vertices)
+        evaluated = SimpleNamespace(
+            matrix_world=IdentityMatrix(),
+            to_mesh=lambda **kwargs: mesh,
+            to_mesh_clear=mock.Mock(),
+        )
+        obj = SimpleNamespace(
+            type="MESH",
+            visible_get=lambda: True,
+            evaluated_get=lambda depsgraph: evaluated,
+        )
+        scene = SimpleNamespace(objects=[obj])
+        fake_bpy = SimpleNamespace(
+            context=SimpleNamespace(evaluated_depsgraph_get=lambda: object()),
+        )
+
+        with mock.patch.object(EXPORTER, "bpy", fake_bpy, create=True):
+            dimensions = EXPORTER.scene_mesh_dimensions(scene)
+
+        self.assertEqual(dimensions, (5.0, 8.0, 8.0))
+        evaluated.to_mesh_clear.assert_called_once_with()
+
     def test_material_ignores_image_node_without_pixel_data_or_file(self) -> None:
         image = SimpleNamespace(has_data=False, filepath="", packed_file=None)
         image.save = mock.Mock(side_effect=AssertionError("empty image must not be saved"))

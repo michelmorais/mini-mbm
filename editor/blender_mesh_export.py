@@ -32,6 +32,7 @@ from typing import Any
 
 
 MAX_MBM_SUBSET_VERTICES = 65535
+UNIFORM_SCALE_SMALL_MESH_THRESHOLD = 3.0
 # Meshy/glTF can carry tiny non-uniform scale noise on otherwise rigid bones.  The runtime's
 # skeletal palette tolerance is 1e-5, so normalize a slightly wider import-boundary epsilon while
 # preserving intentional scales outside this range.
@@ -98,6 +99,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--facial-normal-deltas", action="store_true")
     parser.add_argument("--unweighted-mesh-mode", choices=("fail", "skip", "bake"), default="fail")
     parser.add_argument("--uniform-scale", type=float, default=1.0)
+    parser.add_argument("--uniform-scale-if-small", action="store_true")
     parser.add_argument("--normalize-textures", action="store_true")
     parser.add_argument("--exclude-texture-role", action="append", default=[],
                         choices=("diffuse", "normal", "specular", "emissive", "mask"))
@@ -1354,6 +1356,49 @@ def export_frame_subsets(scene: Any, rotation_deg: tuple[float, float, float] | 
             eval_obj.to_mesh_clear()
 
     return subsets_out
+
+
+def should_apply_uniform_scale_if_small(dimensions: tuple[float, float, float],
+                                        threshold: float = UNIFORM_SCALE_SMALL_MESH_THRESHOLD) -> bool:
+    """Return whether any mesh boundary is strictly smaller than the auto-scale threshold."""
+    return any(math.isfinite(float(dimension)) and float(dimension) < threshold
+               for dimension in dimensions)
+
+
+def update_bounds_point(bounds: dict[str, list[float]], x: float, y: float, z: float) -> None:
+    bounds["min"][0] = min(bounds["min"][0], x)
+    bounds["min"][1] = min(bounds["min"][1], y)
+    bounds["min"][2] = min(bounds["min"][2], z)
+    bounds["max"][0] = max(bounds["max"][0], x)
+    bounds["max"][1] = max(bounds["max"][1], y)
+    bounds["max"][2] = max(bounds["max"][2], z)
+
+
+def scene_mesh_dimensions(scene: Any, rotation_deg: tuple[float, float, float] | None = None,
+                          canonical_coordinates: bool = False) -> tuple[float, float, float]:
+    """Measure visible evaluated mesh bounds before the optional uniform scale is applied."""
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    bounds = {"min": [float("inf"), float("inf"), float("inf")],
+              "max": [-float("inf"), -float("inf"), -float("inf")]}
+    mesh_objects = [o for o in scene.objects if o.type == "MESH" and o.visible_get()]
+    for obj in mesh_objects:
+        eval_obj = obj.evaluated_get(depsgraph)
+        mesh = eval_obj.to_mesh(preserve_all_data_layers=True, depsgraph=depsgraph)
+        if mesh is None:
+            continue
+        try:
+            for vert in mesh.vertices:
+                world_pos = eval_obj.matrix_world @ vert.co
+                pos_x, pos_y, pos_z = float(world_pos.x), float(world_pos.y), float(world_pos.z)
+                if rotation_deg:
+                    pos_x, pos_y, pos_z = rotate_point_deg(pos_x, pos_y, pos_z, *rotation_deg)
+                if canonical_coordinates:
+                    pos_x = -pos_x
+                update_bounds_point(bounds, pos_x, pos_y, pos_z)
+        finally:
+            eval_obj.to_mesh_clear()
+    finalized = finalize_bounds(bounds)
+    return tuple(float(value) * 2.0 for value in finalized["half"])
 
 
 def clear_scene() -> None:
@@ -2924,12 +2969,7 @@ def update_bounds(bounds: dict[str, list[float]], vertices: list[dict[str, Any]]
         x = float(vertex.get("x", 0.0))
         y = float(vertex.get("y", 0.0))
         z = float(vertex.get("z", 0.0))
-        bounds["min"][0] = min(bounds["min"][0], x)
-        bounds["min"][1] = min(bounds["min"][1], y)
-        bounds["min"][2] = min(bounds["min"][2], z)
-        bounds["max"][0] = max(bounds["max"][0], x)
-        bounds["max"][1] = max(bounds["max"][1], y)
-        bounds["max"][2] = max(bounds["max"][2], z)
+        update_bounds_point(bounds, x, y, z)
 
 
 def finalize_bounds(bounds: dict[str, list[float]]) -> dict[str, tuple[float, float, float]]:
@@ -3147,6 +3187,26 @@ def build_direct_msh_output(args: argparse.Namespace, out_path: str) -> int:
                 args.debug_steps,
                 f"canonical skeletal export unavailable: {skeletal_capability.get('reason', '')}; using baked/static path",
             )
+        if getattr(args, "uniform_scale_if_small", False) and uniform_scale != 1.0:
+            if canonical_skeleton:
+                with canonical_bind_reference(scene, canonical_bind_frame, canonical_bind_transforms):
+                    dimensions = scene_mesh_dimensions(scene, import_rotation_deg, True)
+            else:
+                dimensions = scene_mesh_dimensions(scene, import_rotation_deg, False)
+            if not should_apply_uniform_scale_if_small(dimensions):
+                debug_print(
+                    args.debug_steps,
+                    "skipping uniform scale: mesh bounds "
+                    f"{dimensions[0]:g} x {dimensions[1]:g} x {dimensions[2]:g} "
+                    f"are all >= {UNIFORM_SCALE_SMALL_MESH_THRESHOLD:g}",
+                )
+                uniform_scale = 1.0
+            else:
+                debug_print(
+                    args.debug_steps,
+                    "uniform scale enabled by mesh bounds: "
+                    f"{dimensions[0]:g} x {dimensions[1]:g} x {dimensions[2]:g}",
+                )
         if facial_source and clips and not canonical_skeleton:
             raise RuntimeError(
                 "Facial clips require a canonical skeletal asset or a static frame; "

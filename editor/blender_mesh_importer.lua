@@ -193,6 +193,7 @@ function M.start(config)
         facialNormalDeltas = options.facialNormalDeltas == true,
         unweightedMeshMode = options.unweightedMeshMode,
         uniformScale = options.uniformScale,
+        uniformScaleIfSmall = options.uniformScaleIfSmall == true,
         normalizeTextures = options.normalizeTextures == true,
         includeTextureDiffuse = options.includeTextureDiffuse,
         includeTextureNormal = options.includeTextureNormal,

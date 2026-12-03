@@ -283,6 +283,7 @@ function onInitScene()
         nImportAngleY = 0,
         nImportAngleZ = 0,
         nImportUniformScale = 25,
+        bImportUniformScaleIfSmall = true,
         iLargeMeshMode = 1,
         iUnweightedMeshMode = 1,
         bReducePolygons = false,
@@ -2212,6 +2213,7 @@ local function blenderImportCoroutine()
             local uniformScale = tonumber(st.nImportUniformScale) or 25
             if uniformScale ~= uniformScale or uniformScale <= 0 then uniformScale = 25 end
             importOptions.uniformScale = uniformScale
+            importOptions.uniformScaleIfSmall = st.bImportUniformScaleIfSmall ~= false
         end
         importOptions.largeMeshMode = tBlender.getLargeMeshModeArg()
         if st.bReducePolygons then
@@ -3059,6 +3061,9 @@ function showBlenderImportDialog()
     tImGui.SameLine()
     local rzChanged, newRz = tImGui.InputFloat(tLang.L('blender_import_rotation_z'), st.nImportAngleZ, 1, 15, '%.1f', 0)
     if rzChanged and newRz then st.nImportAngleZ = newRz end
+    st.bImportUniformScaleIfSmall = tImGui.Checkbox(
+        tLang.L('blender_import_scale_if_small'), st.bImportUniformScaleIfSmall ~= false)
+    tImGui.SameLine()
     local scaleChanged, newScale = tImGui.InputFloat(
         tLang.L('blender_import_scale_xyz'), st.nImportUniformScale, 1, 10, '%.2f', 0)
     if scaleChanged and newScale then

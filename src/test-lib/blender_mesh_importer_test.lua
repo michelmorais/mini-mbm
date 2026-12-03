@@ -43,6 +43,7 @@ local wrapper = {
         assert(options.unweightedMeshMode == 'bake')
         assert(options.decimateRatio == 0.25)
         assert(options.uniformScale == 100)
+        assert(options.uniformScaleIfSmall == true)
         assert(options.normalizeTextures == true)
         assert(options.includeTextureDiffuse == true)
         assert(options.includeTextureNormal == true)
@@ -61,7 +62,7 @@ local wrapper = {
 local completed = false
 local job = assert(importer.start({
     wrapper = wrapper, input = input, output = output, log = log, cancelFile = cancel,
-    options = {unweightedMeshMode = 'bake', largeMeshMode = 'vb_only', decimateRatio = 0.25, uniformScale = 100, normalizeTextures = true,
+    options = {unweightedMeshMode = 'bake', largeMeshMode = 'vb_only', decimateRatio = 0.25, uniformScale = 100, uniformScaleIfSmall = true, normalizeTextures = true,
         includeTextureDiffuse = true, includeTextureNormal = true, includeTextureSpecular = true,
         includeTextureEmissive = true, includeTextureMask = false},
     onComplete = function(path) completed = path == output end,

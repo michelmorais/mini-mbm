@@ -350,6 +350,9 @@ function M.buildBakeCmd(sourcePath, outputLuaPath, exporterScriptPath, options)
         table.insert(args, '--uniform-scale')
         table.insert(args, tostring(options.uniformScale))
     end
+    if options.uniformScaleIfSmall then
+        table.insert(args, '--uniform-scale-if-small')
+    end
 
     if options.normalizeTextures then table.insert(args, '--normalize-textures') end
     for _, role in ipairs({'diffuse', 'normal', 'specular', 'emissive', 'mask'}) do
