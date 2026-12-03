@@ -2414,7 +2414,8 @@ local function diagnoseEventFlows()
         local parentName = detail.parentEvent.id and detail.parentEvent.id ~= '' and
             detail.parentEvent.id or 'conditional'
         S.eventDiagnostic = string.format(L('diagnose_child_time'), eventName,
-            detail.timeline or event.timeline or 'main', tonumber(event.time) or 0,
+            detail.timeline or event.timeline or 'main',
+            tonumber(detail.eventStartTime) or tonumber(event.time) or 0,
             parentName, detail.parentTimeline or 'main', tonumber(detail.parentTime) or 0)
     else
         S.eventDiagnostic = string.format(L('diagnose_generic'),
@@ -2739,10 +2740,6 @@ local function showPreviewSelectionWindow()
                 local start = {x = source.x + nodeWidth, y = source.y + nodeHeight * 0.5}
                 local finish = {x = target.x, y = target.y + nodeHeight * 0.5}
                 tImGui.AddLine(start, finish, color, highlighted and 3 or 1)
-                tImGui.AddText({x = (start.x + finish.x) * 0.5 - 18,
-                    y = (start.y + finish.y) * 0.5 - 16}, color,
-                    (edge.condition ~= '' and edge.condition .. '=' or '') ..
-                    (edge.value and 'true' or 'false'))
             end
         end
         for _, name in ipairs(names) do

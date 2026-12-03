@@ -1417,7 +1417,8 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
         for (const EVENT &event : definition.events)
         {
             if (event.timeline != timeline) continue;
-            if (event.time < entryTime || event.time > definition.duration)
+            const double eventStart = eventTriggerTime(event);
+            if (eventStart < entryTime || event.time > definition.duration)
                 luaL_error(lua, "Interaction event '%s' is outside timeline '%s'",
                            event.id.c_str(), timeline.c_str());
             if (event.action != ACTION::CONDITIONAL) continue;

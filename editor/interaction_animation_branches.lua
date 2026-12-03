@@ -25,6 +25,14 @@ local function timelineOf(event)
     return type(event) == 'table' and event.timeline or 'main'
 end
 
+local function eventStartTime(event)
+    if type(event) == 'table' and event.action == 'transform' and
+        (event.transition == 'smooth' or event.transition == 'bezier') then
+        return tonumber(event.transitionStart) or tonumber(event.time) or 0
+    end
+    return tonumber(event and event.time) or 0
+end
+
 local function conditionalPriority(event)
     return event and event.action == 'conditional' and 0 or 1
 end
@@ -263,12 +271,14 @@ function M.validate(events, duration)
     for index, event in ipairs(events) do
         local timeline = timelineOf(event)
         if timeline ~= 'main' then
-            if not parentTime[timeline] or (tonumber(event.time) or 0) < parentTime[timeline] then
+            local startTime = eventStartTime(event)
+            if not parentTime[timeline] or startTime < parentTime[timeline] then
                 local parent = parentTimeline[timeline]
                 return failure('validation_child_time', index, {
                     timeline = timeline,
                     parentTimeline = parent,
                     parentTime = parentTime[timeline],
+                    eventStartTime = startTime,
                     parentEvent = parent and conditionalByTimeline[parent] or nil,
                 })
             end
