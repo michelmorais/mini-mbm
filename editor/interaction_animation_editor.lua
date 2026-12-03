@@ -1299,7 +1299,6 @@ local function updateViewportInteraction(x, y)
                     base.x = drag.base.x + drag.axis.x * amount
                     base.y = drag.base.y + drag.axis.y * amount
                     base.z = drag.base.z + drag.axis.z * amount
-                    entry.rotationIntent = nil
                     applyTransform(entry)
                 end
                 drag.moved = true
@@ -2950,7 +2949,9 @@ local function actorPanel(id)
             local changed, value = tImGui.InputFloat(field[2] .. '##base_' .. field[1] .. id,
                 base[field[1]])
             if changed then
-                entry.rotationIntent = nil
+                if field[1] == 'rx' or field[1] == 'ry' or field[1] == 'rz' then
+                    entry.rotationIntent = nil
+                end
                 local edited = editableBase(entry)
                 edited[field[1]] = value
                 applyTransform(entry)
@@ -3020,13 +3021,13 @@ local function showActors()
             local base = displayBase(selected)
             tImGui.SetNextItemWidth(105)
             local changed, value = tImGui.InputFloat('POS X##iae_selected_pos_x', base.x)
-            if changed then selected.rotationIntent = nil; local edited = editableBase(selected); edited.x = value; applyTransform(selected); S.modified = true end
+            if changed then local edited = editableBase(selected); edited.x = value; applyTransform(selected); S.modified = true end
             tImGui.SetNextItemWidth(105)
             changed, value = tImGui.InputFloat('POS Y##iae_selected_pos_y', base.y)
-            if changed then selected.rotationIntent = nil; local edited = editableBase(selected); edited.y = value; applyTransform(selected); S.modified = true end
+            if changed then local edited = editableBase(selected); edited.y = value; applyTransform(selected); S.modified = true end
             tImGui.SetNextItemWidth(105)
             changed, value = tImGui.InputFloat('POS Z##iae_selected_pos_z', base.z)
-            if changed then selected.rotationIntent = nil; local edited = editableBase(selected); edited.z = value; applyTransform(selected); S.modified = true end
+            if changed then local edited = editableBase(selected); edited.z = value; applyTransform(selected); S.modified = true end
             tImGui.SetNextItemWidth(105)
             changed, value = tImGui.InputFloat('ROT X##iae_selected_rot_x', base.rx)
             if changed then selected.rotationIntent = nil; local edited = editableBase(selected); edited.rx = value; applyTransform(selected); S.modified = true end
@@ -3038,13 +3039,13 @@ local function showActors()
             if changed then selected.rotationIntent = nil; local edited = editableBase(selected); edited.rz = value; applyTransform(selected); S.modified = true end
             tImGui.SetNextItemWidth(105)
             changed, value = tImGui.InputFloat(L('scale_x') .. '##iae_selected_scale_x', base.sx, 0.05)
-            if changed then selected.rotationIntent = nil; local edited = editableBase(selected); edited.sx = value; applyTransform(selected); S.modified = true end
+            if changed then local edited = editableBase(selected); edited.sx = value; applyTransform(selected); S.modified = true end
             tImGui.SetNextItemWidth(105)
             changed, value = tImGui.InputFloat(L('scale_y') .. '##iae_selected_scale_y', base.sy, 0.05)
-            if changed then selected.rotationIntent = nil; local edited = editableBase(selected); edited.sy = value; applyTransform(selected); S.modified = true end
+            if changed then local edited = editableBase(selected); edited.sy = value; applyTransform(selected); S.modified = true end
             tImGui.SetNextItemWidth(105)
             changed, value = tImGui.InputFloat(L('scale_z') .. '##iae_selected_scale_z', base.sz, 0.05)
-            if changed then selected.rotationIntent = nil; local edited = editableBase(selected); edited.sz = value; applyTransform(selected); S.modified = true end
+            if changed then local edited = editableBase(selected); edited.sz = value; applyTransform(selected); S.modified = true end
             tImGui.TextWrapped(S.transformMode == 'move' and L('move_gizmo_help') or L('rotate_gizmo_help'))
             if math.abs(S.time) > 1e-6 then tImGui.TextWrapped(L('preview_transform_note')) end
         else
