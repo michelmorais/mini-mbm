@@ -535,10 +535,6 @@ local function capturedRotationAngle(raw, reference)
     return unwrapAngleDegrees(raw, reference)
 end
 
-local function isEulerHalfTurn(value)
-    return math.abs(math.abs(value) - 180) < 0.01
-end
-
 local function rotationToAnchorEuler(matrix)
     local axes = interactionAxes()
     local basis = {
@@ -1199,6 +1195,8 @@ local function beginViewportInteraction(key, x, y)
                     ry = displayBase(entry).ry,
                     rz = displayBase(entry).rz,
                 },
+                rotationIntentBase = cloneTable(entry.rotationIntent and
+                    entry.rotationIntent.angles or {x = 0, y = 0, z = 0}),
                 startX = x,
                 startY = y,
                 moved = false,
@@ -1333,10 +1331,12 @@ local function updateViewportInteraction(x, y)
                     local rx, ry, rz = matrixToEulerDegrees(rotated)
                     base.rx, base.ry, base.rz = unwrapEulerDegrees(rx, ry, rz, drag.lastEuler)
                     drag.lastEuler = {rx = base.rx, ry = base.ry, rz = base.rz}
-                    entry.rotationIntent = {
-                        axisName = drag.axisName,
-                        angle = math.deg(drag.accumulatedAngle),
-                    }
+                    local rotationIntent = entry.rotationIntent or {angles = {x = 0, y = 0, z = 0}}
+                    rotationIntent.angles = rotationIntent.angles or {x = 0, y = 0, z = 0}
+                    rotationIntent.angles[drag.axisName] =
+                        (drag.rotationIntentBase[drag.axisName] or 0) +
+                        math.deg(drag.accumulatedAngle)
+                    entry.rotationIntent = rotationIntent
                     applyTransform(entry)
                     drag.moved = true
                     S.modified = true
@@ -2643,25 +2643,15 @@ local function captureTransformEvent()
     local ry = capturedRotationAngle(rawRy, rotationReference.ry)
     local rz = capturedRotationAngle(rawRz, rotationReference.rz)
     if rotationIntent then
-        local field = rotationIntent.axisName == 'x' and 'rx' or
-            rotationIntent.axisName == 'y' and 'ry' or 'rz'
-        local intendedAngle = rotationIntent.angle
+        local intendedAngles = rotationIntent.angles or {x = 0, y = 0, z = 0}
+        rx = intendedAngles.x or 0
+        ry = intendedAngles.y or 0
+        rz = intendedAngles.z or 0
         if event then
-            intendedAngle = intendedAngle + (event[field] or 0) * transformProgress(event, S.time)
-        end
-        -- A base pose close to an Euler gimbal position can turn a pure
-        -- gizmo rotation into a mathematically equivalent X/Y/Z triplet.
-        -- Preserve the axis the user actually dragged so a smooth event does
-        -- not introduce an unintended tilt between its endpoints.
-        if field == 'rx' then
-            rx = intendedAngle
-            if isEulerHalfTurn(rawRy) and isEulerHalfTurn(rawRz) then ry, rz = 0, 0 end
-        elseif field == 'ry' then
-            ry = intendedAngle
-            if isEulerHalfTurn(rawRx) and isEulerHalfTurn(rawRz) then rx, rz = 0, 0 end
-        else
-            rz = intendedAngle
-            if isEulerHalfTurn(rawRx) and isEulerHalfTurn(rawRy) then rx, ry = 0, 0 end
+            local selectedProgress = transformProgress(event, S.time)
+            rx = rx + (event.rx or 0) * selectedProgress
+            ry = ry + (event.ry or 0) * selectedProgress
+            rz = rz + (event.rz or 0) * selectedProgress
         end
     end
     local isNewEvent = not event
