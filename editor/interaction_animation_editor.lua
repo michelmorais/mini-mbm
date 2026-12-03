@@ -2569,7 +2569,17 @@ end
 local function showPreviewSelectionWindow()
     local selection = S.previewSelection
     if not selection.open then return end
-    tUtil.setInitialWindowPositionRight(S.windows.preview, 0, 20, 560, 640)
+    local screenWidth, screenHeight = mbm.getRealSizeScreen()
+    local menuHeight = tImGui.GetMainMenuBarHeight()
+    local left = 420
+    local top = menuHeight + 20
+    local right = 460
+    local bottom = math.floor(screenHeight * 0.84)
+    local initialWidth = math.max(240, screenWidth - left - right)
+    local initialHeight = math.max(180, bottom - top)
+    tImGui.SetNextWindowPos({x = left, y = top}, tImGui.Flags('ImGuiCond_Once'))
+    tImGui.SetNextWindowSize({x = initialWidth, y = initialHeight},
+        tImGui.Flags('ImGuiCond_Once'))
     local opened, closed = tImGui.Begin(S.windows.preview, true, 0)
     if closed then selection.open = false end
     if opened then
@@ -2610,7 +2620,7 @@ local function showPreviewSelectionWindow()
         end
         local available = tImGui.GetContentRegionAvail()
         local canvasWidth = math.max(260, available.x)
-        local canvasHeight = math.max(230, math.min(390, available.y - 125))
+        local canvasHeight = math.max(180, available.y - 125)
         local origin = tImGui.GetCursorScreenPos()
         local nodeWidth, nodeHeight = 170, 32
         local columnGap, rowGap = 48, 24
@@ -2731,8 +2741,8 @@ local function eventLabel(event, index)
     local timelineLabel = event.timeline and (' [' .. event.timeline .. ']') or ''
     if event.action == 'conditional' then
         local identifier = event.id and event.id ~= '' and (' [' .. event.id .. ']') or ''
-        return string.format('%d: %.3fs%s%s %s -> %s / %s', index, event.time or 0,
-            identifier, timelineLabel, L('conditional_event'), event.onTrue or '', event.onFalse or '')
+        return string.format('%d: %.3fs%s%s %s -> %s', index, event.time or 0,
+            identifier, timelineLabel, L('conditional_event'), event.condition or '')
     end
     if event.action == 'notify' then
         local identifier = event.id and event.id ~= '' and (' [' .. event.id .. ']') or ''
@@ -3247,7 +3257,12 @@ local function showCameraPanel()
 end
 
 local function showEvents()
-    tUtil.setInitialWindowPositionRight(S.windows.events, 0, 20, 460, 520)
+    local screenWidth, screenHeight = mbm.getRealSizeScreen()
+    local menuHeight = tImGui.GetMainMenuBarHeight()
+    local width, height = 460, math.max(180, math.min(520, screenHeight - menuHeight - 40))
+    tImGui.SetNextWindowPos({x = screenWidth - width, y = menuHeight + 20},
+        tImGui.Flags('ImGuiCond_Once'))
+    tImGui.SetNextWindowSize({x = width, y = height}, tImGui.Flags('ImGuiCond_Once'))
     local opened = tImGui.Begin(S.windows.events, true, 0)
     if opened then
         tImGui.Text(L('events'))

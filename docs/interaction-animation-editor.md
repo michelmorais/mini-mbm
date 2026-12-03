@@ -68,6 +68,8 @@ The `Run` menu provides `Run interaction preview` (`F5`). It first opens a
 conditional-flow graph. Clicking a flow node selects the path from `main` to
 that flow; nested paths include the required condition values. The selected
 path is shown before execution and is used only for the preview conditions.
+The graph window opens in the central workspace between the actor, event and
+timeline windows and can be resized freely.
 It creates a project and main script temporarily in the system temporary
 directory, loads meshes and base poses, and starts a new engine instance using the C++
 `interaction_animation_runtime` plugin. The interaction starts automatically in
