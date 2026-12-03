@@ -3799,6 +3799,7 @@ local function showEvents()
         local diagnosePressed = tImGui.Button(L('diagnose_events'))
         if S.eventDiagnosticPending then tImGui.PopStyleColor(3) end
         if tImGui.IsItemHovered(0) then
+            tImGui.SetNextWindowSizeConstraints({x = 280, y = 0}, {x = 460, y = 360})
             tImGui.BeginTooltip()
             tImGui.TextWrapped(L('diagnose_events_hint'))
             tImGui.EndTooltip()
