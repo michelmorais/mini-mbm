@@ -169,9 +169,17 @@ function M.pathAt(events, time, conditions)
 end
 
 function M.validate(events, duration)
+    local function failure(key, index, extra)
+        local detail = extra or {}
+        detail.key = key
+        detail.eventIndex = index
+        detail.event = index and events[index] or detail.event
+        return false, key, detail
+    end
+
     local numericDuration = tonumber(duration)
     if not numericDuration or numericDuration <= 0 then
-        return false, 'validation_duration'
+        return failure('validation_duration')
     end
 
     local names = M.timelineNames(events)
@@ -182,28 +190,36 @@ function M.validate(events, duration)
     local parentTimeline = {}
     local conditionalByTimeline = {}
     local ids = {}
+    local eventByTimeline = {}
     for index, event in ipairs(events) do
         if event.id and event.id ~= '' then
-            if ids[event.id] then return false, 'validation_event_id' end
-            ids[event.id] = true
+            if ids[event.id] then
+                return failure('validation_event_id', index, {relatedEventIndex = ids[event.id]})
+            end
+            ids[event.id] = index
         end
         local timeline = timelineOf(event)
-        if not known[timeline] then return false, 'validation_timeline' end
+        eventByTimeline[timeline] = eventByTimeline[timeline] or index
+        if not known[timeline] then return failure('validation_timeline', index) end
         local eventTime = tonumber(event.time)
         if not eventTime or eventTime < 0 or eventTime > numericDuration then
-            return false, 'validation_event_time'
+            return failure('validation_event_time', index)
         end
         if event.action == 'conditional' then
             if type(event.condition) ~= 'string' or event.condition == '' or
                 type(event.onTrue) ~= 'string' or event.onTrue == '' or
                 type(event.onFalse) ~= 'string' or event.onFalse == '' then
-                return false, 'validation_conditional'
+                return failure('validation_conditional', index)
             end
-            if conditionalByTimeline[timeline] then return false, 'validation_multiple_conditionals' end
+            if conditionalByTimeline[timeline] then
+                return failure('validation_multiple_conditionals', index, {
+                    relatedEvent = conditionalByTimeline[timeline],
+                })
+            end
             conditionalByTimeline[timeline] = event
             for _, destination in ipairs({event.onTrue, event.onFalse}) do
                 if destination == timeline or destination == 'main' or incoming[destination] then
-                    return false, 'validation_branch_graph'
+                    return failure('validation_branch_graph', index)
                 end
                 incoming[destination] = timeline
                 parentTime[destination] = eventTime
@@ -219,31 +235,55 @@ function M.validate(events, duration)
         local conditional = conditionalByTimeline[timeline]
         if conditional then
             for _, destination in ipairs({conditional.onTrue, conditional.onFalse}) do
-                if visited[destination] then return false, 'validation_branch_graph' end
+                if visited[destination] then
+                    return failure('validation_branch_graph', eventByTimeline[timeline])
+                end
                 visited[destination] = true
                 table.insert(pending, destination)
             end
             for _, event in ipairs(events) do
                 if timelineOf(event) == timeline and event ~= conditional and
                     (tonumber(event.time) or 0) >= (tonumber(conditional.time) or 0) then
-                    return false, 'validation_parent_after_branch'
+                    local index
+                    for candidateIndex, candidate in ipairs(events) do
+                        if candidate == event then index = candidateIndex; break end
+                    end
+                    return failure('validation_parent_after_branch', index,
+                        {parentEvent = conditional, parentTimeline = timeline})
                 end
             end
         end
     end
     for _, timeline in ipairs(names) do
-        if not visited[timeline] then return false, 'validation_unreachable_timeline' end
+        if not visited[timeline] then
+            return failure('validation_unreachable_timeline', eventByTimeline[timeline],
+                {timeline = timeline})
+        end
     end
-    for _, event in ipairs(events) do
+    for index, event in ipairs(events) do
         local timeline = timelineOf(event)
         if timeline ~= 'main' then
             if not parentTime[timeline] or (tonumber(event.time) or 0) < parentTime[timeline] then
-                return false, 'validation_child_time'
+                local parent = parentTimeline[timeline]
+                return failure('validation_child_time', index, {
+                    timeline = timeline,
+                    parentTimeline = parent,
+                    parentTime = parentTime[timeline],
+                    parentEvent = parent and conditionalByTimeline[parent] or nil,
+                })
             end
-            if not parentTimeline[timeline] then return false, 'validation_branch_graph' end
+            if not parentTimeline[timeline] then
+                return failure('validation_branch_graph', index)
+            end
         end
     end
     return true
+end
+
+function M.diagnose(events, duration)
+    local valid, key, detail = M.validate(events, duration)
+    if valid then return nil end
+    return detail or {key = key}
 end
 
 return M

@@ -76,6 +76,8 @@ local S = {
     selectedEvent = 0,
     projectPath = '',
     status = '',
+    eventDiagnostic = nil,
+    eventDiagnosticPending = false,
     modified = false,
     lastAppliedTime = -1,
     camera = nil,
@@ -2103,6 +2105,8 @@ local function clearActorSlots()
     S.activeTimelinePath = {'main'}
     S.activeTimelineSet = {main = true}
     S.selectedEventTimeline = '*'
+    S.eventDiagnostic = nil
+    S.eventDiagnosticPending = false
 end
 
 local function applyProject(project)
@@ -2242,7 +2246,10 @@ local function validateProject(forExport)
         return fail('validation_duration')
     end
     local branchesValid, branchError = Branches.validate(S.events, duration)
-    if not branchesValid then return fail(branchError or 'validation_branch_graph') end
+    if not branchesValid then
+        S.eventDiagnosticPending = true
+        return fail(branchError or 'validation_branch_graph')
+    end
 
     local seenActors = {}
     local actorCount = 0
@@ -2365,6 +2372,54 @@ local function validateProject(forExport)
         end
     end
     return true
+end
+
+local function diagnoseEventFlows()
+    S.eventDiagnosticPending = false
+    local detail = Branches.diagnose(S.events, projectDuration())
+    if not detail then
+        S.eventDiagnostic = L('diagnose_no_issues')
+        return
+    end
+
+    local event = detail.event
+    local eventIndex = detail.eventIndex
+    if not eventIndex and detail.timeline then
+        for index, candidate in ipairs(S.events) do
+            if (candidate.timeline or 'main') == detail.timeline then
+                eventIndex, event = index, candidate
+                break
+            end
+        end
+    end
+    if eventIndex and S.events[eventIndex] then
+        event = S.events[eventIndex]
+        S.selectedEvent = eventIndex
+        S.selectedEventTimeline = detail.timeline or event.timeline or 'main'
+        S.playing = false
+        S.bezierOverlay.selectedPoint = -1
+        S.bezierOverlay.signature = nil
+        local eventTime = tonumber(event.time) or 0
+        if Bezier.isTimed(event) then
+            local _, transitionEnd = transitionRange(event, projectDuration())
+            eventTime = transitionEnd
+        end
+        seekAll(eventTime, false)
+        showEventHighlight(event)
+    end
+
+    if detail.key == 'validation_child_time' and event and detail.parentEvent then
+        local eventName = event.id and event.id ~= '' and event.id or
+            string.format('event_%d', eventIndex or 0)
+        local parentName = detail.parentEvent.id and detail.parentEvent.id ~= '' and
+            detail.parentEvent.id or 'conditional'
+        S.eventDiagnostic = string.format(L('diagnose_child_time'), eventName,
+            detail.timeline or event.timeline or 'main', tonumber(event.time) or 0,
+            parentName, detail.parentTimeline or 'main', tonumber(detail.parentTime) or 0)
+    else
+        S.eventDiagnostic = string.format(L('diagnose_generic'),
+            L(detail.key or 'validation_branch_graph'))
+    end
 end
 
 local function saveLua(path, name, value, returnValue)
@@ -3734,6 +3789,23 @@ local function showEvents()
             end
             if tImGui.Button(L('capture_transform')) then captureTransformEvent() end
             if needsCapture then tImGui.PopStyleColor(3) end
+        end
+        tImGui.Separator()
+        if S.eventDiagnosticPending then
+            tImGui.PushStyleColor('ImGuiCol_Text', {r = 1, g = 1, b = 1, a = 1})
+            tImGui.PushStyleColor('ImGuiCol_Button', {r = 0.85, g = 0.45, b = 0.05, a = 1})
+            tImGui.PushStyleColor('ImGuiCol_ButtonHovered', {r = 1, g = 0.60, b = 0.10, a = 1})
+        end
+        local diagnosePressed = tImGui.Button(L('diagnose_events'))
+        if S.eventDiagnosticPending then tImGui.PopStyleColor(3) end
+        if tImGui.IsItemHovered(0) then
+            tImGui.BeginTooltip()
+            tImGui.TextWrapped(L('diagnose_events_hint'))
+            tImGui.EndTooltip()
+        end
+        if diagnosePressed then diagnoseEventFlows() end
+        if S.eventDiagnostic then
+            tImGui.TextWrapped(S.eventDiagnostic)
         end
     end
     tImGui.End()
