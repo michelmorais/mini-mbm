@@ -2793,6 +2793,30 @@ local function eventLabel(event, index)
     return string.format('%d: %s%s%s %s %s', index, timeLabel, identifier, timelineLabel, target, action)
 end
 
+local function eventEndTime(event)
+    if Bezier.isTimed(event) then
+        local _, finish = transitionRange(event, projectDuration())
+        return finish
+    end
+    return tonumber(event.time) or 0
+end
+
+local function defaultSmoothTransition(timeline, finish)
+    local lastEnd = 0
+    local foundPrevious = false
+    for _, event in ipairs(S.events) do
+        if (event.timeline or 'main') == timeline then
+            local eventEnd = eventEndTime(event)
+            if eventEnd <= finish then
+                lastEnd = math.max(lastEnd, eventEnd)
+                foundPrevious = true
+            end
+        end
+    end
+    local start = foundPrevious and lastEnd or math.max(0, finish - 0.2)
+    return math.min(start, finish), finish
+end
+
 local function captureTransformEvent()
     local selectedEvent = S.events[S.selectedEvent]
     local event = selectedEvent and selectedEvent.action == 'transform' and selectedEvent or nil
@@ -2870,14 +2894,19 @@ local function captureTransformEvent()
     end
     local isNewEvent = not event
     if isNewEvent then
+        local eventTimeline = S.selectedEventTimeline ~= '*' and S.selectedEventTimeline or
+            (S.activeTimelinePath[#S.activeTimelinePath] or 'main')
+        local eventTime = S.time
+        local transitionStart, transitionEnd = defaultSmoothTransition(eventTimeline, eventTime)
         event = {
             id = nextEventId(),
-            timeline = S.selectedEventTimeline ~= '*' and S.selectedEventTimeline or
-                (S.activeTimelinePath[#S.activeTimelinePath] or 'main'),
-            time = S.time,
+            timeline = eventTimeline,
+            time = eventTime,
             target = id,
             action = 'transform',
-            transition = 'instant',
+            transition = 'smooth',
+            transitionStart = transitionStart,
+            transitionEnd = transitionEnd,
             clipKey = '',
         }
         table.insert(S.events, event)
@@ -2944,15 +2973,20 @@ local function transformCaptureNeedsAttention(event)
 end
 
 local function addEventAtTime(time, target, timeline)
+    local eventTime = clamp(time or S.time, 0, projectDuration())
+    local eventTimeline = timeline or (S.selectedEventTimeline ~= '*' and S.selectedEventTimeline or
+        (S.activeTimelinePath[#S.activeTimelinePath] or 'main'))
+    local transitionStart, transitionEnd = defaultSmoothTransition(eventTimeline, eventTime)
     local event = {
         id = nextEventId(),
-        timeline = timeline or (S.selectedEventTimeline ~= '*' and S.selectedEventTimeline or
-            (S.activeTimelinePath[#S.activeTimelinePath] or 'main')),
-        time = clamp(time or S.time, 0, projectDuration()),
+        timeline = eventTimeline,
+        time = eventTime,
         target = actor(target) and target or S.selectedActor or S.clockActor,
         action = 'transform',
         x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1,
-        transition = 'instant',
+        transition = 'smooth',
+        transitionStart = transitionStart,
+        transitionEnd = transitionEnd,
         clipKey = '',
     }
     table.insert(S.events, event)

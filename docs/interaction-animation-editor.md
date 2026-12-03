@@ -300,6 +300,11 @@ The `Use current time for start` and `Use current time for end` buttons assign
 the current timeline time to the corresponding limit. If points are defined out
 of order, the editor adjusts the other limit to preserve `start <= end`.
 
+New transform events use a smooth transition by default. The editor starts it
+at the end of the latest event in the selected flow, clamped to the new event
+time. If the flow has no previous event, it falls back to 0.2 seconds before
+the event time. The transition can still be changed to instant or Bezier.
+
 In the event list, right-click opens a context menu to create an event at the
 same instant as the selected event. For smooth or Bezier transforms, it also
 offers creation at the transition start or end.
