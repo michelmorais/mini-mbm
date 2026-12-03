@@ -68,6 +68,7 @@ local S = {
     playing = false,
     events = {},
     conditions = {},
+    conditionalBranchAuto = {},
     previewSelection = {open = false, timeline = 'main', path = {'main'}, conditions = {}, layout = {}},
     activeTimelinePath = {'main'},
     activeTimelineSet = {main = true},
@@ -1773,6 +1774,30 @@ local function normalizeTransition(event, maximumTime)
     Bezier.ensure(event)
 end
 
+local function conditionalTimelineName(event, condition, suffix)
+    local base = tostring(condition or '')
+    if base == '' then base = tostring(event.id or 'branch') end
+    if base == '' then base = 'branch' end
+    return base .. suffix
+end
+
+local function conditionalBranchAutoState(event)
+    local state = S.conditionalBranchAuto[event]
+    if state then return state end
+    local conditionTrue = conditionalTimelineName(event, event.condition, '_true')
+    local conditionFalse = conditionalTimelineName(event, event.condition, '_false')
+    local idTrue = conditionalTimelineName(event, '', '_true')
+    local idFalse = conditionalTimelineName(event, '', '_false')
+    state = {
+        trueBranch = event.onTrue == nil or event.onTrue == '' or
+            event.onTrue == conditionTrue or event.onTrue == idTrue,
+        falseBranch = event.onFalse == nil or event.onFalse == '' or
+            event.onFalse == conditionFalse or event.onFalse == idFalse,
+    }
+    S.conditionalBranchAuto[event] = state
+    return state
+end
+
 local function normalizeEventDefaults(event)
     if type(event) ~= 'table' then return end
     if event.timeline == nil or event.timeline == '' then event.timeline = 'main' end
@@ -2073,6 +2098,7 @@ local function clearActorSlots()
     S.timelineDurationExplicit = false
     S.continueClipsAfterTimeline = false
     S.conditions = {}
+    S.conditionalBranchAuto = {}
     S.previewSelection = {open = false, timeline = 'main', path = {'main'}, conditions = {}, layout = {}}
     S.activeTimelinePath = {'main'}
     S.activeTimelineSet = {main = true}
@@ -2137,6 +2163,7 @@ local function applyProject(project)
     S.clockActor = actor(clockActor) and clockActor or S.actorOrder[1]
     S.events = cloneTable(project.events or {})
     S.conditions = {}
+    S.conditionalBranchAuto = {}
     S.previewSelection = {open = false, timeline = 'main', path = {'main'}, conditions = {}, layout = {}}
     S.selectedEventTimeline = '*'
     for _, event in ipairs(S.events) do
@@ -3140,7 +3167,7 @@ local function actorPanel(id)
 end
 
 local function showActors()
-    tUtil.setInitialWindowPositionLeft(S.windows.actors, 0, 20, 400, 420, 420)
+    tUtil.setInitialWindowPositionLeft(S.windows.actors, 0, 20, 400, 420, 600)
     local opened = tImGui.Begin(S.windows.actors, true, 0)
     if opened then
         tImGui.Text(L('actors'))
@@ -3233,7 +3260,9 @@ local function showActors()
 end
 
 local function showCameraPanel()
-    tUtil.setInitialWindowPositionLeft(S.windows.camera, 0, 450, 400, 420, 360)
+    local screenWidth, screenHeight = mbm.getRealSizeScreen()
+    local menuHeight = tImGui.GetMainMenuBarHeight()
+    tUtil.setInitialWindowPositionLeft(S.windows.camera, 0, screenHeight - 380, 400, 420, 360)
     local opened = tImGui.Begin(S.windows.camera, true, 0)
     if opened then
         tImGui.Text(L('camera'))
@@ -3259,7 +3288,7 @@ end
 local function showEvents()
     local screenWidth, screenHeight = mbm.getRealSizeScreen()
     local menuHeight = tImGui.GetMainMenuBarHeight()
-    local width, height = 460, math.max(180, math.min(520, screenHeight - menuHeight - 40))
+    local width, height = 460, screenHeight - menuHeight - 40
     tImGui.SetNextWindowPos({x = screenWidth - width, y = menuHeight + 20},
         tImGui.Flags('ImGuiCond_Once'))
     tImGui.SetNextWindowSize({x = width, y = height}, tImGui.Flags('ImGuiCond_Once'))
@@ -3409,8 +3438,15 @@ local function showEvents()
                     event.playAs = nil
                     event.layerWeight = nil
                     event.condition = event.condition or ''
-                    event.onTrue = event.onTrue or ((event.id or 'branch') .. '_true')
-                    event.onFalse = event.onFalse or ((event.id or 'branch') .. '_false')
+                    local autoState = conditionalBranchAutoState(event)
+                    if not event.onTrue or event.onTrue == '' then
+                        event.onTrue = conditionalTimelineName(event, event.condition, '_true')
+                        autoState.trueBranch = true
+                    end
+                    if not event.onFalse or event.onFalse == '' then
+                        event.onFalse = conditionalTimelineName(event, event.condition, '_false')
+                        autoState.falseBranch = true
+                    end
                     event.transition = 'instant'
                     event.transitionStart = nil
                     event.transitionEnd = nil
@@ -3454,7 +3490,15 @@ local function showEvents()
                 local conditionChanged, conditionName = tImGui.InputText(
                     L('condition') .. '##iae_condition_name', event.condition or '')
                 if conditionChanged then
-                    event.condition = conditionName:gsub('[%z\1-\31\127]', '')
+                    local nextCondition = conditionName:gsub('[%z\1-\31\127]', '')
+                    local autoState = conditionalBranchAutoState(event)
+                    if autoState.trueBranch then
+                        event.onTrue = conditionalTimelineName(event, nextCondition, '_true')
+                    end
+                    if autoState.falseBranch then
+                        event.onFalse = conditionalTimelineName(event, nextCondition, '_false')
+                    end
+                    event.condition = nextCondition
                     S.modified = true
                     seekAll(S.time, false)
                 end
@@ -3472,7 +3516,10 @@ local function showEvents()
                 local trueChanged, trueTimeline = tImGui.InputText(
                     L('condition_true_timeline') .. '##iae_condition_true', event.onTrue or '')
                 if trueChanged then
-                    event.onTrue = trueTimeline:gsub('[%z\1-\31\127]', '')
+                    local nextTimeline = trueTimeline:gsub('[%z\1-\31\127]', '')
+                    local autoState = conditionalBranchAutoState(event)
+                    if nextTimeline ~= (event.onTrue or '') then autoState.trueBranch = false end
+                    event.onTrue = nextTimeline
                     S.modified = true
                     seekAll(S.time, false)
                 end
@@ -3480,7 +3527,10 @@ local function showEvents()
                 local falseChanged, falseTimeline = tImGui.InputText(
                     L('condition_false_timeline') .. '##iae_condition_false', event.onFalse or '')
                 if falseChanged then
-                    event.onFalse = falseTimeline:gsub('[%z\1-\31\127]', '')
+                    local nextTimeline = falseTimeline:gsub('[%z\1-\31\127]', '')
+                    local autoState = conditionalBranchAutoState(event)
+                    if nextTimeline ~= (event.onFalse or '') then autoState.falseBranch = false end
+                    event.onFalse = nextTimeline
                     S.modified = true
                     seekAll(S.time, false)
                 end
