@@ -104,6 +104,37 @@ function M.pathTo(events, target)
     return path, pathSet
 end
 
+function M.selectionForTimeline(events, target)
+    local path, pathSet = M.pathTo(events, target)
+    if not path then return nil end
+    local conditionalByTimeline = {}
+    for _, event in ipairs(events) do
+        if event.action == 'conditional' then
+            conditionalByTimeline[timelineOf(event)] = event
+        end
+    end
+    local conditions = {}
+    for index = 2, #path do
+        local parent = path[index - 1]
+        local destination = path[index]
+        local event = conditionalByTimeline[parent]
+        if not event then return nil end
+        local value
+        if event.onTrue == destination then
+            value = true
+        elseif event.onFalse == destination then
+            value = false
+        else
+            return nil
+        end
+        if conditions[event.condition] ~= nil and conditions[event.condition] ~= value then
+            return nil
+        end
+        conditions[event.condition] = value
+    end
+    return {path = path, pathSet = pathSet, conditions = conditions}
+end
+
 function M.pathAt(events, time, conditions)
     local path = {'main'}
     local pathSet = {main = true}

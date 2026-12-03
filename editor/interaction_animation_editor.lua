@@ -68,6 +68,7 @@ local S = {
     playing = false,
     events = {},
     conditions = {},
+    previewSelection = {open = false, timeline = 'main', path = {'main'}, conditions = {}, layout = {}},
     activeTimelinePath = {'main'},
     activeTimelineSet = {main = true},
     selectedEventTimeline = '*',
@@ -107,6 +108,7 @@ local S = {
         events = '',
         timeline = '',
         camera = '',
+        preview = '',
     },
 }
 
@@ -207,6 +209,7 @@ local function refreshWindowTitles()
     S.windows.events = L('events')
     S.windows.timeline = L('timeline')
     S.windows.camera = L('camera')
+    S.windows.preview = L('preview_selection')
 end
 
 local function setStatus(message, warning)
@@ -2070,6 +2073,7 @@ local function clearActorSlots()
     S.timelineDurationExplicit = false
     S.continueClipsAfterTimeline = false
     S.conditions = {}
+    S.previewSelection = {open = false, timeline = 'main', path = {'main'}, conditions = {}, layout = {}}
     S.activeTimelinePath = {'main'}
     S.activeTimelineSet = {main = true}
     S.selectedEventTimeline = '*'
@@ -2133,6 +2137,7 @@ local function applyProject(project)
     S.clockActor = actor(clockActor) and clockActor or S.actorOrder[1]
     S.events = cloneTable(project.events or {})
     S.conditions = {}
+    S.previewSelection = {open = false, timeline = 'main', path = {'main'}, conditions = {}, layout = {}}
     S.selectedEventTimeline = '*'
     for _, event in ipairs(S.events) do
         normalizeEventDefaults(event)
@@ -2424,9 +2429,9 @@ local function exportSpec(path)
     end
 end
 
-local function previewConditionsSource()
+local function previewConditionsSource(conditions)
     local output = {}
-    tUtil.save('previewConditions', cloneTable(S.conditions), output)
+    tUtil.save('previewConditions', cloneTable(conditions or S.conditions), output)
     local source = table.concat(output, '\n')
     return source:gsub('^previewConditions', 'local previewConditions', 1)
 end
@@ -2502,9 +2507,9 @@ end
         poseExampleActor, poseExampleActor)
 end
 
-local function writePreviewFiles(projectPath, driverPath)
+local function writePreviewFiles(projectPath, driverPath, conditions)
     if not saveLua(projectPath, 'interactionProject', serializeProject(), true) then return false end
-    local driver = previewDriverSource(projectPath, previewConditionsSource())
+    local driver = previewDriverSource(projectPath, previewConditionsSource(conditions))
     local file, err = io.open(driverPath, 'w')
     if not file then
         setStatus(tostring(err), true)
@@ -2521,7 +2526,7 @@ local function startPreview(driverPath)
     tUtil.newInstance(width, height, width, height, driverPath)
 end
 
-local function runPreview()
+local function launchPreview(conditions)
     if not validateProject(true) then return end
     if #S.actorOrder == 0 then
         setStatus(L('run_preview_no_actors'), true)
@@ -2530,9 +2535,181 @@ local function runPreview()
 
     local projectPath = tUtil.getTemporaryFilePath('_iae_preview_project.lua')
     local driverPath = tUtil.getTemporaryFilePath('_iae_preview_main.lua')
-    if not writePreviewFiles(projectPath, driverPath) then return end
+    if not writePreviewFiles(projectPath, driverPath, conditions) then return end
     startPreview(driverPath)
     setStatus(L('run_preview_started'))
+end
+
+local function selectPreviewTimeline(timeline)
+    local selectedTimeline = timeline
+    local selection = Branches.selectionForTimeline(S.events, selectedTimeline)
+    if not selection then
+        selectedTimeline = 'main'
+        selection = Branches.selectionForTimeline(S.events, selectedTimeline)
+    end
+    if not selection then return false end
+    S.previewSelection.timeline = selectedTimeline
+    S.previewSelection.path = selection.path
+    S.previewSelection.conditions = selection.conditions
+    return true
+end
+
+local function runPreview()
+    if not validateProject(true) then return end
+    if #S.actorOrder == 0 then
+        setStatus(L('run_preview_no_actors'), true)
+        return
+    end
+    S.previewSelection.open = true
+    if not selectPreviewTimeline(S.activeTimelinePath[#S.activeTimelinePath] or 'main') then
+        selectPreviewTimeline('main')
+    end
+end
+
+local function showPreviewSelectionWindow()
+    local selection = S.previewSelection
+    if not selection.open then return end
+    tUtil.setInitialWindowPositionRight(S.windows.preview, 0, 20, 560, 640)
+    local opened, closed = tImGui.Begin(S.windows.preview, true, 0)
+    if closed then selection.open = false end
+    if opened then
+        tImGui.Text(L('preview_graph_help'))
+        local names = Branches.timelineNames(S.events)
+        local parent = {}
+        local edges = {}
+        for _, event in ipairs(S.events) do
+            if event.action == 'conditional' then
+                local source = event.timeline or 'main'
+                for _, branch in ipairs({{name = event.onTrue, value = true},
+                        {name = event.onFalse, value = false}}) do
+                    if branch.name and branch.name ~= '' then
+                        parent[branch.name] = source
+                        edges[#edges + 1] = {
+                            source = source, target = branch.name, value = branch.value,
+                            condition = event.condition or '',
+                        }
+                    end
+                end
+            end
+        end
+        local function depth(name, visiting)
+            if name == 'main' then return 0 end
+            visiting = visiting or {}
+            if visiting[name] then return 0 end
+            visiting[name] = true
+            local source = parent[name]
+            local result = source and depth(source, visiting) + 1 or 0
+            visiting[name] = nil
+            return result
+        end
+        local grouped = {}
+        for _, name in ipairs(names) do
+            local level = depth(name)
+            grouped[level] = grouped[level] or {}
+            grouped[level][#grouped[level] + 1] = name
+        end
+        local available = tImGui.GetContentRegionAvail()
+        local canvasWidth = math.max(260, available.x)
+        local canvasHeight = math.max(230, math.min(390, available.y - 125))
+        local origin = tImGui.GetCursorScreenPos()
+        local nodeWidth, nodeHeight = 170, 32
+        local columnGap, rowGap = 48, 24
+        local pathSet = {}
+        for _, name in ipairs(selection.path or {}) do pathSet[name] = true end
+        local positions = {}
+        local function clampPosition(position)
+            position.x = math.max(0, math.min(math.max(0, canvasWidth - nodeWidth), position.x))
+            position.y = math.max(0, math.min(math.max(0, canvasHeight - nodeHeight), position.y))
+        end
+        for level, levelNames in pairs(grouped) do
+            table.sort(levelNames)
+            for index, name in ipairs(levelNames) do
+                local position = selection.layout[name]
+                if not position then
+                    position = {
+                        x = 10 + level * (nodeWidth + columnGap),
+                        y = 10 + (index - 1) * (nodeHeight + rowGap),
+                    }
+                    selection.layout[name] = position
+                end
+                clampPosition(position)
+                positions[name] = {x = origin.x + position.x, y = origin.y + position.y,
+                    layout = position}
+            end
+        end
+        for _, edge in ipairs(edges) do
+            local source = positions[edge.source]
+            local target = positions[edge.target]
+            if source and target then
+                local highlighted = pathSet[edge.source] and pathSet[edge.target]
+                local color = highlighted and {r = 1, g = 0.8, b = 0.2, a = 1} or
+                    {r = 0.55, g = 0.6, b = 0.68, a = 1}
+                local start = {x = source.x + nodeWidth, y = source.y + nodeHeight * 0.5}
+                local finish = {x = target.x, y = target.y + nodeHeight * 0.5}
+                tImGui.AddLine(start, finish, color, highlighted and 3 or 1)
+                tImGui.AddText({x = (start.x + finish.x) * 0.5 - 18,
+                    y = (start.y + finish.y) * 0.5 - 16}, color,
+                    (edge.condition ~= '' and edge.condition .. '=' or '') ..
+                    (edge.value and 'true' or 'false'))
+            end
+        end
+        for _, name in ipairs(names) do
+            local position = positions[name]
+            if position then
+                local selected = name == selection.timeline
+                local onPath = pathSet[name]
+                local color = selected and {r = 0.2, g = 0.48, b = 0.78, a = 1} or
+                    onPath and {r = 0.18, g = 0.42, b = 0.38, a = 1} or
+                    {r = 0.32, g = 0.34, b = 0.4, a = 1}
+                tImGui.AddRectFilled({x = position.x, y = position.y},
+                    {x = position.x + nodeWidth, y = position.y + nodeHeight}, color, 4)
+                tImGui.AddText({x = position.x + 8, y = position.y + 8},
+                    {r = 1, g = 1, b = 1, a = 1}, name)
+            end
+        end
+        for _, name in ipairs(names) do
+            local position = positions[name]
+            if position then
+                tImGui.SetCursorScreenPos({x = position.x, y = position.y})
+                local clicked = tImGui.InvisibleButton('##iae_preview_flow_' .. name,
+                    {x = nodeWidth, y = nodeHeight})
+                if clicked then selectPreviewTimeline(name) end
+                if tImGui.IsItemActive() then
+                    local delta = tImGui.GetMouseDragDelta(0)
+                    if delta.x ~= 0 or delta.y ~= 0 then
+                        position.layout.x = position.layout.x + delta.x
+                        position.layout.y = position.layout.y + delta.y
+                        clampPosition(position.layout)
+                        tImGui.ResetMouseDragDelta(0)
+                    end
+                end
+            end
+        end
+        tImGui.SetCursorScreenPos({x = origin.x, y = origin.y + canvasHeight})
+        tImGui.Dummy({x = canvasWidth, y = 1})
+        tImGui.Text(string.format(L('preview_selected_flow'), selection.timeline))
+        tImGui.TextWrapped(string.format(L('preview_selected_path'),
+            table.concat(selection.path or {'main'}, ' -> ')))
+        local conditionNames = {}
+        for condition in pairs(selection.conditions or {}) do
+            conditionNames[#conditionNames + 1] = condition
+        end
+        table.sort(conditionNames)
+        local conditionText = {}
+        for _, condition in ipairs(conditionNames) do
+            conditionText[#conditionText + 1] = condition .. '=' ..
+                ((selection.conditions[condition] and 'true') or 'false')
+        end
+        tImGui.TextWrapped(string.format(L('preview_selected_conditions'),
+            #conditionText > 0 and table.concat(conditionText, ', ') or L('preview_no_conditions')))
+        if tImGui.Button(L('preview_run')) then
+            selection.open = false
+            launchPreview(selection.conditions)
+        end
+        tImGui.SameLine()
+        if tImGui.Button(L('preview_cancel')) then selection.open = false end
+    end
+    tImGui.End()
 end
 
 local function savePreviewAs()
@@ -3549,6 +3726,7 @@ function onLoop(delta)
     showActors()
     showCameraPanel()
     showEvents()
+    showPreviewSelectionWindow()
     showTimeline()
     updateBezierOverlay()
     updateGizmo()

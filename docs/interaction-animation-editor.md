@@ -64,9 +64,12 @@ The `File` menu provides:
   successful write;
 - `Export require specification`: generates the executable Lua module.
 
-The `Run` menu provides `Run interaction preview` (`F5`). It creates a project
-and main script temporarily in the system temporary directory, loads meshes and
-base poses, and starts a new engine instance using the C++
+The `Run` menu provides `Run interaction preview` (`F5`). It first opens a
+conditional-flow graph. Clicking a flow node selects the path from `main` to
+that flow; nested paths include the required condition values. The selected
+path is shown before execution and is used only for the preview conditions.
+It creates a project and main script temporarily in the system temporary
+directory, loads meshes and base poses, and starts a new engine instance using the C++
 `interaction_animation_runtime` plugin. The interaction starts automatically in
 that instance; `ESC` closes the preview window. Meshes are loaded in that
 instance, while placeholders remain virtual runtime state. Current editor
