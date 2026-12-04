@@ -185,7 +185,8 @@ local state = {
     bindInitialRadius = 0.1,
     bindInitialLength = 1,
     subsetBone = {selectedSubset=1,name='subset_bone',parentChoice=1,
-        confirmed=false,cachedMesh=nil,cachedSubset=nil,metrics=nil,subsetLabels=nil},
+        confirmed=false,highlightEnabled=true,highlight=nil,highlightMesh=nil,
+        highlightSubset=nil,cachedMesh=nil,cachedSubset=nil,metrics=nil,subsetLabels=nil},
     modified = false,
     showAdvancedDiagnostics = false,
     boneIndex = 1,
@@ -1262,6 +1263,10 @@ function applyWorkspaceVisibility()
     end
     if state.paint.aabbCaptureBox then
         state.paint.aabbCaptureBox.visible=paintWorkspace and state.paint.aabbCapture.active
+    end
+    if state.subsetBone.highlight then
+        state.subsetBone.highlight.visible=state.workspace=='subset_bone' and state.meshVisible and
+            state.subsetBone.highlightEnabled==true
     end
     if not paintWorkspace or not state.paint.aabbCapture.active then
         for _,object in pairs(state.paint.aabbCaptureAxisEdges) do object.visible=false end
@@ -3867,6 +3872,11 @@ local function loadMesh(path)
     state.subsetBone.name='subset_bone'
     state.subsetBone.parentChoice=1
     state.subsetBone.confirmed=false
+    state.subsetBone.highlightEnabled=true
+    destroyObject(state.subsetBone.highlight)
+    state.subsetBone.highlight=nil
+    state.subsetBone.highlightMesh=nil
+    state.subsetBone.highlightSubset=nil
     state.subsetBone.cachedMesh=nil
     state.subsetBone.cachedSubset=nil
     state.subsetBone.metrics=nil
@@ -6438,6 +6448,13 @@ local function restoreHistoryEntry(entry)
         return false
     end
     state.meshD = restored
+    destroyObject(state.subsetBone.highlight)
+    state.subsetBone.highlight=nil
+    state.subsetBone.highlightMesh=nil
+    state.subsetBone.highlightSubset=nil
+    state.subsetBone.cachedMesh=nil
+    state.subsetBone.cachedSubset=nil
+    state.subsetBone.metrics=nil
     local okFacial,totalFacial=safeCall(function() return restored:getTotalFacialTargets() end)
     state.facialTargetCount=okFacial and (tonumber(totalFacial) or 0) or 0
     clearPaintVisuals()
@@ -10965,6 +10982,59 @@ local function showBoneEditor()
     showRollbackControls('swlBoneEditorRevert')
 end
 
+-- Global by design: this editor is close to Lua 5.4's top-level local limit.
+swlRebuildSubsetBoneHighlight=function(metrics)
+    local tool=state.subsetBone
+    destroyObject(tool.highlight)
+    tool.highlight=nil
+    tool.highlightMesh=state.meshD
+    tool.highlightSubset=metrics and metrics.subset or nil
+    if not metrics or type(metrics.points)~='table' then
+        applyWorkspaceVisibility()
+        return
+    end
+    local coords={}
+    local function emitTriangle(a,b,c)
+        if not a or not b or not c then return end
+        appendPoint(coords,a.x,a.y,a.z)
+        appendPoint(coords,b.x,b.y,b.z)
+        appendPoint(coords,c.x,c.y,c.z)
+        appendPoint(coords,a.x,a.y,a.z)
+        appendPoint(coords,c.x,c.y,c.z)
+        appendPoint(coords,b.x,b.y,b.z)
+    end
+    local okIndices,indices=safeCall(function()
+        return state.meshD:getIndex(1,metrics.subset)
+    end)
+    if okIndices and type(indices)=='table' and #indices>=3 then
+        for index=1,#indices-2,3 do
+            emitTriangle(metrics.points[indices[index]],metrics.points[indices[index+1]],
+                metrics.points[indices[index+2]])
+        end
+    else
+        for vertex=1,metrics.vertexCount-2,3 do
+            emitTriangle(metrics.points[vertex],metrics.points[vertex+1],metrics.points[vertex+2])
+        end
+    end
+    if #coords==0 then
+        applyWorkspaceVisibility()
+        return
+    end
+    tool.highlightGeneration=(tool.highlightGeneration or 0)+1
+    local overlay=shape:new('3d',0,0,0)
+    if overlay:create(coords,nil,'subset_bone_highlight_'..tool.highlightGeneration) then
+        overlay:setColor(0.05,0.9,1,0.38)
+        overlay:setPos(0,0,0)
+        overlay.alwaysRender=true
+        overlay.alwaysOnTop=true
+        overlay.alwaysOnTopPriority=1
+        tool.highlight=overlay
+    else
+        destroyObject(overlay)
+    end
+    applyWorkspaceVisibility()
+end
+
 -- Global by design: this large editor is close to Lua 5.4's top-level local limit.
 swlApplySubsetBoneAssignment=function(tool, bones, metrics, hasWeights)
     local name=(tool.name or ''):match('^%s*(.-)%s*$')
@@ -11068,6 +11138,7 @@ swlShowSubsetBoneAssignment=function()
         end)
         local minX,minY,minZ=math.huge,math.huge,math.huge
         local maxX,maxY,maxZ=-math.huge,-math.huge,-math.huge
+        local points={}
         local readable=0
         if okV and vertexCount then
             vertexCount=math.floor(vertexCount)
@@ -11076,6 +11147,7 @@ swlShowSubsetBoneAssignment=function()
                     return state.meshD:getVertex(1,selected,vertex)
                 end)
                 if okP and point then
+                    points[vertex]={x=point.x,y=point.y,z=point.z}
                     minX,minY,minZ=math.min(minX,point.x),math.min(minY,point.y),math.min(minZ,point.z)
                     maxX,maxY,maxZ=math.max(maxX,point.x),math.max(maxY,point.y),math.max(maxZ,point.z)
                     readable=readable+1
@@ -11092,15 +11164,27 @@ swlShowSubsetBoneAssignment=function()
             local extent=math.max(sizeX,sizeY,sizeZ)
             tool.metrics={subset=selected,vertexCount=vertexCount,
                 center={x=(minX+maxX)*0.5,y=(minY+maxY)*0.5,z=(minZ+maxZ)*0.5},
-                sizeX=sizeX,sizeY=sizeY,sizeZ=sizeZ,
+                sizeX=sizeX,sizeY=sizeY,sizeZ=sizeZ,points=points,
                 length=math.max(extent*0.1,0.001),radius=math.max(extent*0.012,0.001)}
         end
     end
     if not tool.metrics then
+        if tool.highlight or tool.highlightMesh~=state.meshD or tool.highlightSubset~=selected then
+            swlRebuildSubsetBoneHighlight(nil)
+        end
         tImGui.TextWrapped(tLang.L('swl_subset_bone_empty'))
         return
     end
     local metrics=tool.metrics
+    if tool.highlightMesh~=state.meshD or tool.highlightSubset~=selected then
+        swlRebuildSubsetBoneHighlight(metrics)
+    end
+    local highlightEnabled=tImGui.Checkbox(
+        tLang.L('swl_subset_bone_highlight')..'##swlSubsetBoneHighlight',tool.highlightEnabled)
+    if highlightEnabled~=tool.highlightEnabled then
+        tool.highlightEnabled=highlightEnabled
+        applyWorkspaceVisibility()
+    end
     tImGui.Text(string.format(tLang.L('swl_subset_bone_center_fmt'),metrics.center.x,
         metrics.center.y,metrics.center.z))
     tImGui.Text(string.format(tLang.L('swl_subset_bone_size_fmt'),metrics.sizeX,
