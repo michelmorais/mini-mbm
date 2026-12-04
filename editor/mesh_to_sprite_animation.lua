@@ -81,6 +81,7 @@ function M.applyWeightProfile(a,name)
     return ok,actual,index
 end
 function M.stop(a)
+    a.object:stopSkeletalAnimationAbsoluteLayer()
     a.object:stopSkeletalAnimation()
     a.object:stopFacialAnimation()
     for _,c in ipairs(a.articulated) do a.object:disableArticulatedAnimation(c.name) end
@@ -97,12 +98,37 @@ function M.configure(a,p)
     a.object:setAnim(p.static)
     a.object:setTypeAnim(mbm.PAUSED)
     a.clip=nil
+    a.baseClip=nil
     if p.kind~='none' then
         for _,c in ipairs(a[p.kind]) do if c.name==p.clip then a.clip=c; break end end
         assert(a.clip,'Selected clip missing')
         if p.kind=='skeletal' then
-            assert(a.object:playSkeletalAnimation(p.clip))
-            assert(a.object:pauseSkeletalAnimation())
+            if p.skeletalPlayAs=='additive' then
+                for _,candidate in ipairs(a.skeletal) do
+                    if candidate.name==p.skeletalBaseClip then a.baseClip=candidate; break end
+                end
+                if not a.baseClip or a.baseClip.name==a.clip.name then
+                    a.baseClip=nil
+                    for _,candidate in ipairs(a.skeletal) do
+                        if candidate.name~=a.clip.name then a.baseClip=candidate; break end
+                    end
+                    if a.baseClip then p.skeletalBaseClip=a.baseClip.name end
+                end
+                if a.baseClip then
+                    assert(a.object:playSkeletalAnimation(a.baseClip.name))
+                    assert(a.object:pauseSkeletalAnimation())
+                    assert(a.object:playSkeletalAnimationAdditiveLayer(a.clip.name,1))
+                    assert(a.object:pauseSkeletalAnimationLayer())
+                else
+                    p.skeletalPlayAs='base'
+                    p.skeletalBaseClip=''
+                    assert(a.object:playSkeletalAnimation(p.clip))
+                    assert(a.object:pauseSkeletalAnimation())
+                end
+            else
+                assert(a.object:playSkeletalAnimation(p.clip))
+                assert(a.object:pauseSkeletalAnimation())
+            end
             a.object:disableAutomaticSkeletalRootMotion()
         else
             assert(a.object:playArticulatedAnimation(p.clip,a.clip.priority,0,1))
@@ -124,8 +150,25 @@ function M.pose(a,t)
     obj:setIndexFrame(p.staticMode==0 and p.baseFrame or P.staticFrame({first=base.first,last=base.last,interval=p.staticInterval,mode=p.staticMode},t))
     if p.kind=='skeletal' then
         local c=a.clip; local time=t
-        if c.loop and c.duration>0 and not (not p.cycle and time==c.duration) then time=time%c.duration end
-        assert(obj:seekSkeletalAnimation(time))
+        if p.skeletalPlayAs=='additive' then
+            local base=a.baseClip
+            local baseTime=time
+            if base.loop and p.cycle and base.duration>0 then
+                baseTime=baseTime%base.duration
+            else
+                baseTime=math.min(baseTime,base.duration)
+            end
+            assert(obj:seekSkeletalAnimation(baseTime))
+            if c.loop and p.cycle and c.duration>0 then
+                time=time%c.duration
+            else
+                time=math.min(time,c.duration)
+            end
+            assert(obj:seekSkeletalAnimationAbsoluteLayer(time))
+        else
+            if c.loop and c.duration>0 and not (not p.cycle and time==c.duration) then time=time%c.duration end
+            assert(obj:seekSkeletalAnimation(time))
+        end
     elseif p.kind=='articulated' then
         local c=a.clip; local time=t*c.speed
         if c.loop and c.duration>0 and not (not p.cycle and time==c.duration) then time=time%c.duration else time=math.min(time,c.duration) end
