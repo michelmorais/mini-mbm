@@ -2887,6 +2887,8 @@ meshD:setSkeletalWeightProfileVerticesBatch(profile, {
     {vertexIndex, "Head_Cut", 1.0, nil, 0, nil, 0, nil, 0},
 })
 local profileName = meshD:getSkeletalWeightProfileName(profile)
+local name1, weight1, name2, weight2, name3, weight3, name4, weight4 =
+    meshD:getSkeletalWeightProfileVertexWeight(profile, vertexIndex)
 meshD:removeSkeletalWeightProfile(profile)
 ```
 
@@ -2905,9 +2907,12 @@ new 1-based profile index. `meshD:setSkeletalWeightProfileVerticesBatch(profile,
 same row format and validation as the canonical batch, but changes only that profile. Profile names
 must be unique. `meshD:removeSkeletalWeightProfile(profile)` removes one alternate profile; the
 canonical default is never removed. At runtime, `mesh:setSkeletalWeightProfile(profile)` changes
-only that mesh instance and does not mutate the cached asset or other instances. An alternate
-profile currently selects the CPU deformation path so multiple instances can switch profiles while
-the shared GPU influence stream remains immutable.
+only that mesh instance and does not mutate the cached asset or other instances.
+`meshD:getSkeletalWeightProfileVertexWeight(profile, vertexIndex, subset?)` reads one-based vertex
+weights from an alternate profile using the same optional subset-local indexing as the canonical
+getter. GPU-compatible alternate profiles use an instance-owned GPU influence buffer on first use;
+unsupported profiles fall back to the CPU reference path while the shared canonical GPU influence
+stream remains immutable.
 
 `setSkeletalVertexWeight(vertexIndex, name1, weight1, ..., name4, weight4)` remains registered as a
 deprecated compatibility wrapper. New code should use `setSkeletalVertexWeightsBatch`, including

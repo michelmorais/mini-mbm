@@ -117,6 +117,9 @@ that do not fit the measured GPU capability use the existing per-instance CPU LB
 The skeletal Runtime Preview worktree exposes the available profiles and applies the selection to
 the primary preview and any active comparison preview. Facial morph meshes keep the default profile;
 profile-aware morph composition is a later extension.
+The Paint Weights worktree can create and remove named alternate profiles and routes painting and
+weight cleanup operations to the selected profile; the canonical `default` profile remains the
+normal target until an alternate is explicitly selected.
 
 The requested execution path is also selected before loading:
 

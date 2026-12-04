@@ -10236,6 +10236,38 @@ namespace mbm
         return true;
     }
 
+    bool MESH_MBM_DEBUG::getSkeletalWeightProfileVertexWeight(
+        const uint32_t profileIndex, const uint32_t vertexIndex,
+        const char **boneName0, float *weight0,
+        const char **boneName1, float *weight1,
+        const char **boneName2, float *weight2,
+        const char **boneName3, float *weight3) const noexcept
+    {
+        if (profileIndex >= impl->skeletalWeightProfiles.size()) return false;
+        const skeletal::CANONICAL_WEIGHTS &weights =
+            impl->skeletalWeightProfiles[profileIndex].weights;
+        if (vertexIndex >= weights.vertices.size()) return false;
+        const skeletal::CANONICAL_VERTEX_WEIGHT &entry = weights.vertices[vertexIndex];
+        const char **outNames[4] = {boneName0, boneName1, boneName2, boneName3};
+        float *outWeights[4] = {weight0, weight1, weight2, weight3};
+        for (int slot = 0; slot < 4; ++slot)
+        {
+            const bool used = entry.paletteIndex[slot] != UINT16_MAX &&
+                entry.paletteIndex[slot] < weights.paletteBoneIds.size();
+            const char *name = nullptr;
+            if (used)
+            {
+                const uint64_t id = weights.paletteBoneIds[entry.paletteIndex[slot]];
+                const auto found = impl->canonicalSkeleton.compiled.indexById.find(id);
+                if (found == impl->canonicalSkeleton.compiled.indexById.end()) return false;
+                name = impl->canonicalSkeleton.compiled.bones[found->second].name.c_str();
+            }
+            if (outNames[slot]) *outNames[slot] = name;
+            if (outWeights[slot]) *outWeights[slot] = used ? entry.weight[slot] : 0.0f;
+        }
+        return true;
+    }
+
     bool MESH_MBM_DEBUG::initializeSkeletalVertexWeights(const uint32_t boneIndex,
                                                           uint32_t *vertexCountOut,
                                                           char *errorOut, const int errorOutLen)

@@ -3253,6 +3253,39 @@ namespace mbm
         return 8;
     }
 
+    int onGetSkeletalWeightProfileVertexWeightDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        lua_Integer profile = luaL_checkinteger(lua, 2);
+        lua_Integer index = luaL_checkinteger(lua, 3);
+        if (profile <= 0 || index <= 0) { lua_pushnil(lua); return 1; }
+        --profile;
+        --index;
+        if (lua_gettop(lua) >= 4)
+        {
+            const lua_Integer subsetIndex = luaL_checkinteger(lua, 4);
+            const auto *subset = subsetIndex > 0 && static_cast<uint64_t>(subsetIndex) <= UINT32_MAX
+                ? meshDebug->mesh.getSubset(0, static_cast<uint32_t>(subsetIndex - 1)) : nullptr;
+            if (!subset || index < 0 || index >= subset->vertexCount) { lua_pushnil(lua); return 1; }
+            index += subset->vertexStart;
+        }
+        if (index < 0 || static_cast<uint64_t>(index) >= UINT32_MAX)
+        { lua_pushnil(lua); return 1; }
+        const char *names[4] = {nullptr, nullptr, nullptr, nullptr};
+        float weights[4] = {0, 0, 0, 0};
+        if (!meshDebug->mesh.getSkeletalWeightProfileVertexWeight(
+                static_cast<uint32_t>(profile), static_cast<uint32_t>(index),
+                &names[0], &weights[0], &names[1], &weights[1],
+                &names[2], &weights[2], &names[3], &weights[3]))
+        { lua_pushnil(lua); return 1; }
+        for (int slot = 0; slot < 4; ++slot)
+        {
+            if (names[slot]) lua_pushstring(lua, names[slot]); else lua_pushnil(lua);
+            lua_pushnumber(lua, weights[slot]);
+        }
+        return 8;
+    }
+
     int onSetSkeletalVertexWeightsBatchDebugLua(lua_State *lua)
     {
         MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
@@ -4415,6 +4448,7 @@ namespace mbm
                                           {"setSkeletalVertexWeight", onSetSkeletalVertexWeightDebugLua},
                                           {"setSkeletalVertexWeightsBatch", onSetSkeletalVertexWeightsBatchDebugLua},
                                           {"getSkeletalVertexWeight", onGetSkeletalVertexWeightDebugLua},
+                                          {"getSkeletalWeightProfileVertexWeight", onGetSkeletalWeightProfileVertexWeightDebugLua},
                                           {"hasSkeletalVertexWeights", onHasSkeletalVertexWeightsDebugLua},
                                           {"initializeSkeletalVertexWeights", onInitializeSkeletalVertexWeightsDebugLua},
                                           {"removeSkeletalVertexWeights", onRemoveSkeletalVertexWeightsDebugLua},

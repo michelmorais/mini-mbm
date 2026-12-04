@@ -713,6 +713,12 @@ namespace mbm
                                                const char **boneName1, float *weight1,
                                                const char **boneName2, float *weight2,
                                                const char **boneName3, float *weight3) const noexcept;
+        API_IMPL bool getSkeletalWeightProfileVertexWeight(uint32_t profileIndex,
+                                                            uint32_t vertexIndex,
+                                                            const char **boneName0, float *weight0,
+                                                            const char **boneName1, float *weight1,
+                                                            const char **boneName2, float *weight2,
+                                                            const char **boneName3, float *weight3) const noexcept;
         // Creates complete frame-zero type-42 weights rigidly bound to one existing bone.
         API_IMPL bool initializeSkeletalVertexWeights(const uint32_t boneIndex,
                                                        uint32_t *vertexCountOut,
