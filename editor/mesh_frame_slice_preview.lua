@@ -15,25 +15,49 @@
 |                                                                                                                        |
 |------------------------------------------------------------------------------------------------------------------------|
 
-   Temporary cap-only mesh used by the Mesh Frame Slice UV preview.
+   Temporary sliced mesh parts used by the Mesh Frame Slice UV preview.
 ]]--
 
 local M = {}
 
-local function appendGroup(vertices, indices, group)
-    local offset = #vertices
-    for _, vertex in ipairs(group.capVertices or {}) do vertices[#vertices + 1] = vertex end
-    for _, index in ipairs(group.capIndices or {}) do indices[#indices + 1] = index + offset end
+local function addSubset(asset, frame, group, isCap)
+    local vertices, indices = {}, {}
+    if isCap then
+        for _, vertex in ipairs(group.capVertices or {}) do vertices[#vertices + 1] = vertex end
+        for _, index in ipairs(group.capIndices or {}) do indices[#indices + 1] = index end
+    else
+        local capVertexCount = (group.capFaces or 0) * 3
+        local bodyVertexCount = math.max(0, #(group.vertices or {}) - capVertexCount)
+        for index = 1, bodyVertexCount do vertices[index] = group.vertices[index] end
+        local bodyIndexCount = math.max(0, #(group.indices or {}) - (group.capFaces or 0) * 3)
+        for index = 1, bodyIndexCount do indices[index] = group.indices[index] end
+    end
+    if #vertices == 0 or #indices == 0 then return nil end
+    local subset = asset:addSubSet(frame)
+    if not subset or not asset:addVertex(frame, subset, vertices) or
+            not asset:addIndex(frame, subset, indices) then return nil end
+    asset:setTexture(frame, subset, group.texture or '')
+    for role, value in pairs(group.materialTextures or {}) do
+        asset:setMaterialTexture(frame, subset, role, value)
+    end
+    return subset
 end
 
 function M.destroy(preview, meshDebug, dpCall)
     if not preview then return end
-    if preview.shader then
+    local shaders = preview.shaders or {}
+    if preview.shaderObjects then
+        for index = 1, #preview.shaderObjects do
+            local shader = shaders[index]
+            if shader then pcall(shader.load, shader, nil, nil) end
+        end
+    elseif preview.shader then
         pcall(preview.shader.load, preview.shader, nil, nil)
     end
-    if preview.object then
-        dpCall(function() return meshDebug:loadMeshPreview(preview.object, nil) end)
-        pcall(function() preview.object:destroy() end)
+    local objects = preview.objects or (preview.object and {preview.object} or {})
+    for _, object in ipairs(objects) do
+        dpCall(function() return meshDebug:loadMeshPreview(object, nil) end)
+        pcall(function() object:destroy() end)
     end
     if preview.path then
         dpCall(function() return meshDebug:fakeRelease(preview.path) end)
@@ -43,36 +67,42 @@ end
 
 function M.build(analysis, material, meshDebug, meshFactory, savePreview, dpCall)
     if not analysis or not analysis.groups then return nil, 'slice_preview_no_analysis' end
-    local vertices, indices = {}, {}
-    appendGroup(vertices, indices, analysis.groups[1] or {})
-    appendGroup(vertices, indices, analysis.groups[2] or {})
-    if #vertices == 0 or #indices == 0 then return nil, 'slice_preview_no_caps' end
 
     local asset = meshDebug:new()
     asset:setType('mesh')
     asset:setModeDraw('TRIANGLES')
     local frame = asset:addFrame(3)
-    local subset = asset:addSubSet(frame)
-    if not frame or not subset or not asset:addVertex(frame, subset, vertices) or
-            not asset:addIndex(frame, subset, indices) then
-        return nil, 'slice_preview_build_failed'
+    if not frame then return nil, 'slice_preview_build_failed' end
+    local subsetKinds = {}
+    for _, group in ipairs(analysis.groups) do
+        if addSubset(asset, frame, group, false) then subsetKinds[#subsetKinds + 1] = 'body' end
+        if addSubset(asset, frame, group, true) then subsetKinds[#subsetKinds + 1] = 'cap' end
     end
+    if #subsetKinds == 0 then return nil, 'slice_preview_no_geometry' end
     if material then asset:setMaterial(material) end
-    local texture = analysis.groups[1] and analysis.groups[1].texture or ''
-    asset:setTexture(frame, subset, texture or '')
     local path = savePreview(asset)
     if not path then return nil, 'slice_preview_save_failed' end
-    local object = meshFactory('3d')
-    local loaded = dpCall(function() return meshDebug:loadMeshPreview(object, path, frame, subset) end)
-    if not loaded then
-        dpCall(function() return meshDebug:fakeRelease(path) end)
-        os.remove(path)
-        pcall(function() object:destroy() end)
-        return nil, 'slice_preview_load_failed'
+    local objects, shaderObjects = {}, {}
+    for subset, kind in ipairs(subsetKinds) do
+        local object = meshFactory:new('3d')
+        local loaded = dpCall(function() return meshDebug:loadMeshPreview(object, path, frame, subset) end)
+        if not loaded then
+            for _, created in ipairs(objects) do
+                dpCall(function() return meshDebug:loadMeshPreview(created, nil) end)
+                pcall(function() created:destroy() end)
+            end
+            dpCall(function() return meshDebug:fakeRelease(path) end)
+            os.remove(path)
+            pcall(function() object:destroy() end)
+            return nil, 'slice_preview_load_failed'
+        end
+        object.alwaysRender = true
+        object.visible = true
+        objects[#objects + 1] = object
+        if kind == 'cap' then shaderObjects[#shaderObjects + 1] = object end
     end
-    object.alwaysRender = true
-    object.visible = true
-    return {asset = asset, object = object, path = path, frame = frame, subset = subset}
+    return {asset = asset, object = objects[1], objects = objects, shaderObjects = shaderObjects,
+        shaders = {}, path = path, frame = frame, subsetKinds = subsetKinds}
 end
 
 return M

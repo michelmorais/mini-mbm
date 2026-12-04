@@ -4811,6 +4811,7 @@ BinaryImport.CaptureVisual = BinaryImport.CaptureVisual or {}
 BinaryImport.CaptureVisual.destroy = function()
     local visual = State.captureVisual
     if not visual then return end
+    BinaryImport.CaptureVisual.restoreSliceUvContext(visual)
     BinaryImport.SlicePreview.destroy(visual.sliceUvPreview, meshDebug, dpCall)
     visual.sliceUvPreview = nil
     if BinaryImport.CaptureWire and State.captureWire then
@@ -4824,12 +4825,36 @@ BinaryImport.CaptureVisual.destroy = function()
         if planeLine then planeLine:destroy() end
     end
     visual.planeLines = {}
+    visual.sliceUvHidden = {}
     visual.key, visual.geometryKey = nil, nil
+end
+
+BinaryImport.CaptureVisual.restoreSliceUvContext = function(visual)
+    for _, item in ipairs(visual.sliceUvHidden or {}) do
+        if item.object then item.object.visible = item.visible end
+    end
+    visual.sliceUvHidden = {}
+end
+
+BinaryImport.CaptureVisual.hideSliceUvContext = function(visual, target)
+    BinaryImport.CaptureVisual.restoreSliceUvContext(visual)
+    local function hide(object)
+        if not object then return end
+        visual.sliceUvHidden[#visual.sliceUvHidden + 1] = {object = object, visible = object.visible}
+        object.visible = false
+    end
+    local key = target and Model.instanceKey(target.destinationFrame, target.destinationSubset)
+    local entry = key and State.previewInstances[key]
+    hide(entry and entry.object or target and target.object)
+    hide(visual.shape)
+    hide(visual.line)
+    for _, planeLine in pairs(visual.planeLines or {}) do hide(planeLine) end
 end
 
 BinaryImport.CaptureVisual.destroySliceUvPreview = function()
     local visual = State.captureVisual
     if not visual then return end
+    BinaryImport.CaptureVisual.restoreSliceUvContext(visual)
     BinaryImport.SlicePreview.destroy(visual.sliceUvPreview, meshDebug, dpCall)
     visual.sliceUvPreview = nil
 end
@@ -4839,12 +4864,24 @@ BinaryImport.CaptureVisual.updateSliceUvPreview = function(draft)
     if not preview or not preview.object then return false end
     local matrix = UVOps.relativeAffine(UVOps.new(), draft or UVOps.new())
     if not matrix then return false end
-    if not preview.shader then
-        preview.shader = UVPreview.load(preview.object, {matrix = matrix}, dpCall)
-    else
-        preview.shader = UVPreview.set(preview.shader, {matrix = matrix}, dpCall) and preview.shader or nil
+    local shaderObjects = preview.shaderObjects or {preview.object}
+    preview.shaders = preview.shaders or {}
+    local allLoaded = true
+    for index, object in ipairs(shaderObjects) do
+        local shader = preview.shaders[index]
+        if not shader then
+            shader = UVPreview.load(object, {matrix = matrix}, dpCall)
+            preview.shaders[index] = shader
+        else
+            if not UVPreview.set(shader, {matrix = matrix}, dpCall) then
+                preview.shaders[index] = nil
+                shader = nil
+            end
+        end
+        if not shader then allLoaded = false end
     end
-    return preview.shader ~= nil
+    preview.shader = preview.shaders[1]
+    return allLoaded
 end
 
 BinaryImport.CaptureVisual.rebuildSliceUvPreview = function(target, analysis, draft)
@@ -4858,8 +4895,13 @@ BinaryImport.CaptureVisual.rebuildSliceUvPreview = function(target, analysis, dr
         return false
     end
     local bounds = sourceBoundsForInstance(target.instance)
-    if bounds then applyPreviewTransform(preview.object, bounds, effectiveInstanceTransform(target.instance)) end
+    if bounds then
+        for _, object in ipairs(preview.objects or {preview.object}) do
+            applyPreviewTransform(object, bounds, effectiveInstanceTransform(target.instance))
+        end
+    end
     State.captureVisual.sliceUvPreview = preview
+    BinaryImport.CaptureVisual.hideSliceUvContext(State.captureVisual, target)
     if not BinaryImport.CaptureVisual.updateSliceUvPreview(draft) then
         BinaryImport.CaptureVisual.destroySliceUvPreview()
         return false
@@ -6306,7 +6348,7 @@ function onInitScene()
                 rx = 0, ry = 0, rz = 0},
         },
         captureVisual = {shape = nil, line = nil, planeLines = {}, key = nil, gizmoEntry = {},
-            sliceGizmoEntry = {}, sliceUvPreview = nil},
+            sliceGizmoEntry = {}, sliceUvPreview = nil, sliceUvHidden = {}},
         captureWire = {},
     }
     -- Register the realtime UV shader before the first viewport interaction.
