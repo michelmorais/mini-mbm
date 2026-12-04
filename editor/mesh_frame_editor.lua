@@ -5249,6 +5249,11 @@ showCaptureWorktree = function()
         State.capture.sliceAnalysis = nil
         if nextMode == 'slice' then
             State.capture.volume.type = 'slice'
+            local sliceBounds = boundsOfAsset(target.asset, target.sourceFrame, target.sourceSubset)
+            if sliceBounds then
+                State.capture.volume.width = math.max((sliceBounds.maxX - sliceBounds.minX) * 2, 0.01)
+                State.capture.volume.height = math.max((sliceBounds.maxY - sliceBounds.minY) * 2, 0.01)
+            end
             State.capture.active = true
         else
             State.capture.volume.type = 'cube'
