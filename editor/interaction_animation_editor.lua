@@ -301,11 +301,11 @@ local function actorName(id, entry)
     return string.format(L('actor_default'), actorSlotIndex(id) or 1)
 end
 
-local function applyActorWeightProfile(entry, name)
+local function applyActorWeightProfile(entry, name, updateBaseProfile)
     if not entry or not entry.object then return false, 'default' end
     local ok, actual, index, names = WeightProfiles.applyRuntime(entry.object, name)
     if names then entry.weightProfiles = names end
-    if ok then entry.weightProfile = actual or 'default' end
+    if ok and updateBaseProfile ~= false then entry.weightProfile = actual or 'default' end
     return ok, entry.weightProfile, index
 end
 
@@ -1902,6 +1902,13 @@ local function applyEvent(event, progress)
     elseif event.action == 'play' then
         local clip = findClip(entry, event.clipKey)
         if clip.kind ~= 'none' then
+            if clip.kind == 'skeletal' and event.weightProfile then
+                local profileOk = applyActorWeightProfile(entry, event.weightProfile, false)
+                if not profileOk then
+                    setStatus(L('weight_profile_apply_failed'), true)
+                    return
+                end
+            end
             local mode = clipPlayAs(event, clip)
             startClip(entry, clip, math.max(0, S.time - (event.time or 0)), S.playing,
                 event.time or 0, mode, event.layerWeight)
@@ -1945,6 +1952,7 @@ seekAll = function(time, keepPlaying)
         if object then object.visible = displayBase(entry).visible ~= false end
         local clip = findClip(entry, entry.clipKey)
         if clip.kind ~= 'none' then
+            applyActorWeightProfile(entry, entry.weightProfile)
             startClip(entry, clip, S.time, keepPlaying == true, 0)
         end
         applyTransform(entry)
@@ -3542,6 +3550,7 @@ local function showEvents()
                     local targetChanged, nextTarget = tImGui.Combo(L('event_target'), targetIndex, targetNames)
                     if targetChanged then
                         event.target = targetIds[nextTarget]
+                        event.weightProfile = nil
                         S.modified = true
                         showEventHighlight(event)
                     end
@@ -3566,6 +3575,7 @@ local function showEvents()
                 if event.action == 'notify' then
                     event.target = nil
                     event.clipKey = ''
+                    event.weightProfile = nil
                     event.transition = 'instant'
                     event.transitionStart = nil
                     event.transitionEnd = nil
@@ -3576,6 +3586,7 @@ local function showEvents()
                     event.clipKey = ''
                     event.playAs = nil
                     event.layerWeight = nil
+                    event.weightProfile = nil
                     event.condition = event.condition or ''
                     local autoState = conditionalBranchAutoState(event)
                     if not event.onTrue or event.onTrue == '' then
@@ -3595,6 +3606,7 @@ local function showEvents()
                     event.target = actor(event.target) and event.target or S.selectedActor or S.clockActor
                     event.visible = event.visible ~= false
                     event.clipKey = ''
+                    event.weightProfile = nil
                     event.transition = 'instant'
                     event.transitionStart = nil
                     event.transitionEnd = nil
@@ -3605,6 +3617,7 @@ local function showEvents()
                     event.clipKey = ''
                     event.playAs = nil
                     event.layerWeight = nil
+                    event.weightProfile = nil
                     event.transition = 'instant'
                     event.transitionStart = nil
                     event.transitionEnd = nil
@@ -3616,9 +3629,11 @@ local function showEvents()
                 if event.action == 'play' or event.action == 'stop' then
                     event.playAs = event.playAs or 'base'
                     event.layerWeight = event.layerWeight or 1
+                    if event.action == 'stop' then event.weightProfile = nil end
                 else
                     event.playAs = nil
                     event.layerWeight = nil
+                    event.weightProfile = nil
                 end
                 S.modified = true
                 seekAll(S.time, false)
@@ -3684,6 +3699,7 @@ local function showEvents()
                     if clips[clipIndex].kind ~= 'skeletal' then
                         event.playAs = 'base'
                         event.layerWeight = nil
+                        event.weightProfile = nil
                     else
                         event.layerWeight = event.layerWeight or 1
                     end
@@ -3715,9 +3731,32 @@ local function showEvents()
                             event.layerWeight = weight
                         end
                     end
+                    if event.action == 'play' then
+                        local profileNames = target and target.weightProfiles or {'default'}
+                        local profileOptions = {L('weight_profile_keep_current')}
+                        for _, profileName in ipairs(profileNames) do
+                            profileOptions[#profileOptions + 1] = profileName
+                        end
+                        local profileIndex = 1
+                        if event.weightProfile then
+                            for index, profileName in ipairs(profileNames) do
+                                if profileName == event.weightProfile then profileIndex = index + 1 end
+                            end
+                        end
+                        tImGui.SetNextItemWidth(230)
+                        local profileChanged, nextProfile = tImGui.Combo(
+                            L('weight_profile'), profileIndex, profileOptions)
+                        if profileChanged then
+                            event.weightProfile = nextProfile == 1 and nil or
+                                profileNames[nextProfile - 1]
+                            S.modified = true
+                            seekAll(S.time, false)
+                        end
+                    end
                 else
                     event.playAs = 'base'
                     event.layerWeight = nil
+                    event.weightProfile = nil
                 end
             elseif event.action == 'visibility' then
                 local visible = tImGui.Checkbox(L('visible'), event.visible ~= false)

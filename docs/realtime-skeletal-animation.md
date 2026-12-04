@@ -124,7 +124,10 @@ selected. The Create / Edit Animations worktree also exposes the selection for p
 and keyframes remain shared by the canonical skeleton rather than being duplicated per profile.
 The Interaction Animation Editor exposes the same profile selection per mesh actor and preserves
 the selected profile in both the interaction project and its exported runtime definition. The
-Mesh -> Sprite Editor also exposes the profile while capturing skeletal poses, so a detached-part
+skeletal `play` event can additionally select a named profile at the event boundary, or keep the
+currently active profile, so locomotion can use `default` while a later `Head_fall` event switches
+only that instance. The Mesh -> Sprite Editor also exposes the profile while capturing skeletal
+poses, so a detached-part
 capture does not silently revert to the canonical weights. Facial editors keep `default` while
 facial morph composition is active because the runtime rejects alternate profiles in that mode.
 

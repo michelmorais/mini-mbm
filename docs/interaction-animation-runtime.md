@@ -71,6 +71,12 @@ local defended = interaction:getCondition("defended")
 If a condition is absent, its value is `false`. The runtime samples a condition
 once at its event and does not revisit that decision until `restart()`.
 
+A skeletal `play` event may also contain `weightProfile`. When present, the
+runtime selects that named profile on the target mesh immediately before
+starting the clip. When absent, the current profile is preserved. This allows a
+base locomotion profile and a different profile for a later detached-part
+animation in the same interaction.
+
 ## Playback direction
 
 The runtime plays interactions forward from time zero. The interaction
