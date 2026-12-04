@@ -47,6 +47,7 @@ local BinaryImport = {}
 BinaryImport.Boundaries = require 'mesh_frame_boundaries'
 BinaryImport.Capture = require 'mesh_frame_capture'
 BinaryImport.Slice = require 'mesh_frame_slice'
+BinaryImport.SlicePreview = require 'mesh_frame_slice_preview'
 BinaryImport.CaptureWire = require 'mesh_debug_capture_wireframe'
 BinaryImport.MeshInfo = require 'mesh_frame_info'
 local State
@@ -4810,6 +4811,8 @@ BinaryImport.CaptureVisual = BinaryImport.CaptureVisual or {}
 BinaryImport.CaptureVisual.destroy = function()
     local visual = State.captureVisual
     if not visual then return end
+    BinaryImport.SlicePreview.destroy(visual.sliceUvPreview, meshDebug, dpCall)
+    visual.sliceUvPreview = nil
     if BinaryImport.CaptureWire and State.captureWire then
         BinaryImport.CaptureWire.release(State.captureWire)
     end
@@ -4824,6 +4827,46 @@ BinaryImport.CaptureVisual.destroy = function()
     visual.key, visual.geometryKey = nil, nil
 end
 
+BinaryImport.CaptureVisual.destroySliceUvPreview = function()
+    local visual = State.captureVisual
+    if not visual then return end
+    BinaryImport.SlicePreview.destroy(visual.sliceUvPreview, meshDebug, dpCall)
+    visual.sliceUvPreview = nil
+end
+
+BinaryImport.CaptureVisual.updateSliceUvPreview = function(draft)
+    local preview = State.captureVisual and State.captureVisual.sliceUvPreview
+    if not preview or not preview.object then return false end
+    local matrix = UVOps.relativeAffine(UVOps.new(), draft or UVOps.new())
+    if not matrix then return false end
+    if not preview.shader then
+        preview.shader = UVPreview.load(preview.object, {matrix = matrix}, dpCall)
+    else
+        preview.shader = UVPreview.set(preview.shader, {matrix = matrix}, dpCall) and preview.shader or nil
+    end
+    return preview.shader ~= nil
+end
+
+BinaryImport.CaptureVisual.rebuildSliceUvPreview = function(target, analysis, draft)
+    BinaryImport.CaptureVisual.destroySliceUvPreview()
+    if not target or not analysis then return false end
+    local materialOk, material = dpCall(function() return Material.copy(projectMaterial()) end)
+    local preview, errorMessage = BinaryImport.SlicePreview.build(analysis, materialOk and material or nil,
+        meshDebug, mesh, saveAssetPreview, dpCall)
+    if not preview then
+        print('[mesh_frame_editor] ' .. tostring(errorMessage or 'slice_preview_build_failed'))
+        return false
+    end
+    local bounds = sourceBoundsForInstance(target.instance)
+    if bounds then applyPreviewTransform(preview.object, bounds, effectiveInstanceTransform(target.instance)) end
+    State.captureVisual.sliceUvPreview = preview
+    if not BinaryImport.CaptureVisual.updateSliceUvPreview(draft) then
+        BinaryImport.CaptureVisual.destroySliceUvPreview()
+        return false
+    end
+    return true
+end
+
 BinaryImport.CaptureVisual.initializeForTarget = function(target)
     if not target or not target.instance then return end
     local capture = State.capture
@@ -4831,6 +4874,9 @@ BinaryImport.CaptureVisual.initializeForTarget = function(target)
         Model.instanceKey(target.destinationFrame, target.destinationSubset) .. ':' ..
         tostring(target.sourceFrame) .. ':' .. tostring(target.sourceSubset)
     if capture.volumeTargetKey == key then return end
+    BinaryImport.CaptureVisual.destroySliceUvPreview()
+    capture.sliceUvDraft = UVOps.new()
+    capture.sliceUvPreview = false
     local bounds = boundsOfAsset(target.asset, target.sourceFrame, target.sourceSubset)
     if not bounds then return end
     capture.meshScale = BinaryImport.Capture.measureScale(target.asset, target.sourceFrame,
@@ -5019,6 +5065,8 @@ showSliceCaptureWorktree = function(target)
         if changed then
             volume[field] = minimum and math.max(minimum, value) or value
             capture.sliceAnalysis = nil
+            BinaryImport.CaptureVisual.destroySliceUvPreview()
+            capture.sliceUvPreview = false
             BinaryImport.CaptureVisual.rebuild(volume, true)
         end
     end
@@ -5036,6 +5084,9 @@ showSliceCaptureWorktree = function(target)
         operation.sourcePath = State.project.sourcePath
         local ok, analysis, errorMessage = dpCall(BinaryImport.Slice.analyze, target.asset, operation, dpCall)
         capture.sliceAnalysis = ok and analysis or nil
+        if capture.sliceAnalysis and capture.sliceUvPreview then
+            BinaryImport.CaptureVisual.rebuildSliceUvPreview(target, capture.sliceAnalysis, capture.sliceUvDraft)
+        end
         if not capture.sliceAnalysis then
             local message = errorMessage == 'slice_no_two_sides' and L('mfe_slice_no_two_sides') or
                 errorMessage or L('mfe_slice_analysis_failed')
@@ -5044,12 +5095,55 @@ showSliceCaptureWorktree = function(target)
     end
     local analysis = capture.sliceAnalysis
     if analysis then
-        tImGui.Text(string.format(L('mfe_slice_result_fmt'), analysis.faces or 0))
+        tImGui.Text(string.format(L('mfe_slice_result_fmt'), analysis.faces or 0,
+            analysis.groups[1] and analysis.groups[1].capFaces or 0,
+            analysis.groups[2] and analysis.groups[2].capFaces or 0))
+        local showUvPreview = tImGui.Checkbox(L('mfe_slice_uv_preview') .. '##mfeSliceUvPreview',
+            capture.sliceUvPreview == true)
+        if showUvPreview ~= (capture.sliceUvPreview == true) then
+            capture.sliceUvPreview = showUvPreview
+            if showUvPreview then
+                BinaryImport.CaptureVisual.rebuildSliceUvPreview(target, analysis, capture.sliceUvDraft)
+            else
+                BinaryImport.CaptureVisual.destroySliceUvPreview()
+            end
+        end
+        if capture.sliceUvPreview then
+            tImGui.TextWrapped(L('mfe_slice_uv_hint'))
+            local draft = capture.sliceUvDraft
+            tImGui.PushItemWidth(180)
+            local changedScaleU, scaleU = tImGui.DragFloat(L('mfe_uv_scale_u') .. '##mfeSliceUvScaleU',
+                draft.scaleU, 0.01, 0.001, 100, '%.3f')
+            local changedScaleV, scaleV = tImGui.DragFloat(L('mfe_uv_scale_v') .. '##mfeSliceUvScaleV',
+                draft.scaleV, 0.01, 0.001, 100, '%.3f')
+            local changedOffsetU, offsetU = tImGui.InputFloat(L('mfe_uv_offset_u') .. '##mfeSliceUvOffsetU',
+                draft.offsetU, 0.01, 0.1, '%.3f', 0)
+            local changedOffsetV, offsetV = tImGui.InputFloat(L('mfe_uv_offset_v') .. '##mfeSliceUvOffsetV',
+                draft.offsetV, 0.01, 0.1, '%.3f', 0)
+            local changedRotation, rotation = tImGui.DragFloat(L('mfe_uv_rotation') .. '##mfeSliceUvRotation',
+                draft.rotation, 1, -360, 360, '%.1f')
+            if changedScaleU then draft.scaleU = math.max(0.001, scaleU) end
+            if changedScaleV then draft.scaleV = math.max(0.001, scaleV) end
+            if changedOffsetU then draft.offsetU = offsetU end
+            if changedOffsetV then draft.offsetV = offsetV end
+            if changedRotation then draft.rotation = rotation end
+            local previousFlipU, previousFlipV = draft.flipU, draft.flipV
+            local flipU = tImGui.Checkbox(L('mfe_uv_flip_u') .. '##mfeSliceUvFlipU', draft.flipU)
+            local flipV = tImGui.Checkbox(L('mfe_uv_flip_v') .. '##mfeSliceUvFlipV', draft.flipV)
+            if flipU ~= draft.flipU then draft.flipU = flipU end
+            if flipV ~= draft.flipV then draft.flipV = flipV end
+            tImGui.PopItemWidth()
+            if changedScaleU or changedScaleV or changedOffsetU or changedOffsetV or changedRotation or
+                    flipU ~= previousFlipU or flipV ~= previousFlipV then
+                BinaryImport.CaptureVisual.updateSliceUvPreview(draft)
+            end
+        end
         tImGui.BeginDisabled(hasPendingTransform())
         if tImGui.Button(L('mfe_slice_queue') .. '##mfeSliceQueue') then
             local operation = BinaryImport.Slice.newOperation(target.sourceFrame, target.sourceSubset,
                 volume, target.destinationFrame)
             operation.sourcePath = State.project.sourcePath
+            operation.uv = UVOps.copy(capture.sliceUvDraft)
             local before = Model.copy(State.project)
             State.project.captures[#State.project.captures + 1] = operation
             local loaded, loadError = reloadProjectAsset()
@@ -6196,6 +6290,8 @@ function onInitScene()
             active = false,
             sliceToolMode = 'position',
             sliceAnalysis = nil,
+            sliceUvPreview = false,
+            sliceUvDraft = UVOps.new(),
             analysis = nil,
             autoMode = 'edges',
             tolerance = 0,
@@ -6209,7 +6305,8 @@ function onInitScene()
             volume = {type = 'cube', x = 0, y = 0, z = 0, width = 100, height = 100, depth = 100,
                 rx = 0, ry = 0, rz = 0},
         },
-        captureVisual = {shape = nil, line = nil, planeLines = {}, key = nil, gizmoEntry = {}, sliceGizmoEntry = {}},
+        captureVisual = {shape = nil, line = nil, planeLines = {}, key = nil, gizmoEntry = {},
+            sliceGizmoEntry = {}, sliceUvPreview = nil},
         captureWire = {},
     }
     -- Register the realtime UV shader before the first viewport interaction.

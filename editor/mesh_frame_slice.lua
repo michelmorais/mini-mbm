@@ -135,11 +135,19 @@ local function clipPolygon(polygon, boundary, keepLess)
     local output = {}
     local previous = polygon[#polygon]
     if not previous then return output end
-    local previousInside = keepLess and previous._sliceLocalX <= boundary + EPSILON or
-        previous._sliceLocalX >= boundary - EPSILON
+    local previousInside
+    if keepLess then
+        previousInside = previous._sliceLocalX <= boundary + EPSILON
+    else
+        previousInside = previous._sliceLocalX >= boundary - EPSILON
+    end
     for _, current in ipairs(polygon) do
-        local currentInside = keepLess and current._sliceLocalX <= boundary + EPSILON or
-            current._sliceLocalX >= boundary - EPSILON
+        local currentInside
+        if keepLess then
+            currentInside = current._sliceLocalX <= boundary + EPSILON
+        else
+            currentInside = current._sliceLocalX >= boundary - EPSILON
+        end
         if currentInside ~= previousInside then
             local denominator = current._sliceLocalX - previous._sliceLocalX
             local amount = math.abs(denominator) > EPSILON and
@@ -191,7 +199,10 @@ local function collectSegments(triangle, boundary, segments)
 end
 
 local function pointKey(point)
-    return string.format('%.7f:%.7f:%.7f', point.x, point.y, point.z)
+    -- Adjacent triangles can compute the same cut point with a few ulps of drift.
+    -- Quantizing to 1e-5 keeps those endpoints in the same contour without
+    -- making the geometric clipping tolerance itself overly permissive.
+    return string.format('%.5f:%.5f:%.5f', point.x, point.y, point.z)
 end
 
 local function buildLoops(segments)
@@ -223,6 +234,25 @@ local function buildLoops(segments)
                 if current ~= first then loop[#loop + 1] = points[current] end
             end
             if #loop >= 3 and current == first then loops[#loops + 1] = loop end
+        end
+    end
+    if #loops == 0 and #segments >= 2 then
+        -- Some authored meshes have an open/non-manifold boundary. The cut
+        -- still needs a drawable closure, so use the available contour points
+        -- as a best-effort polygon instead of silently dropping the cap.
+        local fallback = {}
+        local centerY, centerZ = 0, 0
+        for _, point in pairs(points) do
+            fallback[#fallback + 1] = point
+            centerY, centerZ = centerY + point._sliceLocalY, centerZ + point._sliceLocalZ
+        end
+        if #fallback >= 3 then
+            centerY, centerZ = centerY / #fallback, centerZ / #fallback
+            table.sort(fallback, function(left, right)
+                return math.atan(left._sliceLocalZ - centerZ, left._sliceLocalY - centerY) <
+                    math.atan(right._sliceLocalZ - centerZ, right._sliceLocalY - centerY)
+            end)
+            loops[1] = fallback
         end
     end
     return loops
@@ -287,7 +317,26 @@ local function triangulate(loop)
     return indices
 end
 
-local function appendTriangle(geometry, triangle, normal)
+local function planarCapLoop(loop)
+    local minY, maxY = math.huge, -math.huge
+    local minZ, maxZ = math.huge, -math.huge
+    for _, point in ipairs(loop) do
+        minY, maxY = math.min(minY, point._sliceLocalY), math.max(maxY, point._sliceLocalY)
+        minZ, maxZ = math.min(minZ, point._sliceLocalZ), math.max(maxZ, point._sliceLocalZ)
+    end
+    local sizeY = math.max(maxY - minY, EPSILON)
+    local sizeZ = math.max(maxZ - minZ, EPSILON)
+    local mapped = {}
+    for index, point in ipairs(loop) do
+        local copyPoint = copy(point)
+        copyPoint.u = (point._sliceLocalY - minY) / sizeY
+        copyPoint.v = (point._sliceLocalZ - minZ) / sizeZ
+        mapped[index] = copyPoint
+    end
+    return mapped
+end
+
+local function appendTriangle(geometry, triangle, normal, isCap)
     local first = #geometry.vertices + 1
     for _, source in ipairs(triangle) do
         local vertex = copy(source)
@@ -299,9 +348,21 @@ local function appendTriangle(geometry, triangle, normal)
     geometry.indices[#geometry.indices + 1] = first
     geometry.indices[#geometry.indices + 1] = first + 1
     geometry.indices[#geometry.indices + 1] = first + 2
+    if isCap then
+        geometry.capFaces = geometry.capFaces + 1
+        local capFirst = #geometry.capVertices + 1
+        for index = first, first + 2 do geometry.capVertices[#geometry.capVertices + 1] = copy(geometry.vertices[index]) end
+        geometry.capVertexRefs[#geometry.capVertexRefs + 1] = first
+        geometry.capVertexRefs[#geometry.capVertexRefs + 1] = first + 1
+        geometry.capVertexRefs[#geometry.capVertexRefs + 1] = first + 2
+        geometry.capIndices[#geometry.capIndices + 1] = capFirst
+        geometry.capIndices[#geometry.capIndices + 1] = capFirst + 1
+        geometry.capIndices[#geometry.capIndices + 1] = capFirst + 2
+    end
 end
 
-local function addCap(geometry, loop, operation, normalSign)
+local function addCap(geometry, loop, operation, normalSign, useSourceUvs)
+    if not useSourceUvs then loop = planarCapLoop(loop) end
     local triangles = triangulate(loop)
     local rx, ry, rz = operationAngles(operation)
     local nx, ny, nz = rotate(normalSign, 0, 0, rx, ry, rz)
@@ -312,7 +373,7 @@ local function addCap(geometry, loop, operation, normalSign)
             (ordered[2]._sliceLocalZ - ordered[1]._sliceLocalZ) *
             (ordered[3]._sliceLocalY - ordered[1]._sliceLocalY)
         if normalSign * signed < 0 then ordered[2], ordered[3] = ordered[3], ordered[2] end
-        appendTriangle(geometry, ordered, {x = nx, y = ny, z = nz})
+        appendTriangle(geometry, ordered, {x = nx, y = ny, z = nz}, true)
     end
 end
 
@@ -361,15 +422,37 @@ local function readSubset(asset, operation, dpCall)
         local called, value = dpCall(function() return asset:getMaterialTexture(frame, subset, role) end)
         if called and value and value ~= '' then materialTextures[role] = value end
     end
+    local textureName = okTexture and texture or ''
     return {frame = frame, subset = subset, vertices = vertices, indices = indices,
-        texture = okTexture and texture or '', materialTextures = materialTextures, weights = weights}
+        texture = textureName, hasSourceUvs = textureName ~= '', materialTextures = materialTextures,
+        weights = weights}
 end
 
 local function countFaces(geometry)
     return math.floor(#geometry.indices / 3)
 end
 
-function M.newOperation(frame, subset, volume, destinationFrame)
+local function applyCapUvTransform(geometry, options)
+    if type(options) ~= 'table' then return end
+    local scaleU, scaleV = options.scaleU or 1, options.scaleV or 1
+    local offsetU, offsetV = options.offsetU or 0, options.offsetV or 0
+    local flipU, flipV = options.flipU == true, options.flipV == true
+    local rotation = math.rad(options.rotation or 0)
+    local c, s = math.cos(rotation), math.sin(rotation)
+    for index, vertex in ipairs(geometry.capVertices) do
+        local u, v = vertex.u or 0, vertex.v or 0
+        if flipU then u = 1 - u end
+        if flipV then v = 1 - v end
+        u, v = (u - 0.5) * scaleU + 0.5, (v - 0.5) * scaleV + 0.5
+        local centeredU, centeredV = u - 0.5, v - 0.5
+        vertex.u = centeredU * c - centeredV * s + 0.5 + offsetU
+        vertex.v = centeredU * s + centeredV * c + 0.5 + offsetV
+        local target = geometry.vertices[geometry.capVertexRefs[index]]
+        if target then target.u, target.v = vertex.u, vertex.v end
+    end
+end
+
+function M.newOperation(frame, subset, volume, destinationFrame, uv)
     local source = copy(volume or {})
     source.type = 'slice'
     source.width = math.max(0, tonumber(source.width) or 0)
@@ -378,7 +461,7 @@ function M.newOperation(frame, subset, volume, destinationFrame)
     source.x, source.y, source.z = tonumber(source.x) or 0, tonumber(source.y) or 0, tonumber(source.z) or 0
     source.rx, source.ry, source.rz = tonumber(source.rx) or 0, tonumber(source.ry) or 0, tonumber(source.rz) or 0
     return {kind = 'slice', frame = frame, subset = subset, destinationFrame = destinationFrame or frame,
-        volume = source, sourcePath = ''}
+        volume = source, uv = copy(uv), sourcePath = ''}
 end
 
 function M.analyze(asset, operation, dpCall)
@@ -386,8 +469,11 @@ function M.analyze(asset, operation, dpCall)
     if not data then return nil, errorMessage end
     local volume = operation.volume or operation
     local half = math.max(0, tonumber(volume.width) or 0) * 0.5
-    local negative, positive = {vertices = {}, indices = {}, weights = {}},
-        {vertices = {}, indices = {}, weights = {}}
+    local negative, positive = {
+        vertices = {}, indices = {}, weights = {}, capVertices = {}, capIndices = {}, capVertexRefs = {}, capFaces = 0,
+    }, {
+        vertices = {}, indices = {}, weights = {}, capVertices = {}, capIndices = {}, capVertexRefs = {}, capFaces = 0,
+    }
     local negativeSegments, positiveSegments = {}, {}
     for index = 1, #data.indices - 2, 3 do
         local triangle = {data.vertices[data.indices[index]], data.vertices[data.indices[index + 1]],
@@ -405,15 +491,25 @@ function M.analyze(asset, operation, dpCall)
             collectSegments(triangle, half, positiveSegments)
         end
     end
-    for _, loop in ipairs(buildLoops(negativeSegments)) do addCap(negative, loop, operation, 1) end
-    for _, loop in ipairs(buildLoops(positiveSegments)) do addCap(positive, loop, operation, -1) end
+    local negativeLoops = buildLoops(negativeSegments)
+    local positiveLoops = buildLoops(positiveSegments)
+    for _, loop in ipairs(negativeLoops) do addCap(negative, loop, operation, 1, data.hasSourceUvs) end
+    for _, loop in ipairs(positiveLoops) do addCap(positive, loop, operation, -1, data.hasSourceUvs) end
+    applyCapUvTransform(negative, operation.uv)
+    applyCapUvTransform(positive, operation.uv)
     if countFaces(negative) == 0 or countFaces(positive) == 0 then return nil, 'slice_no_two_sides' end
     return {groups = {
         {frame = data.frame, subset = data.subset, vertices = negative.vertices, indices = negative.indices,
-            weights = negative.weights, texture = data.texture, materialTextures = data.materialTextures},
+            weights = negative.weights, capVertices = negative.capVertices, capIndices = negative.capIndices,
+            capFaces = negative.capFaces, texture = data.texture,
+            materialTextures = data.materialTextures},
         {frame = data.frame, subset = data.subset, vertices = positive.vertices, indices = positive.indices,
-            weights = positive.weights, texture = data.texture, materialTextures = data.materialTextures},
+            weights = positive.weights, capVertices = positive.capVertices, capIndices = positive.capIndices,
+            capFaces = positive.capFaces, texture = data.texture,
+            materialTextures = data.materialTextures},
     }, faces = countFaces(negative) + countFaces(positive), subsets = 2,
+    caps = negative.capFaces + positive.capFaces,
+    contours = #negativeLoops + #positiveLoops,
     discarded = math.max(0, #data.indices / 3 - countFaces(negative) - countFaces(positive))}
 end
 

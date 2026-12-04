@@ -356,6 +356,14 @@ function M.validate(project)
             end
             assert(capture.volume.width >= 0 and capture.volume.height > 0 and
                 capture.volume.depth > 0, 'mesh_frame_invalid_slice')
+            if capture.uv ~= nil then
+                assert(type(capture.uv) == 'table', 'mesh_frame_invalid_slice')
+                for _, field in ipairs({'scaleU', 'scaleV', 'offsetU', 'offsetV', 'rotation'}) do
+                    if capture.uv[field] ~= nil then assert(finite(capture.uv[field]), 'mesh_frame_invalid_slice') end
+                end
+                if capture.uv.flipU ~= nil then assert(type(capture.uv.flipU) == 'boolean', 'mesh_frame_invalid_slice') end
+                if capture.uv.flipV ~= nil then assert(type(capture.uv.flipV) == 'boolean', 'mesh_frame_invalid_slice') end
+            end
         else
             assert(capture.auto == true or capture.auto == false, 'mesh_frame_invalid_capture')
         end
