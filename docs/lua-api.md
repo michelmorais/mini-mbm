@@ -719,7 +719,7 @@ silently switching to LBS.
 | `obj:getSkeletalAnimationDuration` | `(index: int)` | number or nil | Duration in seconds of the 1-based clip |
 | `obj:getTotalSkeletalWeightProfiles` | `()` | int | Number of available weight profiles, including the 1-based `default` profile |
 | `obj:getSkeletalWeightProfileName` | `(index: int)` | string or nil | Name of a 1-based profile; profile 1 is always `default` |
-| `obj:setSkeletalWeightProfile` | `(index: int)` | bool | Switch this mesh instance immediately to a 1-based profile; alternate profiles use the CPU reference path and are rejected while facial morph rendering is active |
+| `obj:setSkeletalWeightProfile` | `(index: int)` | bool | Switch this mesh instance immediately to a 1-based profile; GPU-compatible alternate profiles upload an instance-owned influence buffer on first use and reuse it, while unsupported profiles use the CPU reference path; rejected while facial morph rendering is active |
 | `obj:getSkeletalWeightProfile` | `()` | int | Current 1-based profile index; returns 1 for the default profile |
 | `obj:setSkeletalSkinningMethod` | `(method: "auto"|"lbs"|"dqs")` | bool | Select requested policy before `load`; returns `false` after the mesh is loaded |
 | `obj:getSkeletalSkinningMethod` | `()` | string | Requested method/policy |

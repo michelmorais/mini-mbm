@@ -222,6 +222,8 @@ class MESH : public RENDERIZABLE, public ANIMATION_MANAGER
     void                     detachSkeletalPoseSharingFollowers() noexcept;
     bool                     renderCpuSkeletal(const SKELETAL_ANIMATION_PLAYER &player,
                                                uint32_t frameIndex, SHADER *shader);
+    bool                     renderGpuSkeletalProfile(const SKELETAL_ANIMATION_PLAYER &player,
+                                                      uint32_t frameIndex, SHADER *shader);
     void                     releaseCpuSkeletalRenderState() noexcept;
     MESH_MBM *               mesh;
     uint32_t                 skeletalWeightProfileIndex;

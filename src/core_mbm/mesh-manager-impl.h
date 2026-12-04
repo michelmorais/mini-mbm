@@ -129,6 +129,7 @@ namespace mbm
         std::shared_ptr<const normal_map::ASSET_FRAMES> normalMapFrames;
         normal_map::MATERIAL_SETTINGS_MAP normalMapMaterials;
         skeletal::GPU_SKINNING_INPUT gpuSkinningInput;
+        std::vector<skeletal::GPU_SKINNING_INPUT> gpuWeightProfileInputs;
         std::vector<VEC3> skeletalBindPositions;
         std::vector<VEC3> skeletalBindNormals;
         std::vector<VEC2> skeletalBindUvs;

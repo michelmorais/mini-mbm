@@ -953,6 +953,8 @@ namespace mbm
         bool finishLoadFromIntermediate(MESH_LOAD_INTERMEDIATE_V11 &in, const char *fileNamePath);
         uint32_t getPreparedSkeletalPaletteSize(SKELETAL_SHADER_METHOD method) const noexcept;
         bool supportsGpuSkeletalPath(SKELETAL_SHADER_METHOD method) const noexcept;
+        bool supportsGpuSkeletalWeightProfile(uint32_t index,
+                                              SKELETAL_SHADER_METHOD method) const noexcept;
         void resolveSkeletalSkinningMethod(SKELETAL_ANIMATION_PLAYER &player) const noexcept;
         void getSkeletalSkinningReport(SKELETAL_SHADER_METHOD method, const char **status,
                                        uint32_t *requiredBoneCount,
@@ -1068,6 +1070,10 @@ namespace mbm
                                         float weight, bool additive) const;
         bool renderSkeletal(const SKELETAL_ANIMATION_PLAYER &player, uint32_t indexFrame,
                             const SHADER *shader, const RENDERIZABLE *owner);
+        bool renderSkeletalWeightProfile(const SKELETAL_ANIMATION_PLAYER &player,
+                                         uint32_t indexFrame, uint32_t profileIndex,
+                                         BUFFER_MESH &profileBuffer, const SHADER *shader,
+                                         const RENDERIZABLE *owner);
         uint32_t getTotalSkeletalWeightProfiles() const noexcept;
         const char *getSkeletalWeightProfileName(uint32_t index) const noexcept;
         const skeletal::CANONICAL_WEIGHTS *getSkeletalWeightProfile(uint32_t index) const noexcept;

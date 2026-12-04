@@ -27,6 +27,7 @@
 #include <skeletal-execution-policy.h>
 
 #include <algorithm>
+#include <memory>
 #include <vector>
 
 #include "private/facial-render-state.h"
@@ -71,6 +72,7 @@ namespace mbm
         std::vector<VEC3> positions;
         std::vector<VEC3> normals;
         std::vector<VEC2> uvs;
+        std::vector<std::unique_ptr<BUFFER_MESH>> gpuProfileBuffers;
         SKELETAL_EXECUTION_PATH requestedExecutionPath = skeletal::defaultSkeletalExecutionPath();
         SKELETAL_EXECUTION_PATH resolvedExecutionPath = SKELETAL_EXECUTION_PATH::GPU;
         const char *executionReason = "not-loaded";
@@ -123,6 +125,7 @@ namespace mbm
         cpuSkeletalRenderState->positions.clear();
         cpuSkeletalRenderState->normals.clear();
         cpuSkeletalRenderState->uvs.clear();
+        cpuSkeletalRenderState->gpuProfileBuffers.clear();
         cpuSkeletalRenderState->resolvedExecutionPath =
             cpuSkeletalRenderState->requestedExecutionPath == SKELETAL_EXECUTION_PATH::AUTO
                 ? SKELETAL_EXECUTION_PATH::GPU
@@ -424,13 +427,29 @@ namespace mbm
     {
         if (!cpuSkeletalRenderState)
             return;
+        const SKELETAL_EXECUTION_PATH requested = cpuSkeletalRenderState->requestedExecutionPath;
+        const SKELETAL_SHADER_METHOD method = getResolvedSkeletalSkinningMethod();
         if (skeletalWeightProfileIndex != 0)
         {
-            cpuSkeletalRenderState->resolvedExecutionPath = SKELETAL_EXECUTION_PATH::CPU;
-            cpuSkeletalRenderState->executionReason = "weight-profile-cpu-reference";
+            if (requested == SKELETAL_EXECUTION_PATH::CPU)
+            {
+                cpuSkeletalRenderState->resolvedExecutionPath = SKELETAL_EXECUTION_PATH::CPU;
+                cpuSkeletalRenderState->executionReason = "explicit-cpu";
+            }
+            else if (requested == SKELETAL_EXECUTION_PATH::GPU ||
+                     (mesh && mesh->supportsGpuSkeletalWeightProfile(skeletalWeightProfileIndex, method)))
+            {
+                cpuSkeletalRenderState->resolvedExecutionPath = SKELETAL_EXECUTION_PATH::GPU;
+                cpuSkeletalRenderState->executionReason = requested == SKELETAL_EXECUTION_PATH::GPU
+                    ? "explicit-gpu" : "weight-profile-gpu";
+            }
+            else
+            {
+                cpuSkeletalRenderState->resolvedExecutionPath = SKELETAL_EXECUTION_PATH::CPU;
+                cpuSkeletalRenderState->executionReason = "weight-profile-cpu-reference";
+            }
             return;
         }
-        const SKELETAL_EXECUTION_PATH requested = cpuSkeletalRenderState->requestedExecutionPath;
         if (requested == SKELETAL_EXECUTION_PATH::GPU)
         {
             cpuSkeletalRenderState->resolvedExecutionPath = SKELETAL_EXECUTION_PATH::GPU;
@@ -457,7 +476,6 @@ namespace mbm
             return;
         }
         const char *cpuReason = nullptr;
-        const SKELETAL_SHADER_METHOD method = getResolvedSkeletalSkinningMethod();
         const bool gpuSupported = mesh && mesh->supportsGpuSkeletalPath(method);
         const bool cpuAvailable = mesh && mesh->canUseCpuSkeletalPath(method, &getSkeletalAnimationPlayer(), &cpuReason);
         const skeletal::SKELETAL_EXECUTION_RESOLUTION resolution =
@@ -495,8 +513,11 @@ namespace mbm
             if (!mesh)
                 *executionStatus = "not-loaded";
             else if (getResolvedSkeletalExecutionPath() == SKELETAL_EXECUTION_PATH::GPU)
-                *executionStatus = mesh->supportsGpuSkeletalPath(getResolvedSkeletalSkinningMethod())
-                    ? "gpu-ready" : "gpu-skeletal-unavailable";
+                *executionStatus = skeletalWeightProfileIndex != 0
+                    ? (mesh->supportsGpuSkeletalWeightProfile(skeletalWeightProfileIndex,
+                        getResolvedSkeletalSkinningMethod()) ? "gpu-ready" : "gpu-skeletal-unavailable")
+                    : (mesh->supportsGpuSkeletalPath(getResolvedSkeletalSkinningMethod())
+                    ? "gpu-ready" : "gpu-skeletal-unavailable");
             else
             {
                 const char *reason = nullptr;
@@ -1195,8 +1216,10 @@ namespace mbm
                 renderSkeletalPlayer = &skeletalPoseSharingState->source->getSkeletalAnimationPlayer();
             else
                 renderSkeletalPlayer = &skeletalPlayer;
-            if (skeletalWeightProfileIndex != 0 ||
-                getResolvedSkeletalExecutionPath() == SKELETAL_EXECUTION_PATH::CPU)
+            if (skeletalWeightProfileIndex != 0 &&
+                getResolvedSkeletalExecutionPath() == SKELETAL_EXECUTION_PATH::GPU)
+                rendered = this->renderGpuSkeletalProfile(*renderSkeletalPlayer, frameIndex, &fx.shader);
+            else if (getResolvedSkeletalExecutionPath() == SKELETAL_EXECUTION_PATH::CPU)
                 rendered = this->renderCpuSkeletal(*renderSkeletalPlayer, frameIndex, &fx.shader);
             else
                 rendered = this->mesh->renderSkeletal(*renderSkeletalPlayer, frameIndex, &fx.shader, this);
@@ -1260,6 +1283,21 @@ namespace mbm
                                        cpuSkeletalRenderState->initialized,
                                        weights,
                                        shader, this);
+    }
+
+    bool MESH::renderGpuSkeletalProfile(const SKELETAL_ANIMATION_PLAYER &player,
+                                        const uint32_t frameIndex, SHADER *shader)
+    {
+        if (!mesh || !cpuSkeletalRenderState || skeletalWeightProfileIndex == 0)
+            return false;
+        if (cpuSkeletalRenderState->gpuProfileBuffers.size() <= skeletalWeightProfileIndex)
+            cpuSkeletalRenderState->gpuProfileBuffers.resize(skeletalWeightProfileIndex + 1);
+        std::unique_ptr<BUFFER_MESH> &profileBuffer =
+            cpuSkeletalRenderState->gpuProfileBuffers[skeletalWeightProfileIndex];
+        if (!profileBuffer)
+            profileBuffer = std::make_unique<BUFFER_MESH>();
+        return mesh->renderSkeletalWeightProfile(player, frameIndex, skeletalWeightProfileIndex,
+                                                  *profileBuffer, shader, this);
     }
     
     bool MESH::onRestoreDevice()

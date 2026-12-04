@@ -109,11 +109,12 @@ Method selection never changes per clip or per draw.
 The canonical type-42 weights are exposed as the runtime `default` profile. Optional section 48
 contains named alternate weight sets with the same skeleton, frame-zero vertex count, palette rules,
 and four-influence validation. `mesh:setSkeletalWeightProfile(index)` switches one instance at
-runtime; other instances using the same cached `.msh` are unaffected. The initial implementation
-keeps the shared GPU influence stream immutable and routes non-default profiles through the existing
-per-instance CPU LBS/DQS reference path. This makes profile switching correct and immediate while
-leaving profile-specific GPU buffers as a later optimization. Facial morph meshes keep the default
-profile in this first step; profile-aware morph composition is a later extension.
+runtime; other instances using the same cached `.msh` are unaffected. The shared GPU influence
+stream remains immutable. For a non-default profile, the first render of each instance/profile
+creates and uploads an instance-owned GPU buffer; later frames only reuse that buffer and update the
+animated palette. Switching back to an already prepared profile does not upload it again. Profiles
+that do not fit the measured GPU capability use the existing per-instance CPU LBS/DQS reference path.
+Facial morph meshes keep the default profile; profile-aware morph composition is a later extension.
 
 The requested execution path is also selected before loading:
 

@@ -11464,6 +11464,7 @@ namespace mbm
         impl->normalMapFrames.reset();
         impl->normalMapMaterials.clear();
         impl->gpuSkinningInput = {};
+        impl->gpuWeightProfileInputs.clear();
         impl->skeletalBindPositions.clear();
         impl->skeletalBindNormals.clear();
         impl->skeletalBindUvs.clear();
@@ -11501,6 +11502,16 @@ namespace mbm
     bool MESH_MBM::supportsGpuSkeletalPath(const SKELETAL_SHADER_METHOD method) const noexcept
     {
         return impl->gpuSkinningInput.supports(method);
+    }
+
+    bool MESH_MBM::supportsGpuSkeletalWeightProfile(const uint32_t index,
+                                                     const SKELETAL_SHADER_METHOD method) const noexcept
+    {
+        if (index == 0)
+            return supportsGpuSkeletalPath(method);
+        const uint32_t alternateIndex = index - 1;
+        return alternateIndex < impl->gpuWeightProfileInputs.size() &&
+            impl->gpuWeightProfileInputs[alternateIndex].supports(method);
     }
 
     void MESH_MBM::resolveSkeletalSkinningMethod(SKELETAL_ANIMATION_PLAYER &player) const noexcept
@@ -12752,6 +12763,94 @@ namespace mbm
         DEVICE *device = DEVICE::getInstance();
         device->setRenderMaterial(impl->material);
         const bool rendered = shader->render(impl->buffer[indexFrame].pBufferGL, owner, -1,
+                                             player.impl->paletteRows.data(),
+                                             static_cast<uint32_t>(player.impl->paletteRows.size()));
+        device->clearRenderMaterial();
+        return rendered;
+    }
+
+    bool MESH_MBM::renderSkeletalWeightProfile(const SKELETAL_ANIMATION_PLAYER &player,
+                                               const uint32_t indexFrame,
+                                               const uint32_t profileIndex,
+                                               BUFFER_MESH &profileBuffer,
+                                               const SHADER *shader,
+                                               const RENDERIZABLE *owner)
+    {
+        if (!player.impl->active || player.impl->paletteRows.empty() || !shader ||
+            profileIndex == 0 || indexFrame != impl->skeletalBindFrameIndex ||
+            indexFrame >= impl->totalFramesMesh || !impl->buffer ||
+            !supportsGpuSkeletalWeightProfile(profileIndex, player.impl->resolvedSkinningMethod))
+            return false;
+
+        const uint32_t alternateIndex = profileIndex - 1;
+        const skeletal::GPU_SKINNING_INPUT &gpuInput = impl->gpuWeightProfileInputs[alternateIndex];
+        const uint32_t vertexCount = static_cast<uint32_t>(impl->skeletalBindPositions.size());
+        if (!gpuInput.ready() || gpuInput.vertices.size() != vertexCount)
+            return false;
+
+        if (!profileBuffer.pBufferGL)
+        {
+            const BUFFER_MESH &source = impl->buffer[indexFrame];
+            profileBuffer.totalSubset = source.totalSubset;
+            profileBuffer.subset = new util::SUBSET[source.totalSubset];
+            for (uint32_t subsetIndex = 0; subsetIndex < source.totalSubset; ++subsetIndex)
+            {
+                profileBuffer.subset[subsetIndex] = source.subset[subsetIndex];
+                profileBuffer.subset[subsetIndex].materialTextureSlotHeaders =
+                    source.subset[subsetIndex].materialTextureSlotHeaders;
+                profileBuffer.subset[subsetIndex].materialTextures =
+                    source.subset[subsetIndex].materialTextures;
+            }
+            profileBuffer.pBufferGL = new BUFFER_GL();
+            bool loaded = false;
+            if (impl->skeletalBindHasIndices)
+            {
+                std::vector<int> indexStart(source.totalSubset);
+                std::vector<int> indexCount(source.totalSubset);
+                for (uint32_t subsetIndex = 0; subsetIndex < source.totalSubset; ++subsetIndex)
+                {
+                    indexStart[subsetIndex] = source.subset[subsetIndex].indexStart;
+                    indexCount[subsetIndex] = source.subset[subsetIndex].indexCount;
+                }
+                loaded = profileBuffer.pBufferGL->loadBuffer(
+                    impl->skeletalBindPositions.data(),
+                    impl->skeletalBindHasNormals ? impl->skeletalBindNormals.data() : nullptr,
+                    impl->skeletalBindHasUvs ? impl->skeletalBindUvs.data() : nullptr,
+                    vertexCount, impl->skeletalBindIndices.data(), source.totalSubset,
+                    indexStart.data(), indexCount.data(), &impl->info_mode);
+            }
+            else
+            {
+                std::vector<int> vertexStart(source.totalSubset);
+                std::vector<int> vertexCountSubset(source.totalSubset);
+                for (uint32_t subsetIndex = 0; subsetIndex < source.totalSubset; ++subsetIndex)
+                {
+                    vertexStart[subsetIndex] = source.subset[subsetIndex].vertexStart;
+                    vertexCountSubset[subsetIndex] = source.subset[subsetIndex].vertexCount;
+                }
+                loaded = profileBuffer.pBufferGL->loadBuffer(
+                    impl->skeletalBindPositions.data(),
+                    impl->skeletalBindHasNormals ? impl->skeletalBindNormals.data() : nullptr,
+                    impl->skeletalBindHasUvs ? impl->skeletalBindUvs.data() : nullptr,
+                    vertexCount, source.totalSubset, vertexStart.data(), vertexCountSubset.data(),
+                    &impl->info_mode, false);
+            }
+            if (!loaded || !skeletal::uploadSkinVertexStream(profileBuffer.pBufferGL, gpuInput))
+            {
+                profileBuffer.release();
+                return false;
+            }
+            for (uint32_t subsetIndex = 0; subsetIndex < source.totalSubset; ++subsetIndex)
+            {
+                for (uint32_t stage = 0; stage <= 5; ++stage)
+                    profileBuffer.pBufferGL->setTextureByStage(
+                        source.pBufferGL->getTextureByStage(stage, subsetIndex), stage, subsetIndex);
+            }
+        }
+
+        DEVICE *device = DEVICE::getInstance();
+        device->setRenderMaterial(impl->material);
+        const bool rendered = shader->render(profileBuffer.pBufferGL, owner, -1,
                                              player.impl->paletteRows.data(),
                                              static_cast<uint32_t>(player.impl->paletteRows.size()));
         device->clearRenderMaterial();
@@ -14582,6 +14681,12 @@ namespace mbm
                 skeletal::getMeasuredSkinningCapability();
             const skeletal::GPU_SKINNING_PREPARATION_STATUS status = skeletal::prepareGpuSkinningInput(
                 impl->canonicalSkeleton, impl->canonicalWeights, capability, impl->gpuSkinningInput);
+            impl->gpuWeightProfileInputs.clear();
+            impl->gpuWeightProfileInputs.resize(impl->skeletalWeightProfiles.size());
+            for (size_t profileIndex = 0; profileIndex < impl->skeletalWeightProfiles.size(); ++profileIndex)
+                skeletal::prepareGpuSkinningInput(impl->canonicalSkeleton,
+                    impl->skeletalWeightProfiles[profileIndex].weights, capability,
+                    impl->gpuWeightProfileInputs[profileIndex]);
             const uint64_t lbsPaletteBytes =
                 static_cast<uint64_t>(impl->gpuSkinningInput.requiredBoneCount) * 3u * 4u * sizeof(float);
             const uint64_t dqsPaletteBytes =
