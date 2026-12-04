@@ -49,6 +49,13 @@ keys may use the exported slot name, such as `actor1`, or its underscore alias,
 such as `actor_1`. Placeholders used by the editor are virtual and do not need a
 runtime mesh object.
 
+When an actor has a non-default skeletal weight profile, the exported definition
+stores its stable profile name in `actor.weightProfile`. `runtime.start` resolves
+that name on the bound mesh and selects it before starting the base clip. A mesh
+without skeletal profiles keeps the `default` behavior. The selection is still
+per mesh instance, so a second actor using the same asset can select another
+profile independently.
+
 The runtime validates that each bound mesh is still alive before using it. If an
 actor is destroyed while the interaction is running, the instance stops safely
 and no longer accesses that actor.

@@ -21,6 +21,7 @@
 ]]--
 
 local P=require 'mesh_to_sprite_project'
+local WeightProfiles=require 'skeletal_weight_profiles'
 local M={}
 local function dpCall(fn,...)
     local r=table.pack(pcall(fn,...))
@@ -45,6 +46,8 @@ function M.load(path,method)
     local d=meshDebug:new(); assert(d:load(path),'Cannot read mesh')
     local obj=M.newObject(path,method)
     local a={object=obj,debug=d,path=path,skinning=method or 'auto',static={},skeletal={},facial={},articulated={}}
+    a.weightProfiles=WeightProfiles.getRuntimeNames(obj)
+    a.weightProfile=a.weightProfiles[1]
     for i=1,obj:getTotalAnim() do
         local name,first,last,interval,mode=d:getAnim(i)
         assert(name and last>=first,'Invalid static animation metadata')
@@ -69,6 +72,14 @@ function M.load(path,method)
     M.stop(a)
     return a
 end
+function M.applyWeightProfile(a,name)
+    local ok,actual,index,names=WeightProfiles.applyRuntime(a and a.object,name)
+    if a then
+        a.weightProfiles=names or a.weightProfiles or {'default'}
+        a.weightProfile=actual or a.weightProfiles[1]
+    end
+    return ok,actual,index
+end
 function M.stop(a)
     a.object:stopSkeletalAnimation()
     a.object:stopFacialAnimation()
@@ -77,6 +88,9 @@ function M.stop(a)
 end
 function M.configure(a,p)
     M.stop(a)
+    local profileOk,profileName=M.applyWeightProfile(a,p.weightProfile)
+    assert(profileOk,'Skeletal weight profile could not be applied')
+    p.weightProfile=profileName or 'default'
     local base=assert(a.static[p.static],'Static animation missing')
     assert(p.staticName=='' or base.name==p.staticName,'Static animation changed; select again')
     assert(p.baseFrame>=base.first and p.baseFrame<=base.last,'Base frame outside animation')

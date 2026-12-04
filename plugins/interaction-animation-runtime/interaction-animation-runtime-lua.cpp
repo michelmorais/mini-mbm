@@ -126,6 +126,7 @@ struct ACTOR_DEFINITION
     std::string name;
     std::string kind = "mesh";
     std::string clipKey;
+    std::string weightProfile = "default";
     TRANSFORM base;
 };
 
@@ -341,6 +342,19 @@ void setTransform(mbm::MESH *mesh, const TRANSFORM &transform)
 bool isLiveMesh(const mbm::MESH *mesh) noexcept
 {
     return mesh != nullptr && mbm::RENDERIZABLE::isAlive(mesh);
+}
+
+bool applyWeightProfile(mbm::MESH *mesh, const std::string &requested)
+{
+    if (!isLiveMesh(mesh)) return false;
+    const uint32_t total = mesh->getTotalSkeletalWeightProfiles();
+    if (total == 0) return requested.empty() || requested == "default";
+    for (uint32_t index = 0; index < total; ++index)
+    {
+        const char *name = mesh->getSkeletalWeightProfileName(index);
+        if (name && requested == name) return mesh->setSkeletalWeightProfile(index);
+    }
+    return false;
 }
 
 TRANSFORM readTransform(const mbm::MESH *mesh)
@@ -1321,6 +1335,7 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
             actor.name = stringField(lua, actorTable, "name", id.c_str());
             actor.kind = stringField(lua, actorTable, "kind", "mesh");
             actor.clipKey = stringField(lua, actorTable, "clipKey");
+            actor.weightProfile = stringField(lua, actorTable, "weightProfile", "default");
             actor.base = transformField(lua, actorTable, "base", actor.base);
             if (actor.kind != "mesh" && actor.kind != "placeholder")
                 luaL_error(lua, "Interaction actor '%s' has an invalid kind", actor.id.c_str());
@@ -1345,6 +1360,7 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
             actor.name = stringField(lua, -1, "name", id.c_str());
             actor.kind = stringField(lua, -1, "kind", "mesh");
             actor.clipKey = stringField(lua, -1, "clipKey");
+            actor.weightProfile = stringField(lua, -1, "weightProfile", "default");
             actor.base = transformField(lua, -1, "base", actor.base);
             if (actor.kind != "mesh" && actor.kind != "placeholder")
                 luaL_error(lua, "Interaction actor '%s' has an invalid kind", actor.id.c_str());
@@ -1757,6 +1773,14 @@ int onStartInteractionLua(lua_State *lua)
             return luaL_error(lua, "Missing interaction actor binding: %s", missingActor.c_str());
         }
         TRANSFORM base = readTransform(mesh);
+        if (!applyWeightProfile(mesh, actorDefinition.weightProfile))
+        {
+            const std::string profile = actorDefinition.weightProfile;
+            delete instance;
+            lua_pop(lua, 1);
+            return luaL_error(lua, "Interaction actor '%s' does not provide skeletal weight profile '%s'",
+                              actorDefinition.id.c_str(), profile.c_str());
+        }
         instance->actors.push_back({actorDefinition, mesh, base, base, base, objectReference, {}});
         instance->actorIndex[actorDefinition.id] = instance->actors.size() - 1;
     }

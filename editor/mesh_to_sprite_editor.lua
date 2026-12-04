@@ -71,6 +71,8 @@ function E.loadSource(path,restore)
     C.release(E)
     E.animation=a
     local p=E.project; p.source=path
+    local profileOk,profileName=A.applyWeightProfile(a,p.weightProfile or 'default')
+    if profileOk then p.weightProfile=profileName or 'default' end
     if restore and p.signature~='' and p.signature~=signature then E.message=L('source_changed')
     else E.message=L('loaded') end
     p.signature=signature
@@ -290,6 +292,16 @@ function UI.options()
                         for i,k in ipairs(methods) do if k==p.skinning then si=i end end
                         local sc,sn=combo('skinning',si,methods)
                         if sc then p.skinning=methods[sn]; change() end
+                        local profileNames=E.animation.weightProfiles or {'default'}
+                        local profileIndex=1
+                        for i,name in ipairs(profileNames) do
+                            if name==p.weightProfile then profileIndex=i end
+                        end
+                        local profileChanged,nextProfile=combo('weight_profile',profileIndex,profileNames)
+                        if profileChanged then
+                            p.weightProfile=profileNames[nextProfile] or 'default'
+                            change()
+                        end
                     end
                 end
                 number('start',p,'start',false,0,36000)

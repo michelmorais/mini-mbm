@@ -122,6 +122,11 @@ weight cleanup operations to the selected profile. Subset-to-bone assignment use
 profile. The canonical `default` profile remains the normal target until an alternate is explicitly
 selected. The Create / Edit Animations worktree also exposes the selection for preview only; clips
 and keyframes remain shared by the canonical skeleton rather than being duplicated per profile.
+The Interaction Animation Editor exposes the same profile selection per mesh actor and preserves
+the selected profile in both the interaction project and its exported runtime definition. The
+Mesh -> Sprite Editor also exposes the profile while capturing skeletal poses, so a detached-part
+capture does not silently revert to the canonical weights. Facial editors keep `default` while
+facial morph composition is active because the runtime rejects alternate profiles in that mode.
 
 The requested execution path is also selected before loading:
 

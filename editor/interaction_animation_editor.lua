@@ -29,6 +29,7 @@ tImGui = require 'ImGui'
 tUtil = require 'editor_utils'
 local Animation = require 'mesh_to_sprite_animation'
 local Branches = require 'interaction_animation_branches'
+local WeightProfiles = require 'skeletal_weight_profiles'
 
 local actorSlots = {}
 
@@ -49,6 +50,8 @@ local function newActorState(baseX)
         runtimeSingle = nil,
         runtimeSkeletalLayer = nil,
         runtimeFacial = nil,
+        weightProfiles = {'default'},
+        weightProfile = 'default',
         rotationIntent = nil,
         offset = {x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0},
         offsetScale = {x = 1, y = 1, z = 1},
@@ -298,6 +301,14 @@ local function actorName(id, entry)
     return string.format(L('actor_default'), actorSlotIndex(id) or 1)
 end
 
+local function applyActorWeightProfile(entry, name)
+    if not entry or not entry.object then return false, 'default' end
+    local ok, actual, index, names = WeightProfiles.applyRuntime(entry.object, name)
+    if names then entry.weightProfiles = names end
+    if ok then entry.weightProfile = actual or 'default' end
+    return ok, entry.weightProfile, index
+end
+
 local function isPlaceholder(entry)
     return entry and entry.kind == 'placeholder'
 end
@@ -384,6 +395,8 @@ local function setActorKind(id, kind)
     entry.runtimeSingle = nil
     entry.runtimeSkeletalLayer = nil
     entry.runtimeFacial = nil
+    entry.weightProfiles = {'default'}
+    entry.weightProfile = 'default'
     entry.kind = kind
     if kind == 'placeholder' then
         entry.path = ''
@@ -2013,6 +2026,13 @@ local function loadActor(id, path)
     entry.base.visible = entry.base.visible ~= false
     entry.object.alwaysRender = true
     entry.object.visible = entry.base.visible
+    local profileOk, profileName = applyActorWeightProfile(entry, entry.weightProfile)
+    if not profileOk then
+        setStatus(L('weight_profile_apply_failed'), true)
+        entry.weightProfile = 'default'
+    else
+        entry.weightProfile = profileName or 'default'
+    end
     refreshDefaultTimelineDuration()
     applyTransform(entry)
     S.baseReference = nil
@@ -2075,6 +2095,7 @@ local function serializeProject()
             path = entry.path,
             base = cloneTable(entry.base),
             clipKey = entry.clipKey,
+            weightProfile = entry.weightProfile or 'default',
             previewSize = entry.previewSize,
             selectable = entry.selectable ~= false,
         }
@@ -2137,6 +2158,7 @@ local function applyProject(project)
         entry.base.visible = entry.base.visible ~= false
         entry.selectable = saved.selectable ~= false
         entry.clipKey = saved.clipKey or ''
+        entry.weightProfile = saved.weightProfile or 'default'
         S.actors[id] = entry
         if entry.kind == 'mesh' and saved.path and saved.path ~= '' then loadActor(id, saved.path) end
         if entry.kind == 'placeholder' then ensurePlaceholderVisual(id, entry) end
@@ -2535,6 +2557,19 @@ local function loadActor(id, definition)
     mbm.addPath(tostring(definition.path or ''):gsub('\\', '/'):match('^(.*)/[^/]*$') or '.')
     local object = mesh:new('3d')
     assert(object:load(definition.path), 'Could not load interaction mesh: ' .. tostring(definition.path))
+    local requestedProfile = definition.weightProfile or 'default'
+    if requestedProfile ~= 'default' and
+            type(object.getTotalSkeletalWeightProfiles) == 'function' and
+            type(object.getSkeletalWeightProfileName) == 'function' then
+        local total = object:getTotalSkeletalWeightProfiles() or 1
+        for profileIndex = 1, total do
+            if object:getSkeletalWeightProfileName(profileIndex) == requestedProfile then
+                assert(object:setSkeletalWeightProfile(profileIndex),
+                    'Could not apply skeletal weight profile: ' .. requestedProfile)
+                break
+            end
+        end
+    end
     object.alwaysRender = true
     object:setPos(base.x or 0, base.y or 0, base.z or 0)
     object:setAngle(math.rad(base.rx or 0), math.rad(base.ry or 0), math.rad(base.rz or 0))
@@ -3229,6 +3264,24 @@ local function actorPanel(id)
             end
             local clip = findClip(entry, entry.clipKey)
             tImGui.Text(string.format(L('duration'), clip.duration or 0))
+            if #entry.weightProfiles > 1 then
+                local profileIndex = 1
+                for index, name in ipairs(entry.weightProfiles) do
+                    if name == entry.weightProfile then profileIndex = index end
+                end
+                tImGui.SetNextItemWidth(230)
+                local profileChanged, nextProfile = tImGui.Combo(
+                    L('weight_profile') .. '##' .. id, profileIndex, entry.weightProfiles)
+                if profileChanged then
+                    local ok = applyActorWeightProfile(entry, entry.weightProfiles[nextProfile])
+                    if ok then
+                        S.modified = true
+                        seekAll(S.time, false)
+                    else
+                        setStatus(L('weight_profile_apply_failed'), true)
+                    end
+                end
+            end
         end
         local base = displayBase(entry)
         for _, field in ipairs({

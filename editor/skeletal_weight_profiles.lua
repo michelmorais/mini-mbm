@@ -27,6 +27,44 @@ function M.getNames(meshDebug, defaultName)
     return names, total
 end
 
+function M.getRuntimeNames(mesh, defaultName)
+    local names = {defaultName or 'default'}
+    if not mesh or type(mesh.getTotalSkeletalWeightProfiles) ~= 'function' or
+            type(mesh.getSkeletalWeightProfileName) ~= 'function' then
+        return names
+    end
+    local total = mesh:getTotalSkeletalWeightProfiles() or 0
+    if total < 1 then return names end
+    for index = 1, total do
+        names[index] = mesh:getSkeletalWeightProfileName(index) or
+            ('Profile ' .. index)
+    end
+    return names
+end
+
+function M.findRuntimeIndex(mesh, name)
+    local names = M.getRuntimeNames(mesh)
+    for index, profileName in ipairs(names) do
+        if profileName == name then return index, profileName, names end
+    end
+    return 1, names[1], names
+end
+
+function M.applyRuntime(mesh, name)
+    if not mesh or type(mesh.setSkeletalWeightProfile) ~= 'function' then
+        return true, 'default', 1
+    end
+    local names = M.getRuntimeNames(mesh)
+    if #names == 1 and type(mesh.getTotalSkeletalWeightProfiles) == 'function' and
+            (mesh:getTotalSkeletalWeightProfiles() or 0) < 1 then
+        return true, 'default', 1, names
+    end
+    local index, profileName
+    index, profileName, names = M.findRuntimeIndex(mesh, name)
+    if not mesh:setSkeletalWeightProfile(index) then return false, profileName, index, names end
+    return true, profileName, index, names
+end
+
 function M.getVertexWeight(meshDebug, profileIndex, vertexIndex, subsetIndex)
     if profileIndex and profileIndex > 1 then
         if subsetIndex ~= nil then

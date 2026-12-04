@@ -40,7 +40,7 @@ function M.suggestAnimationName(name)
     return name:sub(1,last)
 end
 function M.defaults()
-    return {version=3, source='', signature='', static=1, staticName='', staticMode=0, staticInterval=1, baseFrame=1, skinning='auto', kind='none', clip='',
+    return {version=4, source='', signature='', static=1, staticName='', staticMode=0, staticInterval=1, baseFrame=1, skinning='auto', kind='none', clip='', weightProfile='default',
         start=0, stop=1, count=16, cycle=true, frameTime=1/16, width=256, height=256,
         frameWidth=256, frameHeight=256, followImage=true, keepAspect=true, showPivot=false,
         pivotX=0.5, pivotY=0.5, output='', name='animation',
@@ -64,7 +64,7 @@ local function check(v, ref, path)
 end
 function M.validate(p)
     check(p,M.defaults(),'project')
-    assert(p.version==3,'Unsupported project version')
+    assert(p.version==4,'Unsupported project version')
     assert(p.kind=='none' or p.kind=='skeletal' or p.kind=='articulated','Invalid animation kind')
     assert(p.staticMode>=0 and p.staticMode<=6 and p.staticMode%1==0 and p.staticInterval>0,'Invalid static playback')
     assert(p.baseFrame>=1 and p.baseFrame%1==0,'Invalid base frame')
@@ -208,6 +208,9 @@ function M.load(path)
     if type(p)=='table' and p.version==2 then
         p.version=3; p.animateTransform=false
         p.finalTransform={position=M.copy(p.position),rotation=M.copy(p.rotation),scale=M.copy(p.scale)}
+    end
+    if type(p)=='table' and p.version==3 then
+        p.version=4; p.weightProfile='default'
     end
     M.validate(p)
     local base=M.dirname(path)

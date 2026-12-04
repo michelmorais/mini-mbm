@@ -30,6 +30,7 @@ The `Interaction actors` window allows the user to:
 - mark one actor as the anchor;
 - choose whether an actor can be selected by clicking in the viewport;
 - choose the actor and animation used by the master clock;
+- select an alternate skeletal weight profile for each loaded mesh actor;
 - edit base-pose position, rotation and scale;
 - switch between `Move` and `Rotate` modes.
 
@@ -140,6 +141,7 @@ interactionProject = {
         actor2 = {
             path = "meshes/character.msh",
             clipKey = "skeletal:idle",
+            weightProfile = "default",
             base = {
                 x = 100, y = 0, z = 0,
                 rx = 0, ry = 0, rz = 0,

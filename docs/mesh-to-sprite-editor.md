@@ -18,7 +18,9 @@ the launcher or the platform executable with the same script.
 1. Under **Load / replace mesh**, choose an `.msh` or `.mbm` file.
 2. Select the static animation, its mode and the frame interval. In paused mode,
    choose the base frame. Under **Combine with**, choose None, Articulated or
-   Skeletal and the corresponding clip. For ChompBot, choose **bite**, the
+   Skeletal and the corresponding clip. When Skeletal is selected, choose the
+   weight profile used for the captured deformation; `default` is the canonical
+   profile. For ChompBot, choose **bite**, the
    second articulated animation. When an animation is selected, the output name
    uses the combined clip name, or the static animation name when there is no
    combination. The suggestion is limited to 31 bytes without cutting UTF-8
@@ -72,9 +74,9 @@ Language menu switches between Portuguese and English.
 
 ## Project and dependencies
 
-The project schema is version 3. The `.mesh2sprite` file contains a versioned
+The project schema is version 4. The `.mesh2sprite` file contains a versioned
 Lua recipe with animation selection, sampling, transform, camera, lighting,
-skinning, resolution, background, pivot and output options. It does not contain
+skinning, skeletal weight profile, resolution, background, pivot and output options. It does not contain
 captured images or the original mesh. It can be saved before capture.
 
 When saving, references inside the project directory are relative; other paths

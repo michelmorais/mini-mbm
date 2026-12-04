@@ -851,6 +851,14 @@ local character = mesh:new("3d")
 assert(character:setSkeletalSkinningMethod("auto"))
 assert(character:setSkeletalExecutionPath("auto"))
 assert(character:load("character-walk.msh"))
+-- Select an alternate profile by its stable name; profile 1 is always "default".
+local requestedProfile = "Head_fall"
+for profileIndex = 1, character:getTotalSkeletalWeightProfiles() do
+    if character:getSkeletalWeightProfileName(profileIndex) == requestedProfile then
+        assert(character:setSkeletalWeightProfile(profileIndex))
+        break
+    end
+end
 local report = character:getSkeletalSkinningReport()
 print(report.requestedMethod, report.resolvedMethod, report.resolutionReason,
       report.requestedExecutionPath, report.resolvedExecutionPath, report.executionReason)
@@ -2153,6 +2161,9 @@ local instance = runtime.start {
 `runtime.start(config)` returns an interaction instance. Actor keys can use the
 internal slot name (`actor1`) or its underscore alias (`actor_1`). Every actor
 defined in the interaction must have a bound 3D `mesh` object.
+If an exported actor contains `weightProfile`, the plugin resolves that stable
+profile name on the bound mesh before starting its base clip; missing profile
+names are rejected so an interaction cannot silently use the wrong deformation.
 
 | Call | Returns / behavior |
 |---|---|
