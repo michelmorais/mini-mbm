@@ -184,6 +184,8 @@ local state = {
     bindInitialTranslation = {x=0,y=0,z=0},
     bindInitialRadius = 0.1,
     bindInitialLength = 1,
+    subsetBone = {selectedSubset=1,name='subset_bone',parentChoice=1,
+        confirmed=false,cachedMesh=nil,cachedSubset=nil,metrics=nil,subsetLabels=nil},
     modified = false,
     showAdvancedDiagnostics = false,
     boneIndex = 1,
@@ -265,7 +267,7 @@ local cameraMove = {forward=0, right=0, vertical=0}
 local function shouldShowSkeleton()
     return state.workspace=='bind' or state.workspace=='bone_editor' or
         state.workspace=='armature_template' or state.workspace=='animation' or
-        state.workspace=='articulated_conversion' or
+        state.workspace=='articulated_conversion' or state.workspace=='subset_bone' or
         (state.workspace=='runtime' and state.skeletalPreview.playing and
             state.skeletalPreview.layerMaskShowSkeleton) or
         (state.workspace=='paint' and state.paint.showSkeleton and
@@ -3861,6 +3863,14 @@ local function loadMesh(path)
     state.bindMirrorBoneId=nil
     state.bindWeightsBoneId=nil
     state.bindRemoveBoneId=nil
+    state.subsetBone.selectedSubset=1
+    state.subsetBone.name='subset_bone'
+    state.subsetBone.parentChoice=1
+    state.subsetBone.confirmed=false
+    state.subsetBone.cachedMesh=nil
+    state.subsetBone.cachedSubset=nil
+    state.subsetBone.metrics=nil
+    state.subsetBone.subsetLabels=nil
     state.animationClipSelected=1
     state.articulatedConversion.report=nil
     state.articulatedConversion.clipSelected=1
@@ -10955,6 +10965,189 @@ local function showBoneEditor()
     showRollbackControls('swlBoneEditorRevert')
 end
 
+-- Global by design: this large editor is close to Lua 5.4's top-level local limit.
+swlApplySubsetBoneAssignment=function(tool, bones, metrics, hasWeights)
+    local name=(tool.name or ''):match('^%s*(.-)%s*$')
+    if name=='' or not metrics or not hasWeights then return false end
+    if findBone(bones,name) then
+        setStatus(tLang.L('swl_subset_bone_duplicate'),true)
+        return false
+    end
+    local parentIndex=math.max(0,(tool.parentChoice or 1)-1)
+    local parent=parentIndex>0 and bones[parentIndex] or nil
+    local tx,ty,tz=metrics.center.x,metrics.center.y,metrics.center.z
+    if parent then
+        local matrix=parent.globalMatrix or {}
+        local localX,localY,localZ=worldDeltaToLocal(tx-(matrix[13] or 0),
+            ty-(matrix[14] or 0),tz-(matrix[15] or 0),matrix)
+        if not localX then
+            setStatus(tLang.L('swl_subset_bone_parent_transform_failed'),true)
+            return false
+        end
+        tx,ty,tz=localX,localY,localZ
+    end
+    local snapshot=stageRollbackSnapshot('swl_history_assign_subset_bone')
+    if not snapshot then
+        setStatus(tLang.L('swl_snapshot_failed'),true)
+        return false
+    end
+    local ok,newIndex=safeCall(function()
+        return state.meshD:addSkeletalBone(parentIndex,name,tx,ty,tz,metrics.radius,metrics.length,
+            true,false)
+    end)
+    if not ok then
+        discardRollbackSnapshot(snapshot)
+        return false
+    end
+    local edits={}
+    for vertex=1,metrics.vertexCount do
+        edits[#edits+1]={[1]=vertex,subset=metrics.subset,[2]=name,[3]=1,
+            [4]=nil,[5]=0,[6]=nil,[7]=0,[8]=nil,[9]=0}
+    end
+    local weightsOk=select(1,safeCall(function()
+        return state.meshD:setSkeletalVertexWeightsBatch(edits)
+    end))
+    if not weightsOk then
+        restoreHistoryEntry(snapshot)
+        discardRollbackSnapshot(snapshot)
+        return false
+    end
+    commitRollbackSnapshot(snapshot,'swl_history_assign_subset_bone')
+    state.modified=true
+    state.boneIndex=newIndex
+    state.bindRenameBoneId=nil
+    state.bindReparentBoneId=nil
+    state.bindEditBoneId=nil
+    state.bindAddBoneId=nil
+    state.subsetBone.confirmed=false
+    state.subsetBone.cachedMesh=nil
+    refreshBindReport()
+    rebuildPreview()
+    buildPaintGeometryCache()
+    state.paint.heatmapDirty=true
+    rebuildSkeletonVisuals()
+    applyWorkspaceVisibility()
+    setStatus(string.format(tLang.L('swl_subset_bone_applied_fmt'),name,metrics.vertexCount),false,true)
+    return true
+end
+
+-- Global by design: see swlApplySubsetBoneAssignment above.
+swlShowSubsetBoneAssignment=function()
+    local tool=state.subsetBone
+    local okSubset,totalSubset=safeCall(function() return state.meshD:getTotalSubset(1) end)
+    if not okSubset or not totalSubset or totalSubset<1 then
+        tImGui.TextWrapped(tLang.L('swl_subset_bone_empty'))
+        return
+    end
+    totalSubset=math.floor(totalSubset)
+    tool.selectedSubset=math.max(1,math.min(totalSubset,tool.selectedSubset or 1))
+    if tool.cachedMesh~=state.meshD or tool.cachedSubsetCount~=totalSubset then
+        tool.cachedMesh=state.meshD
+        tool.cachedSubsetCount=totalSubset
+        tool.subsetLabels={}
+        for subset=1,totalSubset do tool.subsetLabels[subset]=string.format('Subset %d',subset) end
+        tool.parentChoice=1
+        tool.confirmed=false
+    end
+    tImGui.TextWrapped(tLang.L('swl_subset_bone_help'))
+    tImGui.Separator()
+    tImGui.PushItemWidth(230)
+    local subsetChanged,selectedSubset=tImGui.Combo(tLang.L('swl_subset_bone_subset'),
+        tool.selectedSubset,tool.subsetLabels,-1)
+    tImGui.PopItemWidth()
+    if subsetChanged then
+        tool.selectedSubset=selectedSubset
+        tool.cachedSubset=nil
+        tool.metrics=nil
+        tool.confirmed=false
+    end
+    local selected=tool.selectedSubset
+    if tool.cachedSubset~=selected or not tool.metrics then
+        local okV,vertexCount=safeCall(function()
+            return state.meshD:getTotalVertex(1,selected)
+        end)
+        local minX,minY,minZ=math.huge,math.huge,math.huge
+        local maxX,maxY,maxZ=-math.huge,-math.huge,-math.huge
+        local readable=0
+        if okV and vertexCount then
+            vertexCount=math.floor(vertexCount)
+            for vertex=1,vertexCount do
+                local okP,point=safeCall(function()
+                    return state.meshD:getVertex(1,selected,vertex)
+                end)
+                if okP and point then
+                    minX,minY,minZ=math.min(minX,point.x),math.min(minY,point.y),math.min(minZ,point.z)
+                    maxX,maxY,maxZ=math.max(maxX,point.x),math.max(maxY,point.y),math.max(maxZ,point.z)
+                    readable=readable+1
+                end
+            end
+        else
+            vertexCount=0
+        end
+        tool.cachedSubset=selected
+        if readable==0 then
+            tool.metrics=nil
+        else
+            local sizeX,sizeY,sizeZ=maxX-minX,maxY-minY,maxZ-minZ
+            local extent=math.max(sizeX,sizeY,sizeZ)
+            tool.metrics={subset=selected,vertexCount=vertexCount,
+                center={x=(minX+maxX)*0.5,y=(minY+maxY)*0.5,z=(minZ+maxZ)*0.5},
+                sizeX=sizeX,sizeY=sizeY,sizeZ=sizeZ,
+                length=math.max(extent*0.1,0.001),radius=math.max(extent*0.012,0.001)}
+        end
+    end
+    if not tool.metrics then
+        tImGui.TextWrapped(tLang.L('swl_subset_bone_empty'))
+        return
+    end
+    local metrics=tool.metrics
+    tImGui.Text(string.format(tLang.L('swl_subset_bone_center_fmt'),metrics.center.x,
+        metrics.center.y,metrics.center.z))
+    tImGui.Text(string.format(tLang.L('swl_subset_bone_size_fmt'),metrics.sizeX,
+        metrics.sizeY,metrics.sizeZ))
+    tImGui.Text(string.format(tLang.L('swl_subset_bone_length_fmt'),metrics.length,metrics.radius))
+    tImGui.Separator()
+    tImGui.PushItemWidth(230)
+    local nameChanged,name=tImGui.InputText(tLang.L('swl_subset_bone_name')..'##swlSubsetBoneName',
+        tool.name,tImGui.Flags('ImGuiInputTextFlags_None'))
+    tImGui.PopItemWidth()
+    if nameChanged then
+        tool.name=name
+        tool.confirmed=false
+    end
+    local bones=getBones()
+    local parentNames={tLang.L('swl_subset_bone_no_parent')}
+    for _,bone in ipairs(bones) do parentNames[#parentNames+1]=bone.name or '?' end
+    tool.parentChoice=math.max(1,math.min(#parentNames,tool.parentChoice or 1))
+    tImGui.PushItemWidth(230)
+    local parentChanged,parentChoice=tImGui.Combo(tLang.L('swl_subset_bone_parent')..'##swlSubsetBoneParent',
+        tool.parentChoice,parentNames,-1)
+    tImGui.PopItemWidth()
+    if parentChanged then
+        tool.parentChoice=parentChoice
+        tool.confirmed=false
+    end
+    local okWeights,hasWeights=safeCall(function() return state.meshD:hasSkeletalVertexWeights() end)
+    hasWeights=okWeights and hasWeights==true
+    if not hasWeights then
+        tImGui.TextColored({r=1,g=0.55,b=0.15,a=1},tLang.L('swl_subset_bone_requires_weights'))
+    end
+    local trimmed=(tool.name or ''):match('^%s*(.-)%s*$')
+    local duplicate=trimmed~='' and findBone(bones,trimmed)~=nil
+    if duplicate then
+        tImGui.TextColored({r=1,g=0.55,b=0.15,a=1},tLang.L('swl_subset_bone_duplicate'))
+    end
+    local confirmed=tImGui.Checkbox(tLang.L('swl_subset_bone_confirm'),tool.confirmed)
+    if confirmed~=tool.confirmed then tool.confirmed=confirmed end
+    local canApply=hasWeights and trimmed~='' and not duplicate and tool.confirmed
+    tImGui.BeginDisabled(not canApply)
+    if tImGui.Button(tLang.L('swl_subset_bone_apply')..'##swlSubsetBoneApply') then
+        swlApplySubsetBoneAssignment(tool,bones,metrics,hasWeights)
+    end
+    tImGui.EndDisabled()
+    showRollbackControls('swlSubsetBoneRevert')
+end
+
 local function showPanel()
     local _, screenH = mbm.getRealSizeScreen()
     tImGui.SetNextWindowPos({x=0,y=22}, tImGui.Flags('ImGuiCond_Once'))
@@ -10993,6 +11186,11 @@ local function showPanel()
             if openWorkspaceNode('bone_editor',tLang.L('swl_bone_editor_workspace'),
                     '##swlBoneEditorWorkspace') then
                 showBoneEditor()
+                tImGui.TreePop()
+            end
+            if openWorkspaceNode('subset_bone',tLang.L('swl_subset_bone_workspace'),
+                    '##swlSubsetBoneWorkspace') then
+                swlShowSubsetBoneAssignment()
                 tImGui.TreePop()
             end
             if openWorkspaceNode('bind',tLang.L('swl_bind_pose_contract'),'##swlBindPoseContract') then
