@@ -54,6 +54,7 @@ namespace mbm
     namespace skeletal
     {
         struct CANONICAL_PARITY_ASSET;
+        struct CANONICAL_WEIGHTS;
         API_IMPL bool copyCanonicalParityAsset(const MESH_MBM_DEBUG &mesh,
                                                CANONICAL_PARITY_ASSET &out) noexcept;
     }
@@ -712,6 +713,12 @@ namespace mbm
                                                const char **boneName1, float *weight1,
                                                const char **boneName2, float *weight2,
                                                const char **boneName3, float *weight3) const noexcept;
+        API_IMPL bool getSkeletalWeightProfileVertexWeight(uint32_t profileIndex,
+                                                            uint32_t vertexIndex,
+                                                            const char **boneName0, float *weight0,
+                                                            const char **boneName1, float *weight1,
+                                                            const char **boneName2, float *weight2,
+                                                            const char **boneName3, float *weight3) const noexcept;
         // Creates complete frame-zero type-42 weights rigidly bound to one existing bone.
         API_IMPL bool initializeSkeletalVertexWeights(const uint32_t boneIndex,
                                                        uint32_t *vertexCountOut,
@@ -725,6 +732,18 @@ namespace mbm
                                             char *errorOut, const int errorOutLen);
         API_IMPL bool hasSkeletalVertexWeights() const noexcept;
         API_IMPL uint32_t getTotalSkeletalWeightBones() const noexcept;
+        // Alternate instant-switch profiles share the same bind geometry and skeleton. Profile 0
+        // is always the canonical type-42 weights; additional profiles are serialized as an
+        // optional v11 section and are selected per runtime MESH instance.
+        API_IMPL uint32_t getTotalSkeletalWeightProfiles() const noexcept;
+        API_IMPL const char *getSkeletalWeightProfileName(uint32_t index) const noexcept;
+        API_IMPL bool addSkeletalWeightProfile(const char *name, uint32_t *newIndexOut,
+                                               char *errorOut, int errorOutLen);
+        API_IMPL bool removeSkeletalWeightProfile(uint32_t index, char *errorOut, int errorOutLen);
+        API_IMPL bool setSkeletalWeightProfileVerticesBatch(uint32_t profileIndex,
+                                                            const SKELETAL_VERTEX_WEIGHT_EDIT *edits,
+                                                            uint32_t editCount,
+                                                            char *errorOut, int errorOutLen);
         // Rigid/articulated animation authoring data. The storage remains PIMPL-owned; these
         // narrow operations are the editor-facing API and are also suitable for Lua bindings.
         API_IMPL uint32_t getTotalArticulatedParts() const noexcept;
@@ -940,6 +959,8 @@ namespace mbm
         bool finishLoadFromIntermediate(MESH_LOAD_INTERMEDIATE_V11 &in, const char *fileNamePath);
         uint32_t getPreparedSkeletalPaletteSize(SKELETAL_SHADER_METHOD method) const noexcept;
         bool supportsGpuSkeletalPath(SKELETAL_SHADER_METHOD method) const noexcept;
+        bool supportsGpuSkeletalWeightProfile(uint32_t index,
+                                              SKELETAL_SHADER_METHOD method) const noexcept;
         void resolveSkeletalSkinningMethod(SKELETAL_ANIMATION_PLAYER &player) const noexcept;
         void getSkeletalSkinningReport(SKELETAL_SHADER_METHOD method, const char **status,
                                        uint32_t *requiredBoneCount,
@@ -968,6 +989,7 @@ namespace mbm
                                const uint32_t indexFrame, BUFFER_MESH &dynamicBuffer,
                                std::vector<VEC3> &positions, std::vector<VEC3> &normals,
                                std::vector<VEC2> &uvs, bool &initialized,
+                               const skeletal::CANONICAL_WEIGHTS *weights,
                                const SHADER *pShader,
                                const RENDERIZABLE *renderizableOwner = nullptr) const;
         uint32_t getTotalSkeletalAnimations() const noexcept;
@@ -1054,6 +1076,13 @@ namespace mbm
                                         float weight, bool additive) const;
         bool renderSkeletal(const SKELETAL_ANIMATION_PLAYER &player, uint32_t indexFrame,
                             const SHADER *shader, const RENDERIZABLE *owner);
+        bool renderSkeletalWeightProfile(const SKELETAL_ANIMATION_PLAYER &player,
+                                         uint32_t indexFrame, uint32_t profileIndex,
+                                         BUFFER_MESH &profileBuffer, const SHADER *shader,
+                                         const RENDERIZABLE *owner);
+        uint32_t getTotalSkeletalWeightProfiles() const noexcept;
+        const char *getSkeletalWeightProfileName(uint32_t index) const noexcept;
+        const skeletal::CANONICAL_WEIGHTS *getSkeletalWeightProfile(uint32_t index) const noexcept;
 
         struct Impl;
         std::unique_ptr<Impl> impl;

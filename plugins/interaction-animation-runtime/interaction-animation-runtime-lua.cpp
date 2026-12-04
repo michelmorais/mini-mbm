@@ -94,6 +94,7 @@ struct EVENT
     std::string onTrue;
     std::string onFalse;
     std::string playAs = "base";
+    std::string weightProfile;
     double layerWeight = 1.0;
     std::string transition = "instant";
     ACTION action = ACTION::NOTIFY;
@@ -126,6 +127,7 @@ struct ACTOR_DEFINITION
     std::string name;
     std::string kind = "mesh";
     std::string clipKey;
+    std::string weightProfile = "default";
     TRANSFORM base;
 };
 
@@ -343,6 +345,19 @@ bool isLiveMesh(const mbm::MESH *mesh) noexcept
     return mesh != nullptr && mbm::RENDERIZABLE::isAlive(mesh);
 }
 
+bool applyWeightProfile(mbm::MESH *mesh, const std::string &requested)
+{
+    if (!isLiveMesh(mesh)) return false;
+    const uint32_t total = mesh->getTotalSkeletalWeightProfiles();
+    if (total == 0) return requested.empty() || requested == "default";
+    for (uint32_t index = 0; index < total; ++index)
+    {
+        const char *name = mesh->getSkeletalWeightProfileName(index);
+        if (name && requested == name) return mesh->setSkeletalWeightProfile(index);
+    }
+    return false;
+}
+
 TRANSFORM readTransform(const mbm::MESH *mesh)
 {
     const mbm::VEC3 &position = mesh->getPosition();
@@ -399,7 +414,7 @@ class INTERACTION_INSTANCE
 
     void initializeAxes();
     void playClip(ACTOR_INSTANCE &actor, const std::string &key, const std::string &playAs,
-                  double layerWeight);
+                  double layerWeight, const std::string &weightProfile);
     void stopClip(ACTOR_INSTANCE &actor, const std::string &key, const std::string &playAs);
     void stopAllClips(ACTOR_INSTANCE &actor);
     void pauseAllClips(ACTOR_INSTANCE &actor);
@@ -462,7 +477,8 @@ void INTERACTION_INSTANCE::selectTimeline(const EVENT &event, const std::size_t 
 }
 
 void INTERACTION_INSTANCE::playClip(ACTOR_INSTANCE &actor, const std::string &key,
-                                    const std::string &playAs, const double layerWeight)
+                                    const std::string &playAs, const double layerWeight,
+                                    const std::string &weightProfile)
 {
     if (!isLiveMesh(actor.mesh)) return;
     const std::size_t separator = key.find(':');
@@ -483,6 +499,7 @@ void INTERACTION_INSTANCE::playClip(ACTOR_INSTANCE &actor, const std::string &ke
     }
     else if (kind == "skeletal")
     {
+        if (!weightProfile.empty() && !applyWeightProfile(actor.mesh, weightProfile)) return;
         const bool layer = playAs == "absolute" || playAs == "additive";
         if (layer)
         {
@@ -772,7 +789,8 @@ void INTERACTION_INSTANCE::processEvents(const double previousTime, const double
                 if (found != actorIndex.end())
                 {
                     if (event.action == ACTION::PLAY)
-                        playClip(actors[found->second], event.clipKey, event.playAs, event.layerWeight);
+                        playClip(actors[found->second], event.clipKey, event.playAs,
+                                 event.layerWeight, event.weightProfile);
                     else if (event.action == ACTION::STOP)
                         stopClip(actors[found->second], event.clipKey, event.playAs);
                     else
@@ -809,6 +827,7 @@ void INTERACTION_INSTANCE::callCallback(const int reference, const EVENT *event,
         lua_pushstring(lua, event->target.c_str()); lua_setfield(lua, -2, "target");
         lua_pushstring(lua, event->clipKey.c_str()); lua_setfield(lua, -2, "clipKey");
         lua_pushstring(lua, event->playAs.c_str()); lua_setfield(lua, -2, "playAs");
+        lua_pushstring(lua, event->weightProfile.c_str()); lua_setfield(lua, -2, "weightProfile");
         pushLuaNumber(lua, event->layerWeight); lua_setfield(lua, -2, "layerWeight");
         lua_pushstring(lua, event->transition.c_str()); lua_setfield(lua, -2, "transition");
         pushLuaNumber(lua, event->transitionStart); lua_setfield(lua, -2, "transitionStart");
@@ -912,7 +931,8 @@ void INTERACTION_INSTANCE::resetInstance()
     {
         std::string key = actor.definition.clipKey;
         if (actor.definition.id == definition.clockActor) key = definition.clockKey;
-        if (!key.empty()) playClip(actor, key, "base", 1.0);
+        applyWeightProfile(actor.mesh, actor.definition.weightProfile);
+        if (!key.empty()) playClip(actor, key, "base", 1.0, "");
     }
     processEvents(-0.0001, 0.0, true);
     applyTransforms();
@@ -1227,6 +1247,7 @@ void parseEvent(lua_State *lua, const int table, const double duration, EVENT &e
     event.target = stringField(lua, table, "target");
     event.clipKey = stringField(lua, table, "clipKey");
     event.playAs = stringField(lua, table, "playAs", "base");
+    event.weightProfile = stringField(lua, table, "weightProfile");
     event.layerWeight = numberField(lua, table, "layerWeight", 1.0);
     event.transition = stringField(lua, table, "transition", "instant");
     event.time = numberField(lua, table, "time", 0.0);
@@ -1321,6 +1342,7 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
             actor.name = stringField(lua, actorTable, "name", id.c_str());
             actor.kind = stringField(lua, actorTable, "kind", "mesh");
             actor.clipKey = stringField(lua, actorTable, "clipKey");
+            actor.weightProfile = stringField(lua, actorTable, "weightProfile", "default");
             actor.base = transformField(lua, actorTable, "base", actor.base);
             if (actor.kind != "mesh" && actor.kind != "placeholder")
                 luaL_error(lua, "Interaction actor '%s' has an invalid kind", actor.id.c_str());
@@ -1345,6 +1367,7 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
             actor.name = stringField(lua, -1, "name", id.c_str());
             actor.kind = stringField(lua, -1, "kind", "mesh");
             actor.clipKey = stringField(lua, -1, "clipKey");
+            actor.weightProfile = stringField(lua, -1, "weightProfile", "default");
             actor.base = transformField(lua, -1, "base", actor.base);
             if (actor.kind != "mesh" && actor.kind != "placeholder")
                 luaL_error(lua, "Interaction actor '%s' has an invalid kind", actor.id.c_str());
@@ -1478,6 +1501,13 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
                 luaL_error(lua, "Interaction event '%s' has no animation clip", event.id.c_str());
             if (event.playAs != "base" && event.playAs != "absolute" && event.playAs != "additive")
                 luaL_error(lua, "Interaction event '%s' has an invalid playAs mode", event.id.c_str());
+            if (!event.weightProfile.empty())
+            {
+                const std::size_t separator = event.clipKey.find(':');
+                if (separator == std::string::npos || event.clipKey.substr(0, separator) != "skeletal")
+                    luaL_error(lua, "Interaction event '%s' uses a weight profile for a non-skeletal clip",
+                               event.id.c_str());
+            }
             if (event.playAs != "base")
             {
                 const std::size_t separator = event.clipKey.find(':');
@@ -1757,6 +1787,14 @@ int onStartInteractionLua(lua_State *lua)
             return luaL_error(lua, "Missing interaction actor binding: %s", missingActor.c_str());
         }
         TRANSFORM base = readTransform(mesh);
+        if (!applyWeightProfile(mesh, actorDefinition.weightProfile))
+        {
+            const std::string profile = actorDefinition.weightProfile;
+            delete instance;
+            lua_pop(lua, 1);
+            return luaL_error(lua, "Interaction actor '%s' does not provide skeletal weight profile '%s'",
+                              actorDefinition.id.c_str(), profile.c_str());
+        }
         instance->actors.push_back({actorDefinition, mesh, base, base, base, objectReference, {}});
         instance->actorIndex[actorDefinition.id] = instance->actors.size() - 1;
     }

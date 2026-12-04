@@ -93,6 +93,7 @@ enum SECTION_TYPE : uint16_t
     SECTION_AUTOPLAY_ANIMATION = 44,
     SECTION_FACIAL_TARGETS     = 45, // dense frame-0 morph targets
     SECTION_FACIAL_CLIPS       = 46, // sampled target weights
+    SECTION_SKELETAL_WEIGHT_PROFILES = 48, // optional alternate per-instance weight profiles
 };
 ```
 
@@ -134,21 +135,25 @@ representation.
 
 ### Canonical skeletal-runtime section types
 
-The following values are present in `SECTION_TYPE`; all four have explicit read/validate support
-in both real loaders, `MESH_MBM_DEBUG::saveV11` round-trips canonical data, and the FBX importer
-produces them:
+The following values are present in `SECTION_TYPE`; all five have explicit read/validate support
+in both real loaders and `MESH_MBM_DEBUG::saveV11` round-trips them. The FBX importer produces the
+first four canonical sections; profiles are authored from the validated type-42 weights through the
+Mesh Debug API:
 
 ```cpp
-SECTION_SKELETAL_SKELETON  = 41,
-SECTION_SKELETAL_WEIGHTS   = 42,
-SECTION_SKELETAL_ANIMATION = 43,
-SECTION_SKELETAL_SOCKETS   = 47,
+SECTION_SKELETAL_SKELETON        = 41,
+SECTION_SKELETAL_WEIGHTS         = 42,
+SECTION_SKELETAL_ANIMATION       = 43,
+SECTION_SKELETAL_SOCKETS         = 47,
+SECTION_SKELETAL_WEIGHT_PROFILES = 48,
 ```
 
 The skeleton section currently writes version 3 (versions 1 and 2 remain explicitly readable);
-weights and animation remain version 1. Sockets are an optional version-1 section consumed by
-attachment queries. Older meshes without type 47 remain unchanged; a runtime that does not know
-type 47 rejects a new socket-bearing file.
+weights, animation, sockets, and weight profiles remain version 1. Sockets are an optional section
+consumed by attachment queries. Weight profiles are optional alternate frame-zero weight sets;
+profile zero is always the canonical type-42 data and profiles are selected per runtime instance.
+Older meshes without type 47 or 48 remain unchanged; a runtime that does not know one of those
+sections rejects a file carrying it.
 
 ## 5. Variable-length strings — replacing fixed char buffers
 
@@ -701,6 +706,27 @@ repeat socketCount times:
 Socket IDs and names are unique within the section. `boneId` must identify a bone in the same
 skeleton. The local transform is evaluated as `socketLocal * boneGlobal` using the engine's
 row-vector convention. Sockets do not add skinning weights or animation tracks.
+
+### `SECTION_SKELETAL_WEIGHT_PROFILES = 48`, version 1
+
+```text
+uint64 skeletonId
+uint32 profileCount
+repeat profileCount times:
+    string name                  // required; unique within this section
+    uint64 skeletonId             // must match the section skeleton
+    uint32 frameIndex             // v1 requires 0
+    uint32 vertexCount            // must equal type-42 frame-0 vertexCount
+    uint32 paletteCount           // 0..65535
+    uint64 paletteBoneId[paletteCount]
+    repeat vertexCount times:
+        uint16 paletteIndex[4]    // 0xFFFF = unused
+        float32 weight[4]
+```
+
+Each profile has the same validation rules as type 42. The default type-42 weights are not
+duplicated in this section. A non-default profile currently uses the per-instance CPU reference
+path; this is a deliberate first step so the shared GPU vertex stream remains immutable.
 
 ### `SECTION_AUTOPLAY_ANIMATION = 44`, version 1
 

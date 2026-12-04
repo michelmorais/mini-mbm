@@ -121,6 +121,7 @@ namespace mbm
         std::vector<ARTICULATED_CLIP_DATA> articulatedClips;
         skeletal::CANONICAL_SKELETON canonicalSkeleton;
         skeletal::CANONICAL_WEIGHTS canonicalWeights;
+        std::vector<skeletal::CANONICAL_WEIGHT_PROFILE> skeletalWeightProfiles;
         skeletal::CANONICAL_ANIMATIONS canonicalAnimations;
         skeletal::CANONICAL_SOCKETS canonicalSockets;
         facial::ASSET facialAsset;
@@ -128,6 +129,7 @@ namespace mbm
         std::shared_ptr<const normal_map::ASSET_FRAMES> normalMapFrames;
         normal_map::MATERIAL_SETTINGS_MAP normalMapMaterials;
         skeletal::GPU_SKINNING_INPUT gpuSkinningInput;
+        std::vector<skeletal::GPU_SKINNING_INPUT> gpuWeightProfileInputs;
         std::vector<VEC3> skeletalBindPositions;
         std::vector<VEC3> skeletalBindNormals;
         std::vector<VEC2> skeletalBindUvs;
@@ -163,6 +165,7 @@ namespace mbm
         void *extraInfo;
         skeletal::CANONICAL_SKELETON canonicalSkeleton;
         skeletal::CANONICAL_WEIGHTS canonicalWeights;
+        std::vector<skeletal::CANONICAL_WEIGHT_PROFILE> skeletalWeightProfiles;
         skeletal::CANONICAL_ANIMATIONS canonicalAnimations;
         skeletal::CANONICAL_SOCKETS canonicalSockets;
         facial::ASSET facialAsset;

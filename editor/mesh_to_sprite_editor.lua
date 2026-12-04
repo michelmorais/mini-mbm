@@ -57,6 +57,15 @@ local function selectAnimation(resetStatic)
                 duration=clip.duration
                 p.cycle=clip.loop==true
                 if p.kind=='articulated' then duration=duration/math.max(0.0001,math.abs(clip.speed)) end
+                if p.kind=='skeletal' and p.skeletalPlayAs=='additive' then
+                    for _,baseClip in ipairs(a.skeletal) do
+                        if baseClip.name==p.skeletalBaseClip then
+                            duration=math.max(duration,baseClip.duration)
+                            p.cycle=p.cycle and baseClip.loop==true
+                            break
+                        end
+                    end
+                end
             end
         end
     end
@@ -71,6 +80,8 @@ function E.loadSource(path,restore)
     C.release(E)
     E.animation=a
     local p=E.project; p.source=path
+    local profileOk,profileName=A.applyWeightProfile(a,p.weightProfile or 'default')
+    if profileOk then p.weightProfile=profileName or 'default' end
     if restore and p.signature~='' and p.signature~=signature then E.message=L('source_changed')
     else E.message=L('loaded') end
     p.signature=signature
@@ -277,19 +288,91 @@ function UI.options()
                 if changed then
                     local kind=kinds[index]
                     if kind=='none' or #E.animation[kind]>0 then
-                        p.kind=kind; p.clip=kind=='none' and '' or E.animation[kind][1].name; selectAnimation()
+                        p.kind=kind; p.clip=kind=='none' and '' or E.animation[kind][1].name
+                        if kind=='skeletal' then
+                            p.skeletalPlayAs='base'
+                            p.skeletalBaseClip=E.animation.skeletal[1] and E.animation.skeletal[1].name or ''
+                        else
+                            p.skeletalPlayAs='base'
+                            p.skeletalBaseClip=''
+                        end
+                        selectAnimation()
                     else E.message=L('no_clips') end
                 end
                 if p.kind~='none' then
                     names={}; index=0
                     for i,c in ipairs(E.animation[p.kind]) do names[i]=c.name; if c.name==p.clip then index=i end end
                     changed,index=combo('clip',index,names)
-                    if changed then p.clip=names[index]; selectAnimation() end
+                    if changed then
+                        p.clip=names[index]
+                        if p.kind=='skeletal' and p.skeletalPlayAs=='additive' and
+                                p.skeletalBaseClip==p.clip then
+                            local replacement
+                            for _,candidate in ipairs(E.animation.skeletal) do
+                                if candidate.name~=p.clip then replacement=candidate.name; break end
+                            end
+                            if replacement then p.skeletalBaseClip=replacement
+                            else
+                                p.skeletalPlayAs='base'
+                                E.message=L('skeletal_base_clip_must_differ')
+                            end
+                        end
+                        selectAnimation()
+                    end
                     if p.kind=='skeletal' then
+                        local playModes={L('skeletal_base'),L('skeletal_additive')}
+                        local playModeIndex=p.skeletalPlayAs=='additive' and 2 or 1
+                        local modeChanged,nextMode=combo('skeletal_mode',playModeIndex,playModes)
+                        if modeChanged then
+                            p.skeletalPlayAs=nextMode==2 and 'additive' or 'base'
+                            if p.skeletalPlayAs=='additive' and p.skeletalBaseClip==p.clip then
+                                local replacement
+                                for _,candidate in ipairs(E.animation.skeletal) do
+                                    if candidate.name~=p.clip then
+                                        replacement=candidate.name; break
+                                    end
+                                end
+                                if replacement then
+                                    p.skeletalBaseClip=replacement
+                                else
+                                    p.skeletalPlayAs='base'
+                                    E.message=L('skeletal_base_clip_must_differ')
+                                end
+                            end
+                            selectAnimation()
+                        end
+                        if p.skeletalPlayAs=='additive' then
+                            local baseNames={}
+                            for _,candidate in ipairs(E.animation.skeletal) do
+                                baseNames[#baseNames+1]=candidate.name
+                            end
+                            local baseIndex=1
+                            for i,name in ipairs(baseNames) do
+                                if name==p.skeletalBaseClip then baseIndex=i end
+                            end
+                            local baseChanged,nextBase=combo('skeletal_base_clip',baseIndex,baseNames)
+                            if baseChanged then
+                                p.skeletalBaseClip=baseNames[nextBase] or ''
+                                selectAnimation()
+                            end
+                            if p.skeletalBaseClip==p.clip then
+                                tImGui.TextWrapped(L('skeletal_base_clip_must_differ'))
+                            end
+                        end
                         local methods={'auto','lbs','dqs'}; local si=1
                         for i,k in ipairs(methods) do if k==p.skinning then si=i end end
                         local sc,sn=combo('skinning',si,methods)
                         if sc then p.skinning=methods[sn]; change() end
+                        local profileNames=E.animation.weightProfiles or {'default'}
+                        local profileIndex=1
+                        for i,name in ipairs(profileNames) do
+                            if name==p.weightProfile then profileIndex=i end
+                        end
+                        local profileChanged,nextProfile=combo('weight_profile',profileIndex,profileNames)
+                        if profileChanged then
+                            p.weightProfile=profileNames[nextProfile] or 'default'
+                            change()
+                        end
                     end
                 end
                 number('start',p,'start',false,0,36000)

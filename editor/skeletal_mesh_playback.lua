@@ -22,6 +22,7 @@
 
 -- Read-only runtime preview. Cache authored clip names until the Mesh Debug object changes.
 local M = {}
+local WeightProfiles = require 'skeletal_weight_profiles'
 
 local function drawExecutionReport(preview, ready, call)
     if not preview then return end
@@ -50,7 +51,16 @@ function M.draw(entry, data, preview, ready, call, onEdit)
     drawExecutionReport(preview, ready, call)
     local state = entry.skeletalPlayback
     if not state or state.data ~= data then
-        state = {data = data, clips = {}, selected = 1, mode = 1, weight = 0.5}
+        state = {
+            data = data,
+            clips = {},
+            selected = 1,
+            mode = 1,
+            weight = 0.5,
+            weightProfiles = {},
+            weightProfileSelected = 1,
+            profilePreview = nil,
+        }
         entry.skeletalPlayback = state
         local ok, clips = call(function() return data:getSkeletalAnimationReport() end)
         if ok and type(clips) == 'table' then
@@ -61,6 +71,25 @@ function M.draw(entry, data, preview, ready, call, onEdit)
             end
         end
     end
+
+    if preview and type(preview.getTotalSkeletalWeightProfiles) == 'function' and
+            (state.profilePreview ~= preview or #state.weightProfiles == 0) then
+        local okProfiles, profileNames = call(function()
+            return WeightProfiles.getRuntimeNames(preview, tLang.L('swl_weight_profile_default'))
+        end)
+        if okProfiles and type(profileNames) == 'table' and #profileNames > 0 then
+            state.weightProfiles = profileNames
+            state.weightProfileSelected = math.max(1, math.min(
+                state.weightProfileSelected or 1, #profileNames))
+            if state.profilePreview ~= preview then
+                state.profilePreview = preview
+                call(function()
+                    return preview:setSkeletalWeightProfile(state.weightProfileSelected)
+                end)
+            end
+        end
+    end
+
     if #state.clips == 0 then
         tImGui.TextDisabled(tLang.L('mesh_debug_skeletal_no_clips'))
         return
@@ -84,6 +113,29 @@ function M.draw(entry, data, preview, ready, call, onEdit)
         tImGui.TextDisabled(tLang.L('mesh_debug_skeletal_preview_unavailable'))
         return
     end
+
+    if #state.weightProfiles > 1 then
+        tImGui.BeginDisabled(not ready)
+        tImGui.PushItemWidth(220)
+        local profileChanged, profileSelected = tImGui.Combo(
+            tLang.L('swl_weight_profile') .. '##meshDebugSkeletalProfile',
+            state.weightProfileSelected, state.weightProfiles, -1)
+        tImGui.PopItemWidth()
+        tImGui.EndDisabled()
+        if profileChanged and profileSelected and ready then
+            local ok, applied = call(function()
+                return preview:setSkeletalWeightProfile(profileSelected)
+            end)
+            if ok and applied then
+                state.weightProfileSelected = profileSelected
+            end
+        end
+        tImGui.TextWrapped(tLang.L('swl_animation_weight_profile_help'))
+    elseif #state.weightProfiles == 1 then
+        tImGui.Text(string.format('%s: %s', tLang.L('swl_weight_profile'),
+            state.weightProfiles[1]))
+    end
+
     local function apply(fn)
         local ok, result = call(fn)
         state.failed = not ok or result == false

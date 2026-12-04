@@ -74,6 +74,7 @@ The editor provides:
   an XZ reference plane;
 - attachment graph validation and visualization;
 - a Timeline panel for animated source previews and static-frame offsets;
+- a preview-only skeletal weight profile selector for source mesh animation previews;
 - `Run -> Run attachment preview` and `Run -> Save preview as...`;
 - `File -> Export require` for the runtime module.
 
@@ -188,6 +189,11 @@ local attachments = require "attachments"
 
 The editor preview uses the same exported definition and plugin API in a
 separate engine instance.
+
+The source mesh animation preview may use an alternate skeletal weight profile.
+This selection is editor-only: it is not exported and does not change the
+attachment runtime definition. At runtime, the game selects the desired weight
+profile on the source mesh instance before composing base and additive clips.
 
 ## Definition format
 

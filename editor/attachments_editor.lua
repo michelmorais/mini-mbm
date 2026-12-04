@@ -28,6 +28,7 @@
 tImGui = require 'ImGui'
 tUtil = require 'editor_utils'
 tRuntimeExport = require 'attachments_runtime_export'
+local WeightProfiles = require 'skeletal_weight_profiles'
 
 local function vector(x, y, z)
     return {x = x or 0, y = y or 0, z = z or 0}
@@ -143,6 +144,7 @@ local S = {
         articulatedPartCatalog = {},
         articulatedPartPickGeometry = nil,
         animationClips = {}, selectedAnimation = 1, activeAnimation = '', animationPaused = false,
+        weightProfiles = {'default'}, weightProfileSelected = 1,
         frameStart = 1,
         selectionAnimation = nil},
     targets = {newTargetState()},
@@ -893,6 +895,8 @@ local function destroyRoleObject(role)
         entry.selectedAnimation = 1
         entry.activeAnimation = ''
         entry.animationPaused = false
+        entry.weightProfiles = {'default'}
+        entry.weightProfileSelected = 1
         entry.selectionAnimation = nil
     end
 end
@@ -951,6 +955,37 @@ end
 
 local function sourceUsesFrameAnimation()
     return S.definition.sourceType == 'frame'
+end
+
+local function refreshSourceWeightProfiles()
+    local source = S.source
+    source.weightProfiles = {tLang.L('swl_weight_profile_default')}
+    source.weightProfileSelected = 1
+    if sourceUsesFrameAnimation() or sourceUsesArticulatedAnimation() or
+            not source.object or not source.meshLoaded then
+        return
+    end
+    local ok, names = dpCall(function()
+        return WeightProfiles.getRuntimeNames(source.object, tLang.L('swl_weight_profile_default'))
+    end)
+    if ok and type(names) == 'table' and #names > 0 then source.weightProfiles = names end
+end
+
+local function applySourceWeightProfile(index)
+    local source = S.source
+    if not source.object or not source.meshLoaded or sourceUsesFrameAnimation() or
+            sourceUsesArticulatedAnimation() then
+        return false
+    end
+    local ok, applied = dpCall(function()
+        return source.object:setSkeletalWeightProfile(index)
+    end)
+    if ok and applied then
+        source.weightProfileSelected = index
+        S.dirtyPreview = true
+        return true
+    end
+    return false
 end
 
 local function selectedSourceAnimationName()
@@ -1252,6 +1287,7 @@ local function loadRoleMesh(role, path)
             end
         end
         refreshSourceAnimationCatalog()
+        refreshSourceWeightProfiles()
         refreshSourceSocketCatalog()
         refreshSourceArticulatedPartCatalog()
         if S.definition.sourceType == 'bone' then prepareSourceSkeleton() end
@@ -3703,6 +3739,10 @@ end
 local function showSourceAnimationControls()
     local source = S.source
     if not source.meshLoaded then return end
+
+    local hasWeightProfileCombo = not sourceUsesFrameAnimation() and
+        not sourceUsesArticulatedAnimation() and #source.weightProfiles > 1
+
     if #source.animationClips == 0 then
         tImGui.TextWrapped(L('no_source_animations'))
         return
@@ -3718,6 +3758,29 @@ local function showSourceAnimationControls()
         end
     end
     showTooltip(L('animation_clip_tooltip'))
+    if hasWeightProfileCombo then
+        local contentRight = tImGui.GetCursorPosX() + tImGui.GetContentRegionAvail().x
+        local profileLabel = L('weight_profile_preview')
+        local labelWidth = tImGui.CalcTextSize(profileLabel).x
+        local profileWidth = 210
+        local groupWidth = labelWidth + 8 + profileWidth
+        tImGui.SameLine()
+        local lineStart = tImGui.GetCursorPosX()
+        local available = math.max(0, contentRight - lineStart)
+        if available < groupWidth then
+            profileWidth = math.max(100, available - labelWidth - 8)
+            groupWidth = labelWidth + 8 + profileWidth
+        end
+        tImGui.SetCursorPosX(math.max(lineStart, contentRight - groupWidth))
+        tImGui.Text(profileLabel)
+        tImGui.SameLine()
+        tImGui.SetNextItemWidth(profileWidth)
+        local profileChanged, profileSelected = tImGui.Combo(
+            '##att_weight_profile_preview', source.weightProfileSelected,
+            source.weightProfiles)
+        if profileChanged and profileSelected then applySourceWeightProfile(profileSelected) end
+        showTooltip(L('weight_profile_preview_tooltip') .. '\n' .. L('weight_profile_preview_help'))
+    end
     if tImGui.Button(L('play_animation') .. '##att_source_animation_play') then
         playSourceAnimation()
     end
@@ -4034,6 +4097,7 @@ local function showAttachment()
                 setBoneSelectionMode(false)
             end
             refreshSourceAnimationCatalog()
+            refreshSourceWeightProfiles()
             if S.definition.sourceType == 'frame' then
                 S.definition.frameAnimation = S.source.animationClips[1] or ''
                 if S.definition.frameAnimation ~= '' then

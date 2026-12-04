@@ -120,6 +120,10 @@ class MESH : public RENDERIZABLE, public ANIMATION_MANAGER
     API_IMPL uint32_t getTotalSkeletalAnimations() const noexcept;
     API_IMPL const char *getSkeletalAnimationName(uint32_t index) const noexcept;
     API_IMPL bool getSkeletalAnimationDuration(uint32_t index, float *duration) const noexcept;
+    API_IMPL uint32_t getTotalSkeletalWeightProfiles() const noexcept;
+    API_IMPL const char *getSkeletalWeightProfileName(uint32_t index) const noexcept;
+    API_IMPL bool setSkeletalWeightProfile(uint32_t index) noexcept;
+    API_IMPL uint32_t getSkeletalWeightProfile() const noexcept;
     API_IMPL bool setSkeletalSkinningMethod(SKELETAL_SHADER_METHOD method) noexcept;
     API_IMPL SKELETAL_SHADER_METHOD getSkeletalSkinningMethod() const noexcept;
     API_IMPL SKELETAL_SHADER_METHOD getResolvedSkeletalSkinningMethod() const noexcept;
@@ -218,8 +222,11 @@ class MESH : public RENDERIZABLE, public ANIMATION_MANAGER
     void                     detachSkeletalPoseSharingFollowers() noexcept;
     bool                     renderCpuSkeletal(const SKELETAL_ANIMATION_PLAYER &player,
                                                uint32_t frameIndex, SHADER *shader);
+    bool                     renderGpuSkeletalProfile(const SKELETAL_ANIMATION_PLAYER &player,
+                                                      uint32_t frameIndex, SHADER *shader);
     void                     releaseCpuSkeletalRenderState() noexcept;
     MESH_MBM *               mesh;
+    uint32_t                 skeletalWeightProfileIndex;
     std::unique_ptr<MESH_MBM> editorPreviewMesh;
     SKELETAL_POSE_SHARING_STATE *skeletalPoseSharingState;
     CPU_SKELETAL_RENDER_STATE *cpuSkeletalRenderState;

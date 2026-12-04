@@ -30,6 +30,7 @@ The `Interaction actors` window allows the user to:
 - mark one actor as the anchor;
 - choose whether an actor can be selected by clicking in the viewport;
 - choose the actor and animation used by the master clock;
+- select an alternate skeletal weight profile for each loaded mesh actor;
 - edit base-pose position, rotation and scale;
 - switch between `Move` and `Rotate` modes.
 
@@ -140,6 +141,7 @@ interactionProject = {
         actor2 = {
             path = "meshes/character.msh",
             clipKey = "skeletal:idle",
+            weightProfile = "default",
             base = {
                 x = 100, y = 0, z = 0,
                 rx = 0, ry = 0, rz = 0,
@@ -158,7 +160,8 @@ interactionProject = {
             target = "actor2",
             clipKey = "skeletal:reaction",
             playAs = "absolute",
-            layerWeight = 0.65
+            layerWeight = 0.65,
+            weightProfile = "Head_fall"
         }
     }
 }
@@ -170,6 +173,10 @@ rendered by the runtime.
 
 `previewSize` is used only by the editor to size the placeholder cube; it does
 not participate in runtime interaction.
+
+For skeletal `play` events, `weightProfile` is optional. When omitted, the
+current profile is preserved. When present, it names the profile selected on
+the target mesh before the clip starts.
 
 The editor may also write `baseReference` to preserve pose references at time
 zero. Runtime objects are not saved; the project stores paths, clips, transforms
@@ -349,7 +356,11 @@ static animation made from a mesh frame range.
 For `skeletal` clips, `playAs` can be `base`, `absolute` or `additive`.
 `base` controls the main player. The other modes use the temporary skeletal
 layer and require an active base clip. In those modes, `layerWeight` controls
-the layer weight between `0` and `1`.
+the layer weight between `0` and `1`. A skeletal `play` event also exposes a
+weight profile selector. `Keep current` leaves the active profile unchanged;
+choosing a named profile switches that mesh instance before the clip starts.
+This makes it possible to keep a character on `default` for locomotion and
+switch to a profile such as `Head_fall` only for a detached-part event.
 
 `facial` clips use an independent facial player and can play together with
 skeletal or articulated clips. A mesh has one active facial clip; a new facial

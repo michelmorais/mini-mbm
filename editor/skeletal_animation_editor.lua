@@ -29,6 +29,7 @@ tAnimationImport = require "skeletal_animation_import"
 tTutorials = require "skeletal_animation_tutorials"
 tTutorialAssets = require "skeletal_animation_tutorial_assets"
 tSkeletalVisual = require "skeletal_animation_visual"
+tWeightProfiles = require "skeletal_weight_profiles"
 tSocketAuthoring = require "skeletal_socket_authoring"
 tArticulatedConversion = require "skeletal_articulated_conversion"
 
@@ -47,7 +48,8 @@ local state = {
         absoluteLayerDuration=0, absoluteLayerWeight=0.5, absoluteLayerActive=false,
         absoluteLayerFadeDuration=0.25, absoluteLayerMode=1, absoluteLayerPaused=false, speed=1,
         layerMaskWeights={},layerMaskSelected=1,layerMaskDescendants=true,
-        layerMaskShowSkeleton=false,runtimePose=nil,previewX=0},
+        layerMaskShowSkeleton=false,runtimePose=nil,previewX=0,
+        weightProfiles={},weightProfileSelected=1},
     runtimeLight={enabled=false,
         ambientColor={r=0.16,g=0.16,b=0.2,a=1},
         directionalColor={r=1,g=0.96,b=0.88,a=1},
@@ -219,6 +221,8 @@ local state = {
         globalNormalSmoothConfirmed=false,globalNormalSmoothMarkers=nil,
         exactSeamPositionAudit=nil,exactSeamPositionMarkers=nil,
         weightHealthSummary=nil,weightHealthSeamConfirmed=false,
+        weightProfileNames={},weightProfileTotal=-1,weightProfileSelected=1,
+        weightProfileNewName='profile',weightProfileRemoveConfirmed=false,
         cursorLastX=nil,cursorLastY=nil,cursorLastUpdate=0,cursorPendingX=nil,cursorPendingY=nil,
         heatmapIndexed=false,strength=0.25,falloffMode=2,operationMode=1,
         rigidCoreRatio=0.6,
@@ -290,9 +294,11 @@ local showItemTooltip
 local function safeCall(fn)
     local result = table.pack(pcall(fn))
     if not result[1] then
-        state.status = tostring(result[2])
+        local message=tostring(result[2])
+        state.status = message
         state.statusError = true
         state.statusChanged = false
+        print('[skeletal_animation_editor] '..message)
         return false
     end
     return true, table.unpack(result, 2, result.n)
@@ -302,6 +308,9 @@ local function setStatus(message, isError, isChanged)
     state.status = message
     state.statusError = isError == true
     state.statusChanged = not state.statusError and isChanged == true
+    if state.statusError then
+        print('[skeletal_animation_editor] '..tostring(message))
+    end
 end
 
 local function showHistoryFeedback(message)
@@ -462,6 +471,11 @@ local function clearPaintVisuals()
     state.paint.exactSeamPositionMarkers=nil
     state.paint.weightHealthSummary=nil
     state.paint.weightHealthSeamConfirmed=false
+    state.paint.weightProfileNames={}
+    state.paint.weightProfileTotal=-1
+    state.paint.weightProfileSelected=1
+    state.paint.weightProfileNewName='profile'
+    state.paint.weightProfileRemoveConfirmed=false
     state.paint.inspectorGeometryReport=nil
     state.paint.inspectorGeometryOverlay=nil
     state.paint.inspectorTopologyReport=nil
@@ -2543,7 +2557,8 @@ end
 
 local function vertexWeightForBone(globalIndex,boneName)
     local ok,n1,w1,n2,w2,n3,w3,n4,w4=safeCall(function()
-        return state.meshD:getSkeletalVertexWeight(globalIndex)
+        return tWeightProfiles.getVertexWeight(state.meshD,state.paint.weightProfileSelected,
+            globalIndex)
     end)
     if not ok then return 0,{} end
     local influences={{n1,w1},{n2,w2},{n3,w3},{n4,w4}}
@@ -3153,6 +3168,7 @@ local function rebuildPreview(sourcePath)
     state.runtimePreviewFromMemory=sourcePath~=nil
     state.runtimePreviewMemoryDirty=false
     local playback=state.skeletalPreview
+    local selectedWeightProfile=playback.weightProfileSelected or 1
     playback.clips={}
     playback.selected=1
     playback.duration=0
@@ -3164,6 +3180,8 @@ local function rebuildPreview(sourcePath)
     playback.absoluteLayerActive=false
     playback.absoluteLayerPaused=false
     playback.runtimePose=nil
+    playback.weightProfiles={}
+    playback.weightProfileSelected=1
     sourcePath=sourcePath or state.fileName
     if not sourcePath then return end
     local facialTargetCount=state.facialTargetCount or 0
@@ -3218,6 +3236,22 @@ local function rebuildPreview(sourcePath)
         local total=state.preview:getTotalSkeletalAnimations()
         for index=1,total do
             playback.clips[index]=state.preview:getSkeletalAnimationName(index) or ('Clip '..index)
+        end
+        local profileTotal=state.preview:getTotalSkeletalWeightProfiles()
+        for index=1,profileTotal do
+            playback.weightProfiles[index]=state.preview:getSkeletalWeightProfileName(index) or
+                ('Profile '..index)
+        end
+        if profileTotal>0 then
+            playback.weightProfileSelected=math.max(1,math.min(selectedWeightProfile,profileTotal))
+            if playback.weightProfileSelected>1 then
+                local profileApplied=state.preview:setSkeletalWeightProfile(playback.weightProfileSelected)
+                if state.comparisonPreview then
+                    profileApplied=state.comparisonPreview:setSkeletalWeightProfile(
+                        playback.weightProfileSelected) and profileApplied
+                end
+                if not profileApplied then playback.weightProfileSelected=1 end
+            end
         end
     end
     applyWorkspaceVisibility()
@@ -3635,6 +3669,35 @@ local function showSkeletalPreviewControls()
         showItemTooltip(tLang.L('swl_execution_cpu_note'))
     elseif executionPath=='gpu' then
         showItemTooltip(tLang.L('swl_execution_gpu_note'))
+    end
+    tImGui.BeginDisabled(facialTargetCount>0)
+    if #playback.weightProfiles>1 then
+        tImGui.PushItemWidth(190)
+        local profileChanged,profileSelected=tImGui.Combo(
+            tLang.L('swl_weight_profile'),playback.weightProfileSelected,
+            playback.weightProfiles,-1)
+        tImGui.PopItemWidth()
+        if profileChanged then
+            local profileApplied=state.preview:setSkeletalWeightProfile(profileSelected)
+            if state.comparisonPreview then
+                profileApplied=state.comparisonPreview:setSkeletalWeightProfile(profileSelected) and
+                    profileApplied
+            end
+            if profileApplied then
+                playback.weightProfileSelected=profileSelected
+                setStatus(string.format(tLang.L('swl_weight_profile_changed'),
+                    playback.weightProfiles[profileSelected] or profileSelected),false)
+            end
+        end
+    elseif #playback.weightProfiles==1 then
+        tImGui.Text(string.format('%s: %s',tLang.L('swl_weight_profile'),
+            playback.weightProfiles[1]))
+    else
+        tImGui.TextDisabled(tLang.L('swl_weight_profile_none'))
+    end
+    tImGui.EndDisabled()
+    if facialTargetCount>0 and #playback.weightProfiles>1 then
+        tImGui.TextDisabled(tLang.L('swl_weight_profile_facial_unavailable'))
     end
     if swlHasRuntimeComparison() and state.comparisonPreview then
         local secondaryReport=state.comparisonPreview:getSkeletalSkinningReport()
@@ -4079,7 +4142,8 @@ end
 local function blendedInfluences(globalIndex,targetName,alpha)
     if alpha >= 0.999999 then return {{name=targetName,weight=1}} end
     local ok,n1,w1,n2,w2,n3,w3,n4,w4=safeCall(function()
-        return state.meshD:getSkeletalVertexWeight(globalIndex)
+        return tWeightProfiles.getVertexWeight(state.meshD,state.paint.weightProfileSelected,
+            globalIndex)
     end)
     local byName={}
     if ok then
@@ -4110,7 +4174,8 @@ end
 
 readInfluenceMap=function(globalIndex,respectRestriction)
     local ok,n1,w1,n2,w2,n3,w3,n4,w4=safeCall(function()
-        return state.meshD:getSkeletalVertexWeight(globalIndex)
+        return tWeightProfiles.getVertexWeight(state.meshD,state.paint.weightProfileSelected,
+            globalIndex)
     end)
     local result={}
     if not ok then return result end
@@ -4489,7 +4554,7 @@ local function commitPaintStroke()
             minimumNormalAlignment=minimumNormalAlignment}
     end
     local ok,committed=safeCall(function()
-        return state.meshD:setSkeletalVertexWeightsBatch(edits)
+        return tWeightProfiles.setVerticesBatch(state.meshD,state.paint.weightProfileSelected,edits)
     end)
     if not ok or not committed then
         discardRollbackSnapshot(stroke.snapshot)
@@ -4560,7 +4625,7 @@ local function cleanPaintWeakInfluences(forceCompleteMesh)
     local snapshot=stageRollbackSnapshot('swl_history_clean_weights')
     if not snapshot then setStatus(tLang.L('swl_snapshot_failed'),true); return false end
     local ok,committed=safeCall(function()
-        return state.meshD:setSkeletalVertexWeightsBatch(edits)
+        return tWeightProfiles.setVerticesBatch(state.meshD,state.paint.weightProfileSelected,edits)
     end)
     if not ok or not committed then
         discardRollbackSnapshot(snapshot)
@@ -4611,7 +4676,7 @@ local function limitPaintMaximumInfluences()
     local snapshot=stageRollbackSnapshot('swl_history_limit_influences')
     if not snapshot then setStatus(tLang.L('swl_snapshot_failed'),true); return false end
     local ok,committed=safeCall(function()
-        return state.meshD:setSkeletalVertexWeightsBatch(edits)
+        return tWeightProfiles.setVerticesBatch(state.meshD,state.paint.weightProfileSelected,edits)
     end)
     if not ok or not committed then
         discardRollbackSnapshot(snapshot)
@@ -4870,7 +4935,7 @@ local function synchronizePinnedSeamWeights()
     local snapshot=stageRollbackSnapshot('swl_history_sync_seam_weights')
     if not snapshot then setStatus(tLang.L('swl_snapshot_failed'),true); return false end
     local ok,committed=safeCall(function()
-        return state.meshD:setSkeletalVertexWeightsBatch(edits)
+        return tWeightProfiles.setVerticesBatch(state.meshD,state.paint.weightProfileSelected,edits)
     end)
     if not ok or not committed then
         discardRollbackSnapshot(snapshot)
@@ -4945,7 +5010,7 @@ local function synchronizeGlobalSeamWeights()
     local snapshot=stageRollbackSnapshot('swl_history_sync_all_seam_weights')
     if not snapshot then setStatus(tLang.L('swl_snapshot_failed'),true); return false end
     local ok,committed=safeCall(function()
-        return state.meshD:setSkeletalVertexWeightsBatch(edits)
+        return tWeightProfiles.setVerticesBatch(state.meshD,state.paint.weightProfileSelected,edits)
     end)
     if not ok or not committed then
         discardRollbackSnapshot(snapshot)
@@ -6176,7 +6241,7 @@ local function repairPaintAbruptTransitions()
     local snapshot=stageRollbackSnapshot('swl_history_repair_abrupt_weights')
     if not snapshot then setStatus(tLang.L('swl_snapshot_failed'),true); return false end
     local ok,committed=safeCall(function()
-        return state.meshD:setSkeletalVertexWeightsBatch(edits)
+        return tWeightProfiles.setVerticesBatch(state.meshD,state.paint.weightProfileSelected,edits)
     end)
     if not ok or not committed then
         discardRollbackSnapshot(snapshot)
@@ -6307,7 +6372,7 @@ local function smoothPaintMaskFullVector()
     local snapshot=stageRollbackSnapshot('swl_history_smooth_mask_weights')
     if not snapshot then setStatus(tLang.L('swl_snapshot_failed'),true); return false end
     local ok,committed=safeCall(function()
-        return state.meshD:setSkeletalVertexWeightsBatch(edits)
+        return tWeightProfiles.setVerticesBatch(state.meshD,state.paint.weightProfileSelected,edits)
     end)
     if not ok or not committed then
         discardRollbackSnapshot(snapshot)
@@ -6426,7 +6491,7 @@ local function rigidBindPaintMask()
     local snapshot=stageRollbackSnapshot('swl_history_rigid_mask_weights')
     if not snapshot then setStatus(tLang.L('swl_snapshot_failed'),true); return false end
     local ok,committed=safeCall(function()
-        return state.meshD:setSkeletalVertexWeightsBatch(edits)
+        return tWeightProfiles.setVerticesBatch(state.meshD,state.paint.weightProfileSelected,edits)
     end)
     if not ok or not committed then
         discardRollbackSnapshot(snapshot)
@@ -7493,6 +7558,88 @@ local function showPaintWeights()
         tImGui.TextWrapped(tLang.L('swl_paint_requires_weights'))
         return
     end
+    local okProfiles,totalProfiles=safeCall(function()
+        return state.meshD:getTotalSkeletalWeightProfiles()
+    end)
+    totalProfiles=okProfiles and tonumber(totalProfiles) or 0
+    if totalProfiles~=state.paint.weightProfileTotal then
+        state.paint.weightProfileNames={tLang.L('swl_weight_profile_default')}
+        for index=1,totalProfiles do
+            local okName,name=safeCall(function()
+                return state.meshD:getSkeletalWeightProfileName(index)
+            end)
+            state.paint.weightProfileNames[#state.paint.weightProfileNames+1]=
+                okName and (name or ('Profile '..(index+1))) or ('Profile '..(index+1))
+        end
+        state.paint.weightProfileTotal=totalProfiles
+        state.paint.weightProfileSelected=math.max(1,math.min(
+            state.paint.weightProfileSelected,#state.paint.weightProfileNames))
+    end
+    showSectionTitle('swl_paint_weight_profiles')
+    tImGui.TextWrapped(tLang.L('swl_weight_profile_authoring_help'))
+    tImGui.PushItemWidth(240)
+    local profileChanged,profileSelected=tImGui.Combo(tLang.L('swl_weight_profile'),
+        state.paint.weightProfileSelected,state.paint.weightProfileNames,-1)
+    tImGui.PopItemWidth()
+    if profileChanged then
+        state.paint.weightProfileSelected=profileSelected
+        state.paint.heatmapDirty=true
+        rebuildPaintHeatmap()
+        applyWorkspaceVisibility()
+    end
+    tImGui.PushItemWidth(240)
+    local profileNameChanged,profileName=tImGui.InputText(
+        tLang.L('swl_weight_profile_new_name')..'##swlWeightProfileNewName',
+        state.paint.weightProfileNewName,tImGui.Flags('ImGuiInputTextFlags_None'))
+    tImGui.PopItemWidth()
+    if profileNameChanged then state.paint.weightProfileNewName=profileName end
+    if tImGui.Button(tLang.L('swl_weight_profile_create')..'##swlWeightProfileCreate') then
+        local name=(state.paint.weightProfileNewName or ''):match('^%s*(.-)%s*$')
+        local snapshot=stageRollbackSnapshot('swl_history_weight_profile_create')
+        local created,newProfile=nil,nil
+        if snapshot and name~='' then
+            created,newProfile=safeCall(function()
+                return state.meshD:addSkeletalWeightProfile(name)
+            end)
+        end
+        if created then
+            commitRollbackSnapshot(snapshot,'swl_history_weight_profile_create')
+            state.modified=true
+            state.paint.weightProfileTotal=-1
+            state.paint.weightProfileSelected=(tonumber(newProfile) or totalProfiles+1)+1
+            state.paint.weightProfileNewName='profile'
+            state.paint.weightProfileRemoveConfirmed=false
+            setStatus(string.format(tLang.L('swl_weight_profile_created'),name),false,true)
+        elseif snapshot then
+            discardRollbackSnapshot(snapshot)
+            if name=='' then setStatus(tLang.L('swl_weight_profile_name_required'),true) end
+        end
+    end
+    showItemTooltip(tLang.L('swl_weight_profile_create_help'))
+    tImGui.BeginDisabled(state.paint.weightProfileSelected<=1)
+    state.paint.weightProfileRemoveConfirmed=tImGui.Checkbox(
+        tLang.L('swl_weight_profile_remove_confirm'),state.paint.weightProfileRemoveConfirmed)
+    if tImGui.Button(tLang.L('swl_weight_profile_remove')..'##swlWeightProfileRemove') and
+            state.paint.weightProfileRemoveConfirmed then
+        local selected=state.paint.weightProfileSelected
+        local profileName=state.paint.weightProfileNames[selected] or ''
+        local snapshot=stageRollbackSnapshot('swl_history_weight_profile_remove')
+        local removed=snapshot and select(1,safeCall(function()
+            return state.meshD:removeSkeletalWeightProfile(selected-1)
+        end))
+        if removed then
+            commitRollbackSnapshot(snapshot,'swl_history_weight_profile_remove')
+            state.modified=true
+            state.paint.weightProfileTotal=-1
+            state.paint.weightProfileSelected=math.max(1,selected-1)
+            state.paint.weightProfileRemoveConfirmed=false
+            setStatus(string.format(tLang.L('swl_weight_profile_removed'),profileName),false,true)
+        elseif snapshot then
+            discardRollbackSnapshot(snapshot)
+        end
+    end
+    tImGui.EndDisabled()
+    tImGui.Separator()
     showSectionTitle('swl_paint_skeleton_view')
     local meshVisible=tImGui.Checkbox(tLang.L('swl_show_mesh'),state.meshVisible)
     if meshVisible~=state.meshVisible then
@@ -9477,6 +9624,34 @@ end
 
 local function showSkeletalAnimationInspection()
     tImGui.TextWrapped(tLang.L('swl_animation_inspection_help'))
+    local playback=state.skeletalPreview
+    if state.preview and #playback.weightProfiles>1 then
+        tImGui.PushItemWidth(190)
+        local profileChanged,profileSelected=tImGui.Combo(
+            tLang.L('swl_weight_profile'),playback.weightProfileSelected,
+            playback.weightProfiles,-1)
+        tImGui.PopItemWidth()
+        if profileChanged then
+            local profileApplied=state.preview:setSkeletalWeightProfile(profileSelected)
+            if state.comparisonPreview then
+                profileApplied=state.comparisonPreview:setSkeletalWeightProfile(profileSelected) and
+                    profileApplied
+            end
+            if profileApplied then
+                playback.weightProfileSelected=profileSelected
+                invalidateAuthoringPose()
+                rebuildSkeletonVisuals()
+                applyWorkspaceVisibility()
+                setStatus(string.format(tLang.L('swl_weight_profile_changed'),
+                    playback.weightProfiles[profileSelected] or profileSelected),false)
+            end
+        end
+        tImGui.TextWrapped(tLang.L('swl_animation_weight_profile_help'))
+    elseif state.preview and #playback.weightProfiles==1 then
+        tImGui.Text(string.format('%s: %s',tLang.L('swl_weight_profile'),
+            playback.weightProfiles[1]))
+        tImGui.TextWrapped(tLang.L('swl_animation_weight_profile_help'))
+    end
     local clips=state.animationReport
     if type(clips)~='table' then
         local ok,report=safeCall(function() return state.meshD:getSkeletalAnimationReport() end)
@@ -11090,7 +11265,8 @@ swlApplySubsetBoneAssignment=function(tool, bones, metrics, hasWeights)
     local edits={}
     local function readWeights(vertex,subset)
         local ok,n0,w0,n1,w1,n2,w2,n3,w3=safeCall(function()
-            return state.meshD:getSkeletalVertexWeight(vertex,subset)
+            return tWeightProfiles.getVertexWeight(state.meshD,
+                state.paint.weightProfileSelected,vertex,subset)
         end)
         if not ok then return nil end
         return {n0,n1,n2,n3},{w0 or 0,w1 or 0,w2 or 0,w3 or 0}
@@ -11189,7 +11365,8 @@ swlApplySubsetBoneAssignment=function(tool, bones, metrics, hasWeights)
     end
     if #edits>0 then
         local weightsOk=select(1,safeCall(function()
-            return state.meshD:setSkeletalVertexWeightsBatch(edits)
+            return tWeightProfiles.setVerticesBatch(state.meshD,
+                state.paint.weightProfileSelected,edits)
         end))
         if not weightsOk then
             restoreHistoryEntry(snapshot)
@@ -11236,6 +11413,29 @@ swlShowSubsetBoneAssignment=function()
     if not okSubset or not totalSubset or totalSubset<1 then
         tImGui.TextWrapped(tLang.L('swl_subset_bone_empty'))
         return
+    end
+    local okProfiles,profileNames,totalProfiles=safeCall(function()
+        return tWeightProfiles.getNames(state.meshD,tLang.L('swl_weight_profile_default'))
+    end)
+    if okProfiles and type(profileNames)=='table' then
+        if totalProfiles~=state.paint.weightProfileTotal then
+            state.paint.weightProfileNames=profileNames
+            state.paint.weightProfileTotal=totalProfiles
+            state.paint.weightProfileSelected=math.max(1,math.min(
+                state.paint.weightProfileSelected,#profileNames))
+        end
+        tImGui.PushItemWidth(230)
+        local profileChanged,profileSelected=tImGui.Combo(
+            tLang.L('swl_weight_profile'),state.paint.weightProfileSelected,
+            state.paint.weightProfileNames,-1)
+        tImGui.PopItemWidth()
+        if profileChanged then
+            state.paint.weightProfileSelected=profileSelected
+            tool.confirmed=false
+            state.paint.heatmapDirty=true
+            rebuildPaintHeatmap()
+            applyWorkspaceVisibility()
+        end
     end
     totalSubset=math.floor(totalSubset)
     tool.selectedSubset=math.max(1,math.min(totalSubset,tool.selectedSubset or 1))

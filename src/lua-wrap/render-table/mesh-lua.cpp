@@ -328,6 +328,39 @@ namespace mbm
         return 1;
     }
 
+    int onGetTotalSkeletalWeightProfilesLua(lua_State *lua)
+    {
+        MESH *mesh = getMeshFromRawTable(lua, 1, 1);
+        lua_pushinteger(lua, static_cast<lua_Integer>(mesh->getTotalSkeletalWeightProfiles()));
+        return 1;
+    }
+
+    int onGetSkeletalWeightProfileNameLua(lua_State *lua)
+    {
+        MESH *mesh = getMeshFromRawTable(lua, 1, 1);
+        const lua_Integer index = luaL_checkinteger(lua, 2);
+        const char *name = index > 0
+            ? mesh->getSkeletalWeightProfileName(static_cast<uint32_t>(index - 1)) : nullptr;
+        if (name) lua_pushstring(lua, name); else lua_pushnil(lua);
+        return 1;
+    }
+
+    int onSetSkeletalWeightProfileLua(lua_State *lua)
+    {
+        MESH *mesh = getMeshFromRawTable(lua, 1, 1);
+        const lua_Integer index = luaL_checkinteger(lua, 2);
+        lua_pushboolean(lua, index > 0 &&
+            mesh->setSkeletalWeightProfile(static_cast<uint32_t>(index - 1)) ? 1 : 0);
+        return 1;
+    }
+
+    int onGetSkeletalWeightProfileLua(lua_State *lua)
+    {
+        MESH *mesh = getMeshFromRawTable(lua, 1, 1);
+        lua_pushinteger(lua, static_cast<lua_Integer>(mesh->getSkeletalWeightProfile() + 1));
+        return 1;
+    }
+
     uint32_t facialTargetIndex(lua_State *lua, MESH *mesh, const int index)
     {
         if (lua_type(lua, index) == LUA_TSTRING)
@@ -1295,6 +1328,10 @@ namespace mbm
                                                      {"getTotalSkeletalAnimations", onGetTotalSkeletalAnimationsLua},
                                                      {"getSkeletalAnimationName", onGetSkeletalAnimationNameLua},
                                                      {"getSkeletalAnimationDuration", onGetSkeletalAnimationDurationLua},
+                                                     {"getTotalSkeletalWeightProfiles", onGetTotalSkeletalWeightProfilesLua},
+                                                     {"getSkeletalWeightProfileName", onGetSkeletalWeightProfileNameLua},
+                                                     {"setSkeletalWeightProfile", onSetSkeletalWeightProfileLua},
+                                                     {"getSkeletalWeightProfile", onGetSkeletalWeightProfileLua},
                                                      {"getTotalFacialTargets", onGetTotalFacialTargetsLua},
                                                      {"getFacialTargetName", onGetFacialTargetNameLua},
                                                      {"getFacialTargetInfo", onGetFacialTargetInfoLua},
@@ -1415,6 +1452,10 @@ namespace mbm
                                                          {"getTotalSkeletalAnimations", onGetTotalSkeletalAnimationsLua},
                                                          {"getSkeletalAnimationName", onGetSkeletalAnimationNameLua},
                                                          {"getSkeletalAnimationDuration", onGetSkeletalAnimationDurationLua},
+                                                         {"getTotalSkeletalWeightProfiles", onGetTotalSkeletalWeightProfilesLua},
+                                                         {"getSkeletalWeightProfileName", onGetSkeletalWeightProfileNameLua},
+                                                         {"setSkeletalWeightProfile", onSetSkeletalWeightProfileLua},
+                                                         {"getSkeletalWeightProfile", onGetSkeletalWeightProfileLua},
                                                      {"getTotalFacialTargets", onGetTotalFacialTargetsLua},
                                                      {"getFacialTargetName", onGetFacialTargetNameLua},
                                                      {"getFacialTargetInfo", onGetFacialTargetInfoLua},

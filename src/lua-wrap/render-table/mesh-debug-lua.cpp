@@ -3231,7 +3231,7 @@ namespace mbm
         lua_Integer index=luaL_checkinteger(lua,2);
         if (index <= 0) { lua_pushnil(lua); return 1; }
         --index;
-        if (lua_gettop(lua) >= 3)
+        if (lua_gettop(lua) >= 3 && !lua_isnil(lua, 3))
         {
             const lua_Integer subsetIndex=luaL_checkinteger(lua,3);
             const auto *subset = subsetIndex > 0 && static_cast<uint64_t>(subsetIndex) <= UINT32_MAX
@@ -3249,6 +3249,39 @@ namespace mbm
         {
             if (names[slot]) lua_pushstring(lua,names[slot]); else lua_pushnil(lua);
             lua_pushnumber(lua,weights[slot]);
+        }
+        return 8;
+    }
+
+    int onGetSkeletalWeightProfileVertexWeightDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        lua_Integer profile = luaL_checkinteger(lua, 2);
+        lua_Integer index = luaL_checkinteger(lua, 3);
+        if (profile <= 0 || index <= 0) { lua_pushnil(lua); return 1; }
+        --profile;
+        --index;
+        if (lua_gettop(lua) >= 4 && !lua_isnil(lua, 4))
+        {
+            const lua_Integer subsetIndex = luaL_checkinteger(lua, 4);
+            const auto *subset = subsetIndex > 0 && static_cast<uint64_t>(subsetIndex) <= UINT32_MAX
+                ? meshDebug->mesh.getSubset(0, static_cast<uint32_t>(subsetIndex - 1)) : nullptr;
+            if (!subset || index < 0 || index >= subset->vertexCount) { lua_pushnil(lua); return 1; }
+            index += subset->vertexStart;
+        }
+        if (index < 0 || static_cast<uint64_t>(index) >= UINT32_MAX)
+        { lua_pushnil(lua); return 1; }
+        const char *names[4] = {nullptr, nullptr, nullptr, nullptr};
+        float weights[4] = {0, 0, 0, 0};
+        if (!meshDebug->mesh.getSkeletalWeightProfileVertexWeight(
+                static_cast<uint32_t>(profile), static_cast<uint32_t>(index),
+                &names[0], &weights[0], &names[1], &weights[1],
+                &names[2], &weights[2], &names[3], &weights[3]))
+        { lua_pushnil(lua); return 1; }
+        for (int slot = 0; slot < 4; ++slot)
+        {
+            if (names[slot]) lua_pushstring(lua, names[slot]); else lua_pushnil(lua);
+            lua_pushnumber(lua, weights[slot]);
         }
         return 8;
     }
@@ -4177,6 +4210,101 @@ namespace mbm
         return 1;
     }
 
+    int onGetTotalSkeletalWeightProfilesDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        lua_pushinteger(lua, static_cast<lua_Integer>(meshDebug->mesh.getTotalSkeletalWeightProfiles()));
+        return 1;
+    }
+
+    int onGetSkeletalWeightProfileNameDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        const lua_Integer index = luaL_checkinteger(lua, 2);
+        const char *name = index > 0
+            ? meshDebug->mesh.getSkeletalWeightProfileName(static_cast<uint32_t>(index - 1)) : nullptr;
+        if (name) lua_pushstring(lua, name); else lua_pushnil(lua);
+        return 1;
+    }
+
+    int onAddSkeletalWeightProfileDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        const char *name = luaL_checkstring(lua, 2);
+        uint32_t newIndex = 0;
+        char errorOut[255] = "";
+        if (!meshDebug->mesh.addSkeletalWeightProfile(name, &newIndex, errorOut,
+                static_cast<int>(sizeof(errorOut))))
+            return lua_error_debug(lua, errorOut);
+        lua_pushinteger(lua, static_cast<lua_Integer>(newIndex + 1));
+        return 1;
+    }
+
+    int onRemoveSkeletalWeightProfileDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        const lua_Integer index = luaL_checkinteger(lua, 2);
+        if (index <= 0) return luaL_error(lua, "weight profile index must be one-based");
+        char errorOut[255] = "";
+        if (!meshDebug->mesh.removeSkeletalWeightProfile(static_cast<uint32_t>(index - 1),
+                errorOut, static_cast<int>(sizeof(errorOut))))
+            return lua_error_debug(lua, errorOut);
+        lua_pushboolean(lua, 1);
+        return 1;
+    }
+
+    int onSetSkeletalWeightProfileVerticesBatchDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        const lua_Integer profileIndex = luaL_checkinteger(lua, 2);
+        if (profileIndex <= 0) return luaL_error(lua, "weight profile index must be one-based");
+        luaL_checktype(lua, 3, LUA_TTABLE);
+        const size_t editCount = lua_rawlen(lua, 3);
+        if (editCount == 0 || editCount > UINT32_MAX)
+            return luaL_error(lua, "weight profile batch must contain at least one edit");
+        std::vector<SKELETAL_VERTEX_WEIGHT_EDIT> edits(editCount);
+        for (size_t editIndex = 0; editIndex < editCount; ++editIndex)
+        {
+            lua_rawgeti(lua, 3, static_cast<lua_Integer>(editIndex + 1));
+            luaL_checktype(lua, -1, LUA_TTABLE);
+            SKELETAL_VERTEX_WEIGHT_EDIT &edit = edits[editIndex];
+            lua_rawgeti(lua, -1, 1);
+            const lua_Integer vertexIndex = luaL_checkinteger(lua, -1);
+            if (vertexIndex <= 0 || static_cast<uint64_t>(vertexIndex) > UINT32_MAX)
+                return luaL_error(lua, "canonical vertex index must be one-based and fit uint32");
+            edit.vertexIndex = static_cast<uint32_t>(vertexIndex - 1);
+            lua_pop(lua, 1);
+            lua_getfield(lua, -1, "subset");
+            if (!lua_isnil(lua, -1))
+            {
+                const lua_Integer subsetIndex = luaL_checkinteger(lua, -1);
+                const auto *subset = subsetIndex > 0 && static_cast<uint64_t>(subsetIndex) <= UINT32_MAX
+                    ? meshDebug->mesh.getSubset(0, static_cast<uint32_t>(subsetIndex - 1)) : nullptr;
+                if (!subset || edit.vertexIndex >= static_cast<uint32_t>(subset->vertexCount))
+                    return luaL_error(lua, "canonical subset-local vertex index is out of range");
+                edit.vertexIndex += static_cast<uint32_t>(subset->vertexStart);
+            }
+            lua_pop(lua, 1);
+            for (int slot = 0; slot < 4; ++slot)
+            {
+                lua_rawgeti(lua, -1, 2 + slot * 2);
+                edit.boneNames[slot] = lua_isnil(lua, -1) ? nullptr : luaL_checkstring(lua, -1);
+                lua_pop(lua, 1);
+                lua_rawgeti(lua, -1, 3 + slot * 2);
+                edit.weights[slot] = static_cast<float>(luaL_optnumber(lua, -1, 0.0));
+                lua_pop(lua, 1);
+            }
+            lua_pop(lua, 1);
+        }
+        char errorOut[255] = "";
+        if (!meshDebug->mesh.setSkeletalWeightProfileVerticesBatch(
+                static_cast<uint32_t>(profileIndex - 1), edits.data(),
+                static_cast<uint32_t>(edits.size()), errorOut, static_cast<int>(sizeof(errorOut))))
+            return lua_error_debug(lua, errorOut);
+        lua_pushboolean(lua, 1);
+        return 1;
+    }
+
     int onNewIndexMeshDebug(lua_State *lua) // escrita
     {
         /*
@@ -4320,6 +4448,7 @@ namespace mbm
                                           {"setSkeletalVertexWeight", onSetSkeletalVertexWeightDebugLua},
                                           {"setSkeletalVertexWeightsBatch", onSetSkeletalVertexWeightsBatchDebugLua},
                                           {"getSkeletalVertexWeight", onGetSkeletalVertexWeightDebugLua},
+                                          {"getSkeletalWeightProfileVertexWeight", onGetSkeletalWeightProfileVertexWeightDebugLua},
                                           {"hasSkeletalVertexWeights", onHasSkeletalVertexWeightsDebugLua},
                                           {"initializeSkeletalVertexWeights", onInitializeSkeletalVertexWeightsDebugLua},
                                           {"removeSkeletalVertexWeights", onRemoveSkeletalVertexWeightsDebugLua},
@@ -4346,6 +4475,11 @@ namespace mbm
                                           {"commitSkeletalAuthoringKey", onCommitSkeletalAuthoringKeyDebugLua},
                                           {"commitSkeletalAuthoringPose", onCommitSkeletalAuthoringPoseDebugLua},
                                           {"getTotalSkeletalWeightBones", onGetTotalSkeletalWeightBonesDebugLua},
+                                          {"getTotalSkeletalWeightProfiles", onGetTotalSkeletalWeightProfilesDebugLua},
+                                          {"getSkeletalWeightProfileName", onGetSkeletalWeightProfileNameDebugLua},
+                                          {"addSkeletalWeightProfile", onAddSkeletalWeightProfileDebugLua},
+                                          {"removeSkeletalWeightProfile", onRemoveSkeletalWeightProfileDebugLua},
+                                          {"setSkeletalWeightProfileVerticesBatch", onSetSkeletalWeightProfileVerticesBatchDebugLua},
                                           {"getTotalArticulatedParts", onGetTotalArticulatedPartsDebugLua},
                                           {"getArticulatedPart", onGetArticulatedPartDebugLua},
                                           {"initializeArticulatedParts", onInitializeArticulatedPartsDebugLua},
