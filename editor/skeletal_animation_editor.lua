@@ -184,7 +184,8 @@ local state = {
     bindInitialTranslation = {x=0,y=0,z=0},
     bindInitialRadius = 0.1,
     bindInitialLength = 1,
-    subsetBone = {selectedSubset=1,name='subset_bone',parentChoice=1,
+    subsetBone = {selectedSubset=1,name='subset_bone',parentChoice=1,weightMode=1,
+        isolateCut=false,
         confirmed=false,highlightEnabled=true,highlight=nil,highlightMesh=nil,
         highlightSubset=nil,cachedMesh=nil,cachedSubset=nil,metrics=nil,subsetLabels=nil},
     modified = false,
@@ -3871,6 +3872,8 @@ local function loadMesh(path)
     state.subsetBone.selectedSubset=1
     state.subsetBone.name='subset_bone'
     state.subsetBone.parentChoice=1
+    state.subsetBone.weightMode=1
+    state.subsetBone.isolateCut=false
     state.subsetBone.confirmed=false
     state.subsetBone.highlightEnabled=true
     destroyObject(state.subsetBone.highlight)
@@ -11038,13 +11041,26 @@ end
 -- Global by design: this large editor is close to Lua 5.4's top-level local limit.
 swlApplySubsetBoneAssignment=function(tool, bones, metrics, hasWeights)
     local name=(tool.name or ''):match('^%s*(.-)%s*$')
-    if name=='' or not metrics or not hasWeights then return false end
+    local preserveExisting=tool.weightMode==2
+    local transferExisting=tool.weightMode==3
+    if name=='' or not metrics or (not preserveExisting and not hasWeights) then return false end
     if findBone(bones,name) then
         setStatus(tLang.L('swl_subset_bone_duplicate'),true)
         return false
     end
     local parentIndex=math.max(0,(tool.parentChoice or 1)-1)
     local parent=parentIndex>0 and bones[parentIndex] or nil
+    if transferExisting and not parent then
+        setStatus(tLang.L('swl_subset_bone_transfer_requires_parent'),true)
+        return false
+    end
+    local isolateCut=tool.isolateCut==true and not preserveExisting
+    local fallback=parent and parent.parentIndex and parent.parentIndex>0 and
+        bones[parent.parentIndex] or nil
+    if isolateCut and not fallback then
+        setStatus(tLang.L('swl_subset_bone_isolate_cut_requires_parent'),true)
+        return false
+    end
     local tx,ty,tz=metrics.center.x,metrics.center.y,metrics.center.z
     if parent then
         local matrix=parent.globalMatrix or {}
@@ -11069,18 +11085,117 @@ swlApplySubsetBoneAssignment=function(tool, bones, metrics, hasWeights)
         discardRollbackSnapshot(snapshot)
         return false
     end
+    local transferred=0
+    local isolated=0
     local edits={}
-    for vertex=1,metrics.vertexCount do
-        edits[#edits+1]={[1]=vertex,subset=metrics.subset,[2]=name,[3]=1,
-            [4]=nil,[5]=0,[6]=nil,[7]=0,[8]=nil,[9]=0}
+    local function readWeights(vertex,subset)
+        local ok,n0,w0,n1,w1,n2,w2,n3,w3=safeCall(function()
+            return state.meshD:getSkeletalVertexWeight(vertex,subset)
+        end)
+        if not ok then return nil end
+        return {n0,n1,n2,n3},{w0 or 0,w1 or 0,w2 or 0,w3 or 0}
     end
-    local weightsOk=select(1,safeCall(function()
-        return state.meshD:setSkeletalVertexWeightsBatch(edits)
-    end))
-    if not weightsOk then
-        restoreHistoryEntry(snapshot)
-        discardRollbackSnapshot(snapshot)
-        return false
+    local function makeWeightRow(vertex,subset,names,weights)
+        local compactNames,compactWeights={},{ }
+        for slot=1,4 do
+            local boneName=names[slot]
+            local weight=tonumber(weights[slot]) or 0
+            if boneName and weight>0 then
+                local found=nil
+                for index=1,#compactNames do
+                    if compactNames[index]==boneName then found=index break end
+                end
+                if found then
+                    compactWeights[found]=compactWeights[found]+weight
+                elseif #compactNames<4 then
+                    compactNames[#compactNames+1]=boneName
+                    compactWeights[#compactWeights+1]=weight
+                end
+            end
+        end
+        return {[1]=vertex,subset=subset,[2]=compactNames[1],[3]=compactWeights[1] or 0,
+            [4]=compactNames[2],[5]=compactWeights[2] or 0,
+            [6]=compactNames[3],[7]=compactWeights[3] or 0,
+            [8]=compactNames[4],[9]=compactWeights[4] or 0}
+    end
+    if transferExisting then
+        for vertex=1,metrics.vertexCount do
+            local names,weights=readWeights(vertex,metrics.subset)
+            if not names then
+                restoreHistoryEntry(snapshot)
+                discardRollbackSnapshot(snapshot)
+                return false
+            end
+            for slot=1,4 do
+                if names[slot]==parent.name then
+                    names[slot]=name
+                    if weights[slot]>0 then transferred=transferred+1 end
+                end
+            end
+            edits[#edits+1]=makeWeightRow(vertex,metrics.subset,names,weights)
+        end
+        if transferred==0 then
+            restoreHistoryEntry(snapshot)
+            discardRollbackSnapshot(snapshot)
+            setStatus(tLang.L('swl_subset_bone_transfer_empty'),true)
+            return false
+        end
+    elseif not preserveExisting then
+        for vertex=1,metrics.vertexCount do
+            edits[#edits+1]={[1]=vertex,subset=metrics.subset,[2]=name,[3]=1,
+                [4]=nil,[5]=0,[6]=nil,[7]=0,[8]=nil,[9]=0}
+        end
+    end
+    if isolateCut then
+        local okSubset,totalSubset=safeCall(function()
+            return state.meshD:getTotalSubset(1)
+        end)
+        if not okSubset then
+            restoreHistoryEntry(snapshot)
+            discardRollbackSnapshot(snapshot)
+            return false
+        end
+        for subset=1,totalSubset do
+            if subset~=metrics.subset then
+                local okVertex,totalVertex=safeCall(function()
+                    return state.meshD:getTotalVertex(1,subset)
+                end)
+                if not okVertex then
+                    restoreHistoryEntry(snapshot)
+                    discardRollbackSnapshot(snapshot)
+                    return false
+                end
+                for vertex=1,totalVertex do
+                    local names,weights=readWeights(vertex,subset)
+                    if not names then
+                        restoreHistoryEntry(snapshot)
+                        discardRollbackSnapshot(snapshot)
+                        return false
+                    end
+                    local changed=false
+                    for slot=1,4 do
+                        if names[slot]==parent.name and weights[slot]>0 then
+                            names[slot]=fallback.name
+                            changed=true
+                        end
+                    end
+                    if changed then
+                        isolated=isolated+1
+                        edits[#edits+1]=makeWeightRow(vertex,subset,names,weights)
+                    end
+                end
+            end
+        end
+    end
+    if #edits>0 then
+        local weightsOk=select(1,safeCall(function()
+            return state.meshD:setSkeletalVertexWeightsBatch(edits)
+        end))
+        if not weightsOk then
+            restoreHistoryEntry(snapshot)
+            discardRollbackSnapshot(snapshot)
+            return false
+        end
     end
     commitRollbackSnapshot(snapshot,'swl_history_assign_subset_bone')
     state.modified=true
@@ -11097,7 +11212,20 @@ swlApplySubsetBoneAssignment=function(tool, bones, metrics, hasWeights)
     state.paint.heatmapDirty=true
     rebuildSkeletonVisuals()
     applyWorkspaceVisibility()
-    setStatus(string.format(tLang.L('swl_subset_bone_applied_fmt'),name,metrics.vertexCount),false,true)
+    local message
+    if preserveExisting then
+        message=string.format(tLang.L('swl_subset_bone_preserved_fmt'),name)
+    elseif transferExisting and isolateCut then
+        message=string.format(tLang.L('swl_subset_bone_transferred_isolated_fmt'),name,transferred,isolated)
+    elseif transferExisting then
+        message=string.format(tLang.L('swl_subset_bone_transferred_fmt'),name,transferred)
+    elseif isolateCut then
+        message=string.format(tLang.L('swl_subset_bone_applied_isolated_fmt'),name,
+            metrics.vertexCount,isolated)
+    else
+        message=string.format(tLang.L('swl_subset_bone_applied_fmt'),name,metrics.vertexCount)
+    end
+    setStatus(message,false,true)
     return true
 end
 
@@ -11185,6 +11313,22 @@ swlShowSubsetBoneAssignment=function()
         tool.highlightEnabled=highlightEnabled
         applyWorkspaceVisibility()
     end
+    local previousWeightMode=tool.weightMode
+    tImGui.Text(tLang.L('swl_subset_bone_weight_mode'))
+    tool.weightMode=tImGui.RadioButton(tLang.L('swl_subset_bone_weight_rigid')..
+        '##swlSubsetBoneWeightRigid',tool.weightMode,1)
+    tImGui.SameLine()
+    tool.weightMode=tImGui.RadioButton(tLang.L('swl_subset_bone_weight_preserve')..
+        '##swlSubsetBoneWeightPreserve',tool.weightMode,2)
+    tool.weightMode=tImGui.RadioButton(tLang.L('swl_subset_bone_weight_transfer')..
+        '##swlSubsetBoneWeightTransfer',tool.weightMode,3)
+    if tool.weightMode~=previousWeightMode then
+        tool.confirmed=false
+        if tool.weightMode==2 then tool.isolateCut=false end
+    end
+    tImGui.TextWrapped(tLang.L(tool.weightMode==2 and 'swl_subset_bone_weight_preserve_help' or
+        tool.weightMode==3 and 'swl_subset_bone_weight_transfer_help' or
+        'swl_subset_bone_weight_rigid_help'))
     tImGui.Text(string.format(tLang.L('swl_subset_bone_center_fmt'),metrics.center.x,
         metrics.center.y,metrics.center.z))
     tImGui.Text(string.format(tLang.L('swl_subset_bone_size_fmt'),metrics.sizeX,
@@ -11211,21 +11355,49 @@ swlShowSubsetBoneAssignment=function()
         tool.parentChoice=parentChoice
         tool.confirmed=false
     end
+    local selectedParent=tool.parentChoice>1 and bones[tool.parentChoice-1] or nil
+    local fallback=selectedParent and selectedParent.parentIndex and selectedParent.parentIndex>0 and
+        bones[selectedParent.parentIndex] or nil
+    tImGui.BeginDisabled(tool.weightMode==2)
+    local isolateCut=tImGui.Checkbox(tLang.L('swl_subset_bone_isolate_cut')..
+        '##swlSubsetBoneIsolateCut',tool.isolateCut)
+    if isolateCut~=tool.isolateCut then
+        tool.isolateCut=isolateCut
+        tool.confirmed=false
+    end
+    tImGui.EndDisabled()
+    tImGui.TextWrapped(tLang.L('swl_subset_bone_isolate_cut_help'))
+    if tool.isolateCut and not fallback then
+        tImGui.TextColored({r=1,g=0.55,b=0.15,a=1},
+            tLang.L('swl_subset_bone_isolate_cut_requires_parent'))
+    end
     local okWeights,hasWeights=safeCall(function() return state.meshD:hasSkeletalVertexWeights() end)
     hasWeights=okWeights and hasWeights==true
-    if not hasWeights then
+    if not hasWeights and (tool.weightMode==1 or tool.isolateCut) then
         tImGui.TextColored({r=1,g=0.55,b=0.15,a=1},tLang.L('swl_subset_bone_requires_weights'))
+    end
+    if tool.weightMode==3 and tool.parentChoice==1 then
+        tImGui.TextColored({r=1,g=0.55,b=0.15,a=1},
+            tLang.L('swl_subset_bone_transfer_requires_parent'))
     end
     local trimmed=(tool.name or ''):match('^%s*(.-)%s*$')
     local duplicate=trimmed~='' and findBone(bones,trimmed)~=nil
     if duplicate then
         tImGui.TextColored({r=1,g=0.55,b=0.15,a=1},tLang.L('swl_subset_bone_duplicate'))
     end
-    local confirmed=tImGui.Checkbox(tLang.L('swl_subset_bone_confirm'),tool.confirmed)
+    local preserveExisting=tool.weightMode==2
+    local transferExisting=tool.weightMode==3
+    local confirmed=tImGui.Checkbox(tLang.L(preserveExisting and
+        'swl_subset_bone_confirm_preserve' or transferExisting and
+        'swl_subset_bone_confirm_transfer' or 'swl_subset_bone_confirm'),tool.confirmed)
     if confirmed~=tool.confirmed then tool.confirmed=confirmed end
-    local canApply=hasWeights and trimmed~='' and not duplicate and tool.confirmed
+    local canApply=(tool.weightMode==2 or hasWeights) and trimmed~='' and not duplicate and
+        tool.confirmed and (tool.weightMode~=3 or tool.parentChoice>1) and
+        (not tool.isolateCut or fallback~=nil)
     tImGui.BeginDisabled(not canApply)
-    if tImGui.Button(tLang.L('swl_subset_bone_apply')..'##swlSubsetBoneApply') then
+    if tImGui.Button(tLang.L(preserveExisting and 'swl_subset_bone_apply_preserve' or
+            transferExisting and 'swl_subset_bone_apply_transfer' or 'swl_subset_bone_apply')..
+            '##swlSubsetBoneApply') then
         swlApplySubsetBoneAssignment(tool,bones,metrics,hasWeights)
     end
     tImGui.EndDisabled()
