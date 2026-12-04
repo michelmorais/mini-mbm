@@ -82,6 +82,7 @@ namespace mbm
     {
         this->setIndexAnimation(0);
         this->mesh                  = nullptr;
+        this->skeletalWeightProfileIndex = 0;
         this->skeletalPoseSharingState = new SKELETAL_POSE_SHARING_STATE();
         this->cpuSkeletalRenderState = new CPU_SKELETAL_RENDER_STATE();
         mbm::DEVICE* device = mbm::DEVICE::getInstance();
@@ -107,6 +108,7 @@ namespace mbm
         this->releaseAnimation();
         this->releaseCpuSkeletalRenderState();
         this->setIndexAnimation(0);
+        this->skeletalWeightProfileIndex = 0;
         this->mesh                  = nullptr;
         this->resetArticulatedAnimationPlayer();
         this->resetSkeletalAnimationPlayer();
@@ -422,6 +424,12 @@ namespace mbm
     {
         if (!cpuSkeletalRenderState)
             return;
+        if (skeletalWeightProfileIndex != 0)
+        {
+            cpuSkeletalRenderState->resolvedExecutionPath = SKELETAL_EXECUTION_PATH::CPU;
+            cpuSkeletalRenderState->executionReason = "weight-profile-cpu-reference";
+            return;
+        }
         const SKELETAL_EXECUTION_PATH requested = cpuSkeletalRenderState->requestedExecutionPath;
         if (requested == SKELETAL_EXECUTION_PATH::GPU)
         {
@@ -1187,7 +1195,8 @@ namespace mbm
                 renderSkeletalPlayer = &skeletalPoseSharingState->source->getSkeletalAnimationPlayer();
             else
                 renderSkeletalPlayer = &skeletalPlayer;
-            if (getResolvedSkeletalExecutionPath() == SKELETAL_EXECUTION_PATH::CPU)
+            if (skeletalWeightProfileIndex != 0 ||
+                getResolvedSkeletalExecutionPath() == SKELETAL_EXECUTION_PATH::CPU)
                 rendered = this->renderCpuSkeletal(*renderSkeletalPlayer, frameIndex, &fx.shader);
             else
                 rendered = this->mesh->renderSkeletal(*renderSkeletalPlayer, frameIndex, &fx.shader, this);
@@ -1206,16 +1215,50 @@ namespace mbm
         return true;
     }
 
+    uint32_t MESH::getTotalSkeletalWeightProfiles() const noexcept
+    {
+        return mesh ? mesh->getTotalSkeletalWeightProfiles() : 0u;
+    }
+
+    const char *MESH::getSkeletalWeightProfileName(const uint32_t index) const noexcept
+    {
+        return mesh ? mesh->getSkeletalWeightProfileName(index) : nullptr;
+    }
+
+    bool MESH::setSkeletalWeightProfile(const uint32_t index) noexcept
+    {
+        if (!mesh || index >= mesh->getTotalSkeletalWeightProfiles())
+            return false;
+        if (index != 0 && facialState && facialState->targetCount)
+            return false;
+        if (skeletalWeightProfileIndex == index)
+            return true;
+        skeletalWeightProfileIndex = index;
+        if (cpuSkeletalRenderState)
+            cpuSkeletalRenderState->initialized = false;
+        resolveSkeletalExecutionPath();
+        updateAABB();
+        return true;
+    }
+
+    uint32_t MESH::getSkeletalWeightProfile() const noexcept
+    {
+        return skeletalWeightProfileIndex;
+    }
+
     bool MESH::renderCpuSkeletal(const SKELETAL_ANIMATION_PLAYER &player,
                                  const uint32_t frameIndex, SHADER *shader)
     {
         if (!mesh || !cpuSkeletalRenderState)
             return false;
+        const skeletal::CANONICAL_WEIGHTS *weights = mesh->getSkeletalWeightProfile(
+            skeletalWeightProfileIndex);
         return mesh->renderCpuSkeletal(player, frameIndex, cpuSkeletalRenderState->dynamicBuffer,
                                        cpuSkeletalRenderState->positions,
                                        cpuSkeletalRenderState->normals,
                                        cpuSkeletalRenderState->uvs,
                                        cpuSkeletalRenderState->initialized,
+                                       weights,
                                        shader, this);
     }
     

@@ -7,7 +7,9 @@ Status: **Implemented and validated on OpenGL ES, DirectX 9, DirectX 11, and Met
 Mini MBM supports real-time bone animation for canonical `.msh` meshes. A skeletal asset stores one
 rest geometry, a bind hierarchy, per-vertex bone influences, and bone-local animation tracks. At
 runtime the engine evaluates a pose per mesh instance and deforms positions and normals with Linear
-Blend Skinning (LBS) or rigid Dual Quaternion Skinning (DQS).
+Blend Skinning (LBS) or rigid Dual Quaternion Skinning (DQS). An asset may also store optional
+alternate weight profiles; the selected profile is per instance and can change immediately without
+mutating the shared asset.
 
 This system is distinct from:
 
@@ -30,7 +32,7 @@ integration is tracked in [Future Features](future-features.md#normal-mapping).
 
 ## 2. Canonical Asset Data
 
-Mesh V11 stores the runtime contract in three linked sections:
+Mesh V11 stores the runtime contract in linked sections:
 
 | Section | Contents |
 |---|---|
@@ -38,6 +40,7 @@ Mesh V11 stores the runtime contract in three linked sections:
 | `SECTION_SKELETAL_WEIGHTS` (42) | One record per rest-pose vertex, up to four positive normalized influences, referencing stable bone IDs through a palette |
 | `SECTION_SKELETAL_ANIMATION` (43) | Named clips containing bone-ID-targeted local translation, quaternion rotation, and scale tracks |
 | `SECTION_SKELETAL_SOCKETS` (47) | Optional named attachment frames: stable socket ID, referenced bone ID, local translation, normalized quaternion rotation, and positive scale |
+| `SECTION_SKELETAL_WEIGHT_PROFILES` (48) | Optional named alternate frame-zero weight sets selected independently by each runtime mesh instance |
 
 The loader validates section relationships, hierarchy ordering, stable identities, weights, tracks,
 finite values, and bind transforms before making the asset available to the runtime. Global bind and
@@ -100,6 +103,17 @@ The requested skinning method is selected before loading:
 Method selection never changes per clip or per draw.
 
 ## 4. GPU and CPU Execution
+
+### Instant weight profiles
+
+The canonical type-42 weights are exposed as the runtime `default` profile. Optional section 48
+contains named alternate weight sets with the same skeleton, frame-zero vertex count, palette rules,
+and four-influence validation. `mesh:setSkeletalWeightProfile(index)` switches one instance at
+runtime; other instances using the same cached `.msh` are unaffected. The initial implementation
+keeps the shared GPU influence stream immutable and routes non-default profiles through the existing
+per-instance CPU LBS/DQS reference path. This makes profile switching correct and immediate while
+leaving profile-specific GPU buffers as a later optimization. Facial morph meshes keep the default
+profile in this first step; profile-aware morph composition is a later extension.
 
 The requested execution path is also selected before loading:
 

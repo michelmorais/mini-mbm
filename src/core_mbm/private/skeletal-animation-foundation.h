@@ -171,6 +171,12 @@ namespace mbm::skeletal
         std::vector<CANONICAL_VERTEX_WEIGHT> vertices;
     };
 
+    struct CANONICAL_WEIGHT_PROFILE
+    {
+        std::string name;
+        CANONICAL_WEIGHTS weights;
+    };
+
 
     enum SKELETAL_CHANNEL : uint8_t
     {

@@ -717,6 +717,10 @@ silently switching to LBS.
 | `obj:getTotalSkeletalAnimations` | `()` | int | Number of canonical skeletal clips |
 | `obj:getSkeletalAnimationName` | `(index: int)` | string or nil | Name of the 1-based clip |
 | `obj:getSkeletalAnimationDuration` | `(index: int)` | number or nil | Duration in seconds of the 1-based clip |
+| `obj:getTotalSkeletalWeightProfiles` | `()` | int | Number of available weight profiles, including the 1-based `default` profile |
+| `obj:getSkeletalWeightProfileName` | `(index: int)` | string or nil | Name of a 1-based profile; profile 1 is always `default` |
+| `obj:setSkeletalWeightProfile` | `(index: int)` | bool | Switch this mesh instance immediately to a 1-based profile; alternate profiles use the CPU reference path and are rejected while facial morph rendering is active |
+| `obj:getSkeletalWeightProfile` | `()` | int | Current 1-based profile index; returns 1 for the default profile |
 | `obj:setSkeletalSkinningMethod` | `(method: "auto"|"lbs"|"dqs")` | bool | Select requested policy before `load`; returns `false` after the mesh is loaded |
 | `obj:getSkeletalSkinningMethod` | `()` | string | Requested method/policy |
 | `obj:getResolvedSkeletalSkinningMethod` | `()` | string | Actual compiled method (`"lbs"` or `"dqs"`), or `"unresolved"` before an Auto mesh is loaded |
@@ -2878,6 +2882,12 @@ meshD:setSkeletalVertexWeightsBatch({
     {vertexIndex, name1, weight1, name2, weight2, name3, weight3, name4, weight4},
     ...
 })
+local profile = meshD:addSkeletalWeightProfile("detached")
+meshD:setSkeletalWeightProfileVerticesBatch(profile, {
+    {vertexIndex, "Head_Cut", 1.0, nil, 0, nil, 0, nil, 0},
+})
+local profileName = meshD:getSkeletalWeightProfileName(profile)
+meshD:removeSkeletalWeightProfile(profile)
 ```
 
 These one-based vertex operations read and mutate canonical type-42 weights only. Bone names are
@@ -2888,6 +2898,16 @@ influences, out-of-range vertices, or assets without matching type-41/type-42 se
 error without modifying the previous vertex. The getter returns eight values, using `nil, 0` for
 unused slots, or a single `nil` for an invalid vertex. These methods never read, create, or update
 the exploratory sections 11/40.
+
+Weight profiles are alternate validated frame-zero weight sets stored in optional section 48.
+`meshD:addSkeletalWeightProfile(name)` copies the current canonical type-42 weights and returns a
+new 1-based profile index. `meshD:setSkeletalWeightProfileVerticesBatch(profile, edits)` uses the
+same row format and validation as the canonical batch, but changes only that profile. Profile names
+must be unique. `meshD:removeSkeletalWeightProfile(profile)` removes one alternate profile; the
+canonical default is never removed. At runtime, `mesh:setSkeletalWeightProfile(profile)` changes
+only that mesh instance and does not mutate the cached asset or other instances. An alternate
+profile currently selects the CPU deformation path so multiple instances can switch profiles while
+the shared GPU influence stream remains immutable.
 
 `setSkeletalVertexWeight(vertexIndex, name1, weight1, ..., name4, weight4)` remains registered as a
 deprecated compatibility wrapper. New code should use `setSkeletalVertexWeightsBatch`, including

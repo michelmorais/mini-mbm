@@ -139,6 +139,7 @@ namespace mbm
         std::vector<ARTICULATED_CLIP_DATA> articulatedClips;
         skeletal::CANONICAL_SKELETON canonicalSkeleton;
         skeletal::CANONICAL_WEIGHTS canonicalWeights;
+        std::vector<skeletal::CANONICAL_WEIGHT_PROFILE> skeletalWeightProfiles;
         skeletal::CANONICAL_ANIMATIONS canonicalAnimations;
         skeletal::CANONICAL_SOCKETS canonicalSockets;
         facial::ASSET facialAsset;
@@ -185,6 +186,7 @@ namespace mbm
               articulatedClips(std::move(other.articulatedClips)),
               canonicalSkeleton(std::move(other.canonicalSkeleton)),
               canonicalWeights(std::move(other.canonicalWeights)),
+              skeletalWeightProfiles(std::move(other.skeletalWeightProfiles)),
               canonicalAnimations(std::move(other.canonicalAnimations)),
               canonicalSockets(std::move(other.canonicalSockets)),
               facialAsset(std::move(other.facialAsset)),
@@ -215,6 +217,7 @@ namespace mbm
             articulatedClips = std::move(other.articulatedClips);
             canonicalSkeleton = std::move(other.canonicalSkeleton);
             canonicalWeights = std::move(other.canonicalWeights);
+            skeletalWeightProfiles = std::move(other.skeletalWeightProfiles);
             canonicalAnimations = std::move(other.canonicalAnimations);
             canonicalSockets = std::move(other.canonicalSockets);
             facialAsset = std::move(other.facialAsset);
@@ -930,6 +933,127 @@ namespace
             mbm::skeletal::validateCanonicalWeights(skeleton, out, expectedVertexCount);
     }
 
+    bool parse_canonical_weight_profiles_section_v11(
+        util::MEM_CURSOR_V11 &fp, const uint16_t sectionVersion,
+        const mbm::skeletal::CANONICAL_SKELETON &skeleton,
+        const uint32_t expectedVertexCount,
+        std::vector<mbm::skeletal::CANONICAL_WEIGHT_PROFILE> &out)
+    {
+        if (sectionVersion != 1) return false;
+        out.clear();
+        uint64_t skeletonId = 0;
+        uint32_t profileCount = 0;
+        if (!util::le_io::readU64LE(fp, skeletonId) || skeletonId != skeleton.skeletonId ||
+            !util::le_io::readU32LE(fp, profileCount) || profileCount > 65535)
+            return false;
+        out.reserve(profileCount);
+        for (uint32_t profileIndex = 0; profileIndex < profileCount; ++profileIndex)
+        {
+            mbm::skeletal::CANONICAL_WEIGHT_PROFILE profile;
+            if (!util::readStringV11(fp, profile.name) || profile.name.empty())
+                return false;
+            if (!util::le_io::readU64LE(fp, profile.weights.skeletonId) ||
+                profile.weights.skeletonId != skeleton.skeletonId ||
+                !util::le_io::readU32LE(fp, profile.weights.frameIndex) ||
+                profile.weights.frameIndex != 0)
+                return false;
+            uint32_t vertexCount = 0;
+            uint32_t paletteCount = 0;
+            if (!util::le_io::readU32LE(fp, vertexCount) ||
+                !util::le_io::readU32LE(fp, paletteCount) || paletteCount > 65535 ||
+                vertexCount != expectedVertexCount)
+                return false;
+            profile.weights.paletteBoneIds.resize(paletteCount);
+            for (uint64_t &boneId : profile.weights.paletteBoneIds)
+                if (!util::le_io::readU64LE(fp, boneId)) return false;
+            profile.weights.vertices.resize(vertexCount);
+            for (mbm::skeletal::CANONICAL_VERTEX_WEIGHT &vertex : profile.weights.vertices)
+            {
+                for (uint16_t &paletteIndex : vertex.paletteIndex)
+                    if (!util::le_io::readU16LE(fp, paletteIndex)) return false;
+                for (float &weight : vertex.weight)
+                    if (!util::le_io::readF32LE(fp, weight)) return false;
+            }
+            for (const auto &existing : out)
+                if (existing.name == profile.name)
+                    return false;
+            if (!mbm::skeletal::validateCanonicalWeights(skeleton, profile.weights, expectedVertexCount))
+                return false;
+            out.push_back(std::move(profile));
+        }
+        return fp.pos == fp.size;
+    }
+
+    bool apply_canonical_weight_batch(
+        const mbm::skeletal::CANONICAL_SKELETON &skeleton,
+        const mbm::SKELETAL_VERTEX_WEIGHT_EDIT *edits, const uint32_t editCount,
+        mbm::skeletal::CANONICAL_WEIGHTS &candidateWeights,
+        char *errorOut, const int errorOutLen)
+    {
+        const auto fail = [errorOut, errorOutLen](const char *message)
+        {
+            if (errorOut && errorOutLen > 0) snprintf(errorOut, errorOutLen, "%s", message);
+            return false;
+        };
+        if (!edits || editCount == 0)
+            return fail("canonical vertex weight batch must contain at least one edit");
+        std::unordered_set<uint32_t> editedVertices;
+        for (uint32_t editIndex = 0; editIndex < editCount; ++editIndex)
+        {
+            const mbm::SKELETAL_VERTEX_WEIGHT_EDIT &edit = edits[editIndex];
+            if (edit.vertexIndex >= candidateWeights.vertices.size())
+                return fail("canonical vertex weight index out of range");
+            if (!editedVertices.insert(edit.vertexIndex).second)
+                return fail("canonical vertex weight batch contains a duplicate vertex index");
+
+            mbm::skeletal::CANONICAL_VERTEX_WEIGHT candidate;
+            float weightSum = 0.0f;
+            uint32_t influenceCount = 0;
+            for (int slot = 0; slot < 4; ++slot)
+            {
+                const char *name = edit.boneNames[slot];
+                const float value = edit.weights[slot];
+                if (!name || !name[0])
+                {
+                    if (value != 0.0f) return fail("unused canonical influence must have zero weight");
+                    continue;
+                }
+                if (!std::isfinite(value) || value <= 0.0f)
+                    return fail("canonical influence weight must be finite and positive");
+                const auto found = skeleton.compiled.indexByName.find(name);
+                if (found == skeleton.compiled.indexByName.end())
+                    return fail("canonical influence references an unknown bone name");
+                const uint64_t boneId = skeleton.compiled.bones[found->second].boneId;
+                for (int previous = 0; previous < slot; ++previous)
+                    if (candidate.paletteIndex[previous] != UINT16_MAX &&
+                        candidateWeights.paletteBoneIds[candidate.paletteIndex[previous]] == boneId)
+                        return fail("canonical vertex contains a duplicate bone influence");
+                auto paletteIt = std::find(candidateWeights.paletteBoneIds.begin(),
+                                           candidateWeights.paletteBoneIds.end(), boneId);
+                if (paletteIt == candidateWeights.paletteBoneIds.end())
+                {
+                    if (candidateWeights.paletteBoneIds.size() >= UINT16_MAX)
+                        return fail("canonical weight palette is full");
+                    candidateWeights.paletteBoneIds.push_back(boneId);
+                    paletteIt = candidateWeights.paletteBoneIds.end() - 1;
+                }
+                candidate.paletteIndex[slot] = static_cast<uint16_t>(
+                    paletteIt - candidateWeights.paletteBoneIds.begin());
+                candidate.weight[slot] = value;
+                weightSum += value;
+                ++influenceCount;
+            }
+            if (influenceCount == 0 ||
+                std::fabs(weightSum - 1.0f) > mbm::skeletal::MATRIX_TOLERANCE)
+                return fail("canonical influence weights must sum to one");
+            candidateWeights.vertices[edit.vertexIndex] = candidate;
+        }
+        if (!mbm::skeletal::validateCanonicalWeights(skeleton, candidateWeights,
+                static_cast<uint32_t>(candidateWeights.vertices.size())))
+            return fail("canonical vertex weight batch would produce invalid type-42 weights");
+        return true;
+    }
+
     bool parse_canonical_sockets_section_v11(util::MEM_CURSOR_V11 &fp, const uint16_t sectionVersion,
                                               const mbm::skeletal::CANONICAL_SKELETON &skeleton,
                                               mbm::skeletal::CANONICAL_SOCKETS &out)
@@ -1157,6 +1281,7 @@ namespace
         int               frame0UvCount = 0;
         bool              sawCanonicalSkeleton = false;
         bool              sawCanonicalWeights = false;
+        bool              sawCanonicalWeightProfiles = false;
         bool              sawCanonicalAnimations = false;
         bool              sawCanonicalSockets = false;
         uint32_t          canonicalFrame0VertexCount = UINT32_MAX;
@@ -1194,6 +1319,20 @@ namespace
                     out.canonicalSkeleton, out.canonicalSockets))
             { errorOut = "failed to parse SECTION_SKELETAL_SOCKETS"; return false; }
             sawCanonicalSockets = true;
+        }
+
+        for (const auto &staged : sections)
+        {
+            if (staged.header.type != util::SECTION_SKELETAL_WEIGHT_PROFILES)
+                continue;
+            util::MEM_CURSOR_V11 tmp = stage_payload_as_cursor(staged.payload);
+            if (sawCanonicalWeightProfiles || !sawCanonicalSkeleton ||
+                canonicalFrame0VertexCount == UINT32_MAX ||
+                !parse_canonical_weight_profiles_section_v11(tmp, staged.header.sectionVersion,
+                    out.canonicalSkeleton, canonicalFrame0VertexCount,
+                    out.skeletalWeightProfiles))
+            { errorOut = "failed to parse SECTION_SKELETAL_WEIGHT_PROFILES"; return false; }
+            sawCanonicalWeightProfiles = true;
         }
 
         for (const auto &staged : sections)
@@ -1351,6 +1490,10 @@ namespace
                 sawCanonicalAnimations = true;
             }
             else if (staged.header.type == util::SECTION_SKELETAL_SOCKETS)
+            {
+                // Parsed in the order-independent pre-pass above.
+            }
+            else if (staged.header.type == util::SECTION_SKELETAL_WEIGHT_PROFILES)
             {
                 // Parsed in the order-independent pre-pass above.
             }
@@ -4381,9 +4524,10 @@ namespace mbm
 
         const bool hasCanonicalSkeleton = impl->canonicalSkeleton.skeletonId != 0;
         const bool hasCanonicalWeights = impl->canonicalWeights.skeletonId != 0;
+        const bool hasCanonicalWeightProfiles = !impl->skeletalWeightProfiles.empty();
         const bool hasCanonicalAnimations = impl->canonicalAnimations.skeletonId != 0;
         const bool hasCanonicalSockets = impl->canonicalSockets.skeletonId != 0;
-        if (hasCanonicalWeights || hasCanonicalAnimations || hasCanonicalSockets)
+        if (hasCanonicalWeights || hasCanonicalWeightProfiles || hasCanonicalAnimations || hasCanonicalSockets)
         {
             if (!hasCanonicalSkeleton)
                 return log_util::onFailed(file, __FILE__, __LINE__,
@@ -4407,6 +4551,18 @@ namespace mbm
                     vertexCount += static_cast<uint32_t>(subset->vertexCount);
                 if (!skeletal::validateCanonicalWeights(skeleton, impl->canonicalWeights, vertexCount))
                     return log_util::onFailed(file, __FILE__, __LINE__, "invalid canonical weights [%s]", fileOut);
+            }
+            if (hasCanonicalWeightProfiles)
+            {
+                if (!hasCanonicalWeights)
+                    return log_util::onFailed(file, __FILE__, __LINE__,
+                                              "canonical weight profiles require canonical weights [%s]", fileOut);
+                for (const skeletal::CANONICAL_WEIGHT_PROFILE &profile : impl->skeletalWeightProfiles)
+                    if (profile.name.empty() ||
+                        !skeletal::validateCanonicalWeights(skeleton, profile.weights,
+                            static_cast<uint32_t>(impl->canonicalWeights.vertices.size())))
+                        return log_util::onFailed(file, __FILE__, __LINE__,
+                                                  "invalid canonical weight profile [%s]", fileOut);
             }
             if (hasCanonicalAnimations &&
                 !skeletal::validateCanonicalAnimations(skeleton, impl->canonicalAnimations))
@@ -4504,6 +4660,7 @@ namespace mbm
                                      + 1u /*material*/ + 1u /*physics*/ + (ls_paths.empty() ? 0u : 1u)
                                      + (hasCanonicalSkeleton ? 1u : 0u)
                                      + (hasCanonicalWeights ? 1u : 0u)
+                                     + (hasCanonicalWeightProfiles ? 1u : 0u)
                                      + (hasCanonicalAnimations ? 1u : 0u)
                                      + (hasCanonicalSockets ? 1u : 0u)
                                      + (impl->facialAsset.meshId ? 1u : 0u)
@@ -4753,6 +4910,43 @@ namespace mbm
             });
             if (!ok)
                 return log_util::onFailed(file, __FILE__, __LINE__, "failed to write SECTION_SKELETAL_WEIGHTS [%s]", fileOut);
+        }
+
+        if (hasCanonicalWeightProfiles)
+        {
+            util::SECTION_HEADER_V11 sectionHeader;
+            sectionHeader.type = util::SECTION_SKELETAL_WEIGHT_PROFILES;
+            sectionHeader.sectionVersion = 1;
+            sectionHeader.compression = compress ? util::SECTION_COMPRESSION_DEFLATE : util::SECTION_COMPRESSION_NONE;
+            const bool ok = util::writeSectionV11Streamed(file, sectionHeader, [this](FILE *fp)
+            {
+                if (!util::le_io::writeU64LE(fp, this->impl->canonicalSkeleton.skeletonId) ||
+                    !util::le_io::writeU32LE(fp, static_cast<uint32_t>(this->impl->skeletalWeightProfiles.size())))
+                    return false;
+                for (const skeletal::CANONICAL_WEIGHT_PROFILE &profile : this->impl->skeletalWeightProfiles)
+                {
+                    const skeletal::CANONICAL_WEIGHTS &weights = profile.weights;
+                    if (!util::writeStringV11(fp, profile.name) ||
+                        !util::le_io::writeU64LE(fp, weights.skeletonId) ||
+                        !util::le_io::writeU32LE(fp, weights.frameIndex) ||
+                        !util::le_io::writeU32LE(fp, static_cast<uint32_t>(weights.vertices.size())) ||
+                        !util::le_io::writeU32LE(fp, static_cast<uint32_t>(weights.paletteBoneIds.size())))
+                        return false;
+                    for (const uint64_t boneId : weights.paletteBoneIds)
+                        if (!util::le_io::writeU64LE(fp, boneId)) return false;
+                    for (const skeletal::CANONICAL_VERTEX_WEIGHT &vertex : weights.vertices)
+                    {
+                        for (uint8_t slot = 0; slot < 4; ++slot)
+                            if (!util::le_io::writeU16LE(fp, vertex.paletteIndex[slot])) return false;
+                        for (uint8_t slot = 0; slot < 4; ++slot)
+                            if (!util::le_io::writeF32LE(fp, vertex.weight[slot])) return false;
+                    }
+                }
+                return true;
+            });
+            if (!ok)
+                return log_util::onFailed(file, __FILE__, __LINE__,
+                                          "failed to write SECTION_SKELETAL_WEIGHT_PROFILES [%s]", fileOut);
         }
 
         if (hasCanonicalAnimations)
@@ -5459,6 +5653,7 @@ namespace mbm
         std::vector<bool> normalMapFrameHasUv;
         bool    sawCanonicalSkeleton = false;
         bool    sawCanonicalWeights = false;
+        bool    sawCanonicalWeightProfiles = false;
         bool    sawCanonicalAnimations = false;
         bool    sawCanonicalSockets = false;
         uint32_t canonicalFrame0VertexCount = UINT32_MAX;
@@ -5506,6 +5701,21 @@ namespace mbm
                 return log_util::onFailed(fp, __FILE__, __LINE__,
                                           "failed to parse SECTION_SKELETAL_SOCKETS [%s]", fileNamePath);
             sawCanonicalSockets = true;
+        }
+
+        for (const DebugStagedSection &staged : sections)
+        {
+            if (staged.header.type != util::SECTION_SKELETAL_WEIGHT_PROFILES)
+                continue;
+            util::MEM_CURSOR_V11 tmp = stage_payload_as_cursor(staged.payload);
+            if (sawCanonicalWeightProfiles || !sawCanonicalSkeleton ||
+                canonicalFrame0VertexCount == UINT32_MAX ||
+                !parse_canonical_weight_profiles_section_v11(tmp, staged.header.sectionVersion,
+                    impl->canonicalSkeleton, canonicalFrame0VertexCount,
+                    impl->skeletalWeightProfiles))
+                return log_util::onFailed(fp, __FILE__, __LINE__,
+                                          "failed to parse SECTION_SKELETAL_WEIGHT_PROFILES [%s]", fileNamePath);
+            sawCanonicalWeightProfiles = true;
         }
 
         for (const DebugStagedSection &staged : sections)
@@ -5665,6 +5875,10 @@ namespace mbm
                 sawCanonicalAnimations = true;
             }
             else if (sectionHeader.type == util::SECTION_SKELETAL_SOCKETS)
+            {
+                // Parsed in the order-independent pre-pass above.
+            }
+            else if (sectionHeader.type == util::SECTION_SKELETAL_WEIGHT_PROFILES)
             {
                 // Parsed in the order-independent pre-pass above.
             }
@@ -9978,7 +10192,7 @@ namespace mbm
                                                         const uint32_t editCount,
                                                         char *errorOut, const int errorOutLen)
     {
-        auto fail = [errorOut, errorOutLen](const char *message)
+        const auto fail = [errorOut, errorOutLen](const char *message)
         {
             if (errorOut && errorOutLen > 0) snprintf(errorOut, errorOutLen, "%s", message);
             return false;
@@ -9986,65 +10200,10 @@ namespace mbm
         if (impl->canonicalSkeleton.skeletonId == 0 || impl->canonicalWeights.skeletonId == 0 ||
             impl->canonicalWeights.skeletonId != impl->canonicalSkeleton.skeletonId)
             return fail("mesh has no matching canonical skeleton and type-42 weights");
-        if (!edits || editCount == 0)
-            return fail("canonical vertex weight batch must contain at least one edit");
-
         skeletal::CANONICAL_WEIGHTS candidateWeights = impl->canonicalWeights;
-        std::unordered_set<uint32_t> editedVertices;
-        for (uint32_t editIndex = 0; editIndex < editCount; ++editIndex)
-        {
-            const SKELETAL_VERTEX_WEIGHT_EDIT &edit = edits[editIndex];
-            if (edit.vertexIndex >= candidateWeights.vertices.size())
-                return fail("canonical vertex weight index out of range");
-            if (!editedVertices.insert(edit.vertexIndex).second)
-                return fail("canonical vertex weight batch contains a duplicate vertex index");
-
-            skeletal::CANONICAL_VERTEX_WEIGHT candidate;
-            float weightSum = 0.0f;
-            uint32_t influenceCount = 0;
-            for (int slot = 0; slot < 4; ++slot)
-            {
-                const char *name = edit.boneNames[slot];
-                const float value = edit.weights[slot];
-                if (!name || !name[0])
-                {
-                    if (value != 0.0f) return fail("unused canonical influence must have zero weight");
-                    continue;
-                }
-                if (!std::isfinite(value) || value <= 0.0f)
-                    return fail("canonical influence weight must be finite and positive");
-                const auto found = impl->canonicalSkeleton.compiled.indexByName.find(name);
-                if (found == impl->canonicalSkeleton.compiled.indexByName.end())
-                    return fail("canonical influence references an unknown bone name");
-                const uint64_t boneId = impl->canonicalSkeleton.compiled.bones[found->second].boneId;
-                for (int previous = 0; previous < slot; ++previous)
-                    if (candidate.paletteIndex[previous] != UINT16_MAX &&
-                        candidateWeights.paletteBoneIds[candidate.paletteIndex[previous]] == boneId)
-                        return fail("canonical vertex contains a duplicate bone influence");
-                auto paletteIt = std::find(candidateWeights.paletteBoneIds.begin(),
-                                           candidateWeights.paletteBoneIds.end(), boneId);
-                if (paletteIt == candidateWeights.paletteBoneIds.end())
-                {
-                    if (candidateWeights.paletteBoneIds.size() >= UINT16_MAX)
-                        return fail("canonical weight palette is full");
-                    candidateWeights.paletteBoneIds.push_back(boneId);
-                    paletteIt = candidateWeights.paletteBoneIds.end() - 1;
-                }
-                candidate.paletteIndex[slot] = static_cast<uint16_t>(
-                    paletteIt - candidateWeights.paletteBoneIds.begin());
-                candidate.weight[slot] = value;
-                weightSum += value;
-                ++influenceCount;
-            }
-            if (influenceCount == 0 ||
-                std::fabs(weightSum - 1.0f) > skeletal::MATRIX_TOLERANCE)
-                return fail("canonical influence weights must sum to one");
-            candidateWeights.vertices[edit.vertexIndex] = candidate;
-        }
-
-        if (!skeletal::validateCanonicalWeights(impl->canonicalSkeleton, candidateWeights,
-                static_cast<uint32_t>(candidateWeights.vertices.size())))
-            return fail("canonical vertex weight batch would produce invalid type-42 weights");
+        if (!apply_canonical_weight_batch(impl->canonicalSkeleton, edits, editCount,
+                                          candidateWeights, errorOut, errorOutLen))
+            return false;
         impl->canonicalWeights = std::move(candidateWeights);
         return true;
     }
@@ -10120,6 +10279,71 @@ namespace mbm
         return impl->canonicalWeights.skeletonId!=0 && !impl->canonicalWeights.vertices.empty();
     }
 
+    uint32_t MESH_MBM_DEBUG::getTotalSkeletalWeightProfiles() const noexcept
+    {
+        return static_cast<uint32_t>(impl->skeletalWeightProfiles.size());
+    }
+
+    const char *MESH_MBM_DEBUG::getSkeletalWeightProfileName(const uint32_t index) const noexcept
+    {
+        return index < impl->skeletalWeightProfiles.size()
+            ? impl->skeletalWeightProfiles[index].name.c_str() : nullptr;
+    }
+
+    bool MESH_MBM_DEBUG::addSkeletalWeightProfile(const char *name, uint32_t *newIndexOut,
+                                                   char *errorOut, const int errorOutLen)
+    {
+        const auto fail = [errorOut, errorOutLen](const char *message)
+        {
+            if (errorOut && errorOutLen > 0) snprintf(errorOut, errorOutLen, "%s", message);
+            return false;
+        };
+        if (impl->canonicalSkeleton.skeletonId == 0 || impl->canonicalWeights.skeletonId == 0 ||
+            impl->canonicalWeights.skeletonId != impl->canonicalSkeleton.skeletonId)
+            return fail("weight profiles require matching canonical skeleton and type-42 weights");
+        if (!name || !name[0]) return fail("weight profile name cannot be empty");
+        for (const skeletal::CANONICAL_WEIGHT_PROFILE &profile : impl->skeletalWeightProfiles)
+            if (profile.name == name) return fail("weight profile name already exists");
+        skeletal::CANONICAL_WEIGHT_PROFILE profile;
+        profile.name = name;
+        profile.weights = impl->canonicalWeights;
+        impl->skeletalWeightProfiles.push_back(std::move(profile));
+        if (newIndexOut) *newIndexOut = static_cast<uint32_t>(impl->skeletalWeightProfiles.size() - 1);
+        return true;
+    }
+
+    bool MESH_MBM_DEBUG::removeSkeletalWeightProfile(const uint32_t index,
+                                                      char *errorOut, const int errorOutLen)
+    {
+        if (index >= impl->skeletalWeightProfiles.size())
+        {
+            if (errorOut && errorOutLen > 0) snprintf(errorOut, errorOutLen, "%s",
+                                                       "weight profile index is out of range");
+            return false;
+        }
+        impl->skeletalWeightProfiles.erase(impl->skeletalWeightProfiles.begin() + index);
+        return true;
+    }
+
+    bool MESH_MBM_DEBUG::setSkeletalWeightProfileVerticesBatch(
+        const uint32_t profileIndex, const SKELETAL_VERTEX_WEIGHT_EDIT *edits,
+        const uint32_t editCount, char *errorOut, const int errorOutLen)
+    {
+        const auto fail = [errorOut, errorOutLen](const char *message)
+        {
+            if (errorOut && errorOutLen > 0) snprintf(errorOut, errorOutLen, "%s", message);
+            return false;
+        };
+        if (profileIndex >= impl->skeletalWeightProfiles.size())
+            return fail("weight profile index is out of range");
+        skeletal::CANONICAL_WEIGHTS candidate = impl->skeletalWeightProfiles[profileIndex].weights;
+        if (!apply_canonical_weight_batch(impl->canonicalSkeleton, edits, editCount,
+                                          candidate, errorOut, errorOutLen))
+            return false;
+        impl->skeletalWeightProfiles[profileIndex].weights = std::move(candidate);
+        return true;
+    }
+
     bool MESH_MBM_DEBUG::removeSkeletalVertexWeights(uint32_t *vertexCountOut,
                                                       char *errorOut, const int errorOutLen)
     {
@@ -10132,6 +10356,7 @@ namespace mbm
         if (vertexCountOut)
             *vertexCountOut = static_cast<uint32_t>(impl->canonicalWeights.vertices.size());
         impl->canonicalWeights = skeletal::CANONICAL_WEIGHTS();
+        impl->skeletalWeightProfiles.clear();
         return true;
     }
 
@@ -10154,6 +10379,7 @@ namespace mbm
             *clipCountOut = static_cast<uint32_t>(impl->canonicalAnimations.clips.size());
         impl->canonicalAnimations = skeletal::CANONICAL_ANIMATIONS();
         impl->canonicalWeights = skeletal::CANONICAL_WEIGHTS();
+        impl->skeletalWeightProfiles.clear();
         impl->canonicalSkeleton = skeletal::CANONICAL_SKELETON();
         if (impl->autoplayAnimation.kind == util::AUTOPLAY_ANIMATION_SKELETAL)
             impl->autoplayAnimation = util::AUTOPLAY_ANIMATION_V11();
@@ -10893,6 +11119,7 @@ namespace mbm
         impl->articulatedClips.clear();
         impl->canonicalSkeleton = {};
         impl->canonicalWeights = {};
+        impl->skeletalWeightProfiles.clear();
         impl->canonicalAnimations = {};
         impl->facialAsset = {};
         impl->normalMapFrames.clear();
@@ -11231,6 +11458,7 @@ namespace mbm
         impl->articulatedClips.clear();
         impl->canonicalSkeleton = {};
         impl->canonicalWeights = {};
+        impl->skeletalWeightProfiles.clear();
         impl->canonicalAnimations = {};
         impl->facialAsset = {};
         impl->normalMapFrames.reset();
@@ -11328,6 +11556,31 @@ namespace mbm
             return false;
         *duration = impl->canonicalAnimations.clips[index].duration;
         return true;
+    }
+
+    uint32_t MESH_MBM::getTotalSkeletalWeightProfiles() const noexcept
+    {
+        return impl->canonicalWeights.skeletonId == 0 ? 0u :
+            1u + static_cast<uint32_t>(impl->skeletalWeightProfiles.size());
+    }
+
+    const char *MESH_MBM::getSkeletalWeightProfileName(const uint32_t index) const noexcept
+    {
+        if (impl->canonicalWeights.skeletonId == 0) return nullptr;
+        if (index == 0) return "default";
+        const uint32_t alternateIndex = index - 1;
+        return alternateIndex < impl->skeletalWeightProfiles.size()
+            ? impl->skeletalWeightProfiles[alternateIndex].name.c_str() : nullptr;
+    }
+
+    const skeletal::CANONICAL_WEIGHTS *MESH_MBM::getSkeletalWeightProfile(
+        const uint32_t index) const noexcept
+    {
+        if (impl->canonicalWeights.skeletonId == 0) return nullptr;
+        if (index == 0) return &impl->canonicalWeights;
+        const uint32_t alternateIndex = index - 1;
+        return alternateIndex < impl->skeletalWeightProfiles.size()
+            ? &impl->skeletalWeightProfiles[alternateIndex].weights : nullptr;
     }
 
     bool MESH_MBM::playSkeletalAnimation(SKELETAL_ANIMATION_PLAYER &player, const char *name) const
@@ -13901,6 +14154,7 @@ namespace mbm
                                      const uint32_t indexFrame, BUFFER_MESH &dynamicBuffer,
                                      std::vector<VEC3> &positions, std::vector<VEC3> &normals,
                                      std::vector<VEC2> &uvs, bool &initialized,
+                                     const skeletal::CANONICAL_WEIGHTS *weights,
                                      const SHADER *pShader,
                                      const RENDERIZABLE *renderizableOwner) const
     {
@@ -13909,6 +14163,8 @@ namespace mbm
         if (!canUseCpuSkeletalPath(method, &player, &reason) || !pShader ||
             indexFrame != impl->skeletalBindFrameIndex ||
             player.impl->paletteRows.empty())
+            return false;
+        if (!weights || weights->vertices.size() != impl->skeletalBindPositions.size())
             return false;
         const uint32_t vertexCount = static_cast<uint32_t>(impl->skeletalBindPositions.size());
         const uint32_t floatsPerBone = method == SKELETAL_SHADER_METHOD::DQS_RIGID ? 8u : 12u;
@@ -13986,7 +14242,7 @@ namespace mbm
             }
             else
                 pose.globalTransforms = player.impl->evaluatedGlobalTransforms;
-            if (!skeletal::skinVerticesDqsRigidReference(impl->canonicalSkeleton, impl->canonicalWeights,
+            if (!skeletal::skinVerticesDqsRigidReference(impl->canonicalSkeleton, *weights,
                     pose, impl->skeletalBindPositions,
                     impl->skeletalBindHasNormals ? impl->skeletalBindNormals : std::vector<VEC3>(),
                     positions, normals))
@@ -14002,14 +14258,14 @@ namespace mbm
                 VEC3 outNormal(0.0f, 0.0f, 0.0f);
                 const bool hasNormal = impl->skeletalBindHasNormals && vertexIndex < impl->skeletalBindNormals.size();
                 const VEC3 bindNormal = hasNormal ? impl->skeletalBindNormals[vertexIndex] : VEC3();
-                const skeletal::CANONICAL_VERTEX_WEIGHT &weight = impl->canonicalWeights.vertices[vertexIndex];
+                const skeletal::CANONICAL_VERTEX_WEIGHT &weight = weights->vertices[vertexIndex];
                 for (uint32_t slot = 0; slot < 4; ++slot)
                 {
                     if (weight.paletteIndex[slot] == UINT16_MAX || weight.weight[slot] == 0.0f)
                         continue;
-                    if (weight.paletteIndex[slot] >= impl->canonicalWeights.paletteBoneIds.size())
+                    if (weight.paletteIndex[slot] >= weights->paletteBoneIds.size())
                         return false;
-                    const uint64_t boneId = impl->canonicalWeights.paletteBoneIds[weight.paletteIndex[slot]];
+                    const uint64_t boneId = weights->paletteBoneIds[weight.paletteIndex[slot]];
                     const auto found = impl->canonicalSkeleton.compiled.indexById.find(boneId);
                     if (found == impl->canonicalSkeleton.compiled.indexById.end())
                         return false;
@@ -14297,6 +14553,7 @@ namespace mbm
         impl->articulatedClips = std::move(in.articulatedClips);
         impl->canonicalSkeleton = std::move(in.canonicalSkeleton);
         impl->canonicalWeights = std::move(in.canonicalWeights);
+        impl->skeletalWeightProfiles = std::move(in.skeletalWeightProfiles);
         impl->canonicalAnimations = std::move(in.canonicalAnimations);
         impl->canonicalSockets = std::move(in.canonicalSockets);
         impl->facialAsset = std::move(in.facialAsset);
@@ -15412,6 +15669,7 @@ namespace mbm
         {
             impl->canonicalSkeleton = meshMemory->impl->canonicalSkeleton;
             impl->canonicalWeights = meshMemory->impl->canonicalWeights;
+            impl->skeletalWeightProfiles = meshMemory->impl->skeletalWeightProfiles;
             impl->canonicalAnimations = meshMemory->impl->canonicalAnimations;
         }
         return true;
