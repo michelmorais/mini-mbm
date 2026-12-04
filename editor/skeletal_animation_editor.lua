@@ -294,9 +294,11 @@ local showItemTooltip
 local function safeCall(fn)
     local result = table.pack(pcall(fn))
     if not result[1] then
-        state.status = tostring(result[2])
+        local message=tostring(result[2])
+        state.status = message
         state.statusError = true
         state.statusChanged = false
+        print('[skeletal_animation_editor] '..message)
         return false
     end
     return true, table.unpack(result, 2, result.n)
@@ -306,6 +308,9 @@ local function setStatus(message, isError, isChanged)
     state.status = message
     state.statusError = isError == true
     state.statusChanged = not state.statusError and isChanged == true
+    if state.statusError then
+        print('[skeletal_animation_editor] '..tostring(message))
+    end
 end
 
 local function showHistoryFeedback(message)

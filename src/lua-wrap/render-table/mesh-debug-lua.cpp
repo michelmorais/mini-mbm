@@ -3231,7 +3231,7 @@ namespace mbm
         lua_Integer index=luaL_checkinteger(lua,2);
         if (index <= 0) { lua_pushnil(lua); return 1; }
         --index;
-        if (lua_gettop(lua) >= 3)
+        if (lua_gettop(lua) >= 3 && !lua_isnil(lua, 3))
         {
             const lua_Integer subsetIndex=luaL_checkinteger(lua,3);
             const auto *subset = subsetIndex > 0 && static_cast<uint64_t>(subsetIndex) <= UINT32_MAX
@@ -3261,7 +3261,7 @@ namespace mbm
         if (profile <= 0 || index <= 0) { lua_pushnil(lua); return 1; }
         --profile;
         --index;
-        if (lua_gettop(lua) >= 4)
+        if (lua_gettop(lua) >= 4 && !lua_isnil(lua, 4))
         {
             const lua_Integer subsetIndex = luaL_checkinteger(lua, 4);
             const auto *subset = subsetIndex > 0 && static_cast<uint64_t>(subsetIndex) <= UINT32_MAX

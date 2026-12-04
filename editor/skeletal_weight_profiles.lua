@@ -19,10 +19,16 @@ local M = {}
 
 function M.getVertexWeight(meshDebug, profileIndex, vertexIndex, subsetIndex)
     if profileIndex and profileIndex > 1 then
-        return meshDebug:getSkeletalWeightProfileVertexWeight(profileIndex - 1,
-            vertexIndex, subsetIndex)
+        if subsetIndex ~= nil then
+            return meshDebug:getSkeletalWeightProfileVertexWeight(profileIndex - 1,
+                vertexIndex, subsetIndex)
+        end
+        return meshDebug:getSkeletalWeightProfileVertexWeight(profileIndex - 1, vertexIndex)
     end
-    return meshDebug:getSkeletalVertexWeight(vertexIndex, subsetIndex)
+    if subsetIndex ~= nil then
+        return meshDebug:getSkeletalVertexWeight(vertexIndex, subsetIndex)
+    end
+    return meshDebug:getSkeletalVertexWeight(vertexIndex)
 end
 
 function M.setVerticesBatch(meshDebug, profileIndex, edits)
