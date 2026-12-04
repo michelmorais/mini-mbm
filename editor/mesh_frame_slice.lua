@@ -113,9 +113,16 @@ local function interpolate(left, right, amount)
         local names = {}
         for name in pairs(byName) do names[#names + 1] = name end
         table.sort(names, function(one, two) return byName[one] > byName[two] end)
+        local total = 0
         for index = 1, math.min(4, #names) do
             result._sliceWeight[index * 2 - 1] = names[index]
             result._sliceWeight[index * 2] = byName[names[index]]
+            total = total + byName[names[index]]
+        end
+        if total > EPSILON then
+            for index = 1, math.min(4, #names) do
+                result._sliceWeight[index * 2] = result._sliceWeight[index * 2] / total
+            end
         end
     elseif a then
         result._sliceWeight = copy(a)
