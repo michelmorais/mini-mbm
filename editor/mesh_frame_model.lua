@@ -349,17 +349,28 @@ function M.validate(project)
         end
         assert(type(capture.sourcePath) == 'string' and capture.sourcePath ~= '',
             'mesh_frame_invalid_capture')
-        assert(capture.auto == true or capture.auto == false, 'mesh_frame_invalid_capture')
+        if capture.kind == 'slice' then
+            assert(type(capture.volume) == 'table', 'mesh_frame_invalid_slice')
+            for _, field in ipairs({'x', 'y', 'z', 'width', 'height', 'depth', 'rx', 'ry', 'rz'}) do
+                assert(finite(capture.volume[field]), 'mesh_frame_invalid_slice')
+            end
+            assert(capture.volume.width >= 0 and capture.volume.height > 0 and
+                capture.volume.depth > 0, 'mesh_frame_invalid_slice')
+        else
+            assert(capture.auto == true or capture.auto == false, 'mesh_frame_invalid_capture')
+        end
         assert(type(capture.volume) == 'table' and type(capture.volume.type) == 'string',
             'mesh_frame_invalid_capture')
         assert(capture.volume.type == 'cube' or capture.volume.type == 'sphere' or
-            capture.volume.type == 'cylinder', 'mesh_frame_invalid_capture')
+            capture.volume.type == 'cylinder' or capture.volume.type == 'slice', 'mesh_frame_invalid_capture')
         for _, field in ipairs({'x', 'y', 'z', 'width', 'height', 'depth'}) do
             assert(finite(capture.volume[field]), 'mesh_frame_invalid_capture')
         end
-        assert(capture.volume.width > 0 and capture.volume.height > 0 and capture.volume.depth > 0,
-            'mesh_frame_invalid_capture')
-        if not capture.auto then
+        if capture.kind ~= 'slice' then
+            assert(capture.volume.width > 0 and capture.volume.height > 0 and capture.volume.depth > 0,
+                'mesh_frame_invalid_capture')
+        end
+        if capture.kind ~= 'slice' and not capture.auto then
             assert(capture.algorithm == 'center' or capture.algorithm == 'entire' or
                 capture.algorithm == 'vertex' or capture.algorithm == 'intersect',
                 'mesh_frame_invalid_capture')

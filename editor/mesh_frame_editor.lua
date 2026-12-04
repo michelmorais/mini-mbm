@@ -46,6 +46,7 @@ local MeshTransform = require 'mesh_debug_transform'
 local BinaryImport = {}
 BinaryImport.Boundaries = require 'mesh_frame_boundaries'
 BinaryImport.Capture = require 'mesh_frame_capture'
+BinaryImport.Slice = require 'mesh_frame_slice'
 BinaryImport.CaptureWire = require 'mesh_debug_capture_wireframe'
 BinaryImport.MeshInfo = require 'mesh_frame_info'
 local State
@@ -1807,6 +1808,24 @@ BinaryImport.applyCaptures = function(asset, sourcePath, syncInstances)
     local captures = Model.ensureCaptures(State.project)
     for index, operation in ipairs(captures) do
         if operation.sourcePath == sourcePath then
+            if operation.kind == 'slice' then
+                local okAnalysis, analysis, analysisError = dpCall(BinaryImport.Slice.analyze,
+                    asset, operation, dpCall)
+                if not okAnalysis or not analysis then
+                    return false, tostring(analysisError or analysis or L('mfe_slice_analysis_failed'))
+                end
+                local okApply, result, applyError = dpCall(BinaryImport.Slice.apply,
+                    asset, analysis, dpCall)
+                if not okApply or not result then
+                    local message = applyError == 'capture_weights_failed' and L('capture_weights_failed') or
+                        applyError == 'slice_no_two_sides' and L('mfe_slice_no_two_sides') or
+                        applyError or result or L('mfe_slice_apply_failed')
+                    return false, tostring(message)
+                end
+                operation.resultFaces = result.faces
+                operation.resultSubsets = result.subsets
+                if syncInstances then BinaryImport.ensureCaptureInstances(sourcePath, index, result) end
+            else
             local okAnalysis, analysis, analysisError = dpCall(BinaryImport.Capture.analyze,
                 asset, operation, dpCall)
             if not okAnalysis or not analysis then
@@ -1835,6 +1854,7 @@ BinaryImport.applyCaptures = function(asset, sourcePath, syncInstances)
             operation.resultFaces = result.faces
             operation.resultSubsets = result.subsets
             if syncInstances then BinaryImport.ensureCaptureInstances(sourcePath, index, result) end
+            end
         end
     end
     return true
@@ -4794,8 +4814,13 @@ BinaryImport.CaptureVisual.destroy = function()
         BinaryImport.CaptureWire.release(State.captureWire)
     end
     PrimitiveGizmo.destroy(visual.gizmoEntry)
+    FrameGizmo.destroy(visual.sliceGizmoEntry)
     if visual.shape then visual.shape:destroy(); visual.shape = nil end
     if visual.line then visual.line:destroy(); visual.line = nil end
+    for _, planeLine in pairs(visual.planeLines or {}) do
+        if planeLine then planeLine:destroy() end
+    end
+    visual.planeLines = {}
     visual.key, visual.geometryKey = nil, nil
 end
 
@@ -4816,10 +4841,12 @@ BinaryImport.CaptureVisual.initializeForTarget = function(target)
     capture.tolerance = 0
     capture.tolerancePreset = 1
     local volume = capture.volume
+    volume.rx, volume.ry, volume.rz = volume.rx or 0, volume.ry or 0, volume.rz or 0
     volume.x, volume.y, volume.z = bounds.centerX, bounds.centerY, bounds.centerZ
     volume.width = math.max((bounds.maxX - bounds.minX) * 0.25, 0.01)
     volume.height = math.max((bounds.maxY - bounds.minY) * 0.25, 0.01)
     volume.depth = math.max((bounds.maxZ - bounds.minZ) * 0.25, 0.01)
+    volume.rx, volume.ry, volume.rz = 0, 0, 0
     capture.volumeTargetKey = key
     capture.analysis = nil
 end
@@ -4841,15 +4868,17 @@ BinaryImport.CaptureVisual.updateWire = function(resolved, target)
     end
 end
 
-BinaryImport.CaptureVisual.rebuild = function(volume)
+BinaryImport.CaptureVisual.rebuild = function(volume, sliceMode)
     local visual = State.captureVisual
     if not visual or not volume then return end
     volume.width = math.max(0.01, tonumber(volume.width) or 0.01)
     volume.height = math.max(0.01, tonumber(volume.height) or 0.01)
     volume.depth = math.max(0.01, tonumber(volume.depth) or 0.01)
-    local geometryKey = tostring(volume.type)
-    local key = string.format('%s:%.6f:%.6f:%.6f:%.6f:%.6f:%.6f', volume.type,
-        volume.x, volume.y, volume.z, volume.width, volume.height, volume.depth)
+    local geometryKey = tostring(volume.type) .. ':' .. tostring(sliceMode == true)
+    local key = string.format('%s:%s:%.6f:%.6f:%.6f:%.6f:%.6f:%.6f:%.4f:%.4f:%.4f', volume.type,
+        tostring(sliceMode and State.capture.sliceToolMode or ''),
+        volume.x, volume.y, volume.z, volume.width, volume.height, volume.depth,
+        volume.rx or 0, volume.ry or 0, volume.rz or 0)
     if visual.key == key and visual.shape and visual.line then return end
     if visual.geometryKey == geometryKey and visual.shape and visual.line then
         -- Moving the gizmo changes only the object origins. Keep the generated
@@ -4859,18 +4888,45 @@ BinaryImport.CaptureVisual.rebuild = function(volume)
         visual.line.x, visual.line.y, visual.line.z = volume.x, volume.y, volume.z
         visual.shape:setScale(volume.width, volume.height, volume.depth)
         visual.line:setScale(volume.width, volume.height, volume.depth)
+        visual.shape:setAngle(math.rad(volume.rx or 0), math.rad(volume.ry or 0), math.rad(volume.rz or 0))
+        visual.line:setAngle(math.rad(volume.rx or 0), math.rad(volume.ry or 0), math.rad(volume.rz or 0))
+        for _, planeLine in pairs(visual.planeLines or {}) do
+            planeLine:setPos(volume.x, volume.y, volume.z)
+            planeLine:setAngle(math.rad(volume.rx or 0), math.rad(volume.ry or 0), math.rad(volume.rz or 0))
+        end
+        if sliceMode then
+            local meshDiagonal = State.capture.meshScale and State.capture.meshScale.diagonal or 0
+            local extent = math.max(volume.height, volume.depth, meshDiagonal, 1) * 2
+            local planePoints = BinaryImport.Slice.planeLines(volume, extent)
+            for index, strips in ipairs(planePoints) do
+                local planeLine = visual.planeLines[index]
+                if planeLine then
+                    planeLine:set(strips[1], 1)
+                    planeLine:set(strips[2], 2)
+                    planeLine:setPos(volume.x, volume.y, volume.z)
+                    planeLine:setAngle(math.rad(volume.rx or 0), math.rad(volume.ry or 0), math.rad(volume.rz or 0))
+                    planeLine:setScale(1, 1, 1)
+                end
+            end
+            FrameGizmo.rebuild(visual.sliceGizmoEntry,
+                {minX = -volume.width * 0.5, minY = -volume.height * 0.5, minZ = -volume.depth * 0.5,
+                 maxX = volume.width * 0.5, maxY = volume.height * 0.5, maxZ = volume.depth * 0.5},
+                {dx = volume.x, dy = volume.y, dz = volume.z, sx = 1, sy = 1, sz = 1,
+                 rx = volume.rx or 0, ry = volume.ry or 0, rz = volume.rz or 0},
+                State.capture.sliceToolMode == 'rotation' and 'rotation' or 'position', true)
+        end
         PrimitiveGizmo.rebuild(visual.gizmoEntry,
             {minX = -volume.width * 0.5, minY = -volume.height * 0.5, minZ = -volume.depth * 0.5,
              maxX = volume.width * 0.5, maxY = volume.height * 0.5, maxZ = volume.depth * 0.5},
             {dx = volume.x, dy = volume.y, dz = volume.z, sx = 1, sy = 1, sz = 1,
-             rx = 0, ry = 0, rz = 0}, true,
+             rx = 0, ry = 0, rz = 0}, not sliceMode,
             {lengthFactor = 0.5, alwaysOnTop = true, alwaysOnTopPriority = 10})
         visual.key = key
         return
     end
     BinaryImport.CaptureVisual.destroy()
     local vertices
-    if volume.type == 'cube' then
+    if volume.type == 'cube' or sliceMode then
         vertices = BinaryImport.Capture.cubeGeometry(1, 1, 1)
     else
         vertices = select(1, BinaryImport.Capture.volumeGeometry({
@@ -4883,7 +4939,7 @@ BinaryImport.CaptureVisual.rebuild = function(volume)
     visual.shape.alwaysOnTop = false
     visual.shape.alwaysRender = true
     visual.line = line:new('3d', volume.x, volume.y, volume.z)
-    if volume.type == 'cube' then
+    if volume.type == 'cube' or sliceMode then
         visual.line:drawBounding(visual.shape, false)
     else
         local _, curvedLines = BinaryImport.Capture.volumeGeometry({
@@ -4894,16 +4950,124 @@ BinaryImport.CaptureVisual.rebuild = function(volume)
     visual.line:setColor(1, 0.75, 0.1, 1)
     visual.line.alwaysOnTop = false
     visual.line.alwaysRender = true
+    visual.shape:setAngle(math.rad(volume.rx or 0), math.rad(volume.ry or 0), math.rad(volume.rz or 0))
+    visual.line:setAngle(math.rad(volume.rx or 0), math.rad(volume.ry or 0), math.rad(volume.rz or 0))
     visual.shape:setScale(volume.width, volume.height, volume.depth)
     visual.line:setScale(volume.width, volume.height, volume.depth)
     visual.gizmoEntry = visual.gizmoEntry or {}
+    visual.sliceGizmoEntry = visual.sliceGizmoEntry or {}
+    visual.planeLines = visual.planeLines or {}
+    if sliceMode then
+        local meshDiagonal = State.capture.meshScale and State.capture.meshScale.diagonal or 0
+        local extent = math.max(volume.height, volume.depth, meshDiagonal, 1) * 2
+        for index, strips in ipairs(BinaryImport.Slice.planeLines(volume, extent)) do
+            local planeLine = line:new('3d', volume.x, volume.y, volume.z)
+            planeLine:add(strips[1])
+            planeLine:add(strips[2])
+            planeLine.alwaysOnTop = true
+            planeLine.alwaysRender = true
+            planeLine:setColor(index == 1 and 0.95 or 0.75, index == 1 and 0.2 or 0.15,
+                index == 1 and 0.85 or 1, 1)
+            planeLine:setAngle(math.rad(volume.rx or 0), math.rad(volume.ry or 0), math.rad(volume.rz or 0))
+            visual.planeLines[index] = planeLine
+        end
+    end
+    FrameGizmo.destroy(visual.sliceGizmoEntry)
+    if sliceMode then
+        FrameGizmo.rebuild(visual.sliceGizmoEntry,
+            {minX = -volume.width * 0.5, minY = -volume.height * 0.5, minZ = -volume.depth * 0.5,
+             maxX = volume.width * 0.5, maxY = volume.height * 0.5, maxZ = volume.depth * 0.5},
+            {dx = volume.x, dy = volume.y, dz = volume.z, sx = 1, sy = 1, sz = 1,
+             rx = volume.rx or 0, ry = volume.ry or 0, rz = volume.rz or 0},
+            State.capture.sliceToolMode == 'rotation' and 'rotation' or 'position', true)
+    end
     PrimitiveGizmo.rebuild(visual.gizmoEntry,
         {minX = -volume.width * 0.5, minY = -volume.height * 0.5, minZ = -volume.depth * 0.5,
          maxX = volume.width * 0.5, maxY = volume.height * 0.5, maxZ = volume.depth * 0.5},
         {dx = volume.x, dy = volume.y, dz = volume.z, sx = 1, sy = 1, sz = 1,
-         rx = 0, ry = 0, rz = 0}, true,
+         rx = 0, ry = 0, rz = 0}, not sliceMode,
         {lengthFactor = 0.5, alwaysOnTop = true, alwaysOnTopPriority = 10})
     visual.geometryKey, visual.key = geometryKey, key
+end
+
+-- Global by design: this large editor is at Lua's 200 top-level local limit.
+showSliceCaptureWorktree = function(target)
+    local capture = State.capture
+    capture.mode = 'slice'
+    capture.volume.type = 'slice'
+    capture.active = true
+    BinaryImport.CaptureVisual.rebuild(capture.volume, true)
+    tImGui.TextWrapped(L('mfe_slice_hint'))
+    local toolMode = capture.sliceToolMode == 'rotation' and 2 or 1
+    toolMode = tImGui.RadioButton(L('mfe_slice_move') .. '##mfeSliceMove', toolMode, 1)
+    tImGui.SameLine()
+    toolMode = tImGui.RadioButton(L('mfe_slice_rotate') .. '##mfeSliceRotate', toolMode, 2)
+    local nextToolMode = toolMode == 2 and 'rotation' or 'position'
+    if nextToolMode ~= capture.sliceToolMode then
+        capture.sliceToolMode = nextToolMode
+        BinaryImport.CaptureVisual.rebuild(capture.volume, true)
+    end
+    tImGui.PushItemWidth(180)
+    local volume = capture.volume
+    local function sliceInput(field, label, minimum)
+        local changed, value
+        if minimum == nil then
+            changed, value = tImGui.InputFloat(label .. '##mfeSlice' .. field, volume[field], 1, 10, '%.3f', 0)
+        else
+            changed, value = tImGui.DragFloat(label .. '##mfeSlice' .. field, volume[field], 1, minimum, 0, '%.3f')
+        end
+        if changed then
+            volume[field] = minimum and math.max(minimum, value) or value
+            capture.sliceAnalysis = nil
+            BinaryImport.CaptureVisual.rebuild(volume, true)
+        end
+    end
+    sliceInput('x', 'X'); sliceInput('y', 'Y'); sliceInput('z', 'Z')
+    sliceInput('width', L('mfe_slice_thickness'), 0)
+    sliceInput('height', L('mfe_capture_height'), 0.01)
+    sliceInput('depth', L('mfe_capture_depth'), 0.01)
+    sliceInput('rx', L('mfe_slice_rotation_x'))
+    sliceInput('ry', L('mfe_slice_rotation_y'))
+    sliceInput('rz', L('mfe_slice_rotation_z'))
+    tImGui.PopItemWidth()
+    if tImGui.Button(L('mfe_slice_analyze') .. '##mfeSliceAnalyze') then
+        local operation = BinaryImport.Slice.newOperation(target.sourceFrame, target.sourceSubset,
+            volume, target.destinationFrame)
+        operation.sourcePath = State.project.sourcePath
+        local ok, analysis, errorMessage = dpCall(BinaryImport.Slice.analyze, target.asset, operation, dpCall)
+        capture.sliceAnalysis = ok and analysis or nil
+        if not capture.sliceAnalysis then
+            local message = errorMessage == 'slice_no_two_sides' and L('mfe_slice_no_two_sides') or
+                errorMessage or L('mfe_slice_analysis_failed')
+            setWarningStatus(message)
+        end
+    end
+    local analysis = capture.sliceAnalysis
+    if analysis then
+        tImGui.Text(string.format(L('mfe_slice_result_fmt'), analysis.faces or 0))
+        tImGui.BeginDisabled(hasPendingTransform())
+        if tImGui.Button(L('mfe_slice_queue') .. '##mfeSliceQueue') then
+            local operation = BinaryImport.Slice.newOperation(target.sourceFrame, target.sourceSubset,
+                volume, target.destinationFrame)
+            operation.sourcePath = State.project.sourcePath
+            local before = Model.copy(State.project)
+            State.project.captures[#State.project.captures + 1] = operation
+            local loaded, loadError = reloadProjectAsset()
+            if not loaded then
+                State.project = before
+                reloadProjectAsset()
+                setWarningStatus(L('mfe_slice_apply_failed') .. ': ' .. tostring(loadError or ''))
+            else
+                History.commit(State.history, before)
+                State.modified = true
+                capture.sliceAnalysis = nil
+                setStatus(L('mfe_slice_queued'))
+            end
+        end
+        tImGui.EndDisabled()
+    end
+    tImGui.Separator()
+    tImGui.TextWrapped(L('mfe_slice_update_hint'))
 end
 
 showCaptureWorktree = function()
@@ -4938,6 +5102,31 @@ showCaptureWorktree = function()
         return
     end
     BinaryImport.CaptureVisual.initializeForTarget(target)
+    local mode = State.capture.mode == 'slice' and 2 or 1
+    mode = tImGui.RadioButton(L('mfe_capture_mode') .. '##mfeCaptureMode', mode, 1)
+    tImGui.SameLine()
+    mode = tImGui.RadioButton(L('mfe_slice_mode') .. '##mfeSliceMode', mode, 2)
+    local nextMode = mode == 2 and 'slice' or 'capture'
+    if nextMode ~= State.capture.mode then
+        State.capture.mode = nextMode
+        State.capture.analysis = nil
+        State.capture.sliceAnalysis = nil
+        if nextMode == 'slice' then
+            State.capture.volume.type = 'slice'
+            State.capture.active = true
+        else
+            State.capture.volume.type = 'cube'
+            State.capture.volume.rx, State.capture.volume.ry, State.capture.volume.rz = 0, 0, 0
+            State.capture.active = false
+        end
+        BinaryImport.CaptureVisual.destroy()
+        State.markerDirty = true
+    end
+    if State.capture.mode == 'slice' then
+        showSliceCaptureWorktree(target)
+        tImGui.TreePop()
+        return
+    end
     local volume = capture.volume
     tImGui.TextWrapped(L('mfe_capture_hint'))
     tImGui.PushItemWidth(180)
@@ -5107,8 +5296,10 @@ showCaptureWorktree = function()
         tImGui.Text(string.format(L('mfe_capture_queued_count'), #State.project.captures))
         tImGui.TextWrapped(L('mfe_capture_update_hint'))
         for index, operation in ipairs(State.project.captures) do
+            local operationName = operation.kind == 'slice' and L('mfe_slice_mode') or
+                (operation.auto and 'AutoCapture' or operation.algorithm)
             tImGui.Text(string.format('%d: frame %d, subset %d, %s', index, operation.destinationFrame or
-                operation.frame, operation.subset, operation.auto and 'AutoCapture' or operation.algorithm))
+                operation.frame, operation.subset, operationName))
             tImGui.SameLine()
             if tImGui.SmallButton(L('mfe_remove_queued_action') .. '##mfeCaptureRemove' .. index) then
                 local before = Model.copy(State.project)
@@ -6001,7 +6192,10 @@ function onInitScene()
         previewInstanceList = {},
         boundaryVisual = {line = nil, dirty = true, count = 0},
         capture = {
+            mode = 'capture',
             active = false,
+            sliceToolMode = 'position',
+            sliceAnalysis = nil,
             analysis = nil,
             autoMode = 'edges',
             tolerance = 0,
@@ -6012,9 +6206,10 @@ function onInitScene()
             topologyAsset = nil,
             topologySupported = nil,
             topologyError = nil,
-            volume = {type = 'cube', x = 0, y = 0, z = 0, width = 100, height = 100, depth = 100},
+            volume = {type = 'cube', x = 0, y = 0, z = 0, width = 100, height = 100, depth = 100,
+                rx = 0, ry = 0, rz = 0},
         },
-        captureVisual = {shape = nil, line = nil, key = nil, gizmoEntry = {}},
+        captureVisual = {shape = nil, line = nil, planeLines = {}, key = nil, gizmoEntry = {}, sliceGizmoEntry = {}},
         captureWire = {},
     }
     -- Register the realtime UV shader before the first viewport interaction.
@@ -6058,6 +6253,23 @@ function onTouchDown(key, x, y)
     State.mouseX, State.mouseY = x, y
     if tImGui.IsAnyWindowHovered() then return end
     if key ~= 0 and key ~= 1 then return end
+    if key == 0 and State.openWorktree == 'capture' and State.capture.active and
+            State.capture.mode == 'slice' then
+        local visual = State.captureVisual
+        local mode = State.capture.sliceToolMode == 'rotation' and 'rotation' or 'position'
+        local axis = FrameGizmo.hitTest(visual.sliceGizmoEntry, mode, x, y)
+        local volume = State.capture.volume
+        if axis and FrameGizmo.beginDrag(visual.sliceGizmoEntry, mode, axis, x, y, {
+                dx = volume.x, dy = volume.y, dz = volume.z,
+                sx = 1, sy = 1, sz = 1, rx = volume.rx or 0, ry = volume.ry or 0, rz = volume.rz or 0}) then
+            State.drag = {
+                kind = 'capture_slice_gizmo', button = key,
+                initialVolume = Model.copy(volume),
+                gizmoDrag = visual.sliceGizmoEntry.tXformSubsetDrag,
+            }
+            return
+        end
+    end
     if key == 0 and State.openWorktree == 'capture' and State.capture.active then
         local axis = PrimitiveGizmo.hitTest(State.captureVisual.gizmoEntry, x, y)
         local volume = State.capture.volume
@@ -6124,6 +6336,28 @@ end
 
 function onTouchMove(key, x, y)
     State.mouseX, State.mouseY = x, y
+    if State.drag and State.drag.kind == 'capture_slice_gizmo' then
+        local volume = State.capture.volume
+        local mode = State.capture.sliceToolMode == 'rotation' and 'rotation' or 'position'
+        local firstValue, secondValue, thirdValue = FrameGizmo.updateDrag(State.captureVisual.sliceGizmoEntry,
+            mode, State.drag.gizmoDrag, x, y, 0)
+        if firstValue then
+            local initial = State.drag.initialVolume
+            if mode == 'position' then
+                volume.x = initial.x + firstValue
+                volume.y = initial.y + secondValue
+                volume.z = initial.z + thirdValue
+            else
+                local field = firstValue == 'x' and 'rx' or firstValue == 'y' and 'ry' or 'rz'
+                local rotationDelta = firstValue == 'y' and -secondValue or secondValue
+                volume.rx, volume.ry, volume.rz = initial.rx or 0, initial.ry or 0, initial.rz or 0
+                volume[field] = (initial[field] or 0) + rotationDelta
+            end
+            State.capture.sliceAnalysis = nil
+            BinaryImport.CaptureVisual.rebuild(volume, true)
+        end
+        return
+    end
     if State.drag and State.drag.kind == 'capture_volume' then
         local volume = State.capture.volume
         local dx, dy, dz = PrimitiveGizmo.updateDrag(State.drag.gizmoDrag, x, y, 0)
@@ -6219,6 +6453,10 @@ end
 
 function onTouchUp(key, x, y)
     State.mouseX, State.mouseY = x, y
+    if State.drag and State.drag.kind == 'capture_slice_gizmo' then
+        State.drag = nil
+        return
+    end
     if State.drag and State.drag.kind == 'capture_volume' then
         State.drag = nil
         return
@@ -6275,6 +6513,13 @@ function onTouchZoom(zoom)
 end
 
 function onKeyDown(key)
+    if key == mbm.getKeyCode('ESC') and State.drag and State.drag.kind == 'capture_slice_gizmo' then
+        State.capture.volume = State.drag.initialVolume
+        State.capture.sliceAnalysis = nil
+        State.drag = nil
+        BinaryImport.CaptureVisual.rebuild(State.capture.volume, true)
+        return
+    end
     if key == mbm.getKeyCode('ESC') and State.drag and State.drag.kind == 'primitive_endpoint' then
         local endpoint = primitiveEndpointPoint(State.drag.endpoint)
         if endpoint then
