@@ -5251,8 +5251,11 @@ showCaptureWorktree = function()
             State.capture.volume.type = 'slice'
             local sliceBounds = boundsOfAsset(target.asset, target.sourceFrame, target.sourceSubset)
             if sliceBounds then
-                State.capture.volume.width = math.max((sliceBounds.maxX - sliceBounds.minX) * 2, 0.01)
-                State.capture.volume.height = math.max((sliceBounds.maxY - sliceBounds.minY) * 2, 0.01)
+                local frameHeight = sliceBounds.maxY - sliceBounds.minY
+                local frameDepth = sliceBounds.maxZ - sliceBounds.minZ
+                local squareSize = math.max(frameHeight, frameDepth) * 2
+                State.capture.volume.height = math.max(squareSize, 0.01)
+                State.capture.volume.depth = math.max(squareSize, 0.01)
             end
             State.capture.active = true
         else
