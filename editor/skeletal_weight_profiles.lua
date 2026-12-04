@@ -34,8 +34,8 @@ function M.getRuntimeNames(mesh, defaultName)
         return names
     end
     local total = mesh:getTotalSkeletalWeightProfiles() or 0
-    if total < 1 then return names end
-    for index = 1, total do
+    if total <= 1 then return names end
+    for index = 2, total do
         names[index] = mesh:getSkeletalWeightProfileName(index) or
             ('Profile ' .. index)
     end
