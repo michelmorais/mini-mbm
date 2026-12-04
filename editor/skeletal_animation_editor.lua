@@ -9624,6 +9624,34 @@ end
 
 local function showSkeletalAnimationInspection()
     tImGui.TextWrapped(tLang.L('swl_animation_inspection_help'))
+    local playback=state.skeletalPreview
+    if state.preview and #playback.weightProfiles>1 then
+        tImGui.PushItemWidth(190)
+        local profileChanged,profileSelected=tImGui.Combo(
+            tLang.L('swl_weight_profile'),playback.weightProfileSelected,
+            playback.weightProfiles,-1)
+        tImGui.PopItemWidth()
+        if profileChanged then
+            local profileApplied=state.preview:setSkeletalWeightProfile(profileSelected)
+            if state.comparisonPreview then
+                profileApplied=state.comparisonPreview:setSkeletalWeightProfile(profileSelected) and
+                    profileApplied
+            end
+            if profileApplied then
+                playback.weightProfileSelected=profileSelected
+                invalidateAuthoringPose()
+                rebuildSkeletonVisuals()
+                applyWorkspaceVisibility()
+                setStatus(string.format(tLang.L('swl_weight_profile_changed'),
+                    playback.weightProfiles[profileSelected] or profileSelected),false)
+            end
+        end
+        tImGui.TextWrapped(tLang.L('swl_animation_weight_profile_help'))
+    elseif state.preview and #playback.weightProfiles==1 then
+        tImGui.Text(string.format('%s: %s',tLang.L('swl_weight_profile'),
+            playback.weightProfiles[1]))
+        tImGui.TextWrapped(tLang.L('swl_animation_weight_profile_help'))
+    end
     local clips=state.animationReport
     if type(clips)~='table' then
         local ok,report=safeCall(function() return state.meshD:getSkeletalAnimationReport() end)
@@ -11237,7 +11265,8 @@ swlApplySubsetBoneAssignment=function(tool, bones, metrics, hasWeights)
     local edits={}
     local function readWeights(vertex,subset)
         local ok,n0,w0,n1,w1,n2,w2,n3,w3=safeCall(function()
-            return state.meshD:getSkeletalVertexWeight(vertex,subset)
+            return tWeightProfiles.getVertexWeight(state.meshD,
+                state.paint.weightProfileSelected,vertex,subset)
         end)
         if not ok then return nil end
         return {n0,n1,n2,n3},{w0 or 0,w1 or 0,w2 or 0,w3 or 0}
@@ -11336,7 +11365,8 @@ swlApplySubsetBoneAssignment=function(tool, bones, metrics, hasWeights)
     end
     if #edits>0 then
         local weightsOk=select(1,safeCall(function()
-            return state.meshD:setSkeletalVertexWeightsBatch(edits)
+            return tWeightProfiles.setVerticesBatch(state.meshD,
+                state.paint.weightProfileSelected,edits)
         end))
         if not weightsOk then
             restoreHistoryEntry(snapshot)
@@ -11383,6 +11413,29 @@ swlShowSubsetBoneAssignment=function()
     if not okSubset or not totalSubset or totalSubset<1 then
         tImGui.TextWrapped(tLang.L('swl_subset_bone_empty'))
         return
+    end
+    local okProfiles,profileNames,totalProfiles=safeCall(function()
+        return tWeightProfiles.getNames(state.meshD,tLang.L('swl_weight_profile_default'))
+    end)
+    if okProfiles and type(profileNames)=='table' then
+        if totalProfiles~=state.paint.weightProfileTotal then
+            state.paint.weightProfileNames=profileNames
+            state.paint.weightProfileTotal=totalProfiles
+            state.paint.weightProfileSelected=math.max(1,math.min(
+                state.paint.weightProfileSelected,#profileNames))
+        end
+        tImGui.PushItemWidth(230)
+        local profileChanged,profileSelected=tImGui.Combo(
+            tLang.L('swl_weight_profile'),state.paint.weightProfileSelected,
+            state.paint.weightProfileNames,-1)
+        tImGui.PopItemWidth()
+        if profileChanged then
+            state.paint.weightProfileSelected=profileSelected
+            tool.confirmed=false
+            state.paint.heatmapDirty=true
+            rebuildPaintHeatmap()
+            applyWorkspaceVisibility()
+        end
     end
     totalSubset=math.floor(totalSubset)
     tool.selectedSubset=math.max(1,math.min(totalSubset,tool.selectedSubset or 1))

@@ -17,6 +17,16 @@
 
 local M = {}
 
+function M.getNames(meshDebug, defaultName)
+    local names = {defaultName or 'default'}
+    local total = meshDebug:getTotalSkeletalWeightProfiles()
+    for index = 1, total do
+        names[#names + 1] = meshDebug:getSkeletalWeightProfileName(index) or
+            ('Profile ' .. (index + 1))
+    end
+    return names, total
+end
+
 function M.getVertexWeight(meshDebug, profileIndex, vertexIndex, subsetIndex)
     if profileIndex and profileIndex > 1 then
         if subsetIndex ~= nil then

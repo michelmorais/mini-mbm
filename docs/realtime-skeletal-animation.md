@@ -118,8 +118,10 @@ The skeletal Runtime Preview worktree exposes the available profiles and applies
 the primary preview and any active comparison preview. Facial morph meshes keep the default profile;
 profile-aware morph composition is a later extension.
 The Paint Weights worktree can create and remove named alternate profiles and routes painting and
-weight cleanup operations to the selected profile; the canonical `default` profile remains the
-normal target until an alternate is explicitly selected.
+weight cleanup operations to the selected profile. Subset-to-bone assignment uses the same selected
+profile. The canonical `default` profile remains the normal target until an alternate is explicitly
+selected. The Create / Edit Animations worktree also exposes the selection for preview only; clips
+and keyframes remain shared by the canonical skeleton rather than being duplicated per profile.
 
 The requested execution path is also selected before loading:
 
