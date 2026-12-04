@@ -114,7 +114,9 @@ stream remains immutable. For a non-default profile, the first render of each in
 creates and uploads an instance-owned GPU buffer; later frames only reuse that buffer and update the
 animated palette. Switching back to an already prepared profile does not upload it again. Profiles
 that do not fit the measured GPU capability use the existing per-instance CPU LBS/DQS reference path.
-Facial morph meshes keep the default profile; profile-aware morph composition is a later extension.
+The skeletal Runtime Preview worktree exposes the available profiles and applies the selection to
+the primary preview and any active comparison preview. Facial morph meshes keep the default profile;
+profile-aware morph composition is a later extension.
 
 The requested execution path is also selected before loading:
 

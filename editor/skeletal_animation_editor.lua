@@ -47,7 +47,8 @@ local state = {
         absoluteLayerDuration=0, absoluteLayerWeight=0.5, absoluteLayerActive=false,
         absoluteLayerFadeDuration=0.25, absoluteLayerMode=1, absoluteLayerPaused=false, speed=1,
         layerMaskWeights={},layerMaskSelected=1,layerMaskDescendants=true,
-        layerMaskShowSkeleton=false,runtimePose=nil,previewX=0},
+        layerMaskShowSkeleton=false,runtimePose=nil,previewX=0,
+        weightProfiles={},weightProfileSelected=1},
     runtimeLight={enabled=false,
         ambientColor={r=0.16,g=0.16,b=0.2,a=1},
         directionalColor={r=1,g=0.96,b=0.88,a=1},
@@ -3153,6 +3154,7 @@ local function rebuildPreview(sourcePath)
     state.runtimePreviewFromMemory=sourcePath~=nil
     state.runtimePreviewMemoryDirty=false
     local playback=state.skeletalPreview
+    local selectedWeightProfile=playback.weightProfileSelected or 1
     playback.clips={}
     playback.selected=1
     playback.duration=0
@@ -3164,6 +3166,8 @@ local function rebuildPreview(sourcePath)
     playback.absoluteLayerActive=false
     playback.absoluteLayerPaused=false
     playback.runtimePose=nil
+    playback.weightProfiles={}
+    playback.weightProfileSelected=1
     sourcePath=sourcePath or state.fileName
     if not sourcePath then return end
     local facialTargetCount=state.facialTargetCount or 0
@@ -3218,6 +3222,22 @@ local function rebuildPreview(sourcePath)
         local total=state.preview:getTotalSkeletalAnimations()
         for index=1,total do
             playback.clips[index]=state.preview:getSkeletalAnimationName(index) or ('Clip '..index)
+        end
+        local profileTotal=state.preview:getTotalSkeletalWeightProfiles()
+        for index=1,profileTotal do
+            playback.weightProfiles[index]=state.preview:getSkeletalWeightProfileName(index) or
+                ('Profile '..index)
+        end
+        if profileTotal>0 then
+            playback.weightProfileSelected=math.max(1,math.min(selectedWeightProfile,profileTotal))
+            if playback.weightProfileSelected>1 then
+                local profileApplied=state.preview:setSkeletalWeightProfile(playback.weightProfileSelected)
+                if state.comparisonPreview then
+                    profileApplied=state.comparisonPreview:setSkeletalWeightProfile(
+                        playback.weightProfileSelected) and profileApplied
+                end
+                if not profileApplied then playback.weightProfileSelected=1 end
+            end
         end
     end
     applyWorkspaceVisibility()
@@ -3635,6 +3655,35 @@ local function showSkeletalPreviewControls()
         showItemTooltip(tLang.L('swl_execution_cpu_note'))
     elseif executionPath=='gpu' then
         showItemTooltip(tLang.L('swl_execution_gpu_note'))
+    end
+    tImGui.BeginDisabled(facialTargetCount>0)
+    if #playback.weightProfiles>1 then
+        tImGui.PushItemWidth(190)
+        local profileChanged,profileSelected=tImGui.Combo(
+            tLang.L('swl_weight_profile'),playback.weightProfileSelected,
+            playback.weightProfiles,-1)
+        tImGui.PopItemWidth()
+        if profileChanged then
+            local profileApplied=state.preview:setSkeletalWeightProfile(profileSelected)
+            if state.comparisonPreview then
+                profileApplied=state.comparisonPreview:setSkeletalWeightProfile(profileSelected) and
+                    profileApplied
+            end
+            if profileApplied then
+                playback.weightProfileSelected=profileSelected
+                setStatus(string.format(tLang.L('swl_weight_profile_changed'),
+                    playback.weightProfiles[profileSelected] or profileSelected),false)
+            end
+        end
+    elseif #playback.weightProfiles==1 then
+        tImGui.Text(string.format('%s: %s',tLang.L('swl_weight_profile'),
+            playback.weightProfiles[1]))
+    else
+        tImGui.TextDisabled(tLang.L('swl_weight_profile_none'))
+    end
+    tImGui.EndDisabled()
+    if facialTargetCount>0 and #playback.weightProfiles>1 then
+        tImGui.TextDisabled(tLang.L('swl_weight_profile_facial_unavailable'))
     end
     if swlHasRuntimeComparison() and state.comparisonPreview then
         local secondaryReport=state.comparisonPreview:getSkeletalSkinningReport()
