@@ -2272,11 +2272,12 @@ void ensureMetatables(lua_State *lua)
 int openAttachments(lua_State *lua)
 {
     ensureMetatables(lua);
+    lua_State *mainLua = mbm::getMainLuaState(lua);
     lua_newtable(lua);
     const int module = lua_absindex(lua, -1);
     auto **userdata = static_cast<ATTACHMENTS_PLUGIN **>(
         lua_newuserdata(lua, sizeof(ATTACHMENTS_PLUGIN *)));
-    *userdata = new ATTACHMENTS_PLUGIN(lua);
+    *userdata = new ATTACHMENTS_PLUGIN(mainLua);
     mbm::plugin_stamp_userdata(lua, &PLUGIN_IDENTIFIER);
     lua_rawseti(lua, module, 1);
     lua_pushlightuserdata(lua, *userdata);

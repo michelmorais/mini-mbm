@@ -73,7 +73,7 @@ static int onNewSteamLua(lua_State *lua)
     const int index_plugin = lua_gettop(lua);
     mbm::plugin_doSubscribe(lua, index_plugin, "steam");
 
-    that->m_lua = lua;
+    that->m_lua = mbm::getMainLuaState(lua);
     return 1;
 }
 

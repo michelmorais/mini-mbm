@@ -99,6 +99,12 @@ namespace mbm
     // Plugin infrastructure helpers — eliminate boilerplate shared by all plugins
     // ---------------------------------------------------------------------------
 
+    // Returns the main Lua thread for a state received by a plugin entry point.
+    // Lua module loading and callbacks may run on a short-lived coroutine; a
+    // plugin that keeps a state beyond the current call must not retain that
+    // coroutine pointer.
+    extern "C" PLUGIN_HELPER_API lua_State *getMainLuaState(lua_State *lua) noexcept;
+
     // Applies the engine's "_usertype_plugin" metatable to the userdata at the
     // top of the stack and writes the runtime plugin-identifier into *plugin_id.
     // If the metatable does not yet exist it is created (standalone / test mode).

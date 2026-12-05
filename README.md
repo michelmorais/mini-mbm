@@ -715,6 +715,14 @@ class PLUGIN {
 
 Plugins are registered with `CORE_MANAGER::addPlugin(PLUGIN*)`.
 
+### Lua state lifetime in plugins
+
+Plugin Lua entry points may receive any active Lua thread. A plugin that retains Lua state
+for lifecycle callbacks or registry access must normalize it with
+`mbm::getMainLuaState(lua)` from `plugins/plugin-helper/plugin-helper.h`. The helper returns
+the main Lua thread without changing the Lua stack. State used only during the current
+binding call may remain associated with that call's Lua state.
+
 ### Available Plugins
 
 | Plugin | Directory | Description |
@@ -725,7 +733,7 @@ Plugins are registered with `CORE_MANAGER::addPlugin(PLUGIN*)`.
 | **Dear ImGui** | `plugins/imGui/` | Immediate-mode GUI integration with Lua bindings. Backends for DirectX 9, OpenGL 3, Win32, and Metal. Powers all built-in editors. |
 | **Tiled** | `plugins/tiled/` | Tile map support with tile sets, layers, bricks, and a `TILE_EDITOR` renderizable subclass for in-engine level editing. |
 | **Steam** | `plugins/steam/` | Steamworks Lua plugin. Requires `-DUSE_STEAM=1` and `-DSTEAMWORKS_SDK_PATH=/path/to/steamworks_sdk`. |
-| **Plugin Helper** | `plugins/plugin-helper/` | Shared utilities for plugin development: Lua shader bindings, user data Lua bindings, and class identification. |
+| **Plugin Helper** | `plugins/plugin-helper/` | Shared utilities for plugin development: Lua shader bindings, user data Lua bindings, class identification, and main-thread Lua-state normalization. |
 
 Plugin flags default to `OFF` and require Lua. `-DUSE_ALL=1` enables Lua, VR, Box2D, LiquidFun, ImGui, lSQLite3, and Tiled; it does **not** enable Steam because every developer must supply their own Steamworks SDK path. With `USE_BOX2D=1`, `box2dLiquidFun` uses the unified backend on every platform. Enable fluids with `USE_BOX2D_PARTICLES=ON`; explicit OFF is respected even with `USE_ALL`. iOS and macOS App Store (`MAS_DELIVERY`) builds link plugins statically.
 
@@ -1634,6 +1642,15 @@ class PLUGIN {
 
 Plugins são registrados com `CORE_MANAGER::addPlugin(PLUGIN*)`.
 
+### Ciclo de vida do estado Lua nos plugins
+
+Os pontos de entrada Lua dos plugins podem receber qualquer thread Lua ativa. Um plugin que
+mantém o estado Lua para callbacks de ciclo de vida ou acesso posterior ao registry deve
+normalizá-lo com `mbm::getMainLuaState(lua)`, declarado em
+`plugins/plugin-helper/plugin-helper.h`. O helper retorna a thread Lua principal sem alterar
+a stack Lua. Estados usados somente durante a chamada de binding atual podem permanecer
+associados ao estado Lua dessa chamada.
+
 ### Plugins Disponíveis
 
 | Plugin | Diretório | Descrição |
@@ -1644,7 +1661,7 @@ Plugins são registrados com `CORE_MANAGER::addPlugin(PLUGIN*)`.
 | **Dear ImGui** | `plugins/imGui/` | Integração GUI de modo imediato com bindings Lua. |
 | **Tiled** | `plugins/tiled/` | Suporte a tile maps com tile sets, camadas e edição. |
 | **Steam** | `plugins/steam/` | Plugin Lua para Steamworks; requer `-DUSE_STEAM=1` e `-DSTEAMWORKS_SDK_PATH=/path/to/steamworks_sdk`. |
-| **Plugin Helper** | `plugins/plugin-helper/` | Utilitários compartilhados para desenvolvimento de plugins. |
+| **Plugin Helper** | `plugins/plugin-helper/` | Utilitários compartilhados para desenvolvimento de plugins, incluindo a normalização do estado Lua para a thread principal. |
 
 As flags de plugin começam desligadas e exigem `USE_LUA=1`. `-DUSE_ALL=1` habilita Lua, VR, Box2D com partículas opcionais, ImGui, lSQLite3 e Tiled; não habilita Steam nem Bullet3D. `USE_BOX2D_PARTICLES=OFF` explícito é respeitado. Com Box2D habilitado, `box2dLiquidFun` encaminha para a mesma biblioteca. Veja o [configuração do Box2D](docs/box2d.md).
 

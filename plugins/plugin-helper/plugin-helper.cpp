@@ -2000,6 +2000,17 @@ namespace mbm
     // Plugin infrastructure helpers
     // ---------------------------------------------------------------------------
 
+    lua_State *getMainLuaState(lua_State *lua) noexcept
+    {
+        if (!lua)
+            return nullptr;
+
+        lua_rawgeti(lua, LUA_REGISTRYINDEX, LUA_RIDX_MAINTHREAD);
+        lua_State *mainLua = lua_tothread(lua, -1);
+        lua_pop(lua, 1);
+        return mainLua ? mainLua : lua;
+    }
+
     void plugin_stamp_userdata(lua_State *lua, int *plugin_id)
     {
         // Userdata must be at the top of the stack.

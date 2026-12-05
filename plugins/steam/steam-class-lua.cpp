@@ -35,6 +35,7 @@
 #include "steam-impl.h"
 
 #include <cstring>
+#include <plugin-helper/plugin-helper.h>
 
 // ---------------------------------------------------------------------------
 // Helper macros
@@ -209,7 +210,7 @@ static int onSteamFindLeaderboardLua(lua_State *lua)
 
     STEAM_LUA *inst = mbm::getSteamInstance();
     auto req          = std::make_unique<LB_FIND_REQ>();
-    req->set(lua, ref, call);
+    req->set(mbm::getMainLuaState(lua), ref, call);
     inst->m_pendingFinds.push_back(std::move(req));
     return 0;
 }
@@ -246,7 +247,7 @@ static int onSteamUploadScoreLua(lua_State *lua)
 
     STEAM_LUA *inst = mbm::getSteamInstance();
     auto req          = std::make_unique<LB_UPLOAD_REQ>();
-    req->set(lua, ref, call);
+    req->set(mbm::getMainLuaState(lua), ref, call);
     inst->m_pendingUploads.push_back(std::move(req));
     return 0;
 }
@@ -288,7 +289,7 @@ static int onSteamDownloadScoresLua(lua_State *lua)
 
     STEAM_LUA *inst = mbm::getSteamInstance();
     auto req          = std::make_unique<LB_DOWNLOAD_REQ>();
-    req->set(lua, ref, call);
+    req->set(mbm::getMainLuaState(lua), ref, call);
     inst->m_pendingDownloads.push_back(std::move(req));
     return 0;
 }

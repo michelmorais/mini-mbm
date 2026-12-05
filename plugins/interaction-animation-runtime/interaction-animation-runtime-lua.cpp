@@ -1732,7 +1732,7 @@ int onStartInteractionLua(lua_State *lua)
         bindingsTable = lua_absindex(lua, -1);
     }
     else luaL_checktype(lua, bindingsTable, LUA_TTABLE);
-    auto *instance = new INTERACTION_INSTANCE(lua, plugin);
+    auto *instance = new INTERACTION_INSTANCE(mbm::getMainLuaState(lua), plugin);
     instance->definition = std::move(definition);
     lua_getfield(lua, config, "conditions");
     if (!lua_isnil(lua, -1))
