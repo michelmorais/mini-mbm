@@ -99,6 +99,13 @@ again. Keep mesh/clip bindings, logical animation names, asset paths and other
 game semantics in developer-owned configuration under `assets/logic/` and
 `assets/content-manifest.lua`.
 
+Meshes may expose different capabilities. In `character-config.lua`, keep
+original clip names under semantic action keys and declare only the minimum in
+`requiredAnimations`; optional actions may be absent. Use `enabled` in
+`action-config.lua` to turn gameplay features on or off. The runtime checks an
+optional clip or asset when that action/interaction is actually attempted,
+not for every mesh during package validation.
+
 An optional Asset Packager build creates a `.asset` SQLite distribution package.
 It is a release artifact, not editor configuration and not a substitute for
 the source `assets/` tree. Recreate it from the runtime tree when packaging.

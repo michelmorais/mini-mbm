@@ -14,6 +14,7 @@ return {
         'assets/tilesets',
     },
     runtimeModules = {
+        'content-manifest',
         'action-config',
         'character-config',
         'config-validator',

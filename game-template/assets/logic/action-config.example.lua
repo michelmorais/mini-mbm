@@ -1,16 +1,19 @@
 -- Example only. Rename to action-config.lua and adapt it before requiring it.
 -- These are gameplay semantics and input bindings, not editor-exported data.
 return {
+    -- Desligar uma feature remove a exigência de seus clips/assets opcionais.
+    enabled = {
+        jump = true,
+        high_jump = false,
+        block = false,
+        run = true,
+    },
     input = {
         jump = 'J',
-        high_jump = 'H',
-        block = 'B',
         run = 'R',
     },
     initial = {
-        block = 6,
         jump = 3,
-        high_jump = 3,
         run = 3,
     },
     high_jump = {

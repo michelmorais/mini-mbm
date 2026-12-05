@@ -3,39 +3,35 @@
 -- Attachment and interaction definitions exported by engine editors remain
 -- separate runtime modules; do not copy their definitions into this file.
 return {
+    -- O catálogo lista ações possíveis; somente requiredAnimations é
+    -- obrigatório para toda mesh. As demais capacidades podem faltar.
+    animationActions = {
+        'walking', 'lookingAround', 'blocking', 'floating', 'jump',
+        'running', 'fallDie', 'idle', 'interaction',
+    },
+    requiredAnimations = {'walking'},
     typeOrder = {'runner', 'rescued'},
     types = {
         runner = {
             mesh = 'character-a.msh',
             animations = {
                 walking = 'Original Walk Clip',
-                lookingAround = 'Original Look Around Clip',
-                blocking = 'Original Block Clip',
-                floating = 'Original Float Clip',
                 jump = 'Original Jump Clip',
                 running = 'Original Run Clip',
-                fallDie = 'Original Fall Clip',
-                idle = 'Original Idle Clip',
-                interaction = 'Original Interaction Clip',
             },
         },
         rescued = {
             mesh = 'character-b.msh',
             animations = {
                 walking = 'Another Walk Clip',
-                lookingAround = 'Another Look Around Clip',
-                blocking = 'Another Block Clip',
-                floating = 'Another Float Clip',
-                jump = 'Another Jump Clip',
-                running = 'Another Run Clip',
-                fallDie = 'Another Fall Clip',
-                idle = 'Another Idle Clip',
-                interaction = 'Another Interaction Clip',
             },
         },
     },
     assets = {
         propulsor = 'propulsor.msh',
+    },
+    assetFeatures = {
+        propulsor = 'high_jump',
     },
     targetRoles = {
         hazard = {
