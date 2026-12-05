@@ -9715,6 +9715,24 @@ local function showSkeletalAnimationInspection()
             state.animationClipLoop=clip.loop==true
             state.animationRemoveConfirmed=false
         end
+        state.animationRemoveConfirmed=tImGui.Checkbox(
+            tLang.L('swl_animation_confirm_remove_clip')..'##swlClipRemoveConfirm',
+            state.animationRemoveConfirmed)
+        tImGui.BeginDisabled(not state.animationRemoveConfirmed)
+        if tImGui.Button(tLang.L('swl_animation_remove_clip')..'##swlClipRemove') then
+            local snapshot=stageRollbackSnapshot()
+            local removed=false
+            if snapshot then removed=select(1,safeCall(function()
+                return state.meshD:removeSkeletalClip(state.animationClipSelected) end)) end
+            if removed then
+                commitRollbackSnapshot(snapshot,'swl_animation_clip_removed'); state.modified=true; refreshBindReport()
+                state.animationClipSelected=math.max(1,state.animationClipSelected-1)
+                state.animationEditClipId=nil; state.animationRemoveConfirmed=false
+                state.authoringTime=0; clearAuthoringOverride()
+                setStatus(tLang.L('swl_animation_clip_removed'),false)
+            elseif snapshot then discardRollbackSnapshot(snapshot) end
+        end
+        tImGui.EndDisabled()
         if tTutorials.consumeFocus('animation_pose') then tImGui.SetScrollHereY(0.15) end
         tImGui.PushItemWidth(190)
         local clipDuration=math.max(clip.duration or 0,0)
@@ -9919,24 +9937,6 @@ local function showSkeletalAnimationInspection()
             elseif snapshot then discardRollbackSnapshot(snapshot) end
         end
         showItemTooltip(tLang.L('swl_animation_apply_clip_help'),true,400)
-        tImGui.EndDisabled()
-        state.animationRemoveConfirmed=tImGui.Checkbox(
-            tLang.L('swl_animation_confirm_remove_clip')..'##swlClipRemoveConfirm',
-            state.animationRemoveConfirmed)
-        tImGui.BeginDisabled(not state.animationRemoveConfirmed)
-        if tImGui.Button(tLang.L('swl_animation_remove_clip')..'##swlClipRemove') then
-            local snapshot=stageRollbackSnapshot()
-            local removed=false
-            if snapshot then removed=select(1,safeCall(function()
-                return state.meshD:removeSkeletalClip(state.animationClipSelected) end)) end
-            if removed then
-                commitRollbackSnapshot(snapshot,'swl_animation_clip_removed'); state.modified=true; refreshBindReport()
-                state.animationClipSelected=math.max(1,state.animationClipSelected-1)
-                state.animationEditClipId=nil; state.animationRemoveConfirmed=false
-                state.authoringTime=0; clearAuthoringOverride()
-                setStatus(tLang.L('swl_animation_clip_removed'),false)
-            elseif snapshot then discardRollbackSnapshot(snapshot) end
-        end
         tImGui.EndDisabled()
         local existingBoneIds={}
         for _,track in ipairs(clip.tracks or {}) do existingBoneIds[track.boneId]=true end
