@@ -3086,6 +3086,11 @@ local function getHeader(fileName)
         local tMesh      = tScene:get(2)
         local tNewLife   = tScene:addMesh(3)
 
+    * To retrieve the unique asset files directly referenced by this scene:
+
+        local tAssets = tScene:getRequiredAssets()
+        -- tAssets is ordered by first use and does not include repeated instances
+
 ]] .. "]]\n\n"
     sHeader = sHeader:gsub('SCENE_NAME', tUtil.getShortName(fileName, false) .. '-gui')
     sHeader = sHeader:gsub('%.gui%-edit%.lua', '')
@@ -3288,6 +3293,25 @@ local function _traversePanels(panels, refParent, curParent, refRects, curRects)
             _traversePanels(panel.children, rr, cr, refRects, curRects)
         end
     end
+end
+
+local function _getRequiredAssets(assetInfo)
+    local result, seen = {}, {}
+    for _, info in ipairs(assetInfo or {}) do
+        local fileName = info and info.fileName
+        if type(fileName) == 'string' and fileName ~= '' and fileName:sub(1, 1) ~= '#' then
+            local key = fileName:gsub('\\', '/')
+            if not seen[key] then
+                seen[key] = true
+                table.insert(result, fileName)
+            end
+        end
+    end
+    return result
+end
+
+tScene.getRequiredAssets = function(self)
+    return _getRequiredAssets(self.tAllMeshInfo)
 end
 
 tScene.updateCamera = (

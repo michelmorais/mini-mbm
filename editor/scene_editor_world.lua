@@ -4123,6 +4123,11 @@ function getHeader3d(fileName, bIsExport)
         local tMesh = tScene3d:getByNickName('player') -- first instance with this nick_name
         local tAll  = tScene3d:getAllByNickName('enemy') -- all instances; nicknames may repeat
 
+    * To retrieve the unique asset files directly referenced by this scene:
+
+        local tAssets = tScene3d:getRequiredAssets()
+        -- tAssets is ordered by first use and does not include repeated instances
+
     * To spawn a new instance at runtime. The optional dynamicConfig table can override
       per-instance mesh loading options without changing the saved asset configuration.
       `async` omitted inherits Export/Play's setting; false forces synchronous loading:
@@ -4228,6 +4233,25 @@ local tExtToType3d = {
 local function inferType3dFromFileName(fileName)
     local ext = fileName:match('%.([%a%d]+)$')
     return ext and tExtToType3d[ext:lower()] or 'texture'
+end
+
+local function _getRequiredAssets(assetInfo)
+    local result, seen = {}, {}
+    for _, info in ipairs(assetInfo or {}) do
+        local fileName = info and info.fileName
+        if type(fileName) == 'string' and fileName ~= '' and fileName:sub(1, 1) ~= '#' then
+            local key = fileName:gsub('\\', '/')
+            if not seen[key] then
+                seen[key] = true
+                table.insert(result, fileName)
+            end
+        end
+    end
+    return result
+end
+
+tScene3d.getRequiredAssets = function(self)
+    return _getRequiredAssets(self.tPlacedMeshInfo)
 end
 
 tScene3d.updateCamera = function(self)

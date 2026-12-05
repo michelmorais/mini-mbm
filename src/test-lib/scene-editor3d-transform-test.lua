@@ -51,6 +51,9 @@ import('getSceneLoaderCode3d')
 local game = assert(load('local tScene3d={tMeshOffsets={}}\n'..env.getSceneLoaderCode3d(false), '@export', 't', env))()
 game.tMeshesLoaded={};game.tMeshesLoadedDictionary={};game.iLoadedCount=0
 game._createMeshWithLighting=function() return object end
+game.tPlacedMeshInfo={{fileName='first.msh'},{fileName='first.msh'},{fileName='#FFFFFFFF'},{fileName='second.spt'}}
+local requiredAssets=game:getRequiredAssets()
+assert(#requiredAssets==2 and requiredAssets[1]=='first.msh' and requiredAssets[2]=='second.spt')
 local function add(info)
     info.fileName='test.msh';info.type='mesh';info.x=0;info.y=0;info.z=0
     game:_addMesh(info,function() end)

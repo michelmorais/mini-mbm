@@ -10,6 +10,7 @@ Engine version: see `mbm.get("mbm")` at runtime.
 ## Table of Contents
 
 1. [Scene Lifecycle Callbacks](#1-scene-lifecycle-callbacks)
+1a. [Generated Scene Modules](#1a-generated-scene-modules)
 2. [Coordinate Systems](#2-coordinate-systems)
 3. [mbm Namespace](#3-mbm-namespace)
 4. [Camera Object](#4-camera-object)
@@ -52,6 +53,19 @@ The engine calls these global functions in your Lua script. Define the ones you 
 | `onKeyUpJoystick(player, key)` | Gamepad button released | |
 | `onMoveJoystick(player, lx, ly, rx, ry)` | Gamepad analog stick | Values in [-1, 1] |
 | `onInfoDeviceJoystick(player, maxBtn, name, extra)` | Gamepad connected | `name` = device name string |
+
+## 1a. Generated Scene Modules
+
+The Scene Editor 2D, Scene Editor 3D, and GUI Editor export Lua modules that can be loaded with
+`require`. Every exported module provides:
+
+| Method | Returns | Description |
+|---|---|---|
+| `scene:getRequiredAssets()` | array of strings | Unique asset files directly referenced by the exported scene's render objects, in first-use order. Repeated instances appear once. Virtual color values such as `#FFFFFFFF` are omitted. Paths use the same form the runtime loader uses. |
+
+This list describes direct scene references. Assets embedded or referenced internally by an asset file
+(for example, textures referenced by a mesh) must still be packaged according to that asset format's
+requirements.
 
 ---
 

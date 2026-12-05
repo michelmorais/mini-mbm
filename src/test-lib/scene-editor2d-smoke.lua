@@ -128,6 +128,8 @@ local function tests()
         assert(writeScene3d(exportPath,async,true))
         local scene=assert(loadfile(exportPath))()
         assert(scene.world=='2dw' and not scene.tLayers)
+        local requiredAssets=scene:getRequiredAssets()
+        assert(#requiredAssets==1 and requiredAssets[1]:match('Crate%.msh$'))
         scene:load()
         if async then asyncScene=scene
         else
