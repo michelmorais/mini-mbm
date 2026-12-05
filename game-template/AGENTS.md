@@ -74,6 +74,40 @@ does not load files with that suffix.
 The `content-manifest.example.lua` example shows how to centralize runtime asset
 paths, modules and exported levels when a project adopts a real manifest.
 
+## Editor projects and generated artifacts
+
+Editor projects and runtime outputs have different ownership rules. Keep
+editable projects and temporary material in `raw/` (and references in
+`concepts/`); keep only files consumed by the game in `assets/`.
+
+| Authoring/project file | Generated runtime output |
+|---|---|
+| `*.scene2d-edit.lua`, `*.scene3d-edit.lua` | `*-scene2d.lua`, `*-scene3d.lua` |
+| `*.gui-edit.lua` | `*-gui.lua` |
+| `*.iae.lua` | `<name>-interaction.lua` |
+| `*.att.lua` | `<name>-attachment.lua` |
+| `*.asprite` and `.asprite.assets/` | `.spt` plus referenced images |
+| `*.mesh2sprite` | `.spt` plus referenced images |
+| `*.normalmap` | exported normal-map image, normally `.png` |
+| editor-created `.lua` projects/templates | usually exported into `.msh` or another runtime asset |
+
+The engine editors also produce runtime asset formats: `.msh` (mesh), `.spt`
+(sprite), `.fnt` (pre-parsed font), `.tile` (tile map) and `.ptl` (particle
+configuration). Treat these binary assets and all exported Lua scenes/modules
+as generated and do not hand-edit them. Change the editor project, then export
+again. Keep mesh/clip bindings, logical animation names, asset paths and other
+game semantics in developer-owned configuration under `assets/logic/` and
+`assets/content-manifest.lua`.
+
+An optional Asset Packager build creates a `.asset` SQLite distribution package.
+It is a release artifact, not editor configuration and not a substitute for
+the source `assets/` tree. Recreate it from the runtime tree when packaging.
+Shaders (`.ps`/`.vs`), ordinary images, audio and external font files remain
+project-owned source files unless a specific editor guide says otherwise. A
+`.lua` file is not a runtime module merely because it has that extension;
+editor-created Lua projects/templates remain authoring data under `raw/` or
+`scenes/`.
+
 ---
 
 ## Scene Lifecycle

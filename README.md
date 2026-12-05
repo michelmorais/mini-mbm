@@ -1044,6 +1044,48 @@ bindings. They are copied for reference only and are not loaded by `main.lua`.
 The `assets/content-manifest.example.lua` example demonstrates a package
 manifest for centralizing asset paths, runtime modules and exported levels.
 
+### Editor projects and generated artifacts
+
+The folders used to author a game and the files shipped by the game have
+different ownership rules. Keep editor projects and temporary material under
+`raw/` (or `concepts/` for references); keep only runtime files under
+`assets/`. Keep the authoring and runtime sides of the following pairs
+separate:
+
+| Category | Authoring/project files | Runtime/exported files |
+|---|---|---|
+| World scenes | `*.scene2d-edit.lua`, `*.scene3d-edit.lua` | `*-scene2d.lua`, `*-scene3d.lua` |
+| GUI scenes | `*.gui-edit.lua` | `*-gui.lua` |
+| Interactions | `*.iae.lua` | `<name>-interaction.lua` |
+| Attachments | `*.att.lua` | `<name>-attachment.lua` |
+| Articulated sprites | `*.asprite` and its `.asprite.assets/` directory | `.spt` plus referenced images |
+| Mesh to Sprite | `*.mesh2sprite` | `.spt` plus referenced images |
+| Normal maps | `*.normalmap` | exported normal-map image, normally `.png` |
+| Other editor data | editor-created `.lua` projects/templates | usually exported into `.msh` or another runtime asset |
+| Runtime asset data | editor source/project files | `.msh`, `.spt`, `.fnt`, `.tile`, `.ptl` |
+
+The project files are the editable source for their respective editors. The
+runtime files are generated outputs, even when their format is Lua. Do not
+hand-edit exported scenes, generated interaction/attachment modules, or the
+engine binary assets. Re-export them after changing the source project.
+Generated files may contain asset paths, mesh names and original animation
+clip names; game semantics must be kept in developer-owned configuration such
+as `assets/logic/` and `assets/content-manifest.lua`, not patched into the
+generated file.
+
+The Asset Packager can additionally create a `.asset` SQLite distribution
+package. This is an optional delivery artifact, not an editor configuration
+file or a replacement for the source `assets/` tree. Recreate it from the
+runtime tree when packaging a release.
+
+Shaders (`.ps`/`.vs`), ordinary images, audio, fonts and other external source
+files are not listed as immutable engine exports here: they may be authored or
+maintained directly by the game project. The relevant editor documentation
+defines the ownership for each specialized format. A `.lua` file is not a
+runtime module merely because it has that extension: editor-created Lua
+projects/templates remain authoring data when they live under `raw/` or
+`scenes/`.
+
 For a nonempty destination, the script asks for confirmation before overwriting
 `main.lua`, agent instructions, `CLAUDE.md`, and the selected documents. Declining
 leaves the destination unchanged. Unrelated files are preserved, including documents
