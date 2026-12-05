@@ -64,8 +64,10 @@ Run the game with:
 ```
 
 The final runtime package is `main.lua` plus `assets/`. Production-only folders
-such as `raw/`, `concepts/` and `scenes/` contain editor sources, temporary
-exports or authoring data and are not runtime dependencies.
+such as `raw/`, `concepts/` and `scenes/` contain editor projects, temporary
+work scenes and authoring data and are not runtime dependencies. Editor exports
+such as game scenes, attachment modules and interaction modules belong under
+`assets/`; do not copy their internal definitions into local game configuration.
 
 ---
 
