@@ -376,6 +376,13 @@ When creating a new standalone Lua game project (e.g., `/home/michel/tower-defen
    game logic/configuration in `assets/logic/` and exported runtime scenes in
    `assets/levels/`. Keep authoring-only `raw/`, `concepts/` and `scenes/`
    outside the final package.
+   For static scene dependencies, use the exported scene's
+   `scene:getRequiredAssets()` result as the source of truth. Keep only those
+   assets, plus assets created dynamically by game logic and declared in local
+   configuration, under `assets/meshes/`; production-only meshes belong in
+   `raw/meshes/`.
+   Do not derive the package inventory from `tMeshOffsets`; that table may
+   retain editor metadata for assets that are no longer placed in the scene.
 5. Read `<game-folder>/ENGINE.md` and, when present, `<game-folder>/ENGINE.local.md` before
    running checks. Every developer configures their own `mini-mbm` path with
    `--engine-bin`; the standalone bundled Lua is only for pure Lua checks.

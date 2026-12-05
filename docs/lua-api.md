@@ -68,6 +68,8 @@ This list describes direct scene references. Assets embedded or referenced inter
 requirements. Runtime-created assets must be tracked separately by the game configuration. In the
 game-template layout, keep the union of this list and those dynamic dependencies in `assets/`, while
 meshes used only for authoring or future production remain under `raw/meshes/`.
+Do not use `tMeshOffsets` as the package inventory: it can retain editor metadata for meshes that are
+no longer present in the scene's render objects.
 
 ---
 

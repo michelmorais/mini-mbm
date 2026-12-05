@@ -85,6 +85,8 @@ For exported scenes, use `tScene3d:getRequiredAssets()` to identify static
 asset dependencies. Keep the union of those results and meshes created at
 runtime by local configuration in `assets/meshes/`; production-only meshes
 belong in `raw/meshes/`.
+Do not use `tMeshOffsets` as the package inventory; it may retain editor
+metadata for meshes no longer placed in the scene.
 
 | Authoring/project file | Generated runtime output |
 |---|---|
