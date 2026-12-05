@@ -58,6 +58,7 @@ Run the game with:
 └── assets/                       ← all runtime code and assets
     ├── logic/                    ← Lua game logic and configuration
     ├── levels/                   ← exported scenes loaded by the game
+    ├── meshes/                   ← scene and runtime-created mesh dependencies
     ├── sprites/
     ├── fonts/
     └── sounds/
@@ -79,6 +80,11 @@ paths, modules and exported levels when a project adopts a real manifest.
 Editor projects and runtime outputs have different ownership rules. Keep
 editable projects and temporary material in `raw/` (and references in
 `concepts/`); keep only files consumed by the game in `assets/`.
+
+For exported scenes, use `tScene3d:getRequiredAssets()` to identify static
+asset dependencies. Keep the union of those results and meshes created at
+runtime by local configuration in `assets/meshes/`; production-only meshes
+belong in `raw/meshes/`.
 
 | Authoring/project file | Generated runtime output |
 |---|---|

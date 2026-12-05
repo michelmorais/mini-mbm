@@ -61,11 +61,13 @@ The Scene Editor 2D, Scene Editor 3D, and GUI Editor export Lua modules that can
 
 | Method | Returns | Description |
 |---|---|---|
-| `scene:getRequiredAssets()` | array of strings | Unique asset files directly referenced by the exported scene's render objects, in first-use order. Repeated instances appear once. Virtual color values such as `#FFFFFFFF` are omitted. Paths use the same form the runtime loader uses. |
+| `scene:getRequiredAssets()` | array of strings | Unique asset files directly referenced by the exported scene's render objects, in first-use order. Repeated instances appear once. Virtual color values such as `#FFFFFFFF` are omitted. Paths use the same form the runtime loader uses. Assets added later with `scene:addMesh()` or another runtime API are not included. |
 
 This list describes direct scene references. Assets embedded or referenced internally by an asset file
 (for example, textures referenced by a mesh) must still be packaged according to that asset format's
-requirements.
+requirements. Runtime-created assets must be tracked separately by the game configuration. In the
+game-template layout, keep the union of this list and those dynamic dependencies in `assets/`, while
+meshes used only for authoring or future production remain under `raw/meshes/`.
 
 ---
 
