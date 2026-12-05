@@ -52,7 +52,8 @@ Run the game with:
 ├── CLAUDE.md                     ← symlink to AGENTS.md
 ├── docs/                         ← engine documentation snapshot
 ├── main.lua                      ← runtime entry point
-├── raw/                          ← editable scene/interaction/attachment sources
+├── raw/                          ← editor sources and production-only assets
+│   └── meshes/                   ← meshes not included in the current runtime
 ├── concepts/                     ← references and production materials
 ├── scenes/                       ← editor work scenes and temporary exports
 └── assets/                       ← all runtime code and assets
