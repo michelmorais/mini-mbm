@@ -68,6 +68,8 @@ such as `raw/`, `concepts/` and `scenes/` contain editor projects, temporary
 work scenes and authoring data and are not runtime dependencies. Editor exports
 such as game scenes, attachment modules and interaction modules belong under
 `assets/`; do not copy their internal definitions into local game configuration.
+The template includes `assets/logic/*.example.lua` as reference-only examples;
+the runtime does not load files with that suffix.
 
 ---
 

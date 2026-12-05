@@ -1038,6 +1038,9 @@ excluded. Both scripts share this list. Production folders `scenes/` and
 `assets/levels/`, are created as needed; manual engine test scenes are excluded.
 The final game package is `main.lua` plus `assets/`; `scenes/`, `raw/` and
 `concepts/` are authoring data and should not be required at runtime.
+The template also includes non-executable examples in `assets/logic/` with the
+suffix `.example.lua`: action, character and level bindings. They are copied
+for reference only and are not loaded by `main.lua`.
 
 For a nonempty destination, the script asks for confirmation before overwriting
 `main.lua`, agent instructions, `CLAUDE.md`, and the selected documents. Declining

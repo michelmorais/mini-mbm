@@ -80,6 +80,13 @@ for %%F in ("game-template\main.lua" "game-template\AGENTS.md" "game-template\EN
     )
 )
 
+for %%F in ("game-template\assets\logic\action-config.example.lua" "game-template\assets\logic\character-config.example.lua" "game-template\assets\logic\level-config.example.lua") do (
+    if not exist "%ENGINE_DIR%%%~F" (
+        echo Error: required source not found: "%ENGINE_DIR%%%~F" 1>&2
+        exit /b 1
+    )
+)
+
 for /f "usebackq eol=# delims=" %%F in ("%ENGINE_DIR%game-template\%DOC_LIST%") do (
     if not exist "%ENGINE_DIR%docs\%%F" (
         echo Error: required document not found: "%%F" 1>&2
@@ -151,6 +158,12 @@ if errorlevel 1 goto failed
 copy /y "%ENGINE_DIR%game-template\ENGINE.local.example.md" "%DEST%\ENGINE.local.example.md" >nul
 if errorlevel 1 goto failed
 copy /y "%ENGINE_DIR%game-template\.github\copilot-instructions.md" "%DEST%\.github\copilot-instructions.md" >nul
+if errorlevel 1 goto failed
+copy /y "%ENGINE_DIR%game-template\assets\logic\action-config.example.lua" "%DEST%\assets\logic\action-config.example.lua" >nul
+if errorlevel 1 goto failed
+copy /y "%ENGINE_DIR%game-template\assets\logic\character-config.example.lua" "%DEST%\assets\logic\character-config.example.lua" >nul
+if errorlevel 1 goto failed
+copy /y "%ENGINE_DIR%game-template\assets\logic\level-config.example.lua" "%DEST%\assets\logic\level-config.example.lua" >nul
 if errorlevel 1 goto failed
 
 if not exist "%DEST%\.gitignore" copy /y "%ENGINE_DIR%game-template\.gitignore" "%DEST%\.gitignore" >nul
