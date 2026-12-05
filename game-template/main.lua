@@ -12,16 +12,18 @@
 
 -- ---------------------------------------------------------------------------
 -- Asset path setup
--- Add the folder containing this script (and your assets) to the search path.
+-- The runtime package is main.lua plus assets/. Keep authoring folders such as
+-- scenes/, raw/ and concepts/ outside this package.
 -- ---------------------------------------------------------------------------
 local script_dir = ...  -- engine passes the script directory as vararg
 local project_dir = script_dir or "."
 mbm.addPath(project_dir)
 mbm.addPath(project_dir .. "/assets")
-mbm.addPath(project_dir .. "/scenes")
-for _, folder in ipairs({"fonts", "sprites", "meshes", "tilesets", "textures", "sounds"}) do
+for _, folder in ipairs({"logic", "levels", "fonts", "sprites", "meshes", "tilesets", "textures", "sounds"}) do
     mbm.addPath(project_dir .. "/assets/" .. folder)
 end
+package.path = project_dir .. "/?.lua;" .. project_dir .. "/assets/logic/?.lua;" ..
+    project_dir .. "/assets/levels/?.lua;" .. package.path
 
 -- ---------------------------------------------------------------------------
 -- State — declare all your game objects here so they are accessible from

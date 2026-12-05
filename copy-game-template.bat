@@ -132,7 +132,7 @@ echo Cancelled; existing files were not changed.
 exit /b 1
 
 :copy_template
-for %%D in (.github docs scenes concepts assets\sounds assets\sprites assets\tilesets assets\fonts assets\textures assets\meshes) do (
+for %%D in (.github docs raw concepts scenes assets\logic assets\levels assets\sounds assets\sprites assets\tilesets assets\fonts assets\textures assets\meshes) do (
     if not exist "%DEST%\%%D\" (
         mkdir "%DEST%\%%D"
         if errorlevel 1 goto failed

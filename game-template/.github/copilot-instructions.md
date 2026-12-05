@@ -51,13 +51,21 @@ Run the game with:
 ├── AGENTS.md                     ← Codex context
 ├── CLAUDE.md                     ← symlink to AGENTS.md
 ├── docs/                         ← engine documentation snapshot
-├── main.lua                      ← entry point (or pass any .lua to the exe)
-├── assets/                       ← sprites, fonts, textures, sounds, etc.
-│   ├── sprites/
-│   ├── fonts/
-│   └── sounds/
-└── scenes/                       ← additional scene Lua files (optional)
+├── main.lua                      ← runtime entry point
+├── raw/                          ← editable scene/interaction/attachment sources
+├── concepts/                     ← references and production materials
+├── scenes/                       ← editor work scenes and temporary exports
+└── assets/                       ← all runtime code and assets
+    ├── logic/                    ← Lua game logic and configuration
+    ├── levels/                   ← exported scenes loaded by the game
+    ├── sprites/
+    ├── fonts/
+    └── sounds/
 ```
+
+The final runtime package is `main.lua` plus `assets/`. Production-only folders
+such as `raw/`, `concepts/` and `scenes/` contain editor sources, temporary
+exports or authoring data and are not runtime dependencies.
 
 ---
 

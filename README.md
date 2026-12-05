@@ -1033,8 +1033,11 @@ The script copies `main.lua`, `ENGINE.md`, `ENGINE.local.example.md`, Codex/Copi
 `AGENTS.md`, and the current game-development documents listed in
 `game-template/docs-list.txt`: the canonical Lua API, lighting/materials, animation,
 and asset editor guides. Future plans, investigations, and engine-internal audits are
-excluded. Both scripts share this list. Asset folders and `scenes/` are created as
-needed; manual engine test scenes are excluded.
+excluded. Both scripts share this list. Production folders `scenes/` and
+`concepts/`, together with runtime folders `assets/logic/` and
+`assets/levels/`, are created as needed; manual engine test scenes are excluded.
+The final game package is `main.lua` plus `assets/`; `scenes/`, `raw/` and
+`concepts/` are authoring data and should not be required at runtime.
 
 For a nonempty destination, the script asks for confirmation before overwriting
 `main.lua`, agent instructions, `CLAUDE.md`, and the selected documents. Declining

@@ -187,8 +187,8 @@ fi
 
 mkdir -p -- "$DEST"
 DEST="$(cd -- "$DEST" && pwd)"
-mkdir -p -- "$DEST/.github" "$DEST/docs" "$DEST/scenes" "$DEST/concepts"
-for asset in sounds sprites tilesets fonts textures meshes; do
+mkdir -p -- "$DEST/.github" "$DEST/docs" "$DEST/raw" "$DEST/concepts" "$DEST/scenes"
+for asset in logic levels sounds sprites tilesets fonts textures meshes; do
     mkdir -p -- "$DEST/assets/$asset"
 done
 

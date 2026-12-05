@@ -371,7 +371,11 @@ When creating a new standalone Lua game project (e.g., `/home/michel/tower-defen
    VS Code Copilot auto-loads it, giving the agent full mini-mbm Lua API knowledge without engine source being present.
 3. Copy `game-template/AGENTS.md` → `<game-folder>/AGENTS.md`.
    Codex auto-loads it as the game project's repository instructions.
-4. Copy `game-template/main.lua` as the entry-point script for the game.
+4. Copy `game-template/main.lua` as the entry-point script for the game. The
+   runtime package convention is `main.lua` plus `assets/`; place reusable Lua
+   game logic/configuration in `assets/logic/` and exported runtime scenes in
+   `assets/levels/`. Keep authoring-only `raw/`, `concepts/` and `scenes/`
+   outside the final package.
 5. Read `<game-folder>/ENGINE.md` and, when present, `<game-folder>/ENGINE.local.md` before
    running checks. Every developer configures their own `mini-mbm` path with
    `--engine-bin`; the standalone bundled Lua is only for pure Lua checks.
