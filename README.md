@@ -1041,6 +1041,8 @@ The final game package is `main.lua` plus `assets/`; `scenes/`, `raw/` and
 The template also includes non-executable examples in `assets/logic/` with the
 suffix `.example.lua`: action, character and level bindings. They are copied
 for reference only and are not loaded by `main.lua`.
+The `content-manifest.example.lua` example demonstrates a package manifest for
+centralizing asset paths, runtime modules and exported levels.
 
 For a nonempty destination, the script asks for confirmation before overwriting
 `main.lua`, agent instructions, `CLAUDE.md`, and the selected documents. Declining

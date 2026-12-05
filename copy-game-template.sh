@@ -144,6 +144,7 @@ for source in game-template/main.lua game-template/AGENTS.md game-template/ENGIN
               game-template/assets/logic/action-config.example.lua \
               game-template/assets/logic/character-config.example.lua \
               game-template/assets/logic/level-config.example.lua \
+              game-template/assets/logic/content-manifest.example.lua \
               "game-template/$DOC_LIST" LICENSE.md; do
     if [[ ! -f "${SCRIPT_DIR}/${source}" ]]; then
         echo "Error: required source not found: ${SCRIPT_DIR}/${source}" >&2
@@ -202,7 +203,8 @@ cp -- "$TEMPLATE_DIR/ENGINE.local.example.md" "$DEST/ENGINE.local.md"
 cp -- "$TEMPLATE_DIR/.github/copilot-instructions.md" "$DEST/.github/"
 cp -- "$TEMPLATE_DIR/assets/logic/action-config.example.lua" \
     "$TEMPLATE_DIR/assets/logic/character-config.example.lua" \
-    "$TEMPLATE_DIR/assets/logic/level-config.example.lua" "$DEST/assets/logic/"
+    "$TEMPLATE_DIR/assets/logic/level-config.example.lua" \
+    "$TEMPLATE_DIR/assets/logic/content-manifest.example.lua" "$DEST/assets/logic/"
 
 if [[ ! -e "$DEST/.gitignore" ]]; then
     cp -- "$TEMPLATE_DIR/.gitignore" "$DEST/.gitignore"

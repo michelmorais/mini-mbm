@@ -1,0 +1,31 @@
+-- Example only. Rename to content-manifest.lua and keep it synchronized with
+-- the modules and exported scenes that belong to the final runtime package.
+return {
+    version = 1,
+    assetPaths = {
+        'assets',
+        'assets/logic',
+        'assets/levels',
+        'assets/meshes',
+        'assets/textures',
+        'assets/sprites',
+        'assets/fonts',
+        'assets/sounds',
+        'assets/tilesets',
+    },
+    runtimeModules = {
+        'action-config',
+        'character-config',
+        'config-validator',
+        'game',
+    },
+    levels = {
+        ['level-01'] = {
+            scene = 'level-01-scene3d',
+            interactions = {
+                'hazard-interaction',
+                'rescue-interaction',
+            },
+        },
+    },
+}

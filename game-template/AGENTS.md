@@ -70,6 +70,8 @@ such as game scenes, attachment modules and interaction modules belong under
 `assets/`; do not copy their internal definitions into local game configuration.
 The template includes `assets/logic/*.example.lua` as reference-only examples;
 the runtime does not load files with that suffix.
+The `content-manifest.example.lua` example shows how to centralize runtime asset
+paths, modules and exported levels when a project adopts a real manifest.
 
 ---
 
