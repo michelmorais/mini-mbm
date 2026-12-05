@@ -336,6 +336,7 @@ function onInitScene()
         bInvertV = true,
         outputKind = 'fbx',
         tEntries = nil, -- resolved by the menu handler before opening this dialog
+        iProfileLossMeshCount = 0,
     }
     tEditorLightUi = {}
 end
@@ -5891,6 +5892,18 @@ local function startMeshExportBuild(entries)
     st.co = coroutine.create(function() meshExportBuildCoroutine(entries) end)
 end
 
+local function prepareMeshExportEntries(entries)
+    local profileMeshCount = 0
+    for _, entry in ipairs(entries or {}) do
+        local ok, total = dpCall(function()
+            return entry.meshD:getTotalSkeletalWeightProfiles()
+        end)
+        if ok and (tonumber(total) or 0) > 0 then profileMeshCount = profileMeshCount + 1 end
+    end
+    tMeshExportOptionsState.iProfileLossMeshCount = profileMeshCount
+    tMeshExportOptionsState.tEntries = entries
+end
+
 -- Shown before startMeshExportBuild actually runs -- opened by the "Export Current Mesh"/"Export
 -- All Meshes" menu handlers once they've already resolved `entries` (output path(s) picked via the
 -- existing mbm.saveFile/mbm.openFolder flow, unchanged). Mirrors showBlenderImportDialog's own
@@ -5912,6 +5925,14 @@ function showMeshExportOptionsDialog()
     if not isOpen then return end
 
     tImGui.TextWrapped(tLang.L('mesh_export_options_help'))
+    if (st.iProfileLossMeshCount or 0) > 0 then
+        tImGui.Separator()
+        tImGui.PushStyleColor(tImGui.Flags('ImGuiCol_Text'), {r = 1, g = 0.75, b = 0.15, a = 1})
+        tImGui.TextWrapped(string.format(tLang.L('mesh_export_profiles_loss_warning'),
+            st.iProfileLossMeshCount))
+        tImGui.PopStyleColor(1)
+        tImGui.TextWrapped(tLang.L('mesh_export_profiles_loss_help'))
+    end
     tImGui.Separator()
 
     st.bInvertU = tImGui.Checkbox(tLang.L('blender_import_invert_u') .. '##exportInvU', st.bInvertU)
@@ -5930,7 +5951,9 @@ function showMeshExportOptionsDialog()
     tImGui.PopItemWidth()
 
     tImGui.Separator()
-    if tImGui.Button(tLang.L('start_export_button') .. '##meshExportOptionsStart') then
+    local startLabel = (st.iProfileLossMeshCount or 0) > 0
+        and tLang.L('start_export_profiles_loss_button') or tLang.L('start_export_button')
+    if tImGui.Button(startLabel .. '##meshExportOptionsStart') then
         local entries = st.tEntries
         st.bOpen = false
         st.tEntries = nil
@@ -11134,10 +11157,10 @@ function openCurrentMeshBlenderExport(outputKind)
     if isBlend then sLastMeshExportBlendPath = outputPath
     else sLastMeshExportFbxPath = outputPath end
     tMeshExportOptionsState.outputKind = outputKind
-    tMeshExportOptionsState.tEntries = {{
+    prepareMeshExportEntries({{
         name = tUtil.getShortName(tEntry.fileName), meshD = tEntry.meshDebug,
         outputFbx = outputPath, fileName = tEntry.fileName
-    }}
+    }})
     tMeshExportOptionsState.bOpen = true
     tMeshExportOptionsState.bOpenPopup = true
     return true
@@ -11186,7 +11209,7 @@ function main_menu_mesh_debug()
                             table.insert(entries, { name = tUtil.getShortName(e.fileName), meshD = e.meshDebug, outputFbx = outputFbx, fileName = e.fileName })
                         end
                         tMeshExportOptionsState.outputKind = 'fbx'
-                        tMeshExportOptionsState.tEntries = entries
+                        prepareMeshExportEntries(entries)
                         tMeshExportOptionsState.bOpen = true
                         tMeshExportOptionsState.bOpenPopup = true
                     end
