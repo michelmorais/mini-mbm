@@ -196,7 +196,8 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 - [x] gerar um envelope inicial de poses esqueléticas a partir dos clips, pesos e perfis disponíveis;
 - [x] persistir os bounds calculados pelo editor em `SECTION_RENDER_BOUNDS` do `.msh` quando solicitado;
 - [x] impedir que o carregamento runtime recalcule envelopes de poses;
-- verificar que poses animadas nunca são ocultadas por bounds antigos.
+- [x] validar que saves ordinários não criam envelopes incompletos e que bounds obsoletos são descartados.
+- verificar em um smoke test gráfico que poses animadas nunca são ocultadas por bounds antigos.
 
 Nesta primeira entrega, meshes estáticas recebem bounds geométricos explícitos no editor, durante
 o salvamento do `.msh`. Para meshes esqueléticas animadas, o salvamento normal reutiliza bounds
@@ -208,6 +209,11 @@ Meshes articuladas e faciais permanecem deliberadamente no caminho de `INFO_PHYS
 um envelope dependente de seus deformadores. O envelope esquelético inicial amostra tempos de
 chave e uma cadência uniforme dos clips, inclui os perfis de pesos e aplica uma margem
 conservadora; se a avaliação falhar, o carregamento mantém o fallback legado.
+
+A política de persistência é coberta por `testLib --skeletal-foundation-tests`, no teste
+`testRenderBoundsPersistencePolicy()`. O teste valida a presença/ausência da seção v11 sem
+depender de janela, GPU ou texturas externas. A inspeção visual de culling permanece pendente
+porque requer uma sessão gráfica funcional.
 
 ### Fase 2 - runtime de colliders dirigidos por pose
 

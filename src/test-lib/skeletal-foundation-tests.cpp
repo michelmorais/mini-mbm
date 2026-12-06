@@ -1190,6 +1190,73 @@ namespace
         return ok;
     }
 
+    void testRenderBoundsPersistencePolicy()
+    {
+        const TEMPORARY_FIXTURE_PATH source("mini-mbm-render-bounds-source.msh");
+        const TEMPORARY_FIXTURE_PATH ordinary("mini-mbm-render-bounds-ordinary.msh");
+        const TEMPORARY_FIXTURE_PATH calculated("mini-mbm-render-bounds-calculated.msh");
+        const TEMPORARY_FIXTURE_PATH preserved("mini-mbm-render-bounds-preserved.msh");
+        const TEMPORARY_FIXTURE_PATH discarded("mini-mbm-render-bounds-discarded.msh");
+        char error[255] = "";
+
+        const auto hasSection = [](const char *path, const uint32_t sectionType)
+        {
+            FILE *fp = std::fopen(path, "rb");
+            util::FILE_HEADER_V11 fileHeader;
+            bool ok = fp && util::readFileHeaderV11(fp, fileHeader);
+            bool found = false;
+            for (uint32_t index = 0; ok && index < fileHeader.sectionCount; ++index)
+            {
+                util::SECTION_HEADER_V11 sectionHeader;
+                std::vector<uint8_t> payload;
+                ok = util::readSectionV11(fp, sectionHeader, payload);
+                found = found || (ok && sectionHeader.type == sectionType);
+            }
+            if (fp) std::fclose(fp);
+            return ok && found;
+        };
+
+        expect(writeCanonicalWeightedFixture(source, 100, 1.0f, 100, 10, 0, true),
+               "render-bounds fixture must write");
+        MESH_MBM_DEBUG mesh;
+        expect(mesh.loadV11(source), "render-bounds fixture must load");
+
+        expect(mesh.saveV11(ordinary, false, false, false, error, sizeof(error)),
+               "ordinary animated mesh save must succeed");
+        expect(!hasSection(ordinary, util::SECTION_RENDER_BOUNDS),
+               "ordinary animated mesh save must not synthesize a geometry-only envelope");
+
+        // The explicit calculation must persist an envelope section for the asymmetric fixture;
+        // the v11 parser validates that its payload contains the complete min/max tuple.
+        expect(mesh.saveV11(calculated, false, false, false, error, sizeof(error),
+                            false, true, false),
+               "explicit render-bounds calculation must save");
+        expect(hasSection(calculated, util::SECTION_RENDER_BOUNDS),
+               "calculated render bounds must be persisted in the MSH section stream");
+
+        // A normal save may retain a valid persisted section when the source was not changed.
+        MESH_MBM_DEBUG calculatedReload;
+        expect(calculatedReload.loadV11(calculated) &&
+                   calculatedReload.saveV11(preserved, false, false, false, error, sizeof(error),
+                                            false, false, true),
+               "valid persisted render bounds must be preservable");
+        expect(hasSection(preserved, util::SECTION_RENDER_BOUNDS),
+               "preserved render bounds must remain in the MSH section stream");
+
+        // An animated canonical asset with no explicit recalculation must not synthesize a
+        // geometry-only envelope, and preserve=false must remove a previously persisted one.
+        expect(calculatedReload.saveV11(discarded, false, false, false, error, sizeof(error),
+                                        false, false, false),
+               "modified animated mesh save without recalculation must succeed");
+        expect(!hasSection(discarded, util::SECTION_RENDER_BOUNDS),
+               "modified animated mesh must discard stale render bounds without recalculation");
+
+        std::remove(source); std::remove(ordinary);
+        std::remove(calculated);
+        std::remove(preserved);
+        std::remove(discarded);
+    }
+
     void testCanonicalWeightReader()
     {
         const TEMPORARY_FIXTURE_PATH valid("mini-mbm-canonical-weights-valid.msh");
@@ -2192,6 +2259,7 @@ int runSkeletalFoundationTests()
     testCanonicalWeightReader();
     testCanonicalAnimationReader();
     testCanonicalAnimationValidation();
+    testRenderBoundsPersistencePolicy();
     testV11EnvelopeValidation();
     testCanonicalWriterRoundTrip();
     testCpuLbsReference();
