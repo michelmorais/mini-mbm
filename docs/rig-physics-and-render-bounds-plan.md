@@ -162,6 +162,7 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 - [x] usar IDs estáveis de bones no primeiro worktree;
 - [x] carregar/gravar o protótipo em sidecar junto com o editor esquelético;
 - [x] criar, atualizar, remover e desfazer colliders simples ligados a um ou dois bones;
+- [x] selecionar o bone pelo viewport, destacá-lo e sincronizar `Start bone`/`End bone` (`Shift` + clique);
 - [ ] visualizar a geometria dos colliders no viewport;
 - [ ] estender a autoria para partes articuladas e sockets;
 - testar conversão de segmentos 3D para formas 2D;

@@ -137,7 +137,8 @@ end
 
 function M.newState()
     return {data=model.new(), selectedId=nil, draft=nil, draftSignature=nil,
-        meshPath=nil, dirty=false, undo={}, redo={}}
+        meshPath=nil, dirty=false, undo={}, redo={}, viewportBoneIndex=1,
+        viewportEndpoint='start'}
 end
 
 function M.reset(authoring, data, meshPath)
@@ -149,12 +150,30 @@ function M.reset(authoring, data, meshPath)
     authoring.dirty = false
     authoring.undo = {}
     authoring.redo = {}
+    authoring.viewportBoneIndex = 1
+    authoring.viewportEndpoint = 'start'
+end
+
+function M.selectBone(authoring, bones, index, endpoint)
+    if not authoring or type(bones) ~= 'table' or not bones[index] then return false end
+    syncDraft(authoring, bones)
+    local target = endpoint == 'end' and 'end' or 'start'
+    authoring.viewportBoneIndex = index
+    authoring.viewportEndpoint = target
+    if target == 'end' then
+        authoring.draft.useEnd = true
+        authoring.draft.targetEndIndex = index
+    else
+        authoring.draft.targetIndex = index
+    end
+    return true
 end
 
 function M.draw(authoring, bones, imgui, lang, callbacks)
     if not authoring or not authoring.data then return end
     bones = bones or {}
     imgui.TextWrapped(lang.L('swl_rig_physics_help'))
+    imgui.TextDisabled(lang.L('swl_rig_physics_viewport_hint'))
     imgui.TextDisabled(string.format(lang.L('swl_rig_physics_sidecar'), authoring.meshPath or ''))
     if #bones == 0 then
         imgui.TextWrapped(lang.L('swl_rig_physics_requires_skeleton'))
@@ -175,11 +194,15 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
         authoring.selectedId = selected == 1 and nil or authoring.data.colliders[selected - 1].id
         authoring.draftSignature = nil
         syncDraft(authoring, bones)
+        authoring.viewportBoneIndex = authoring.draft.targetIndex
+        authoring.viewportEndpoint = 'start'
     end
     if imgui.Button(lang.L('swl_rig_physics_new') .. '##rigPhysicsNew') then
         authoring.selectedId = nil
         authoring.draftSignature = nil
         syncDraft(authoring, bones)
+        authoring.viewportBoneIndex = authoring.draft.targetIndex
+        authoring.viewportEndpoint = 'start'
     end
 
     local draft = authoring.draft
@@ -189,7 +212,11 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
     local targetChanged, target = imgui.Combo(lang.L('swl_rig_physics_target') .. '##rigPhysicsTarget',
         math.max(1, math.min(draft.targetIndex, #boneOptions)), boneOptions, -1)
     imgui.PopItemWidth()
-    if targetChanged and target then draft.targetIndex = target end
+    if targetChanged and target then
+        draft.targetIndex = target
+        authoring.viewportBoneIndex = target
+        authoring.viewportEndpoint = 'start'
+    end
     local useEnd = imgui.Checkbox(lang.L('swl_rig_physics_use_end') .. '##rigPhysicsUseEnd', draft.useEnd)
     if useEnd ~= draft.useEnd then draft.useEnd = useEnd end
     if draft.useEnd then
@@ -198,7 +225,11 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
             math.max(1, math.min(draft.targetEndIndex > 0 and draft.targetEndIndex or draft.targetIndex, #boneOptions)),
             boneOptions, -1)
         imgui.PopItemWidth()
-        if endChanged and targetEnd then draft.targetEndIndex = targetEnd end
+        if endChanged and targetEnd then
+            draft.targetEndIndex = targetEnd
+            authoring.viewportBoneIndex = targetEnd
+            authoring.viewportEndpoint = 'end'
+        end
     end
 
     local shapeNames = shapeOptions(lang)

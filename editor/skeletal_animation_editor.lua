@@ -1421,7 +1421,9 @@ function applyWorkspaceVisibility()
         (state.workspace=='paint' and state.paint.visualizationMode==1)) and
         getBones()[state.boneIndex] or (state.workspace=='runtime' and
         getBones()[state.skeletalPreview.layerMaskSelected] or nil) or (state.workspace=='bone_editor' and
-        state.boneEditorSelectedIndex and getBones()[state.boneEditorSelectedIndex] or nil)
+        state.boneEditorSelectedIndex and getBones()[state.boneEditorSelectedIndex] or nil) or
+        (state.workspace=='rig_physics' and state.rigPhysics.viewportBoneIndex and
+            getBones()[state.rigPhysics.viewportBoneIndex] or nil)
     local runtimeMaskByName={}
     if state.workspace=='runtime' then
         for _,bone in ipairs(getBones()) do runtimeMaskByName[bone.name]=bone end
@@ -1856,8 +1858,9 @@ local function raySegmentDistance(ox,oy,oz,dx,dy,dz,a,b,radius)
     return rayT
 end
 
-local function hitTestBoneEditor(sx,sy)
-    if state.workspace~='bone_editor' then return nil end
+local function hitTestBoneEditor(sx,sy,allowRigPhysics)
+    if state.workspace~='bone_editor' and
+            not (allowRigPhysics and state.workspace=='rig_physics') then return nil end
     local ok,ox,oy,oz,dx,dy,dz=pcall(mbm.getPickRay,sx,sy)
     if not ok then return nil end
     local bones=getBones()
@@ -12083,7 +12086,7 @@ function onTouchDown(key, x, y)
             (state.workspace=='bind' or state.workspace=='bone_editor' or
              state.workspace=='armature_template' or state.workspace=='animation' or
              state.workspace=='articulated_conversion' or
-             state.workspace=='runtime') then
+             state.workspace=='runtime' or state.workspace=='rig_physics') then
         state.cameraMousePan.active = true
         state.cameraMousePan.x, state.cameraMousePan.y = x, y
         return
@@ -12100,6 +12103,17 @@ function onTouchDown(key, x, y)
                 state.paint.heatmapDirty=true
                 rebuildPaintHeatmap()
                 rebuildSkeletonVisuals()
+                applyWorkspaceVisibility()
+                return
+            end
+        end
+        if state.workspace=='rig_physics' then
+            local selection=hitTestBoneEditor(x,y,true)
+            if selection then
+                local endpoint=state.shiftDown and 'end' or 'start'
+                tRigPhysicsEditor.selectBone(state.rigPhysics,getBones(),
+                    selection.boneIndex,endpoint)
+                state.boneEditorPendingCycle=nil
                 applyWorkspaceVisibility()
                 return
             end
