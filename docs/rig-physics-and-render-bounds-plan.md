@@ -167,7 +167,7 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 - [x] sugerir raio, comprimento e dimensões automaticamente ao trocar os bones, com opção de ajuste manual;
 - [x] editar dimensões com `DragFloat` e atualizar o collider selecionado em tempo real, consolidando o undo ao terminar o arraste;
 - [x] permitir visualizar a última pose autoral disponível e aplicar o offset local ao referencial do bone;
-- [ ] estender a autoria para partes articuladas e sockets;
+- [x] estender a autoria para partes articuladas e sockets, usando o subset/pivô da parte e a transformação de bind do socket;
 - testar conversão de segmentos 3D para formas 2D;
 - não alterar ainda o formato MSH.
 

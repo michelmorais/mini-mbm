@@ -34,6 +34,7 @@ tSocketAuthoring = require "skeletal_socket_authoring"
 tArticulatedConversion = require "skeletal_articulated_conversion"
 tRigPhysics = require "rig_physics_model"
 tRigPhysicsEditor = require "skeletal_rig_physics_editor"
+tRigPhysicsTargets = require "rig_physics_targets"
 
 local function getTemporaryMeshPath()
     return tUtil.getTemporaryFilePath('.msh')
@@ -348,8 +349,22 @@ function swlLoadRigPhysics(path)
         if loaded then data = loaded else loadError = err end
     end
     tRigPhysicsEditor.reset(state.rigPhysics, data, path)
+    state.rigPhysics.targetCatalog = nil
     state.rigPhysics.loadError = loadError
     state.rigPhysics.visualsDirty = true
+end
+
+-- Global by design: the skeletal editor is at Lua 5.4's top-level local limit.
+function swlGetRigPhysicsTargets()
+    local bones=swlGetRigPhysicsBones()
+    local catalog=state.rigPhysics.targetCatalog
+    if not catalog or catalog.mesh~=state.meshD then
+        catalog=tRigPhysicsTargets.collect(state.meshD,bones)
+        state.rigPhysics.targetCatalog=catalog
+    else
+        tRigPhysicsTargets.updateBones(catalog,bones)
+    end
+    return catalog
 end
 
 function swlSaveRigPhysics(path)
@@ -10695,6 +10710,7 @@ local function showBoneEditor()
             setStatus(tLang.L(key), isError)
         end,
         visuals = function()
+            state.rigPhysics.targetCatalog=nil
             rebuildSkeletonVisuals()
             applyWorkspaceVisibility()
         end
@@ -11742,7 +11758,7 @@ local function showPanel()
             if openWorkspaceNode('rig_physics',tLang.L('swl_rig_physics_workspace'),
                     '##swlRigPhysicsWorkspace') then
                 if state.rigPhysics.visualsDirty then
-                    tRigPhysicsEditor.rebuildVisuals(state.rigPhysics,swlGetRigPhysicsBones())
+                    tRigPhysicsEditor.rebuildVisuals(state.rigPhysics,swlGetRigPhysicsTargets())
                     state.rigPhysics.visualsDirty=false
                 end
                 if state.rigPhysics.loadError then
@@ -11750,7 +11766,7 @@ local function showPanel()
                         string.format(tLang.L('swl_rig_physics_load_failed_fmt'),
                             tostring(state.rigPhysics.loadError)))
                 end
-                tRigPhysicsEditor.draw(state.rigPhysics, swlGetRigPhysicsBones(), tImGui, tLang, {
+                tRigPhysicsEditor.draw(state.rigPhysics, swlGetRigPhysicsTargets(), tImGui, tLang, {
                     mutate=swlMutateRigPhysics,
                     poseChanged=function()
                         rebuildSkeletonVisuals()

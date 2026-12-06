@@ -31,19 +31,33 @@ local model = require 'rig_physics_model'
 local SHAPES = {'cube', 'sphere', 'capsule', 'cylinder'}
 local MOTION_MODES = {'follow_pose', 'kinematic', 'dynamic'}
 local PROJECTIONS = {'none', 'xy', 'xz'}
+local TARGET_KINDS = {'bone', 'part', 'socket'}
+
+local function targetList(targets, kind)
+    if targets and targets.bones then
+        local key=kind=='bone' and 'bones' or kind=='part' and 'parts' or 'sockets'
+        return targets[key] or {}
+    end
+    return kind == 'bone' and (targets or {}) or {}
+end
+
+local function targetLabel(target)
+    return target and (target.name or target.label) or '<unnamed>'
+end
+
+local function targetIndexById(targets, kind, id)
+    for index, target in ipairs(targetList(targets, kind)) do
+        local targetId=target.id or target.boneId
+        if targetId == id then return index end
+    end
+    return nil
+end
 
 local function defaultDraft()
-    return {targetIndex=1, targetEndIndex=0, useEnd=false, shape='capsule',
+    return {targetKind='bone', targetIndex=1, targetEndIndex=0, useEnd=false, shape='capsule',
         dimensions={radius=0.1, length=1, x=1, y=1, z=1}, projection='none',
         motion='follow_pose', sensor=true, autoSize=true, suggestedRadius=0.1,
         suggestedLength=1, offset={x=0,y=0,z=0}, base=nil, id=nil}
-end
-
-local function boneIndexById(bones, id)
-    for index, bone in ipairs(bones) do
-        if bone.boneId == id then return index end
-    end
-    return nil
 end
 
 local function selectedIndex(authoring)
@@ -54,12 +68,17 @@ local function selectedIndex(authoring)
     return 0
 end
 
-local function draftFromCollider(collider, bones)
+local function draftFromCollider(collider, targets)
     local draft = defaultDraft()
     draft.id = collider.id
     draft.base = model.copy(collider)
-    draft.targetIndex = boneIndexById(bones, collider.target.id) or 1
-    draft.targetEndIndex = collider.targetEnd and boneIndexById(bones, collider.targetEnd.id) or 0
+    draft.targetKind = collider.target.kind or 'bone'
+    local targetIndex=targetIndexById(targets,draft.targetKind,collider.target.id)
+    local targetEndIndex=collider.targetEnd and
+        targetIndexById(targets,draft.targetKind,collider.targetEnd.id) or nil
+    draft.targetIndex = targetIndex or 0
+    draft.targetEndIndex = targetEndIndex or 0
+    draft.unresolvedTarget = targetIndex == nil or (collider.targetEnd ~= nil and targetEndIndex == nil)
     draft.useEnd = draft.targetEndIndex > 0
     draft.shape = collider.shape
     draft.dimensions = model.copy(collider.dimensions)
@@ -87,16 +106,25 @@ local function boneTail(bone)
             (matrix[7] or 0) * (offset.y or 0) + (matrix[11] or 1) * (offset.z or 0)}
 end
 
-local function suggestDimensions(draft, bones)
-    local startBone = bones[draft.targetIndex]
-    local endBone = draft.useEnd and bones[draft.targetEndIndex] or nil
-    local start = boneHead(startBone)
-    local finish = endBone and boneHead(endBone) or boneTail(startBone)
+local function targetEndpoints(target)
+    if not target then return nil, nil end
+    if target.kind == 'bone' or (target.head == nil and target.tail == nil) then
+        return boneHead(target), boneTail(target)
+    end
+    return target.head, target.tail or target.head
+end
+
+local function suggestDimensions(draft, targets)
+    local list=targetList(targets,draft.targetKind)
+    local startTarget = list[draft.targetIndex]
+    local endTarget = draft.useEnd and list[draft.targetEndIndex] or nil
+    local start, startTail = targetEndpoints(startTarget)
+    local finish = endTarget and select(1,targetEndpoints(endTarget)) or startTail
     if not start or not finish then return end
     local dx, dy, dz = finish.x - start.x, finish.y - start.y, finish.z - start.z
     local span = math.max(math.sqrt(dx * dx + dy * dy + dz * dz), 0.001)
-    local authoredRadius = math.max(tonumber(startBone.radius) or 0,
-        tonumber(endBone and endBone.radius) or 0)
+    local authoredRadius = math.max(tonumber(startTarget.radius) or 0,
+        tonumber(endTarget and endTarget.radius) or 0)
     local radius = math.max(authoredRadius, span * 0.08, 0.001)
     draft.suggestedRadius = radius
     draft.suggestedLength = span
@@ -110,37 +138,41 @@ local function suggestDimensions(draft, bones)
     end
 end
 
-local function draftFor(authoring, bones)
+local function draftFor(authoring, targets)
     local index = selectedIndex(authoring)
-    if index > 0 then return draftFromCollider(authoring.data.colliders[index], bones) end
+    if index > 0 then return draftFromCollider(authoring.data.colliders[index], targets) end
     local draft = defaultDraft()
-    draft.targetEndIndex = #bones > 1 and 2 or 0
+    draft.targetEndIndex = #targetList(targets,'bone') > 1 and 2 or 0
     draft.useEnd = false
     return draft
 end
 
-local function syncDraft(authoring, bones)
-    local signature = tostring(authoring.selectedId or '<new>') .. ':' .. tostring(#bones)
+local function syncDraft(authoring, targets)
+    local signature = tostring(authoring.selectedId or '<new>') .. ':' ..
+        tostring(#targetList(targets,'bone')) .. ':' .. tostring(#targetList(targets,'part')) .. ':' ..
+        tostring(#targetList(targets,'socket'))
     if authoring.draftSignature ~= signature then
-        authoring.draft = draftFor(authoring, bones)
+        authoring.draft = draftFor(authoring, targets)
         authoring.draftSignature = signature
-        suggestDimensions(authoring.draft, bones)
+        suggestDimensions(authoring.draft, targets)
     end
 end
 
-local function targetFromDraft(draft, bones, index)
-    local bone = bones[index]
-    if not bone or bone.boneId == nil then return nil end
-    return {kind='bone', id=bone.boneId}
+local function targetFromDraft(draft, targets, index)
+    local target = targetList(targets,draft.targetKind)[index]
+    local id=target and (target.id or target.boneId) or nil
+    if not target or id == nil then return nil end
+    return {kind=draft.targetKind, id=id}
 end
 
-local function makeDefinition(draft, bones)
-    local target = targetFromDraft(draft, bones, draft.targetIndex)
+local function makeDefinition(draft, targets)
+    if draft.unresolvedTarget then return nil, 'rig_physics_target_not_found' end
+    local target = targetFromDraft(draft, targets, draft.targetIndex)
     if not target then return nil, 'rig_physics_invalid_target' end
     local definition = model.copy(draft.base or {})
     definition.id = draft.id
     definition.target = target
-    definition.targetEnd = draft.useEnd and targetFromDraft(draft, bones, draft.targetEndIndex) or nil
+    definition.targetEnd = draft.useEnd and targetFromDraft(draft, targets, draft.targetEndIndex) or nil
     definition.shape = draft.shape
     definition.dimensions = model.copy(draft.dimensions)
     definition.projection = draft.projection
@@ -231,24 +263,31 @@ end
 
 function M.selectBone(authoring, bones, index, endpoint)
     if not authoring or type(bones) ~= 'table' or not bones[index] then return false end
-    syncDraft(authoring, bones)
+    local targets={bones=bones,parts={},sockets={}}
+    local draft=authoring.draft or defaultDraft()
+    authoring.draft=draft
+    local previousKind=draft.targetKind
+    draft.targetKind='bone'
+    draft.unresolvedTarget=false
+    if previousKind~='bone' or draft.targetIndex<1 then draft.targetIndex=index end
     local target = endpoint == 'end' and 'end' or 'start'
     authoring.viewportBoneIndex = index
     authoring.viewportEndpoint = target
-    authoring.draft.autoSize = true
+    draft.autoSize = true
     if target == 'end' then
-        authoring.draft.useEnd = true
-        authoring.draft.targetEndIndex = index
+        draft.useEnd = true
+        draft.targetEndIndex = index
     else
-        authoring.draft.targetIndex = index
+        draft.targetIndex = index
     end
-    suggestDimensions(authoring.draft, bones)
+    suggestDimensions(draft, targets)
     return true
 end
 
-function M.draw(authoring, bones, imgui, lang, callbacks)
+function M.draw(authoring, targets, imgui, lang, callbacks)
     if not authoring or not authoring.data then return end
-    bones = bones or {}
+    targets = targets or {bones={},parts={},sockets={}}
+    local totalTargets=#targetList(targets,'bone')+#targetList(targets,'part')+#targetList(targets,'socket')
     imgui.TextWrapped(lang.L('swl_rig_physics_help'))
     imgui.TextDisabled(lang.L('swl_rig_physics_viewport_hint'))
     local useAuthoringPose=imgui.Checkbox(lang.L('swl_rig_physics_use_pose')..
@@ -259,12 +298,12 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
         if callbacks and callbacks.poseChanged then callbacks.poseChanged() end
     end
     imgui.TextDisabled(string.format(lang.L('swl_rig_physics_sidecar'), authoring.meshPath or ''))
-    if #bones == 0 then
+    if totalTargets == 0 then
         imgui.TextWrapped(lang.L('swl_rig_physics_requires_skeleton'))
         return
     end
 
-    syncDraft(authoring, bones)
+    syncDraft(authoring, targets)
     local entries = {lang.L('swl_rig_physics_new')}
     for _, collider in ipairs(authoring.data.colliders) do
         entries[#entries + 1] = collider.id .. ' - ' .. collider.shape
@@ -278,7 +317,7 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
         finishLiveEdit(authoring, callbacks)
         authoring.selectedId = selected == 1 and nil or authoring.data.colliders[selected - 1].id
         authoring.draftSignature = nil
-        syncDraft(authoring, bones)
+        syncDraft(authoring, targets)
         authoring.viewportBoneIndex = authoring.draft.targetIndex
         authoring.viewportEndpoint = 'start'
     end
@@ -286,43 +325,65 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
         finishLiveEdit(authoring, callbacks)
         authoring.selectedId = nil
         authoring.draftSignature = nil
-        syncDraft(authoring, bones)
+        syncDraft(authoring, targets)
         authoring.viewportBoneIndex = authoring.draft.targetIndex
         authoring.viewportEndpoint = 'start'
     end
 
     local draft = authoring.draft
-    local boneOptions = {}
-    for _, bone in ipairs(bones) do boneOptions[#boneOptions + 1] = bone.name or '<unnamed>' end
+    local kindNames = {lang.L('swl_rig_physics_target_bone'),lang.L('swl_rig_physics_target_part'),
+        lang.L('swl_rig_physics_target_socket')}
+    local kindChanged, kindIndex = imgui.Combo(lang.L('swl_rig_physics_target_kind') ..
+        '##rigPhysicsTargetKind',optionIndex(TARGET_KINDS,draft.targetKind),kindNames,-1)
+    if kindChanged and kindIndex then
+        finishLiveEdit(authoring,callbacks)
+        draft.targetKind=TARGET_KINDS[kindIndex]
+        draft.targetIndex=1; draft.targetEndIndex=0; draft.useEnd=false; draft.autoSize=true
+        draft.unresolvedTarget=false
+        suggestDimensions(draft,targets)
+        applyLiveDefinition(authoring,targets,callbacks)
+        finishLiveEdit(authoring,callbacks)
+    end
+    local targetOptionsList=targetList(targets,draft.targetKind)
+    local targetOptions = {}
+    for _, target in ipairs(targetOptionsList) do targetOptions[#targetOptions + 1] = targetLabel(target) end
     imgui.PushItemWidth(280)
     local targetChanged, target = imgui.Combo(lang.L('swl_rig_physics_target') .. '##rigPhysicsTarget',
-        math.max(1, math.min(draft.targetIndex, #boneOptions)), boneOptions, -1)
+        math.max(1, math.min(draft.targetIndex, #targetOptions)), targetOptions, -1)
     imgui.PopItemWidth()
     if targetChanged and target then
         draft.targetIndex = target
+        draft.unresolvedTarget=false
         draft.autoSize = true
         authoring.viewportBoneIndex = target
         authoring.viewportEndpoint = 'start'
-        suggestDimensions(draft, bones)
+        suggestDimensions(draft, targets)
+        applyLiveDefinition(authoring,targets,callbacks)
+        finishLiveEdit(authoring,callbacks)
     end
     local useEnd = imgui.Checkbox(lang.L('swl_rig_physics_use_end') .. '##rigPhysicsUseEnd', draft.useEnd)
     if useEnd ~= draft.useEnd then
         draft.useEnd = useEnd
         draft.autoSize = true
-        suggestDimensions(draft, bones)
+        suggestDimensions(draft, targets)
+        applyLiveDefinition(authoring,targets,callbacks)
+        finishLiveEdit(authoring,callbacks)
     end
     if draft.useEnd then
         imgui.PushItemWidth(280)
         local endChanged, targetEnd = imgui.Combo(lang.L('swl_rig_physics_target_end') .. '##rigPhysicsTargetEnd',
-            math.max(1, math.min(draft.targetEndIndex > 0 and draft.targetEndIndex or draft.targetIndex, #boneOptions)),
-            boneOptions, -1)
+            math.max(1, math.min(draft.targetEndIndex > 0 and draft.targetEndIndex or draft.targetIndex, #targetOptions)),
+            targetOptions, -1)
         imgui.PopItemWidth()
         if endChanged and targetEnd then
             draft.targetEndIndex = targetEnd
+            draft.unresolvedTarget=false
             draft.autoSize = true
             authoring.viewportBoneIndex = targetEnd
             authoring.viewportEndpoint = 'end'
-            suggestDimensions(draft, bones)
+            suggestDimensions(draft, targets)
+            applyLiveDefinition(authoring,targets,callbacks)
+            finishLiveEdit(authoring,callbacks)
         end
     end
 
@@ -334,13 +395,13 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
     if shapeChanged and shape then
         draft.shape = SHAPES[shape]
         draft.autoSize = true
-        suggestDimensions(draft, bones)
+        suggestDimensions(draft, targets)
     end
 
     local autoSize = imgui.Checkbox(lang.L('swl_rig_physics_auto_size') .. '##rigPhysicsAutoSize', draft.autoSize)
     if autoSize ~= draft.autoSize then
         draft.autoSize = autoSize
-        if autoSize then suggestDimensions(draft, bones) end
+        if autoSize then suggestDimensions(draft, targets) end
     end
 
     imgui.PushItemWidth(120)
@@ -375,7 +436,7 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
         end
     end
     imgui.PopItemWidth()
-    if dimensionsChanged then applyLiveDefinition(authoring,bones,callbacks) end
+    if dimensionsChanged then applyLiveDefinition(authoring,targets,callbacks) end
     if dimensionsFinished then finishLiveEdit(authoring,callbacks) end
 
     imgui.Text(lang.L('swl_rig_physics_offset'))
@@ -391,7 +452,7 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
         if field~='z' then imgui.SameLine() end
     end
     imgui.PopItemWidth()
-    if offsetChanged then applyLiveDefinition(authoring,bones,callbacks) end
+    if offsetChanged then applyLiveDefinition(authoring,targets,callbacks) end
     if offsetFinished then finishLiveEdit(authoring,callbacks) end
 
     local motionNames = motionOptions(lang)
@@ -411,7 +472,7 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
     authoring.alwaysOnTop = imgui.Checkbox(lang.L('swl_rig_physics_always_on_top') ..
         '##rigPhysicsAlwaysOnTop', authoring.alwaysOnTop)
 
-    local definition, definitionError = makeDefinition(draft, bones)
+    local definition, definitionError = makeDefinition(draft, targets)
     if definition then
         local editing = authoring.selectedId ~= nil
         if not editing and imgui.Button(lang.L('swl_rig_physics_add') .. '##rigPhysicsCommit') then
@@ -478,9 +539,10 @@ local function addEdge(points, a, b)
     addPoint(points, b.x, b.y, b.z)
 end
 
-local function findBone(bones, id)
-    for _, bone in ipairs(bones) do
-        if bone.boneId == id then return bone end
+local function findTarget(targets, kind, id)
+    for _, target in ipairs(targetList(targets,kind)) do
+        local targetId=target.id or target.boneId
+        if targetId == id then return target end
     end
     return nil
 end
@@ -501,14 +563,14 @@ local function boneEndpoints(bone)
     return head, tail
 end
 
-local function colliderAxis(collider, bones)
-    local startBone = findBone(bones, collider.target.id)
-    local start, boneTail = boneEndpoints(startBone)
+local function colliderAxis(collider, targets)
+    local startTarget = findTarget(targets,collider.target.kind,collider.target.id)
+    local start, targetTail = targetEndpoints(startTarget)
     if not start then return nil end
-    local finish = boneTail
+    local finish = targetTail
     if collider.targetEnd then
-        local endBone = findBone(bones, collider.targetEnd.id)
-        local endHead = boneEndpoints(endBone)
+        local endTarget = findTarget(targets,collider.targetEnd.kind,collider.targetEnd.id)
+        local endHead = endTarget and select(1,targetEndpoints(endTarget)) or nil
         if endHead then finish = endHead end
     end
     local dx, dy, dz = finish.x - start.x, finish.y - start.y, finish.z - start.z
@@ -675,8 +737,8 @@ local function addBoxFaces(points,center,axis,halfX,halfY,halfZ)
     end
 end
 
-local function visualPoints(collider,bones)
-    local startPoint,finishPoint,axis=colliderAxis(collider,bones)
+local function visualPoints(collider,targets)
+    local startPoint,finishPoint,axis=colliderAxis(collider,targets)
     if not startPoint then return nil end
     local right,forward=basis(axis)
     if not right or not forward then return nil end
@@ -722,8 +784,8 @@ end
 
 local visualGeneration=0
 
-local function createVisual(collider,bones)
-    local points=visualPoints(collider,bones)
+local function createVisual(collider,targets)
+    local points=visualPoints(collider,targets)
     if not points or #points==0 then return nil end
     visualGeneration=visualGeneration+1
     local object=shape:new('3d',0,0,0)
@@ -744,13 +806,13 @@ function M.destroyVisuals(authoring)
     authoring.visuals={}
 end
 
-function M.rebuildVisuals(authoring, bones)
+function M.rebuildVisuals(authoring, targets)
     if not authoring or not authoring.data then return end
     M.destroyVisuals(authoring)
     authoring.visuals={}
     for _, collider in ipairs(authoring.data.colliders) do
         if collider.enabled ~= false then
-            local object=createVisual(collider,bones or {})
+            local object=createVisual(collider,targets or {bones={},parts={},sockets={}})
             if object then authoring.visuals[collider.id]={object=object,collider=collider} end
         end
     end

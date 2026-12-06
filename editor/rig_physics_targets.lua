@@ -1,0 +1,146 @@
+--[[
+-------------------------------------------------------------------------------------------------------------------------|
+| MIT License (MIT)                                                                                                      |
+| Copyright (C) 2026      by Michel Braz de Morais  <michel.braz.morais@gmail.com>                                       |
+|                                                                                                                        |
+| Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated           |
+| documentation files (the "Software"), to deal in the Software without restriction, including without limitation        |
+| the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and       |
+| to permit persons to whom the Software is furnished to do so, subject to the following conditions:                     |
+|                                                                                                                        |
+| The above copyright notice and this permission notice shall be included in all copies or substantial portions of       |
+| the Software.                                                                                                          |
+|                                                                                                                        |
+| THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE   |
+| WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR  |
+| COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR        |
+| OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
+|                                                                                                                        |
+|------------------------------------------------------------------------------------------------------------------------|
+
+   Rig physics target catalog.
+
+   Converts the editor mesh-debug APIs into stable, backend-neutral targets. It intentionally
+   does not create physics bodies or change the MSH format.
+]]--
+
+local M = {}
+
+local function safeCall(fn)
+    local packed = table.pack(pcall(fn))
+    if not packed[1] then return false, packed[2] end
+    return true, table.unpack(packed, 2, packed.n)
+end
+
+local function vector(x, y, z)
+    return {x=tonumber(x) or 0, y=tonumber(y) or 0, z=tonumber(z) or 0}
+end
+
+local function add(a, b)
+    return {x=a.x+b.x, y=a.y+b.y, z=a.z+b.z}
+end
+
+local function boneEndpoints(bone)
+    if not bone then return nil, nil end
+    local head = vector(bone.x, bone.y, bone.z)
+    local matrix = bone.globalMatrix or {}
+    local offset = bone.tailOffset or {x=0, y=math.max(bone.length or 0, 0.001), z=0}
+    local tail = {
+        x=(matrix[13] or head.x) + (matrix[1] or 1) * (offset.x or 0) +
+            (matrix[5] or 0) * (offset.y or 0) + (matrix[9] or 0) * (offset.z or 0),
+        y=(matrix[14] or head.y) + (matrix[2] or 0) * (offset.x or 0) +
+            (matrix[6] or 1) * (offset.y or 0) + (matrix[10] or 0) * (offset.z or 0),
+        z=(matrix[15] or head.z) + (matrix[3] or 0) * (offset.x or 0) +
+            (matrix[7] or 0) * (offset.y or 0) + (matrix[11] or 1) * (offset.z or 0),
+    }
+    return head, tail
+end
+
+local function partBounds(meshD, frame, subset)
+    local ok, total = safeCall(function() return meshD:getTotalVertex(frame, subset) end)
+    if not ok then return nil end
+    local bounds = {minX=math.huge, minY=math.huge, minZ=math.huge,
+        maxX=-math.huge, maxY=-math.huge, maxZ=-math.huge}
+    for index=1,tonumber(total) or 0 do
+        local okVertex, vertex = safeCall(function() return meshD:getVertex(frame, subset, index) end)
+        if okVertex and type(vertex) == 'table' then
+            local x,y,z=tonumber(vertex.x),tonumber(vertex.y),tonumber(vertex.z)
+            if x and y and z then
+                bounds.minX=math.min(bounds.minX,x); bounds.maxX=math.max(bounds.maxX,x)
+                bounds.minY=math.min(bounds.minY,y); bounds.maxY=math.max(bounds.maxY,y)
+                bounds.minZ=math.min(bounds.minZ,z); bounds.maxZ=math.max(bounds.maxZ,z)
+            end
+        end
+    end
+    if bounds.minX == math.huge then return nil end
+    return bounds
+end
+
+local function partTarget(meshD, index)
+    local ok, partId, frame, subset, name, px, py, pz, qx, qy, qz, qw, parentId =
+        safeCall(function() return meshD:getArticulatedPart(index) end)
+    if not ok or partId == nil then return nil end
+    local bounds = partBounds(meshD, frame, subset)
+    local sizeX,sizeY,sizeZ=1,1,1
+    if bounds then
+        sizeX=math.max(bounds.maxX-bounds.minX,0.001)
+        sizeY=math.max(bounds.maxY-bounds.minY,0.001)
+        sizeZ=math.max(bounds.maxZ-bounds.minZ,0.001)
+    end
+    local length=math.max(sizeY,0.001)
+    local radius=math.max(math.max(sizeX,sizeZ)*0.5,0.001)
+    local head=vector(px,py,pz)
+    local tail=add(head,{x=0,y=length,z=0})
+    return {kind='part',id=partId,label=(name and name~='' and name or 'part_'..tostring(partId)),
+        name=name,frame=frame,subset=subset,parentId=parentId,pivot=head,head=head,tail=tail,
+        radius=radius,length=length,size={x=sizeX,y=sizeY,z=sizeZ},
+        rotation={x=qx or 0,y=qy or 0,z=qz or 0,w=qw or 1}}
+end
+
+local function socketTarget(socket, bonesByName)
+    if type(socket) ~= 'table' or socket.socketId == nil then return nil end
+    local matrix=socket.localBindMatrix or {}
+    local bone=bonesByName[socket.boneName or '']
+    local fallback=bone and boneEndpoints(bone) or nil
+    local head=vector(matrix[13],matrix[14],matrix[15])
+    if not matrix[13] and fallback then head=fallback end
+    local radius=math.max((bone and tonumber(bone.radius) or 0)*0.75,0.02)
+    local length=math.max(radius*2,0.05)
+    return {kind='socket',id=socket.socketId,label=(socket.name and socket.name~='' and socket.name or
+        'socket_'..tostring(socket.socketId)),name=socket.name,boneName=socket.boneName,
+        boneId=socket.boneId,head=head,tail=add(head,{x=0,y=length,z=0}),radius=radius,length=length,
+        rotation={x=socket.rotationX or 0,y=socket.rotationY or 0,z=socket.rotationZ or 0,
+            w=socket.rotationW or 1},scale={x=socket.scaleX or 1,y=socket.scaleY or 1,z=socket.scaleZ or 1}}
+end
+
+function M.collect(meshD, bones)
+    local catalog={bones=bones or {},parts={},sockets={},mesh=meshD}
+    local bonesByName={}
+    for _,bone in ipairs(catalog.bones) do
+        if bone.name then bonesByName[bone.name]=bone end
+    end
+    if meshD then
+        local ok,total= safeCall(function() return meshD:getTotalArticulatedParts() end)
+        if ok then
+            for index=1,tonumber(total) or 0 do
+                local target=partTarget(meshD,index)
+                if target then catalog.parts[#catalog.parts+1]=target end
+            end
+        end
+        local okSockets,report=safeCall(function() return meshD:getSkeletalSocketReport() end)
+        if okSockets and type(report)=='table' then
+            for _,socket in ipairs(report) do
+                local target=socketTarget(socket,bonesByName)
+                if target then catalog.sockets[#catalog.sockets+1]=target end
+            end
+        end
+    end
+    return catalog
+end
+
+function M.updateBones(catalog, bones)
+    if catalog then catalog.bones=bones or {} end
+    return catalog
+end
+
+return M
