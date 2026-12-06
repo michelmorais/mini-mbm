@@ -376,9 +376,21 @@ becomes invalid during the update loop is deactivated and no longer writes to
 its target.
 
 The plugin retains Lua references to the source and target tables while a
-relation is active. Scene teardown deactivates all relations and releases those
-references. Destroyed or invalidated renderizables are detected during
-resolution and invalidate their relations without leaving dangling references.
+relation is active. This is intentional: an active attachment keeps both
+participants alive for the lifetime of the relation. Detach the relation before
+destroying either participant, then discard the attachment handle when it is no
+longer needed:
+
+```lua
+relation:detach()
+relation = nil
+mesh:destroy()
+```
+
+Scene teardown deactivates all relations and releases those references.
+Destroyed or invalidated renderizables are detected during resolution and
+invalidate their relations without leaving dangling references, but this is a
+fallback for unexpected invalidation, not a replacement for explicit teardown.
 
 The plugin owns only the components selected by the inheritance mask. It does
 not arbitrate writes made by unrelated gameplay, physics, or animation code;

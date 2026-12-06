@@ -2212,7 +2212,21 @@ and the active `branchPath` array. Conditional events also provide `condition`,
 callbacks only at lifecycle or event boundaries, not
 for every internal interpolation step. The runtime also validates bound mesh
 lifetime before each update; if an actor is destroyed, that instance stops
-safely without accessing the destroyed object.
+safely without accessing the destroyed object. While an instance is active, it
+retains Lua references to its bound actor tables so the actor meshes remain
+alive. Stop and discard the instance before destroying an actor:
+
+```lua
+instance:stop()
+instance = nil
+collectgarbage("collect") -- only when immediate release is required
+mesh:destroy()
+```
+
+If an actor is destroyed unexpectedly, the runtime stops the instance as a
+fallback; the game is still responsible for releasing the instance. Do not call
+`instance:stop()` after destroying an actor because `stop()` restores captured
+transforms.
 
 ---
 
@@ -2318,7 +2332,11 @@ computes for the target, including the target's current values for non-inherited
 
 Resolution runs in the post-simulation, pre-render plugin phase. Active attachments are sorted in a
 stable topological order for acyclic chains. Scene teardown deactivates relations and releases
-their Lua references. IK and physics constraints are not supported yet; see
+their Lua references. An active attachment intentionally retains Lua references
+to its source and target tables, keeping both meshes alive until the relation is
+detached. Detach the relation before destroying either participant; if a mesh
+becomes invalid unexpectedly, the relation is invalidated and its references are
+released during resolution. IK and physics constraints are not supported yet; see
 [Attachments and constraints](attachments-constraints.md).
 
 ## 14. print() extensions

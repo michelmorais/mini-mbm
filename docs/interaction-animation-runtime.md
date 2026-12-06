@@ -56,9 +56,23 @@ without skeletal profiles keeps the `default` behavior. The selection is still
 per mesh instance, so a second actor using the same asset can select another
 profile independently.
 
+The runtime retains Lua references to all bound actor tables while the instance
+is active. This is intentional: an active interaction keeps its actor meshes
+alive for the lifetime of the instance. Stop and discard the interaction before
+destroying one of its actors:
+
+```lua
+interaction:stop()
+interaction = nil
+collectgarbage("collect") -- only when immediate release is required
+mesh:destroy()
+```
+
 The runtime validates that each bound mesh is still alive before using it. If an
-actor is destroyed while the interaction is running, the instance stops safely
-and no longer accesses that actor.
+actor is destroyed unexpectedly while the interaction is running, the instance
+stops safely and no longer accesses that actor, but the game remains responsible
+for releasing the interaction instance. Do not call `interaction:stop()` after
+destroying an actor, because `stop()` restores the captured transforms.
 
 Conditions are instance-local booleans. Gameplay can set them before the
 interaction reaches a conditional event:

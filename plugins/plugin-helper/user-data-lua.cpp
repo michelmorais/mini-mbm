@@ -222,10 +222,7 @@ namespace mbm
 
     void USER_DATA_SHAPE_LUA::unrefAllTableLua(lua_State *lua) // destroy all
     {
-        this->unrefTableLua(lua, &this->ref_MeAsTable);
-        this->unrefTableLua(lua, &this->ref_CallBackAnimation);
-        this->unrefTableLua(lua, &this->ref_CallBackEffectShader);
-        this->unrefTableLua(lua, &this->ref_CallBackTouchDown);
+        USER_DATA_RENDER_LUA::unrefAllTableLua(lua);
         this->unrefTableLua(lua, &this->ref_CallBackEditVertexBuffer);
     }
 
