@@ -54,6 +54,13 @@ local function midpoint(left, right)
     return scale(add(left, right), 0.5)
 end
 
+local function quaternionAngleZ(rotation)
+    if type(rotation) ~= 'table' then return 0 end
+    local x, y = rotation.x or 0, rotation.y or 0
+    local z, w = rotation.z or 0, rotation.w or 1
+    return math.atan(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+end
+
 local function matrixPoint(matrix, point)
     return {
         x=point.x*(matrix[1] or 1) + point.y*(matrix[5] or 0) + point.z*(matrix[9] or 0) + (matrix[13] or 0),
@@ -178,14 +185,21 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
         dimensions=dimensions,
         offset=offset,
     }
+    local worldCenter = worldPoint(runtime.mesh, state.center)
     if projection == 'xy' or projection == 'xz' then
         local dx = finishProjected.x-startProjected.x
         local dy = projection == 'xy' and finishProjected.y-startProjected.y or finishProjected.z-startProjected.z
-        state.angle = math.atan(dy, dx)
-        state.position = worldPoint(runtime.mesh, state.center)
+        state.angle = math.atan(dy, dx) + quaternionAngleZ(definition.rotation)
+        if projection == 'xz' then
+            state.position = {x=worldCenter.x, y=worldCenter.z, z=worldCenter.y}
+        else
+            state.position = worldCenter
+        end
     else
-        state.position = worldPoint(runtime.mesh, state.center)
+        state.position = worldCenter
     end
+    state.rotation = definition.rotation
+    state.scale = definition.scale
     return state
 end
 
@@ -195,12 +209,15 @@ local function signature(states)
         values[#values+1] = state.id
         values[#values+1] = state.shape or ''
         values[#values+1] = state.projection or ''
-        local dimensions = state.dimensions or {}
-        values[#values+1] = string.format('%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g',
+        values[#values+1] = state.motion or ''
+        values[#values+1] = state.sensor and '1' or '0'
+        local dimensions, rotation, scaleValue = state.dimensions or {}, state.rotation or {}, state.scale or {}
+        values[#values+1] = string.format('%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g',
             state.start.x, state.start.y, state.start.z,
             state.finish.x, state.finish.y, state.finish.z,
-            dimensions.x or dimensions.radius or 0,
-            dimensions.y or dimensions.length or 0)
+            dimensions.x or dimensions.radius or 0, dimensions.y or dimensions.length or 0,
+            dimensions.z or 0, rotation.x or 0, rotation.y or 0, rotation.z or 0,
+            scaleValue.x or 1, scaleValue.y or 1, scaleValue.z or 1)
     end
     return table.concat(values, '|')
 end
@@ -225,6 +242,7 @@ function M.new(mesh, rig, backend)
         backend=backend,
         handles={},
         states={},
+        definitions={},
         lastSignature=nil,
         destroyed=false,
     }
@@ -245,20 +263,41 @@ function M.new(mesh, rig, backend)
         end
         local nextSignature = signature(nextStates)
         if nextSignature == self.lastSignature then return false, 'unchanged' end
+
+        local active = {}
+        for _, state in ipairs(nextStates) do active[state.id] = true end
+        for id, handle in pairs(self.handles) do
+            if not active[id] then
+                self.backend.destroy(handle, self.states[id])
+                self.handles[id], self.states[id], self.definitions[id] = nil, nil, nil
+            end
+        end
+
         for _, definition in ipairs(self.rig.colliders) do
             local handle = self.handles[definition.id]
             if definition.enabled == false then
-                if handle then self.backend.destroy(handle, definition); self.handles[definition.id]=nil end
+                if handle then
+                    self.backend.destroy(handle, definition)
+                    self.handles[definition.id], self.states[definition.id], self.definitions[definition.id] = nil, nil, nil
+                end
             else
                 local state
                 for _, candidate in ipairs(nextStates) do
                     if candidate.id == definition.id then state=candidate; break end
                 end
+                local oldDefinition = self.definitions[definition.id]
+                if handle and oldDefinition ~= definition then
+                    self.backend.destroy(handle, self.states[definition.id])
+                    handle = nil
+                    self.handles[definition.id] = nil
+                end
                 if not handle then
                     self.handles[definition.id] = self.backend.create(definition, state)
                 else
-                    self.backend.update(handle, state, definition)
+                    local replacement = self.backend.update(handle, state, definition)
+                    if replacement ~= nil then self.handles[definition.id] = replacement end
                 end
+                self.definitions[definition.id] = definition
                 self.states[definition.id] = state
             end
         end
@@ -277,6 +316,7 @@ function M.new(mesh, rig, backend)
         end
         self.handles={}
         self.states={}
+        self.definitions={}
         self.destroyed=true
     end
 

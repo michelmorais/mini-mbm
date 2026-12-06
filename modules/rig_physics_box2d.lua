@@ -1,0 +1,156 @@
+--[[
+-------------------------------------------------------------------------------------------------------------------------|
+| MIT License (MIT)                                                                                                      |
+| Copyright (C) 2026      by Michel Braz de Morais  <michel.braz.morais@gmail.com>                                       |
+|                                                                                                                        |
+| Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated           |
+| documentation files (the "Software"), to deal in the Software without restriction, including without limitation        |
+| the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and       |
+| to permit persons to whom the Software is furnished to do so, subject to the following conditions:                     |
+|                                                                                                                        |
+| The above copyright notice and this permission notice shall be included in all copies or substantial portions of       |
+| the Software.                                                                                                          |
+|                                                                                                                        |
+| THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE   |
+| WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR  |
+| COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR       |
+| OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
+|------------------------------------------------------------------------------------------------------------------------|
+]]--
+
+local M = {}
+
+M.VERSION = 1
+
+local function positive(value, fallback)
+    value = tonumber(value) or fallback
+    assert(value > 0 and value == value and math.abs(value) < math.huge, 'rig_physics_box2d_invalid_size')
+    return value
+end
+
+local function scaleValue(scale, field)
+    return math.abs(tonumber(scale and scale[field]) or 1)
+end
+
+local function projectedSegmentLength(state)
+    local start, finish = state.start or {}, state.finish or {}
+    local dx = (finish.x or 0) - (start.x or 0)
+    local dy = state.projection == 'xz'
+        and ((finish.z or 0) - (start.z or 0))
+        or ((finish.y or 0) - (start.y or 0))
+    return math.sqrt(dx * dx + dy * dy)
+end
+
+local function geometry(definition, state)
+    assert(state.projection == 'xy' or state.projection == 'xz',
+        'rig_physics_box2d_projection_required')
+    local dimensions = definition.dimensions or {}
+    local scale = definition.scale or state.scale or {}
+    local scaleX, scaleY, scaleZ = scaleValue(scale, 'x'), scaleValue(scale, 'y'), scaleValue(scale, 'z')
+    local widthScale = scaleX
+    local heightScale = state.projection == 'xz' and scaleZ or scaleY
+    local shape = definition.shape
+    if shape == 'sphere' then
+        local radius = positive(dimensions.radius, 0.5) * math.max(widthScale, heightScale)
+        return {kind='circle', width=radius * 2, height=radius * 2,
+            physics={{type='sphere', center={x=0, y=0, z=0}, ray=radius}}}
+    end
+
+    if shape == 'cube' then
+        local width = positive(dimensions.x, 1) * widthScale
+        local height = positive(state.projection == 'xz' and dimensions.z or dimensions.y, 1) * heightScale
+        return {kind='rectangle', width=width, height=height,
+            physics={{type='cube', center={x=0, y=0, z=0},
+                half={x=width * 0.5, y=height * 0.5, z=0}}}}
+    end
+
+    if shape == 'capsule' or shape == 'cylinder' then
+        local radius = positive(dimensions.radius, 0.5) * math.max(widthScale, heightScale)
+        local length = projectedSegmentLength(state)
+        if length <= 0.00001 then length = positive(dimensions.length, 1) end
+        length = length * math.max(widthScale, heightScale)
+        if shape == 'capsule' then length = length + radius * 2 end
+        return {kind='rectangle', width=length, height=radius * 2,
+            physics={{type='cube', center={x=0, y=0, z=0},
+                half={x=length * 0.5, y=radius, z=0}}}}
+    end
+
+    error('rig_physics_box2d_shape_unsupported_' .. tostring(shape))
+end
+
+local function defaultShapeFactory(state, id)
+    assert(type(shape) == 'table' and type(shape.new) == 'function',
+        'rig_physics_box2d_shape_factory_unavailable')
+    local object = shape:new('2dw', state.position.x, state.position.y, state.position.z or 0)
+    object.name = 'rig_physics_' .. tostring(id)
+    object.visible = false
+    object.alwaysRender = true
+    return object
+end
+
+local function setProxyTransform(world, proxy, state)
+    local position = state.position
+    local angle = state.angle or 0
+    proxy:setPos(position.x, position.y, position.z or 0)
+    proxy:setAngle(0, 0, angle)
+    world:setTransform(proxy, position.x, position.y, angle)
+end
+
+local function configurationSignature(definition, spec)
+    local dimensions = definition.dimensions or {}
+    local scale = definition.scale or {}
+    return string.format('%s|%s|%.9g|%.9g|%.9g|%.9g|%.9g|%.9g|%s',
+        tostring(definition.shape), tostring(definition.projection), spec.width, spec.height,
+        scale.x or 1, scale.y or 1, scale.z or 1, dimensions.radius or dimensions.length or 0,
+        definition.sensor ~= false and 'sensor' or 'solid')
+end
+
+local function destroyHandle(backend, handle)
+    if not handle then return end
+    if handle.world and handle.proxy then handle.world:destroyBody(handle.proxy) end
+    if handle.proxy and type(handle.proxy.destroy) == 'function' then handle.proxy:destroy() end
+end
+
+function M.new(world, options)
+    assert(world and type(world.addKinematicBody) == 'function' and
+        type(world.setTransform) == 'function' and type(world.destroyBody) == 'function',
+        'rig_physics_box2d_invalid_world')
+    options = options or {}
+    local backend = {}
+    local makeShape = options.shapeFactory or defaultShapeFactory
+
+    function backend.create(definition, state)
+        assert(definition.motion ~= 'dynamic', 'rig_physics_box2d_dynamic_not_supported')
+        local spec = geometry(definition, state)
+        local proxy = makeShape(state, definition.id)
+        proxy:create(spec.kind, spec.width, spec.height)
+        proxy:setPhysics(spec.physics)
+        setProxyTransform(world, proxy, state)
+        local added = world:addKinematicBody(proxy, options.density or 1,
+            options.friction or 0.3, options.restitution or 0, 1, 1, definition.sensor ~= false)
+        if not added then
+            if type(proxy.destroy) == 'function' then proxy:destroy() end
+            error('rig_physics_box2d_body_creation_failed')
+        end
+        return {id=definition.id, world=world, proxy=proxy,
+            configuration=configurationSignature(definition, spec)}
+    end
+
+    function backend.update(handle, state, definition)
+        local spec = geometry(definition, state)
+        local configuration = configurationSignature(definition, spec)
+        if handle.configuration ~= configuration then
+            destroyHandle(backend, handle)
+            return backend.create(definition, state)
+        end
+        setProxyTransform(world, handle.proxy, state)
+    end
+
+    function backend.destroy(handle)
+        destroyHandle(backend, handle)
+    end
+
+    return backend
+end
+
+return M

@@ -1,8 +1,8 @@
 # Plano de física vinculada a rig e limites de renderização
 
-Status: **contrato de runtime inicial implementado; colliders de rig ainda estão em protótipo editor-side**.
+Status: **contrato de runtime e adaptador Box2D cinemático implementados; ragdoll e callbacks ainda estão fora do escopo**.
 
-O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral, carrega/grava o sidecar `.rigphysics.lua` e ainda não altera o runtime, o formato MSH ou o comportamento do frustum.
+O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral e carrega/grava o sidecar `.rigphysics.lua`. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua).
 
 ## 1. Decisão principal
 
@@ -193,14 +193,17 @@ conservadora; se a avaliação falhar, o carregamento mantém o fallback legado.
 - [x] resolver targets de bones, partes e sockets por IDs estáveis em um adaptador runtime;
 - [x] atualizar o backend somente quando a pose ou a definição resolvida mudar;
 - [x] separar o ciclo de vida `create/update/destroy` do backend físico concreto;
-- materializar colliders em corpos cinemáticos ou sensores;
+- [x] materializar colliders suportados em corpos cinemáticos ou sensores Box2D;
 - atualizar transformações somente quando a pose mudar;
 - garantir identificação do collider nos callbacks;
 - medir custo com muitos bones e muitos personagens.
 
 O módulo [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua) entrega a primeira ponte
-runtime-neutral. Ele ainda não cria corpos Box2D ou Bullet; o backend recebe os estados resolvidos
-por callbacks e pode escolher a representação física adequada.
+runtime-neutral. O adaptador [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua) cria um
+renderizável proxy oculto por collider, registra-o como corpo cinemático/sensor e sincroniza sua
+transformação com a pose. Ele suporta projeções `xy` e `xz`, caixas e esferas diretamente, e
+aproxima cápsulas/cilindros por retângulos 2D. Colliders `dynamic` continuam rejeitados até que a
+autoridade do solver seja definida; o proxy não altera `INFO_PHYSICS` da mesh original.
 
 ### Fase 3 - persistência MSH
 
