@@ -57,6 +57,7 @@ coverage but no dedicated guide in this repository.
 
 ## Plans, investigations, and known issues
 
+- [Engine optimization investigation plan](engine-optimization-plan.md)
 - [Issue list](Issue-list.md)
 - [Future features](future-features.md)
 - [Future investigation](future_investigation.md)
