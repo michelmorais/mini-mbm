@@ -194,7 +194,7 @@ conservadora; se a avaliação falhar, o carregamento mantém o fallback legado.
 - [x] atualizar o backend somente quando a pose ou a definição resolvida mudar;
 - [x] separar o ciclo de vida `create/update/destroy` do backend físico concreto;
 - [x] materializar colliders suportados em corpos cinemáticos ou sensores Box2D;
-- atualizar transformações somente quando a pose mudar;
+- [x] atualizar transformações somente quando a pose, a transformação do objeto ou a definição mudar;
 - garantir identificação do collider nos callbacks;
 - medir custo com muitos bones e muitos personagens.
 
@@ -204,6 +204,9 @@ renderizável proxy oculto por collider, registra-o como corpo cinemático/senso
 transformação com a pose. Ele suporta projeções `xy` e `xz`, caixas e esferas diretamente, e
 aproxima cápsulas/cilindros por retângulos 2D. Colliders `dynamic` continuam rejeitados até que a
 autoridade do solver seja definida; o proxy não altera `INFO_PHYSICS` da mesh original.
+O runtime usa os relógios de animação e a transformação da mesh para evitar copiar a pose em frames
+inalterados. `runtime:invalidate()` fica disponível para mudanças externas de pose que não avancem
+um relógio, como uma pose autoral ou uma alteração manual de camada.
 
 ### Fase 3 - persistência MSH
 

@@ -126,6 +126,111 @@ local function readSockets(mesh)
     return result
 end
 
+local function appendNumber(values, value)
+    values[#values + 1] = finite(value) and string.format('%.9g', value) or 'nil'
+end
+
+local function appendVector(values, value)
+    value = value or {}
+    appendNumber(values, value.x)
+    appendNumber(values, value.y)
+    appendNumber(values, value.z)
+end
+
+local function appendTarget(values, target)
+    target = target or {}
+    values[#values + 1] = tostring(target.kind or '')
+    values[#values + 1] = key(target.id or '')
+end
+
+local function definitionSignature(rig)
+    local values = {}
+    for _, definition in ipairs(rig.colliders) do
+        values[#values + 1] = key(definition.id or '')
+        values[#values + 1] = definition.enabled == false and '0' or '1'
+        values[#values + 1] = definition.shape or ''
+        values[#values + 1] = definition.projection or 'none'
+        values[#values + 1] = definition.motion or 'follow_pose'
+        values[#values + 1] = definition.sensor == false and '0' or '1'
+        appendTarget(values, definition.target)
+        appendTarget(values, definition.targetEnd)
+        local dimensions = definition.dimensions or {}
+        appendNumber(values, dimensions.x)
+        appendNumber(values, dimensions.y)
+        appendNumber(values, dimensions.z)
+        appendNumber(values, dimensions.radius)
+        appendNumber(values, dimensions.length)
+        appendVector(values, definition.offset)
+        local rotation = definition.rotation or {}
+        appendNumber(values, rotation.x)
+        appendNumber(values, rotation.y)
+        appendNumber(values, rotation.z)
+        appendNumber(values, rotation.w)
+        appendVector(values, definition.scale)
+        local points = dimensions.points or {}
+        values[#values + 1] = tostring(#points)
+        for _, point in ipairs(points) do appendVector(values, point) end
+    end
+    return table.concat(values, '|')
+end
+
+local function poseToken(mesh, rig)
+    local wantsSkeletal = false
+    local needsBonePose = false
+    local wantsArticulated = false
+    for _, definition in ipairs(rig.colliders) do
+        if definition.enabled ~= false then
+            local target = definition.target
+            local targetEnd = definition.targetEnd
+            if (target and (target.kind == 'bone' or target.kind == 'socket')) or
+                (targetEnd and (targetEnd.kind == 'bone' or targetEnd.kind == 'socket')) then
+                wantsSkeletal = true
+            end
+            if (target and target.kind == 'bone') or (targetEnd and targetEnd.kind == 'bone') then
+                needsBonePose = true
+            end
+            if (target and target.kind == 'part') or (targetEnd and targetEnd.kind == 'part') then
+                wantsArticulated = true
+            end
+        end
+    end
+
+    local values = {}
+    local cacheable = true
+    if wantsSkeletal then
+        local hasBaseClock = type(mesh.getSkeletalAnimationTime) == 'function'
+        local hasLayerClock = type(mesh.getSkeletalAnimationAbsoluteLayerTime) == 'function'
+        local time = hasBaseClock and mesh:getSkeletalAnimationTime() or nil
+        local layerTime = hasLayerClock and mesh:getSkeletalAnimationAbsoluteLayerTime() or nil
+        values[#values + 1] = 'skeletal'
+        appendNumber(values, time)
+        appendNumber(values, layerTime)
+        cacheable = hasBaseClock and hasLayerClock
+    end
+    if wantsArticulated and type(mesh.getTotalArticulatedAnimations) == 'function' and
+        type(mesh.getArticulatedAnimationName) == 'function' and
+        type(mesh.getArticulatedAnimationTime) == 'function' then
+        values[#values + 1] = 'articulated'
+        local total = tonumber(mesh:getTotalArticulatedAnimations()) or 0
+        for index = 1, total do
+            local name = mesh:getArticulatedAnimationName(index)
+            values[#values + 1] = name or ''
+            appendNumber(values, name and mesh:getArticulatedAnimationTime(name) or nil)
+        end
+    elseif wantsArticulated then
+        cacheable = false
+    end
+    return table.concat(values, '|'), needsBonePose, cacheable
+end
+
+local function objectToken(mesh)
+    local values = {}
+    appendVector(values, mesh:getPos())
+    appendVector(values, mesh:getScale())
+    appendVector(values, mesh:getAngle())
+    return table.concat(values, '|')
+end
+
 local function targetTransform(runtime, target, bones, parts, sockets)
     if type(target) ~= 'table' or not target.kind or target.id == nil then
         return nil, 'rig_physics_invalid_target'
@@ -243,14 +348,30 @@ function M.new(mesh, rig, backend)
         handles={},
         states={},
         definitions={},
+        dirty=true,
+        lastPoseToken=nil,
+        lastObjectToken=nil,
+        lastDefinitionSignature=nil,
         lastSignature=nil,
         destroyed=false,
     }
 
     function runtime:update()
         assert(not self.destroyed, 'rig_physics_runtime_destroyed')
-        local bones, err = readPose(self.mesh)
-        if not bones then return false, err end
+        local currentPoseToken, needsBonePose, poseTokenCacheable = poseToken(self.mesh, self.rig)
+        local currentObjectToken = objectToken(self.mesh)
+        local currentDefinitionSignature = definitionSignature(self.rig)
+        if poseTokenCacheable and not self.dirty and currentPoseToken == self.lastPoseToken and
+            currentObjectToken == self.lastObjectToken and
+            currentDefinitionSignature == self.lastDefinitionSignature then
+            return false, 'unchanged'
+        end
+        local bones = {}
+        if needsBonePose then
+            local err
+            bones, err = readPose(self.mesh)
+            if not bones then return false, err end
+        end
         local parts = readParts(self.mesh)
         local sockets = readSockets(self.mesh)
         local nextStates = {}
@@ -302,7 +423,16 @@ function M.new(mesh, rig, backend)
             end
         end
         self.lastSignature = nextSignature
+        self.lastPoseToken = currentPoseToken
+        self.lastObjectToken = currentObjectToken
+        self.lastDefinitionSignature = currentDefinitionSignature
+        self.dirty = false
         return true
+    end
+
+    function runtime:invalidate()
+        assert(not self.destroyed, 'rig_physics_runtime_destroyed')
+        self.dirty = true
     end
 
     function runtime:getState(id)
@@ -317,6 +447,7 @@ function M.new(mesh, rig, backend)
         self.handles={}
         self.states={}
         self.definitions={}
+        self.dirty=false
         self.destroyed=true
     end
 

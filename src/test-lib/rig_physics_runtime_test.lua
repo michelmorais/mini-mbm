@@ -33,8 +33,12 @@ local pose = {
     {boneId=1, globalMatrix=matrix(0, 0, 0)},
     {boneId=2, globalMatrix=matrix(10, 0, 0)},
 }
+local poseTime = 0
+local poseReads = 0
 local mesh = {
-    getSkeletalAnimationPose=function() return pose end,
+    getSkeletalAnimationPose=function() poseReads=poseReads+1; return pose end,
+    getSkeletalAnimationTime=function() return poseTime end,
+    getSkeletalAnimationAbsoluteLayerTime=function() return nil end,
     getTotalArticulatedParts=function() return 0 end,
     getSkeletalSocketReport=function() return {} end,
     getPos=function() return {x=0, y=0, z=0} end,
@@ -54,9 +58,10 @@ local runtime = runtimeModule.new(mesh, rig, {
 })
 
 assert(runtime:update() and events.create == 1)
-assert(runtime:update() == false and events.update == 0)
+assert(runtime:update() == false and events.update == 0 and poseReads == 1)
+poseTime = 0.1
 pose[2].globalMatrix[13] = 11
-assert(runtime:update() and events.update == 1)
+assert(runtime:update() and events.update == 1 and poseReads == 2)
 rig.colliders[1] = {}
 for key, value in pairs({id='arm', target={kind='bone', id=1}, shape='sphere',
     dimensions={radius=1}, projection='xy', motion='kinematic', sensor=true,
