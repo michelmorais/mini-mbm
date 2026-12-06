@@ -581,6 +581,7 @@ namespace util
         SECTION_FACIAL_CLIPS       = 46, // dense sampled facial weights, section version 1
         SECTION_SKELETAL_SOCKETS   = 47, // optional named skeletal attachment points
         SECTION_SKELETAL_WEIGHT_PROFILES = 48, // optional alternate per-vertex weight profiles
+        SECTION_RENDER_BOUNDS      = 49, // precomputed local-space render bounds
     };
 
     enum AUTOPLAY_ANIMATION_KIND_V11 : uint8_t
@@ -641,7 +642,7 @@ namespace util
 
     // -----------------------------------------------------------------------------------------
     // Mesh v11 section payloads (docs/mesh-v11-format.md Sec. 6): material transform, static frames,
-    // physics detail, extra paths, animation/FX, and font/particle/tile detail.
+    // physics detail, precomputed render bounds, extra paths, animation/FX, and font/particle/tile detail.
     // -----------------------------------------------------------------------------------------
 
     struct API_IMPL FRAME_HEADER_V11

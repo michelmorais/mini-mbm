@@ -153,6 +153,9 @@ namespace mbm
         util::INFO_ANIMATION infoAnimation;
         util::AUTOPLAY_ANIMATION_V11 autoplayAnimation;
         util::INFO_DRAW_MODE info_mode;
+        VEC3 renderBoundsMin = VEC3(0, 0, 0);
+        VEC3 renderBoundsMax = VEC3(0, 0, 0);
+        bool hasRenderBounds = false;
         VEC2 zoomEditorSprite;
         util::TYPE_MESH typeMe;
         int sizeCoordTexFrame_0;

@@ -131,6 +131,9 @@ namespace mbm
         VEC3                     angleDefault_deprecated;
         util::INFO_DRAW_MODE     info_mode;
         mbm::INFO_PHYSICS        infoPhysics;
+        VEC3                     renderBoundsMin;
+        VEC3                     renderBoundsMax;
+        bool                     hasRenderBounds = false;
         util::INFO_ANIMATION     infoAnimation;
         util::AUTOPLAY_ANIMATION_V11 autoplayAnimation;
         std::vector<std::string> extraPaths;
@@ -180,6 +183,8 @@ namespace mbm
             : typeMe(other.typeMe), material(other.material),
               positionOffset_deprecated(other.positionOffset_deprecated),
               angleDefault_deprecated(other.angleDefault_deprecated), info_mode(other.info_mode),
+              renderBoundsMin(other.renderBoundsMin), renderBoundsMax(other.renderBoundsMax),
+              hasRenderBounds(other.hasRenderBounds),
               autoplayAnimation(std::move(other.autoplayAnimation)),
               extraPaths(std::move(other.extraPaths)), frames(std::move(other.frames)),
               articulatedParts(std::move(other.articulatedParts)),
@@ -223,6 +228,9 @@ namespace mbm
             facialAsset = std::move(other.facialAsset);
             normalMapFrames = std::move(other.normalMapFrames);
             normalMapMaterials = std::move(other.normalMapMaterials);
+            renderBoundsMin = other.renderBoundsMin;
+            renderBoundsMax = other.renderBoundsMax;
+            hasRenderBounds = other.hasRenderBounds;
             infoPhysics.lsCube        = std::move(other.infoPhysics.lsCube);
             infoPhysics.lsCubeComplex = std::move(other.infoPhysics.lsCubeComplex);
             infoPhysics.lsConvexPolyhedron = std::move(other.infoPhysics.lsConvexPolyhedron);
@@ -237,6 +245,25 @@ namespace mbm
         MESH_LOAD_INTERMEDIATE_V11(const MESH_LOAD_INTERMEDIATE_V11 &)            = delete;
         MESH_LOAD_INTERMEDIATE_V11 &operator=(const MESH_LOAD_INTERMEDIATE_V11 &) = delete;
     };
+}
+
+namespace mbm
+{
+    namespace
+    {
+        bool buildSkeletalRenderBoundsFromPositions(
+            const skeletal::CANONICAL_SKELETON &skeleton,
+            const skeletal::CANONICAL_WEIGHTS &weights,
+            const std::vector<skeletal::CANONICAL_WEIGHT_PROFILE> &profiles,
+            const skeletal::CANONICAL_ANIMATIONS &animations,
+            const VEC3 *bindPositions,
+            uint32_t vertexCount,
+            VEC3 &localMin,
+            VEC3 &localMax);
+
+        bool buildGeometryRenderBounds(const VEC3 *positions, uint32_t vertexCount,
+                                       VEC3 &localMin, VEC3 &localMax);
+    }
 }
 
 namespace
@@ -1383,6 +1410,27 @@ namespace
                     errorOut = "failed to parse SECTION_DETAIL_PHYSICS";
                     return false;
                 }
+            }
+            else if (staged.header.type == util::SECTION_RENDER_BOUNDS)
+            {
+                if (staged.header.sectionVersion != 1 || out.hasRenderBounds ||
+                    !util::le_io::readF32LE(tmp, out.renderBoundsMin.x) ||
+                    !util::le_io::readF32LE(tmp, out.renderBoundsMin.y) ||
+                    !util::le_io::readF32LE(tmp, out.renderBoundsMin.z) ||
+                    !util::le_io::readF32LE(tmp, out.renderBoundsMax.x) ||
+                    !util::le_io::readF32LE(tmp, out.renderBoundsMax.y) ||
+                    !util::le_io::readF32LE(tmp, out.renderBoundsMax.z) ||
+                    !std::isfinite(out.renderBoundsMin.x) || !std::isfinite(out.renderBoundsMin.y) ||
+                    !std::isfinite(out.renderBoundsMin.z) || !std::isfinite(out.renderBoundsMax.x) ||
+                    !std::isfinite(out.renderBoundsMax.y) || !std::isfinite(out.renderBoundsMax.z) ||
+                    out.renderBoundsMin.x > out.renderBoundsMax.x ||
+                    out.renderBoundsMin.y > out.renderBoundsMax.y ||
+                    out.renderBoundsMin.z > out.renderBoundsMax.z || tmp.pos != tmp.size)
+                {
+                    errorOut = "failed to parse SECTION_RENDER_BOUNDS";
+                    return false;
+                }
+                out.hasRenderBounds = true;
             }
             else if (staged.header.type == util::SECTION_ANIMATION)
             {
@@ -4643,6 +4691,52 @@ namespace mbm
         if (totalBounding == 0)
             this->fillAtLeastOneBound();
 
+        VEC3 renderBoundsMin(0, 0, 0);
+        VEC3 renderBoundsMax(0, 0, 0);
+        bool hasRenderBounds = false;
+        if (impl->canonicalSkeleton.skeletonId != 0 && impl->canonicalWeights.skeletonId != 0 &&
+            impl->canonicalWeights.frameIndex < impl->buffer.size())
+        {
+            const util::BUFFER_MESH_DEBUG *bindFrame = impl->buffer[impl->canonicalWeights.frameIndex];
+            if (bindFrame && buildSkeletalRenderBoundsFromPositions(
+                    impl->canonicalSkeleton, impl->canonicalWeights,
+                    impl->skeletalWeightProfiles, impl->canonicalAnimations,
+                    reinterpret_cast<const VEC3 *>(bindFrame->position),
+                    static_cast<uint32_t>(bindFrame->headerFrame.sizeVertexBuffer),
+                    renderBoundsMin, renderBoundsMax))
+                hasRenderBounds = true;
+        }
+        if (!hasRenderBounds)
+        {
+            for (const util::BUFFER_MESH_DEBUG *frame : impl->buffer)
+            {
+                if (!frame) continue;
+                VEC3 frameMin, frameMax;
+                if (!buildGeometryRenderBounds(reinterpret_cast<const VEC3 *>(frame->position),
+                                               static_cast<uint32_t>(frame->headerFrame.sizeVertexBuffer),
+                                               frameMin, frameMax))
+                    continue;
+                if (!hasRenderBounds)
+                {
+                    renderBoundsMin = frameMin;
+                    renderBoundsMax = frameMax;
+                    hasRenderBounds = true;
+                }
+                else
+                {
+                    renderBoundsMin.x = std::min(renderBoundsMin.x, frameMin.x);
+                    renderBoundsMin.y = std::min(renderBoundsMin.y, frameMin.y);
+                    renderBoundsMin.z = std::min(renderBoundsMin.z, frameMin.z);
+                    renderBoundsMax.x = std::max(renderBoundsMax.x, frameMax.x);
+                    renderBoundsMax.y = std::max(renderBoundsMax.y, frameMax.y);
+                    renderBoundsMax.z = std::max(renderBoundsMax.z, frameMax.z);
+                }
+            }
+        }
+        impl->renderBoundsMin = renderBoundsMin;
+        impl->renderBoundsMax = renderBoundsMax;
+        impl->hasRenderBounds = hasRenderBounds;
+
         // "wb+" (not "wb"): writeSectionV11Streamed seeks back and reads each section's just-written
         // payload bytes to compute crc32Value, which needs the stream open for reading too.
         file = util::openFile(fileOut, "wb+");
@@ -4665,6 +4759,7 @@ namespace mbm
                                      + (hasCanonicalSockets ? 1u : 0u)
                                      + (impl->facialAsset.meshId ? 1u : 0u)
                                      + (impl->facialAsset.clips.empty() ? 0u : 1u)
+                                     + (hasRenderBounds ? 1u : 0u)
                                      + (impl->articulatedParts.empty() ? 0u : 1u)
                                      + (impl->articulatedClips.empty() ? 0u : 1u)
                                      + (impl->autoplayAnimation.kind != util::AUTOPLAY_ANIMATION_NONE ? 1u : 0u)
@@ -4698,6 +4793,25 @@ namespace mbm
             });
             if (!ok)
                 return log_util::onFailed(file,__FILE__, __LINE__, "failed to write SECTION_MATERIAL_TRANSFORM [%s]", fileOut);
+        }
+
+        if (hasRenderBounds)
+        {
+            util::SECTION_HEADER_V11 sectionHeader;
+            sectionHeader.type = util::SECTION_RENDER_BOUNDS;
+            sectionHeader.sectionVersion = 1;
+            const bool ok = util::writeSectionV11Streamed(file, sectionHeader, [&](FILE *fp)
+            {
+                return util::le_io::writeF32LE(fp, renderBoundsMin.x) &&
+                       util::le_io::writeF32LE(fp, renderBoundsMin.y) &&
+                       util::le_io::writeF32LE(fp, renderBoundsMin.z) &&
+                       util::le_io::writeF32LE(fp, renderBoundsMax.x) &&
+                       util::le_io::writeF32LE(fp, renderBoundsMax.y) &&
+                       util::le_io::writeF32LE(fp, renderBoundsMax.z);
+            });
+            if (!ok)
+                return log_util::onFailed(file, __FILE__, __LINE__,
+                                          "failed to write SECTION_RENDER_BOUNDS [%s]", fileOut);
         }
 
         // SECTION_EXTRA_PATHS ------------------------------------------------------------------------------
@@ -5775,6 +5889,26 @@ namespace mbm
                                                          });
                 if (!ok)
                     return log_util::onFailed(fp, __FILE__, __LINE__, "failed to parse SECTION_DETAIL_PHYSICS [%s]", fileNamePath);
+            }
+            else if (sectionHeader.type == util::SECTION_RENDER_BOUNDS)
+            {
+                util::MEM_CURSOR_V11 tmp = stage_payload_as_cursor(payload);
+                if (sectionHeader.sectionVersion != 1 || impl->hasRenderBounds ||
+                    !util::le_io::readF32LE(tmp, impl->renderBoundsMin.x) ||
+                    !util::le_io::readF32LE(tmp, impl->renderBoundsMin.y) ||
+                    !util::le_io::readF32LE(tmp, impl->renderBoundsMin.z) ||
+                    !util::le_io::readF32LE(tmp, impl->renderBoundsMax.x) ||
+                    !util::le_io::readF32LE(tmp, impl->renderBoundsMax.y) ||
+                    !util::le_io::readF32LE(tmp, impl->renderBoundsMax.z) ||
+                    !std::isfinite(impl->renderBoundsMin.x) || !std::isfinite(impl->renderBoundsMin.y) ||
+                    !std::isfinite(impl->renderBoundsMin.z) || !std::isfinite(impl->renderBoundsMax.x) ||
+                    !std::isfinite(impl->renderBoundsMax.y) || !std::isfinite(impl->renderBoundsMax.z) ||
+                    impl->renderBoundsMin.x > impl->renderBoundsMax.x ||
+                    impl->renderBoundsMin.y > impl->renderBoundsMax.y ||
+                    impl->renderBoundsMin.z > impl->renderBoundsMax.z || tmp.pos != tmp.size)
+                    return log_util::onFailed(fp, __FILE__, __LINE__,
+                                              "failed to parse SECTION_RENDER_BOUNDS [%s]", fileNamePath);
+                impl->hasRenderBounds = true;
             }
             else if (sectionHeader.type == util::SECTION_ANIMATION)
             {
@@ -11145,6 +11279,9 @@ namespace mbm
         this->impl->headerMesh.hasNorText[0] = HAS_NOR_NO;
         this->impl->headerMesh.hasNorText[1] = HAS_TEX_EACH_FRAME;
         this->impl->infoPhysics.release();
+        impl->renderBoundsMin = VEC3(0, 0, 0);
+        impl->renderBoundsMax = VEC3(0, 0, 0);
+        impl->hasRenderBounds = false;
         this->impl->infoAnimation.release();
         impl->autoplayAnimation = util::AUTOPLAY_ANIMATION_V11();
         impl->articulatedParts.clear();
@@ -14674,28 +14811,64 @@ namespace mbm
         return this->finishLoadFromIntermediate(intermediate, fileNamePath);
     }
 
-    // Main-thread-only GPU-finish half of loading a v11 mesh (async loading). Consumes
-    // the pure-CPU MESH_LOAD_INTERMEDIATE_V11 that parse_v11_intermediate produced (on the calling
-    // thread for loadV11, on a worker thread for loadAsync) and does everything that touches the GPU
-    // or other shared/global state: TEXTURE_MANAGER::load, BUFFER_GL, EnablePixelPerfectTexture,
-    // util::addPath. `in` is consumed (its owning vectors/arrays are moved out of), not just read.
-    bool MESH_MBM::finishLoadFromIntermediate(MESH_LOAD_INTERMEDIATE_V11 &in, const char *fileNamePath)
+    namespace
     {
-        this->release();
-        const bool hasAnimatedGeometry = in.canonicalSkeleton.skeletonId != 0 ||
-            in.canonicalWeights.skeletonId != 0 || !in.articulatedParts.empty() || in.facialAsset.meshId != 0;
-        if (!hasAnimatedGeometry)
+        std::vector<float> buildSkeletalBoundsSampleTimes(const skeletal::SKELETAL_CLIP &clip)
         {
-            VEC3 localMin(FLT_MAX, FLT_MAX, FLT_MAX);
-            VEC3 localMax(-FLT_MAX, -FLT_MAX, -FLT_MAX);
-            bool hasVertex = false;
-            for (const IntermediateFrameV11 &frame : in.frames)
+            static constexpr uint32_t MAX_SAMPLES_PER_CLIP = 24;
+            std::vector<float> times;
+            times.reserve(MAX_SAMPLES_PER_CLIP + 2);
+            times.push_back(0.0f);
+            times.push_back(std::max(0.0f, clip.duration));
+            for (const skeletal::SKELETAL_TRACK &track : clip.tracks)
+                for (const skeletal::SKELETAL_KEY &key : track.keys)
+                    times.push_back(std::max(0.0f, std::min(clip.duration, key.time)));
+            if (clip.duration > 0.0f)
+                for (uint32_t sample = 1; sample < MAX_SAMPLES_PER_CLIP; ++sample)
+                    times.push_back(clip.duration * static_cast<float>(sample) /
+                                    static_cast<float>(MAX_SAMPLES_PER_CLIP));
+            std::sort(times.begin(), times.end());
+            times.erase(std::unique(times.begin(), times.end()), times.end());
+            if (times.size() <= MAX_SAMPLES_PER_CLIP)
+                return times;
+
+            std::vector<float> reduced;
+            reduced.reserve(MAX_SAMPLES_PER_CLIP);
+            for (uint32_t sample = 0; sample < MAX_SAMPLES_PER_CLIP; ++sample)
             {
-                if (!frame.position || frame.vertexCount == 0)
-                    continue;
-                for (uint32_t vertex = 0; vertex < frame.vertexCount; ++vertex)
+                const size_t index = static_cast<size_t>(sample) * (times.size() - 1) /
+                                     (MAX_SAMPLES_PER_CLIP - 1);
+                reduced.push_back(times[index]);
+            }
+            return reduced;
+        }
+
+        bool buildSkeletalRenderBoundsFromPositions(
+            const skeletal::CANONICAL_SKELETON &skeleton,
+            const skeletal::CANONICAL_WEIGHTS &weights,
+            const std::vector<skeletal::CANONICAL_WEIGHT_PROFILE> &profiles,
+            const skeletal::CANONICAL_ANIMATIONS &animations,
+            const VEC3 *bindPositions,
+            const uint32_t vertexCount,
+            VEC3 &localMin,
+            VEC3 &localMax)
+        {
+            if (!bindPositions || vertexCount == 0 || skeleton.skeletonId == 0 ||
+                weights.skeletonId == 0 || weights.vertices.size() != vertexCount ||
+                !skeletal::validateCanonicalWeights(skeleton, weights, vertexCount))
+                return false;
+
+            std::vector<VEC3> positions(bindPositions, bindPositions + vertexCount);
+            localMin = VEC3(FLT_MAX, FLT_MAX, FLT_MAX);
+            localMax = VEC3(-FLT_MAX, -FLT_MAX, -FLT_MAX);
+            bool hasVertex = false;
+            const auto includePositions = [&localMin, &localMax, &hasVertex](const std::vector<VEC3> &values)
+            {
+                for (const VEC3 &position : values)
                 {
-                    const VEC3 &position = frame.position[vertex];
+                    if (!std::isfinite(position.x) || !std::isfinite(position.y) ||
+                        !std::isfinite(position.z))
+                        return false;
                     localMin.x = std::min(localMin.x, position.x);
                     localMin.y = std::min(localMin.y, position.y);
                     localMin.z = std::min(localMin.z, position.z);
@@ -14704,14 +14877,114 @@ namespace mbm
                     localMax.z = std::max(localMax.z, position.z);
                     hasVertex = true;
                 }
-            }
-            if (hasVertex)
+                return true;
+            };
+            if (!includePositions(positions))
+                return false;
+
+            for (const skeletal::SKELETAL_CLIP &clip : animations.clips)
             {
-                impl->renderBoundsMin = localMin;
-                impl->renderBoundsMax = localMax;
-                impl->hasRenderBounds = true;
+                const std::vector<float> sampleTimes = buildSkeletalBoundsSampleTimes(clip);
+                for (const float time : sampleTimes)
+                {
+                    skeletal::SKELETAL_POSE pose;
+                    if (!skeletal::sampleSkeletalClip(skeleton.compiled, clip, time, pose))
+                        return false;
+                    std::vector<VEC3> skinnedPositions;
+                    std::vector<VEC3> skinnedNormals;
+                    if (!skeletal::skinVerticesLbsReference(skeleton, weights, pose,
+                                                            positions, {}, skinnedPositions,
+                                                            skinnedNormals) ||
+                        !includePositions(skinnedPositions))
+                        return false;
+                    if (skeletal::skinVerticesDqsRigidReference(skeleton, weights, pose,
+                                                                positions, {}, skinnedPositions,
+                                                                skinnedNormals) &&
+                        !includePositions(skinnedPositions))
+                        return false;
+                }
             }
+
+            for (const skeletal::CANONICAL_WEIGHT_PROFILE &profile : profiles)
+            {
+                if (profile.weights.skeletonId == 0 || profile.weights.vertices.size() != vertexCount ||
+                    !skeletal::validateCanonicalWeights(skeleton, profile.weights, vertexCount))
+                    return false;
+                for (const skeletal::SKELETAL_CLIP &clip : animations.clips)
+                {
+                    const std::vector<float> sampleTimes = buildSkeletalBoundsSampleTimes(clip);
+                    for (const float time : sampleTimes)
+                    {
+                        skeletal::SKELETAL_POSE pose;
+                        if (!skeletal::sampleSkeletalClip(skeleton.compiled, clip, time, pose))
+                            return false;
+                        std::vector<VEC3> skinnedPositions;
+                        std::vector<VEC3> skinnedNormals;
+                        if (!skeletal::skinVerticesLbsReference(skeleton, profile.weights, pose,
+                                                                positions, {}, skinnedPositions,
+                                                                skinnedNormals) ||
+                            !includePositions(skinnedPositions))
+                            return false;
+                        if (skeletal::skinVerticesDqsRigidReference(skeleton, profile.weights, pose,
+                                                                    positions, {}, skinnedPositions,
+                                                                    skinnedNormals) &&
+                            !includePositions(skinnedPositions))
+                            return false;
+                    }
+                }
+            }
+            if (!hasVertex)
+                return false;
+            const VEC3 extent = localMax - localMin;
+            const float margin = std::max({0.001f, std::fabs(extent.x),
+                                           std::fabs(extent.y), std::fabs(extent.z)}) * 0.02f;
+            localMin.x -= margin;
+            localMin.y -= margin;
+            localMin.z -= margin;
+            localMax.x += margin;
+            localMax.y += margin;
+            localMax.z += margin;
+            return true;
         }
+
+        bool buildGeometryRenderBounds(const VEC3 *positions, const uint32_t vertexCount,
+                                       VEC3 &localMin, VEC3 &localMax)
+        {
+            if (!positions || vertexCount == 0)
+                return false;
+            localMin = VEC3(FLT_MAX, FLT_MAX, FLT_MAX);
+            localMax = VEC3(-FLT_MAX, -FLT_MAX, -FLT_MAX);
+            for (uint32_t index = 0; index < vertexCount; ++index)
+            {
+                const VEC3 &position = positions[index];
+                if (!std::isfinite(position.x) || !std::isfinite(position.y) ||
+                    !std::isfinite(position.z))
+                    return false;
+                localMin.x = std::min(localMin.x, position.x);
+                localMin.y = std::min(localMin.y, position.y);
+                localMin.z = std::min(localMin.z, position.z);
+                localMax.x = std::max(localMax.x, position.x);
+                localMax.y = std::max(localMax.y, position.y);
+                localMax.z = std::max(localMax.z, position.z);
+            }
+            return true;
+        }
+
+    }
+
+    // Main-thread-only GPU-finish half of loading a v11 mesh (async loading). Consumes
+    // the pure-CPU MESH_LOAD_INTERMEDIATE_V11 that parse_v11_intermediate produced (on the calling
+    // thread for loadV11, on a worker thread for loadAsync) and does everything that touches the GPU
+    // or other shared/global state: TEXTURE_MANAGER::load, BUFFER_GL, EnablePixelPerfectTexture,
+    // util::addPath. `in` is consumed (its owning vectors/arrays are moved out of), not just read.
+    bool MESH_MBM::finishLoadFromIntermediate(MESH_LOAD_INTERMEDIATE_V11 &in, const char *fileNamePath)
+    {
+        this->release();
+        // Render bounds are authored by the editor and persisted in v11. Runtime loading only
+        // consumes them; legacy files intentionally leave this flag false for INFO_PHYSICS fallback.
+        impl->renderBoundsMin = in.renderBoundsMin;
+        impl->renderBoundsMax = in.renderBoundsMax;
+        impl->hasRenderBounds = in.hasRenderBounds;
         impl->fileName       = fileNamePath;
         impl->typeMe         = in.typeMe;
         impl->material       = in.material;
@@ -15588,6 +15861,8 @@ namespace mbm
                 break;
         }
         impl->typeMe = meshMemory->getTypeMesh();
+        impl->hasRenderBounds = meshMemory->getRenderBounds(impl->renderBoundsMin,
+                                                            impl->renderBoundsMax);
         // step 2: --------------------------------------------------------------------------------------------------
         const INFO_PHYSICS &meshPhysics = meshMemory->getPhysicsInfo();
         for (auto pCube : meshPhysics.lsCube)

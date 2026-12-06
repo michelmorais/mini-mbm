@@ -176,26 +176,38 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 - [x] introduzir uma fonte explícita de `RENDER_BOUNDS` local, calculada da geometria estática disponível;
 - [x] preservar o fallback para `INFO_PHYSICS` quando não houver bounds explícitos;
 - [x] adicionar validade, origem e invalidação de cache para bounds explícitos;
+- [x] gerar um envelope inicial de poses esqueléticas a partir dos clips, pesos e perfis disponíveis;
+- [x] persistir os bounds calculados pelo editor em `SECTION_RENDER_BOUNDS` do `.msh`;
+- [x] impedir que o carregamento runtime recalcule envelopes de poses;
 - verificar que poses animadas nunca são ocultadas por bounds antigos.
 
-Nesta primeira entrega, meshes estáticas recebem bounds geométricos explícitos no carregamento.
-Meshes esqueléticas, articuladas e faciais permanecem deliberadamente no caminho de
-`INFO_PHYSICS` até existir um envelope ou cache dependente da pose; isso evita usar um bounds de
-bind pose como se fosse seguro para toda a animação.
+Nesta primeira entrega, meshes estáticas recebem bounds geométricos explícitos no editor, durante
+o salvamento do `.msh`.
+Meshes articuladas e faciais permanecem deliberadamente no caminho de `INFO_PHYSICS` até existir
+um envelope dependente de seus deformadores. O envelope esquelético inicial amostra tempos de
+chave e uma cadência uniforme dos clips, inclui os perfis de pesos e aplica uma margem
+conservadora; se a avaliação falhar, o carregamento mantém o fallback legado.
 
 ### Fase 2 - runtime de colliders dirigidos por pose
 
+- [x] resolver targets de bones, partes e sockets por IDs estáveis em um adaptador runtime;
+- [x] atualizar o backend somente quando a pose ou a definição resolvida mudar;
+- [x] separar o ciclo de vida `create/update/destroy` do backend físico concreto;
 - materializar colliders em corpos cinemáticos ou sensores;
 - atualizar transformações somente quando a pose mudar;
 - garantir identificação do collider nos callbacks;
 - medir custo com muitos bones e muitos personagens.
 
+O módulo [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua) entrega a primeira ponte
+runtime-neutral. Ele ainda não cria corpos Box2D ou Bullet; o backend recebe os estados resolvidos
+por callbacks e pode escolher a representação física adequada.
+
 ### Fase 3 - persistência MSH
 
-- definir seção v11 versionada;
-- atualizar os dois loaders e o writer;
-- migrar o editor para salvar a seção;
-- preservar `INFO_PHYSICS` existente sem conversão destrutiva.
+- [x] definir seção v11 versionada;
+- [x] atualizar os dois loaders e o writer;
+- [x] migrar o editor para salvar a seção;
+- [x] preservar `INFO_PHYSICS` existente sem conversão destrutiva.
 
 ### Fase 4 - ragdoll, se necessário
 

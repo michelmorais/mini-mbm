@@ -212,7 +212,13 @@ namespace mbm
         VEC3 renderBoundsMin;
         VEC3 renderBoundsMax;
         if (this->mesh->getRenderBounds(renderBoundsMin, renderBoundsMax))
-            this->setRenderBounds(renderBoundsMin, renderBoundsMax, RENDER_BOUNDS_SOURCE::GEOMETRY);
+        {
+            const RENDER_BOUNDS_SOURCE source =
+                this->mesh->getTotalSkeletalAnimations() > 0 ||
+                this->mesh->getTotalSkeletalWeightProfiles() > 0
+                ? RENDER_BOUNDS_SOURCE::POSE : RENDER_BOUNDS_SOURCE::GEOMETRY;
+            this->setRenderBounds(renderBoundsMin, renderBoundsMax, source);
+        }
         else
             this->clearRenderBounds();
         this->restartAnimation();

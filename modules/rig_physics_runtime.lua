@@ -1,0 +1,286 @@
+--[[
+-------------------------------------------------------------------------------------------------------------------------|
+| MIT License (MIT)                                                                                                      |
+| Copyright (C) 2026      by Michel Braz de Morais  <michel.braz.morais@gmail.com>                                       |
+|                                                                                                                        |
+| Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated           |
+| documentation files (the "Software"), to deal in the Software without restriction, including without limitation        |
+| the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and       |
+| to permit persons to whom the Software is furnished to do so, subject to the following conditions:                     |
+|                                                                                                                        |
+| The above copyright notice and this permission notice shall be included in all copies or substantial portions of       |
+| the Software.                                                                                                          |
+|                                                                                                                        |
+| THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE   |
+| WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR  |
+| COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR       |
+| OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
+|                                                                                                                        |
+|-------------------------------------------------------------------------------------------------------------------------|
+
+   Runtime pose binding for rig physics definitions.
+
+   This module resolves stable rig targets and delegates body creation/update to a backend. It does
+   not create Box2D/Bullet objects itself, so the pose lifecycle can be tested independently from a
+   physics plugin.
+]]--
+
+local M = {}
+
+M.VERSION = 1
+
+local function finite(value)
+    return type(value) == 'number' and value == value and math.abs(value) < math.huge
+end
+
+local function key(value)
+    return type(value) == 'string' and value or tostring(value)
+end
+
+local function vector(value)
+    value = value or {}
+    return {x=tonumber(value.x) or 0, y=tonumber(value.y) or 0, z=tonumber(value.z) or 0}
+end
+
+local function add(left, right)
+    return {x=left.x+right.x, y=left.y+right.y, z=left.z+right.z}
+end
+
+local function scale(value, amount)
+    return {x=value.x*amount, y=value.y*amount, z=value.z*amount}
+end
+
+local function midpoint(left, right)
+    return scale(add(left, right), 0.5)
+end
+
+local function matrixPoint(matrix, point)
+    return {
+        x=point.x*(matrix[1] or 1) + point.y*(matrix[5] or 0) + point.z*(matrix[9] or 0) + (matrix[13] or 0),
+        y=point.x*(matrix[2] or 0) + point.y*(matrix[6] or 1) + point.z*(matrix[10] or 0) + (matrix[14] or 0),
+        z=point.x*(matrix[3] or 0) + point.y*(matrix[7] or 0) + point.z*(matrix[11] or 1) + (matrix[15] or 0),
+    }
+end
+
+local function matrixVector(matrix, value)
+    return {
+        x=value.x*(matrix[1] or 1) + value.y*(matrix[5] or 0) + value.z*(matrix[9] or 0),
+        y=value.x*(matrix[2] or 0) + value.y*(matrix[6] or 1) + value.z*(matrix[10] or 0),
+        z=value.x*(matrix[3] or 0) + value.y*(matrix[7] or 0) + value.z*(matrix[11] or 1),
+    }
+end
+
+local function worldPoint(mesh, point)
+    local position = vector(mesh:getPos())
+    local objectScale = vector(mesh:getScale())
+    local angle = vector(mesh:getAngle())
+    local scaled = {x=point.x*objectScale.x, y=point.y*objectScale.y, z=point.z*objectScale.z}
+    local sine, cosine = math.sin(angle.z), math.cos(angle.z)
+    return {
+        x=position.x + scaled.x*cosine - scaled.y*sine,
+        y=position.y + scaled.x*sine + scaled.y*cosine,
+        z=position.z + scaled.z,
+    }
+end
+
+local function readPose(mesh)
+    local pose = mesh:getSkeletalAnimationPose()
+    if type(pose) ~= 'table' then return nil, 'rig_physics_pose_unavailable' end
+    local result = {}
+    for _, bone in ipairs(pose) do
+        if type(bone) == 'table' and bone.boneId ~= nil and type(bone.globalMatrix) == 'table' then
+            result[key(bone.boneId)] = bone
+        end
+    end
+    return result
+end
+
+local function readParts(mesh)
+    local result = {}
+    local total = tonumber(mesh:getTotalArticulatedParts()) or 0
+    for index=1,total do
+        local info = mesh:getArticulatedPartInfo(index)
+        if type(info) == 'table' and info.partId ~= nil and info.name and info.name ~= '' then
+            result[key(info.partId)] = info.name
+        end
+    end
+    return result
+end
+
+local function readSockets(mesh)
+    local result = {}
+    local report = mesh:getSkeletalSocketReport()
+    if type(report) ~= 'table' then return result end
+    for _, socket in ipairs(report) do
+        if type(socket) == 'table' and socket.socketId ~= nil and socket.name then
+            result[key(socket.socketId)] = socket.name
+        end
+    end
+    return result
+end
+
+local function targetTransform(runtime, target, bones, parts, sockets)
+    if type(target) ~= 'table' or not target.kind or target.id == nil then
+        return nil, 'rig_physics_invalid_target'
+    end
+    local targetId = key(target.id)
+    if target.kind == 'bone' then
+        local pose = bones[targetId]
+        if not pose then return nil, 'rig_physics_bone_not_evaluated' end
+        return {matrix=pose.globalMatrix, position=matrixPoint(pose.globalMatrix, {x=0,y=0,z=0})}
+    elseif target.kind == 'part' then
+        local name = parts[targetId]
+        if not name then return nil, 'rig_physics_part_not_found' end
+        local pose = runtime.mesh:getArticulatedPartTransform(name, 'model')
+        if not pose then return nil, 'rig_physics_part_not_evaluated' end
+        return {matrix=pose.matrix, position=vector(pose.position)}
+    elseif target.kind == 'socket' then
+        local name = sockets[targetId]
+        if not name then return nil, 'rig_physics_socket_not_found' end
+        local pose = runtime.mesh:getSkeletalSocketTransform(name, 'model')
+        if not pose then return nil, 'rig_physics_socket_not_evaluated' end
+        return {matrix=pose.matrix, position=vector(pose.position)}
+    end
+    return nil, 'rig_physics_invalid_target_kind'
+end
+
+local function resolveCollider(runtime, definition, bones, parts, sockets)
+    local start, err = targetTransform(runtime, definition.target, bones, parts, sockets)
+    if not start then return nil, err end
+    local finish = start
+    if definition.targetEnd then
+        finish, err = targetTransform(runtime, definition.targetEnd, bones, parts, sockets)
+        if not finish then return nil, err end
+    end
+    local offset = vector(definition.offset)
+    start = add(start.position, matrixVector(start.matrix, offset))
+    finish = add(finish.position, matrixVector(finish.matrix, offset))
+    local projection = definition.projection or 'none'
+    local startProjected = vector(start)
+    local finishProjected = vector(finish)
+    if projection == 'xy' then
+        startProjected.z, finishProjected.z = 0, 0
+    elseif projection == 'xz' then
+        startProjected.y, finishProjected.y = 0, 0
+    end
+    local dimensions = definition.dimensions or {}
+    local state = {
+        id=definition.id,
+        target=definition.target,
+        targetEnd=definition.targetEnd,
+        shape=definition.shape,
+        projection=projection,
+        motion=definition.motion or 'follow_pose',
+        sensor=definition.sensor ~= false,
+        start=startProjected,
+        finish=finishProjected,
+        center=midpoint(startProjected, finishProjected),
+        dimensions=dimensions,
+        offset=offset,
+    }
+    if projection == 'xy' or projection == 'xz' then
+        local dx = finishProjected.x-startProjected.x
+        local dy = projection == 'xy' and finishProjected.y-startProjected.y or finishProjected.z-startProjected.z
+        state.angle = math.atan(dy, dx)
+        state.position = worldPoint(runtime.mesh, state.center)
+    else
+        state.position = worldPoint(runtime.mesh, state.center)
+    end
+    return state
+end
+
+local function signature(states)
+    local values = {}
+    for _, state in ipairs(states) do
+        values[#values+1] = state.id
+        values[#values+1] = state.shape or ''
+        values[#values+1] = state.projection or ''
+        local dimensions = state.dimensions or {}
+        values[#values+1] = string.format('%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g',
+            state.start.x, state.start.y, state.start.z,
+            state.finish.x, state.finish.y, state.finish.z,
+            dimensions.x or dimensions.radius or 0,
+            dimensions.y or dimensions.length or 0)
+    end
+    return table.concat(values, '|')
+end
+
+local function defaultBackend()
+    return {
+        create=function(definition, state) return {definition=definition, state=state} end,
+        update=function(handle, state) handle.state=state end,
+        destroy=function() end,
+    }
+end
+
+function M.new(mesh, rig, backend)
+    assert(mesh and type(mesh.getSkeletalAnimationPose) == 'function', 'rig_physics_invalid_mesh')
+    assert(type(rig) == 'table' and type(rig.colliders) == 'table', 'rig_physics_invalid_rig')
+    backend = backend or defaultBackend()
+    assert(type(backend.create) == 'function' and type(backend.update) == 'function' and
+        type(backend.destroy) == 'function', 'rig_physics_invalid_backend')
+    local runtime = {
+        mesh=mesh,
+        rig=rig,
+        backend=backend,
+        handles={},
+        states={},
+        lastSignature=nil,
+        destroyed=false,
+    }
+
+    function runtime:update()
+        assert(not self.destroyed, 'rig_physics_runtime_destroyed')
+        local bones, err = readPose(self.mesh)
+        if not bones then return false, err end
+        local parts = readParts(self.mesh)
+        local sockets = readSockets(self.mesh)
+        local nextStates = {}
+        for _, definition in ipairs(self.rig.colliders) do
+            if definition.enabled ~= false then
+                local state, stateError = resolveCollider(self, definition, bones, parts, sockets)
+                if not state then return false, stateError end
+                nextStates[#nextStates+1] = state
+            end
+        end
+        local nextSignature = signature(nextStates)
+        if nextSignature == self.lastSignature then return false, 'unchanged' end
+        for _, definition in ipairs(self.rig.colliders) do
+            local handle = self.handles[definition.id]
+            if definition.enabled == false then
+                if handle then self.backend.destroy(handle, definition); self.handles[definition.id]=nil end
+            else
+                local state
+                for _, candidate in ipairs(nextStates) do
+                    if candidate.id == definition.id then state=candidate; break end
+                end
+                if not handle then
+                    self.handles[definition.id] = self.backend.create(definition, state)
+                else
+                    self.backend.update(handle, state, definition)
+                end
+                self.states[definition.id] = state
+            end
+        end
+        self.lastSignature = nextSignature
+        return true
+    end
+
+    function runtime:getState(id)
+        return self.states[id]
+    end
+
+    function runtime:destroy()
+        if self.destroyed then return end
+        for id, handle in pairs(self.handles) do
+            self.backend.destroy(handle, self.states[id])
+        end
+        self.handles={}
+        self.states={}
+        self.destroyed=true
+    end
+
+    return runtime
+end
+
+return M

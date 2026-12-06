@@ -94,6 +94,7 @@ enum SECTION_TYPE : uint16_t
     SECTION_FACIAL_TARGETS     = 45, // dense frame-0 morph targets
     SECTION_FACIAL_CLIPS       = 46, // sampled target weights
     SECTION_SKELETAL_WEIGHT_PROFILES = 48, // optional alternate per-instance weight profiles
+    SECTION_RENDER_BOUNDS      = 49, // precomputed local-space render bounds
 };
 ```
 
@@ -133,9 +134,9 @@ Numeric section types 11 and 40 are unsupported and rejected. Runtime skeletal
 animation uses canonical sections 41–43; type 42 is the supported skeletal-weight
 representation.
 
-### Canonical skeletal-runtime section types
+### Canonical skeletal-runtime and render-bound section types
 
-The following values are present in `SECTION_TYPE`; all five have explicit read/validate support
+The following values are present in `SECTION_TYPE`; all listed values have explicit read/validate support
 in both real loaders and `MESH_MBM_DEBUG::saveV11` round-trips them. The FBX importer produces the
 first four canonical sections; profiles are authored from the validated type-42 weights through the
 Mesh Debug API:
@@ -146,6 +147,7 @@ SECTION_SKELETAL_WEIGHTS         = 42,
 SECTION_SKELETAL_ANIMATION       = 43,
 SECTION_SKELETAL_SOCKETS         = 47,
 SECTION_SKELETAL_WEIGHT_PROFILES = 48,
+SECTION_RENDER_BOUNDS            = 49,
 ```
 
 The skeleton section currently writes version 3 (versions 1 and 2 remain explicitly readable);
@@ -154,6 +156,19 @@ consumed by attachment queries. Weight profiles are optional alternate frame-zer
 profile zero is always the canonical type-42 data and profiles are selected per runtime instance.
 Older meshes without type 47 or 48 remain unchanged; a runtime that does not know one of those
 sections rejects a file carrying it.
+
+### `SECTION_RENDER_BOUNDS = 49`, version 1
+
+The editor writes one local-space render envelope after calculating the authored geometry and,
+when canonical skeletal weights and animations are present, the sampled pose envelope. The payload
+contains six little-endian `float32` values in this order:
+
+```text
+min.x, min.y, min.z, max.x, max.y, max.z
+```
+
+The runtime only reads these values; it must not calculate animated render bounds while loading a
+mesh. Files without this section retain the legacy `INFO_PHYSICS` fallback for frustum culling.
 
 ## 5. Variable-length strings — replacing fixed char buffers
 
