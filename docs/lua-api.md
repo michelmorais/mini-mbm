@@ -4049,11 +4049,19 @@ explicit export. Padding reduces bleeding; it does not guarantee isolation at
 arbitrarily coarse mip levels.
 
 `meshDebug:save(path, recalculateNormal=false, recalculateUV=false, compress=false,
-relativeTextures=false)` accepts an optional final flag. When true, primary and
+relativeTextures=false, calculateRenderBounds=false, preserveRenderBounds=true)` accepts optional final flags. When
+`relativeTextures` is true, primary and
 extra material texture references are written as basenames instead of resolving
 them to absolute paths. It does not copy images. Existing calls keep their prior
 behavior. The image-mesh portable exporter creates adjacent PNG files before
 saving with this flag; solid `#RRGGBBAA` references remain unchanged.
+
+When `calculateRenderBounds` is false, an existing persisted render envelope is reused only when
+`preserveRenderBounds` is true. An animated mesh without persisted bounds does not perform pose
+sampling during an ordinary save and continues to use the legacy `INFO_PHYSICS` fallback at
+runtime. Set `calculateRenderBounds` to true for an explicit editor save that samples the skeletal
+clips and writes `SECTION_RENDER_BOUNDS`. A modified editor asset can set `preserveRenderBounds`
+to false to discard an obsolete envelope without paying the sampling cost.
 
 `meshDebug:copySubsetFrom(targetFrame, source, sourceFrame, sourceSubset)` may
 copy the first subset into an empty target frame; the target adopts the source

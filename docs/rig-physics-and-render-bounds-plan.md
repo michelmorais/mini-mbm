@@ -177,12 +177,16 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 - [x] preservar o fallback para `INFO_PHYSICS` quando não houver bounds explícitos;
 - [x] adicionar validade, origem e invalidação de cache para bounds explícitos;
 - [x] gerar um envelope inicial de poses esqueléticas a partir dos clips, pesos e perfis disponíveis;
-- [x] persistir os bounds calculados pelo editor em `SECTION_RENDER_BOUNDS` do `.msh`;
+- [x] persistir os bounds calculados pelo editor em `SECTION_RENDER_BOUNDS` do `.msh` quando solicitado;
 - [x] impedir que o carregamento runtime recalcule envelopes de poses;
 - verificar que poses animadas nunca são ocultadas por bounds antigos.
 
 Nesta primeira entrega, meshes estáticas recebem bounds geométricos explícitos no editor, durante
-o salvamento do `.msh`.
+o salvamento do `.msh`. Para meshes esqueléticas animadas, o salvamento normal reutiliza bounds
+persistidos ou mantém o fallback legado; o envelope de poses é uma operação explícita de editor,
+pois pode custar tempo proporcional ao número de vértices, clips e perfis.
+Quando a mesh foi modificada e o recálculo não foi solicitado, o editor descarta bounds antigos em
+vez de reutilizá-los, preservando a segurança do frustum pelo fallback legado.
 Meshes articuladas e faciais permanecem deliberadamente no caminho de `INFO_PHYSICS` até existir
 um envelope dependente de seus deformadores. O envelope esquelético inicial amostra tempos de
 chave e uma cadência uniforme dos clips, inclui os perfis de pesos e aplica uma margem

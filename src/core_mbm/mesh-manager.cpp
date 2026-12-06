@@ -4515,7 +4515,7 @@ namespace mbm
         }
     }
     
-    bool MESH_MBM_DEBUG::saveV11(const char *fileOut, const bool recalculateNormal, const bool recalculateUV, const bool compress, char *errorOut,const int lenErrorOut, const bool relativeTextures)
+    bool MESH_MBM_DEBUG::saveV11(const char *fileOut, const bool recalculateNormal, const bool recalculateUV, const bool compress, char *errorOut,const int lenErrorOut, const bool relativeTextures, const bool calculateRenderBounds, const bool preserveRenderBounds)
     {
         if (this->impl->buffer.size() == 0)
             return false;
@@ -4691,45 +4691,51 @@ namespace mbm
         if (totalBounding == 0)
             this->fillAtLeastOneBound();
 
-        VEC3 renderBoundsMin(0, 0, 0);
-        VEC3 renderBoundsMax(0, 0, 0);
-        bool hasRenderBounds = false;
-        if (impl->canonicalSkeleton.skeletonId != 0 && impl->canonicalWeights.skeletonId != 0 &&
-            impl->canonicalWeights.frameIndex < impl->buffer.size())
+        VEC3 renderBoundsMin = impl->renderBoundsMin;
+        VEC3 renderBoundsMax = impl->renderBoundsMax;
+        bool hasRenderBounds = preserveRenderBounds && impl->hasRenderBounds;
+        const bool hasAnimatedCanonicalAsset = impl->canonicalSkeleton.skeletonId != 0 &&
+            impl->canonicalWeights.skeletonId != 0 && !impl->canonicalAnimations.clips.empty();
+        if (calculateRenderBounds || (!hasRenderBounds && !hasAnimatedCanonicalAsset))
         {
-            const util::BUFFER_MESH_DEBUG *bindFrame = impl->buffer[impl->canonicalWeights.frameIndex];
-            if (bindFrame && buildSkeletalRenderBoundsFromPositions(
-                    impl->canonicalSkeleton, impl->canonicalWeights,
-                    impl->skeletalWeightProfiles, impl->canonicalAnimations,
-                    reinterpret_cast<const VEC3 *>(bindFrame->position),
-                    static_cast<uint32_t>(bindFrame->headerFrame.sizeVertexBuffer),
-                    renderBoundsMin, renderBoundsMax))
-                hasRenderBounds = true;
-        }
-        if (!hasRenderBounds)
-        {
-            for (const util::BUFFER_MESH_DEBUG *frame : impl->buffer)
+            if (calculateRenderBounds && impl->canonicalSkeleton.skeletonId != 0 &&
+                impl->canonicalWeights.skeletonId != 0 &&
+                impl->canonicalWeights.frameIndex < impl->buffer.size())
             {
-                if (!frame) continue;
-                VEC3 frameMin, frameMax;
-                if (!buildGeometryRenderBounds(reinterpret_cast<const VEC3 *>(frame->position),
-                                               static_cast<uint32_t>(frame->headerFrame.sizeVertexBuffer),
-                                               frameMin, frameMax))
-                    continue;
-                if (!hasRenderBounds)
-                {
-                    renderBoundsMin = frameMin;
-                    renderBoundsMax = frameMax;
+                const util::BUFFER_MESH_DEBUG *bindFrame = impl->buffer[impl->canonicalWeights.frameIndex];
+                if (bindFrame && buildSkeletalRenderBoundsFromPositions(
+                        impl->canonicalSkeleton, impl->canonicalWeights,
+                        impl->skeletalWeightProfiles, impl->canonicalAnimations,
+                        reinterpret_cast<const VEC3 *>(bindFrame->position),
+                        static_cast<uint32_t>(bindFrame->headerFrame.sizeVertexBuffer),
+                        renderBoundsMin, renderBoundsMax))
                     hasRenderBounds = true;
-                }
-                else
+            }
+            if (!hasRenderBounds)
+            {
+                for (const util::BUFFER_MESH_DEBUG *frame : impl->buffer)
                 {
-                    renderBoundsMin.x = std::min(renderBoundsMin.x, frameMin.x);
-                    renderBoundsMin.y = std::min(renderBoundsMin.y, frameMin.y);
-                    renderBoundsMin.z = std::min(renderBoundsMin.z, frameMin.z);
-                    renderBoundsMax.x = std::max(renderBoundsMax.x, frameMax.x);
-                    renderBoundsMax.y = std::max(renderBoundsMax.y, frameMax.y);
-                    renderBoundsMax.z = std::max(renderBoundsMax.z, frameMax.z);
+                    if (!frame) continue;
+                    VEC3 frameMin, frameMax;
+                    if (!buildGeometryRenderBounds(reinterpret_cast<const VEC3 *>(frame->position),
+                                                   static_cast<uint32_t>(frame->headerFrame.sizeVertexBuffer),
+                                                   frameMin, frameMax))
+                        continue;
+                    if (!hasRenderBounds)
+                    {
+                        renderBoundsMin = frameMin;
+                        renderBoundsMax = frameMax;
+                        hasRenderBounds = true;
+                    }
+                    else
+                    {
+                        renderBoundsMin.x = std::min(renderBoundsMin.x, frameMin.x);
+                        renderBoundsMin.y = std::min(renderBoundsMin.y, frameMin.y);
+                        renderBoundsMin.z = std::min(renderBoundsMin.z, frameMin.z);
+                        renderBoundsMax.x = std::max(renderBoundsMax.x, frameMax.x);
+                        renderBoundsMax.y = std::max(renderBoundsMax.y, frameMax.y);
+                        renderBoundsMax.z = std::max(renderBoundsMax.z, frameMax.z);
+                    }
                 }
             }
         }

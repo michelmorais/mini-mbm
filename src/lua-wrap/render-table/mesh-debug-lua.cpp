@@ -431,7 +431,11 @@ namespace mbm
         const bool      calUV         = top > 3 ? (lua_toboolean(lua, 4) ? true : false) : false;
         const bool      compress      = top > 4 ? (lua_toboolean(lua, 5) ? true : false) : false;
         char            strError[255] = "";
-        if (meshDebug->mesh.saveV11(fileName, calNormal, calUV, compress, strError,sizeof(strError)-1, top>5 && lua_toboolean(lua,6)))
+        const bool calculateRenderBounds = top > 6 ? (lua_toboolean(lua, 7) ? true : false) : false;
+        const bool preserveRenderBounds = top > 7 ? (lua_toboolean(lua, 8) ? true : false) : true;
+        if (meshDebug->mesh.saveV11(fileName, calNormal, calUV, compress, strError,sizeof(strError)-1,
+                                    top>5 && lua_toboolean(lua,6), calculateRenderBounds,
+                                    preserveRenderBounds))
         {
             MESH_MANAGER::getInstance()->fakeRelease(fileName);
             lua_pushboolean(lua, 1);

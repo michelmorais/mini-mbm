@@ -159,7 +159,7 @@ sections rejects a file carrying it.
 
 ### `SECTION_RENDER_BOUNDS = 49`, version 1
 
-The editor writes one local-space render envelope after calculating the authored geometry and,
+The editor can write one local-space render envelope after calculating the authored geometry and,
 when canonical skeletal weights and animations are present, the sampled pose envelope. The payload
 contains six little-endian `float32` values in this order:
 

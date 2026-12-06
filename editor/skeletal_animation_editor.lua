@@ -195,6 +195,7 @@ local state = {
         highlightSubset=nil,cachedMesh=nil,cachedSubset=nil,metrics=nil,subsetLabels=nil},
     rigPhysics = tRigPhysicsEditor.newState(),
     modified = false,
+    calculateRenderBoundsOnSave = false,
     showAdvancedDiagnostics = false,
     boneIndex = 1,
     aabb = nil,
@@ -6795,7 +6796,8 @@ local function saveTo(path)
         setStatus(message or tLang.L('swl_check_failed'), true)
         return false
     end
-    if state.meshD:save(path, false, false) then
+    if state.meshD:save(path, false, false, false, false, state.calculateRenderBoundsOnSave,
+        not state.modified) then
         state.fileName = path
         if not swlSaveRigPhysics(path) then return false end
         state.modified = false
@@ -6831,6 +6833,13 @@ local function showMenu()
         if tImGui.MenuItem(tLang.L('swl_save_as'), nil, false, state.meshD ~= nil) then
             local path = mbm.saveFile(state.fileName or 'skin-weight-lab.msh', 'msh')
             if path then saveTo(path) end
+        end
+        local boundsChanged, boundsEnabled = tImGui.MenuItem(
+            tLang.L('swl_recalculate_render_bounds'), nil, state.calculateRenderBoundsOnSave,
+            state.meshD ~= nil)
+        if boundsChanged then state.calculateRenderBoundsOnSave = boundsEnabled end
+        if tImGui.IsItemHovered() then
+            tImGui.SetTooltip(tLang.L('swl_recalculate_render_bounds_help'))
         end
         tImGui.Separator()
         if tImGui.MenuItem(tLang.L('menu_quit'), 'Ctrl+Q') then
