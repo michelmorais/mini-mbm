@@ -752,8 +752,9 @@ end
 
 local function getVisualBones()
     local bones=getBones()
-    local posedBones=state.workspace=='animation' and state.authoringPose and
-        state.authoringPose.bones or state.workspace=='runtime' and
+    local posedBones=(state.workspace=='animation' or
+        (state.workspace=='rig_physics' and state.rigPhysics.useAuthoringPose)) and
+        state.authoringPose and state.authoringPose.bones or state.workspace=='runtime' and
         state.skeletalPreview.runtimePose or nil
     if type(posedBones)~='table' then
         if state.workspace=='runtime' then
@@ -773,6 +774,12 @@ local function getVisualBones()
         if state.workspace=='runtime' then bone.x=bone.x+(state.skeletalPreview.previewX or 0) end
     end
     return bones
+end
+
+-- Global by design: the skeletal editor is at Lua 5.4's top-level local limit.
+function swlGetRigPhysicsBones()
+    if state.rigPhysics.useAuthoringPose then return getVisualBones() end
+    return getBones()
 end
 
 local function getBoneEditorEndpoints(bone,extent)
@@ -1426,7 +1433,7 @@ function applyWorkspaceVisibility()
         getBones()[state.skeletalPreview.layerMaskSelected] or nil) or (state.workspace=='bone_editor' and
         state.boneEditorSelectedIndex and getBones()[state.boneEditorSelectedIndex] or nil) or
         (state.workspace=='rig_physics' and state.rigPhysics.viewportBoneIndex and
-            getBones()[state.rigPhysics.viewportBoneIndex] or nil)
+            swlGetRigPhysicsBones()[state.rigPhysics.viewportBoneIndex] or nil)
     local runtimeMaskByName={}
     if state.workspace=='runtime' then
         for _,bone in ipairs(getBones()) do runtimeMaskByName[bone.name]=bone end
@@ -1502,7 +1509,7 @@ local function setWorkspace(workspace)
         playback.runtimePose=nil
         playback.comparisonReady=false
     end
-    if state.workspace=='animation' and workspace~='animation' then
+    if state.workspace=='animation' and workspace~='animation' and workspace~='rig_physics' then
         pcall(function() if state.preview then state.preview:stopSkeletalAnimation() end end)
         state.authoringPose=nil
         state.authoringPoseKey=nil
@@ -1867,7 +1874,8 @@ local function hitTestBoneEditor(sx,sy,allowRigPhysics)
             not (allowRigPhysics and state.workspace=='rig_physics') then return nil end
     local ok,ox,oy,oz,dx,dy,dz=pcall(mbm.getPickRay,sx,sy)
     if not ok then return nil end
-    local bones=getBones()
+    local bones=(state.workspace=='rig_physics' and allowRigPhysics) and
+        swlGetRigPhysicsBones() or getBones()
     local bounds=state.meshBounds
     local extent=bounds and math.max(bounds.maxX-bounds.minX,bounds.maxY-bounds.minY,
         bounds.maxZ-bounds.minZ) or 1
@@ -11734,7 +11742,7 @@ local function showPanel()
             if openWorkspaceNode('rig_physics',tLang.L('swl_rig_physics_workspace'),
                     '##swlRigPhysicsWorkspace') then
                 if state.rigPhysics.visualsDirty then
-                    tRigPhysicsEditor.rebuildVisuals(state.rigPhysics,getBones())
+                    tRigPhysicsEditor.rebuildVisuals(state.rigPhysics,swlGetRigPhysicsBones())
                     state.rigPhysics.visualsDirty=false
                 end
                 if state.rigPhysics.loadError then
@@ -11742,8 +11750,12 @@ local function showPanel()
                         string.format(tLang.L('swl_rig_physics_load_failed_fmt'),
                             tostring(state.rigPhysics.loadError)))
                 end
-                tRigPhysicsEditor.draw(state.rigPhysics, getBones(), tImGui, tLang, {
+                tRigPhysicsEditor.draw(state.rigPhysics, swlGetRigPhysicsBones(), tImGui, tLang, {
                     mutate=swlMutateRigPhysics,
+                    poseChanged=function()
+                        rebuildSkeletonVisuals()
+                        applyWorkspaceVisibility()
+                    end,
                     commitLive=function(liveEdit)
                         state.rigPhysics.undo[#state.rigPhysics.undo+1]={
                             data=liveEdit.before,descriptionKey=liveEdit.descriptionKey}
@@ -12126,7 +12138,7 @@ function onTouchDown(key, x, y)
             local selection=hitTestBoneEditor(x,y,true)
             if selection then
                 local endpoint=state.shiftDown and 'end' or 'start'
-                tRigPhysicsEditor.selectBone(state.rigPhysics,getBones(),
+                tRigPhysicsEditor.selectBone(state.rigPhysics,swlGetRigPhysicsBones(),
                     selection.boneIndex,endpoint)
                 state.boneEditorPendingCycle=nil
                 applyWorkspaceVisibility()

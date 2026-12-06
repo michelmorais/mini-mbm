@@ -36,7 +36,7 @@ local function defaultDraft()
     return {targetIndex=1, targetEndIndex=0, useEnd=false, shape='capsule',
         dimensions={radius=0.1, length=1, x=1, y=1, z=1}, projection='none',
         motion='follow_pose', sensor=true, autoSize=true, suggestedRadius=0.1,
-        suggestedLength=1, base=nil, id=nil}
+        suggestedLength=1, offset={x=0,y=0,z=0}, base=nil, id=nil}
 end
 
 local function boneIndexById(bones, id)
@@ -67,6 +67,7 @@ local function draftFromCollider(collider, bones)
     draft.motion = collider.motion or 'follow_pose'
     draft.sensor = collider.sensor ~= false
     draft.autoSize = false
+    draft.offset = model.copy(collider.offset or {x=0,y=0,z=0})
     return draft
 end
 
@@ -145,8 +146,8 @@ local function makeDefinition(draft, bones)
     definition.projection = draft.projection
     definition.motion = draft.motion
     definition.sensor = draft.sensor
+    definition.offset = model.copy(draft.offset or {x=0,y=0,z=0})
     definition.enabled = definition.enabled ~= false
-    definition.offset = definition.offset or {x=0, y=0, z=0}
     definition.rotation = definition.rotation or {x=0, y=0, z=0, w=1}
     definition.scale = definition.scale or {x=1, y=1, z=1}
     return definition
@@ -180,7 +181,8 @@ end
 function M.newState()
     return {data=model.new(), selectedId=nil, draft=nil, draftSignature=nil,
         meshPath=nil, dirty=false, undo={}, redo={}, viewportBoneIndex=1,
-        viewportEndpoint='start', visuals={}, visualsDirty=false, alwaysOnTop=true}
+        viewportEndpoint='start', visuals={}, visualsDirty=false, alwaysOnTop=true,
+        useAuthoringPose=false}
 end
 
 function M.reset(authoring, data, meshPath)
@@ -199,6 +201,7 @@ function M.reset(authoring, data, meshPath)
     authoring.visualsDirty = false
     authoring.alwaysOnTop = true
     authoring.liveEdit = nil
+    authoring.useAuthoringPose = false
 end
 
 local function finishLiveEdit(authoring, callbacks)
@@ -248,6 +251,13 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
     bones = bones or {}
     imgui.TextWrapped(lang.L('swl_rig_physics_help'))
     imgui.TextDisabled(lang.L('swl_rig_physics_viewport_hint'))
+    local useAuthoringPose=imgui.Checkbox(lang.L('swl_rig_physics_use_pose')..
+        '##rigPhysicsUsePose',authoring.useAuthoringPose)
+    if useAuthoringPose~=authoring.useAuthoringPose then
+        authoring.useAuthoringPose=useAuthoringPose
+        authoring.visualsDirty=true
+        if callbacks and callbacks.poseChanged then callbacks.poseChanged() end
+    end
     imgui.TextDisabled(string.format(lang.L('swl_rig_physics_sidecar'), authoring.meshPath or ''))
     if #bones == 0 then
         imgui.TextWrapped(lang.L('swl_rig_physics_requires_skeleton'))
@@ -368,6 +378,22 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
     if dimensionsChanged then applyLiveDefinition(authoring,bones,callbacks) end
     if dimensionsFinished then finishLiveEdit(authoring,callbacks) end
 
+    imgui.Text(lang.L('swl_rig_physics_offset'))
+    imgui.PushItemWidth(120)
+    local offsetChanged=false
+    local offsetFinished=false
+    for _,field in ipairs({'x','y','z'}) do
+        local changed,value=imgui.DragFloat(field..'##rigPhysicsOffset'..field,
+            draft.offset[field] or 0,0.01,0,0,'%.4f')
+        local finished=imgui.IsItemDeactivatedAfterEdit()
+        if changed then draft.offset[field]=value; offsetChanged=true end
+        offsetFinished=offsetFinished or finished
+        if field~='z' then imgui.SameLine() end
+    end
+    imgui.PopItemWidth()
+    if offsetChanged then applyLiveDefinition(authoring,bones,callbacks) end
+    if offsetFinished then finishLiveEdit(authoring,callbacks) end
+
     local motionNames = motionOptions(lang)
     imgui.PushItemWidth(280)
     local motionChanged, motion = imgui.Combo(lang.L('swl_rig_physics_motion') .. '##rigPhysicsMotion',
@@ -487,9 +513,6 @@ local function colliderAxis(collider, bones)
     end
     local dx, dy, dz = finish.x - start.x, finish.y - start.y, finish.z - start.z
     local axis = normalize(dx, dy, dz) or {x=0, y=1, z=0}
-    local offset = collider.offset or {x=0, y=0, z=0}
-    start = {x=start.x + offset.x, y=start.y + offset.y, z=start.z + offset.z}
-    finish = {x=finish.x + offset.x, y=finish.y + offset.y, z=finish.z + offset.z}
     return start, finish, axis
 end
 
@@ -655,6 +678,15 @@ end
 local function visualPoints(collider,bones)
     local startPoint,finishPoint,axis=colliderAxis(collider,bones)
     if not startPoint then return nil end
+    local right,forward=basis(axis)
+    if not right or not forward then return nil end
+    local offset=collider.offset or {x=0,y=0,z=0}
+    local offsetPointWorld=offsetPoint({x=0,y=0,z=0},right,axis,forward,
+        offset.x or 0,offset.y or 0,offset.z or 0)
+    startPoint={x=startPoint.x+offsetPointWorld.x,y=startPoint.y+offsetPointWorld.y,
+        z=startPoint.z+offsetPointWorld.z}
+    finishPoint={x=finishPoint.x+offsetPointWorld.x,y=finishPoint.y+offsetPointWorld.y,
+        z=finishPoint.z+offsetPointWorld.z}
     local dimensions=collider.dimensions or {}
     local scale=collider.scale or {x=1,y=1,z=1}
     local radius=math.max((dimensions.radius or 0.1)*math.abs(scale.x or 1),0.001)
