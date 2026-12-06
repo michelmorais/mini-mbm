@@ -35,7 +35,8 @@ local PROJECTIONS = {'none', 'xy', 'xz'}
 local function defaultDraft()
     return {targetIndex=1, targetEndIndex=0, useEnd=false, shape='capsule',
         dimensions={radius=0.1, length=1, x=1, y=1, z=1}, projection='none',
-        motion='follow_pose', sensor=true, base=nil, id=nil}
+        motion='follow_pose', sensor=true, autoSize=true, suggestedRadius=0.1,
+        suggestedLength=1, base=nil, id=nil}
 end
 
 local function boneIndexById(bones, id)
@@ -65,7 +66,47 @@ local function draftFromCollider(collider, bones)
     draft.projection = collider.projection or 'none'
     draft.motion = collider.motion or 'follow_pose'
     draft.sensor = collider.sensor ~= false
+    draft.autoSize = false
     return draft
+end
+
+local function boneHead(bone)
+    return bone and {x=bone.x or 0, y=bone.y or 0, z=bone.z or 0} or nil
+end
+
+local function boneTail(bone)
+    if not bone then return nil end
+    local matrix = bone.globalMatrix or {}
+    local offset = bone.tailOffset or {x=0, y=math.max(bone.length or 0, 0.001), z=0}
+    return {x=(matrix[13] or bone.x or 0) + (matrix[1] or 1) * (offset.x or 0) +
+            (matrix[5] or 0) * (offset.y or 0) + (matrix[9] or 0) * (offset.z or 0),
+        y=(matrix[14] or bone.y or 0) + (matrix[2] or 0) * (offset.x or 0) +
+            (matrix[6] or 1) * (offset.y or 0) + (matrix[10] or 0) * (offset.z or 0),
+        z=(matrix[15] or bone.z or 0) + (matrix[3] or 0) * (offset.x or 0) +
+            (matrix[7] or 0) * (offset.y or 0) + (matrix[11] or 1) * (offset.z or 0)}
+end
+
+local function suggestDimensions(draft, bones)
+    local startBone = bones[draft.targetIndex]
+    local endBone = draft.useEnd and bones[draft.targetEndIndex] or nil
+    local start = boneHead(startBone)
+    local finish = endBone and boneHead(endBone) or boneTail(startBone)
+    if not start or not finish then return end
+    local dx, dy, dz = finish.x - start.x, finish.y - start.y, finish.z - start.z
+    local span = math.max(math.sqrt(dx * dx + dy * dy + dz * dz), 0.001)
+    local authoredRadius = math.max(tonumber(startBone.radius) or 0,
+        tonumber(endBone and endBone.radius) or 0)
+    local radius = math.max(authoredRadius, span * 0.08, 0.001)
+    draft.suggestedRadius = radius
+    draft.suggestedLength = span
+    if not draft.autoSize then return end
+    if draft.shape == 'cube' then
+        draft.dimensions = {x=radius * 2, y=span, z=radius * 2}
+    elseif draft.shape == 'sphere' then
+        draft.dimensions = {radius=radius}
+    else
+        draft.dimensions = {radius=radius, length=span}
+    end
 end
 
 local function draftFor(authoring, bones)
@@ -82,6 +123,7 @@ local function syncDraft(authoring, bones)
     if authoring.draftSignature ~= signature then
         authoring.draft = draftFor(authoring, bones)
         authoring.draftSignature = signature
+        suggestDimensions(authoring.draft, bones)
     end
 end
 
@@ -138,10 +180,11 @@ end
 function M.newState()
     return {data=model.new(), selectedId=nil, draft=nil, draftSignature=nil,
         meshPath=nil, dirty=false, undo={}, redo={}, viewportBoneIndex=1,
-        viewportEndpoint='start'}
+        viewportEndpoint='start', visuals={}, visualsDirty=false, alwaysOnTop=true}
 end
 
 function M.reset(authoring, data, meshPath)
+    M.destroyVisuals(authoring)
     authoring.data = data or model.new()
     authoring.meshPath = meshPath
     authoring.selectedId = nil
@@ -152,6 +195,35 @@ function M.reset(authoring, data, meshPath)
     authoring.redo = {}
     authoring.viewportBoneIndex = 1
     authoring.viewportEndpoint = 'start'
+    authoring.visuals = {}
+    authoring.visualsDirty = false
+    authoring.alwaysOnTop = true
+    authoring.liveEdit = nil
+end
+
+local function finishLiveEdit(authoring, callbacks)
+    local liveEdit = authoring.liveEdit
+    if not liveEdit then return end
+    if callbacks and callbacks.commitLive then callbacks.commitLive(liveEdit) end
+    authoring.liveEdit = nil
+end
+
+local function applyLiveDefinition(authoring, bones, callbacks)
+    if not authoring.selectedId then return false end
+    local definition = makeDefinition(authoring.draft, bones)
+    if not definition then return false end
+    if not authoring.liveEdit then
+        authoring.liveEdit={before=model.copy(authoring.data),
+            descriptionKey='swl_history_rig_physics_update'}
+    end
+    local ok = pcall(function()
+        model.updateCollider(authoring.data, authoring.selectedId, definition)
+    end)
+    if not ok then return false end
+    authoring.dirty=true
+    authoring.visualsDirty=true
+    if callbacks and callbacks.changed then callbacks.changed() end
+    return true
 end
 
 function M.selectBone(authoring, bones, index, endpoint)
@@ -160,12 +232,14 @@ function M.selectBone(authoring, bones, index, endpoint)
     local target = endpoint == 'end' and 'end' or 'start'
     authoring.viewportBoneIndex = index
     authoring.viewportEndpoint = target
+    authoring.draft.autoSize = true
     if target == 'end' then
         authoring.draft.useEnd = true
         authoring.draft.targetEndIndex = index
     else
         authoring.draft.targetIndex = index
     end
+    suggestDimensions(authoring.draft, bones)
     return true
 end
 
@@ -191,6 +265,7 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
         current, entries, -1)
     imgui.PopItemWidth()
     if changed and selected then
+        finishLiveEdit(authoring, callbacks)
         authoring.selectedId = selected == 1 and nil or authoring.data.colliders[selected - 1].id
         authoring.draftSignature = nil
         syncDraft(authoring, bones)
@@ -198,6 +273,7 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
         authoring.viewportEndpoint = 'start'
     end
     if imgui.Button(lang.L('swl_rig_physics_new') .. '##rigPhysicsNew') then
+        finishLiveEdit(authoring, callbacks)
         authoring.selectedId = nil
         authoring.draftSignature = nil
         syncDraft(authoring, bones)
@@ -214,11 +290,17 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
     imgui.PopItemWidth()
     if targetChanged and target then
         draft.targetIndex = target
+        draft.autoSize = true
         authoring.viewportBoneIndex = target
         authoring.viewportEndpoint = 'start'
+        suggestDimensions(draft, bones)
     end
     local useEnd = imgui.Checkbox(lang.L('swl_rig_physics_use_end') .. '##rigPhysicsUseEnd', draft.useEnd)
-    if useEnd ~= draft.useEnd then draft.useEnd = useEnd end
+    if useEnd ~= draft.useEnd then
+        draft.useEnd = useEnd
+        draft.autoSize = true
+        suggestDimensions(draft, bones)
+    end
     if draft.useEnd then
         imgui.PushItemWidth(280)
         local endChanged, targetEnd = imgui.Combo(lang.L('swl_rig_physics_target_end') .. '##rigPhysicsTargetEnd',
@@ -227,8 +309,10 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
         imgui.PopItemWidth()
         if endChanged and targetEnd then
             draft.targetEndIndex = targetEnd
+            draft.autoSize = true
             authoring.viewportBoneIndex = targetEnd
             authoring.viewportEndpoint = 'end'
+            suggestDimensions(draft, bones)
         end
     end
 
@@ -239,37 +323,50 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
     imgui.PopItemWidth()
     if shapeChanged and shape then
         draft.shape = SHAPES[shape]
-        if draft.shape == 'cube' then
-            draft.dimensions = {x=1, y=1, z=1}
-        elseif draft.shape == 'sphere' then
-            draft.dimensions = {radius=0.1}
-        else
-            draft.dimensions = {radius=0.1, length=1}
-        end
+        draft.autoSize = true
+        suggestDimensions(draft, bones)
+    end
+
+    local autoSize = imgui.Checkbox(lang.L('swl_rig_physics_auto_size') .. '##rigPhysicsAutoSize', draft.autoSize)
+    if autoSize ~= draft.autoSize then
+        draft.autoSize = autoSize
+        if autoSize then suggestDimensions(draft, bones) end
     end
 
     imgui.PushItemWidth(120)
+    local dimensionsChanged=false
+    local dimensionsFinished=false
     if draft.shape == 'cube' then
-        local xChanged, x = imgui.InputFloat(lang.L('swl_rig_physics_width') .. '##rigPhysicsWidth',
-            draft.dimensions.x or 1, 0.01, 0.1, '%.4f')
-        local yChanged, y = imgui.InputFloat(lang.L('swl_rig_physics_height') .. '##rigPhysicsHeight',
-            draft.dimensions.y or 1, 0.01, 0.1, '%.4f')
-        local zChanged, z = imgui.InputFloat(lang.L('swl_rig_physics_depth') .. '##rigPhysicsDepth',
-            draft.dimensions.z or 1, 0.01, 0.1, '%.4f')
-        if xChanged then draft.dimensions.x = x end
-        if yChanged then draft.dimensions.y = y end
-        if zChanged then draft.dimensions.z = z end
+        local xChanged, x = imgui.DragFloat(lang.L('swl_rig_physics_width') .. '##rigPhysicsWidth',
+            draft.dimensions.x or 1, 0.01, 0.001, 0, '%.4f')
+        local xFinished=imgui.IsItemDeactivatedAfterEdit()
+        local yChanged, y = imgui.DragFloat(lang.L('swl_rig_physics_height') .. '##rigPhysicsHeight',
+            draft.dimensions.y or 1, 0.01, 0.001, 0, '%.4f')
+        local yFinished=imgui.IsItemDeactivatedAfterEdit()
+        local zChanged, z = imgui.DragFloat(lang.L('swl_rig_physics_depth') .. '##rigPhysicsDepth',
+            draft.dimensions.z or 1, 0.01, 0.001, 0, '%.4f')
+        local zFinished=imgui.IsItemDeactivatedAfterEdit()
+        if xChanged then draft.dimensions.x = math.max(x,0.001); draft.autoSize = false; dimensionsChanged=true end
+        if yChanged then draft.dimensions.y = math.max(y,0.001); draft.autoSize = false; dimensionsChanged=true end
+        if zChanged then draft.dimensions.z = math.max(z,0.001); draft.autoSize = false; dimensionsChanged=true end
+        dimensionsFinished=xFinished or yFinished or zFinished
     else
-        local radiusChanged, radius = imgui.InputFloat(lang.L('swl_rig_physics_radius') .. '##rigPhysicsRadius',
-            draft.dimensions.radius or 0.1, 0.01, 0.1, '%.4f')
-        if radiusChanged then draft.dimensions.radius = radius end
+        local radiusChanged, radius = imgui.DragFloat(lang.L('swl_rig_physics_radius') .. '##rigPhysicsRadius',
+            draft.dimensions.radius or 0.1, 0.01, 0.001, 0, '%.4f')
+        local radiusFinished=imgui.IsItemDeactivatedAfterEdit()
+        if radiusChanged then draft.dimensions.radius = math.max(radius,0.001); draft.autoSize = false; dimensionsChanged=true end
+        dimensionsFinished=radiusFinished
         if draft.shape ~= 'sphere' then
-            local lengthChanged, length = imgui.InputFloat(lang.L('swl_rig_physics_length') .. '##rigPhysicsLength',
-                draft.dimensions.length or 1, 0.01, 0.1, '%.4f')
-            if lengthChanged then draft.dimensions.length = length end
+            local lengthChanged, length = imgui.DragFloat(lang.L('swl_rig_physics_length') .. '##rigPhysicsLength',
+                draft.dimensions.length or 1, 0.01, 0.001, 0, '%.4f')
+            local lengthFinished=imgui.IsItemDeactivatedAfterEdit()
+            if lengthChanged then draft.dimensions.length = math.max(length,0.001); draft.autoSize = false; dimensionsChanged=true end
+            dimensionsFinished=dimensionsFinished or lengthFinished
         end
     end
     imgui.PopItemWidth()
+    if dimensionsChanged then applyLiveDefinition(authoring,bones,callbacks) end
+    if dimensionsFinished then finishLiveEdit(authoring,callbacks) end
 
     local motionNames = motionOptions(lang)
     imgui.PushItemWidth(280)
@@ -285,28 +382,27 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
     imgui.PopItemWidth()
     if projectionChanged and projection then draft.projection = PROJECTIONS[projection] end
     draft.sensor = imgui.Checkbox(lang.L('swl_rig_physics_sensor') .. '##rigPhysicsSensor', draft.sensor)
+    authoring.alwaysOnTop = imgui.Checkbox(lang.L('swl_rig_physics_always_on_top') ..
+        '##rigPhysicsAlwaysOnTop', authoring.alwaysOnTop)
 
     local definition, definitionError = makeDefinition(draft, bones)
     if definition then
         local editing = authoring.selectedId ~= nil
-        if imgui.Button(lang.L(editing and 'swl_rig_physics_update' or 'swl_rig_physics_add') ..
-                '##rigPhysicsCommit') then
-            local ok, result = mutate(callbacks, editing and 'swl_history_rig_physics_update' or
-                'swl_history_rig_physics_add', function()
-                    if editing then return model.updateCollider(authoring.data, authoring.selectedId, definition) end
-                    local collider = model.newCollider(authoring.data, definition)
-                    authoring.selectedId = collider.id
-                    authoring.draftSignature = nil
-                    return collider
-                end)
+        if not editing and imgui.Button(lang.L('swl_rig_physics_add') .. '##rigPhysicsCommit') then
+            local ok, result = mutate(callbacks, 'swl_history_rig_physics_add', function()
+                local collider = model.newCollider(authoring.data, definition)
+                authoring.selectedId = collider.id
+                authoring.draftSignature = nil
+                return collider
+            end)
             if ok ~= false then
                 authoring.dirty = true
                 if callbacks and callbacks.changed then callbacks.changed() end
             end
         end
         if editing then
-            imgui.SameLine()
             if imgui.Button(lang.L('swl_rig_physics_remove') .. '##rigPhysicsRemove') then
+                finishLiveEdit(authoring, callbacks)
                 local removedOk, removed = mutate(callbacks, 'swl_history_rig_physics_remove', function()
                     return model.removeCollider(authoring.data, authoring.selectedId)
                 end)
@@ -317,6 +413,7 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
                     if callbacks and callbacks.changed then callbacks.changed() end
                 end
             end
+            imgui.TextDisabled(lang.L('swl_rig_physics_live_update'))
         end
     else
         imgui.TextColored({r=1,g=0.35,b=0.25,a=1}, tostring(definitionError))
@@ -331,6 +428,311 @@ function M.draw(authoring, bones, imgui, lang, callbacks)
         imgui.BeginDisabled(callbacks.canRedo ~= true)
         if imgui.Button(lang.L('swl_rig_physics_redo') .. '##rigPhysicsRedo') then callbacks.redo() end
         imgui.EndDisabled()
+    end
+end
+
+local function length(x, y, z)
+    return math.sqrt(x * x + y * y + z * z)
+end
+
+local function normalize(x, y, z)
+    local size = length(x, y, z)
+    if size <= 1e-8 then return nil end
+    return {x=x / size, y=y / size, z=z / size}
+end
+
+local function addPoint(points, x, y, z)
+    points[#points + 1] = x
+    points[#points + 1] = y
+    points[#points + 1] = z
+end
+
+local function addEdge(points, a, b)
+    addPoint(points, a.x, a.y, a.z)
+    addPoint(points, b.x, b.y, b.z)
+end
+
+local function findBone(bones, id)
+    for _, bone in ipairs(bones) do
+        if bone.boneId == id then return bone end
+    end
+    return nil
+end
+
+local function boneEndpoints(bone)
+    if not bone then return nil, nil end
+    local head = {x=bone.x or 0, y=bone.y or 0, z=bone.z or 0}
+    local matrix = bone.globalMatrix or {}
+    local offset = bone.tailOffset or {x=0, y=math.max(bone.length or 0, 0.001), z=0}
+    local tail = {
+        x=(matrix[13] or head.x) + (matrix[1] or 1) * (offset.x or 0) +
+            (matrix[5] or 0) * (offset.y or 0) + (matrix[9] or 0) * (offset.z or 0),
+        y=(matrix[14] or head.y) + (matrix[2] or 0) * (offset.x or 0) +
+            (matrix[6] or 1) * (offset.y or 0) + (matrix[10] or 0) * (offset.z or 0),
+        z=(matrix[15] or head.z) + (matrix[3] or 0) * (offset.x or 0) +
+            (matrix[7] or 0) * (offset.y or 0) + (matrix[11] or 1) * (offset.z or 0),
+    }
+    return head, tail
+end
+
+local function colliderAxis(collider, bones)
+    local startBone = findBone(bones, collider.target.id)
+    local start, boneTail = boneEndpoints(startBone)
+    if not start then return nil end
+    local finish = boneTail
+    if collider.targetEnd then
+        local endBone = findBone(bones, collider.targetEnd.id)
+        local endHead = boneEndpoints(endBone)
+        if endHead then finish = endHead end
+    end
+    local dx, dy, dz = finish.x - start.x, finish.y - start.y, finish.z - start.z
+    local axis = normalize(dx, dy, dz) or {x=0, y=1, z=0}
+    local offset = collider.offset or {x=0, y=0, z=0}
+    start = {x=start.x + offset.x, y=start.y + offset.y, z=start.z + offset.z}
+    finish = {x=finish.x + offset.x, y=finish.y + offset.y, z=finish.z + offset.z}
+    return start, finish, axis
+end
+
+local function basis(axis)
+    local reference = math.abs(axis.y) > 0.9 and {x=1, y=0, z=0} or {x=0, y=1, z=0}
+    local right = normalize(axis.y * reference.z - axis.z * reference.y,
+        axis.z * reference.x - axis.x * reference.z,
+        axis.x * reference.y - axis.y * reference.x)
+    if not right then return nil, nil end
+    local forward = normalize(axis.y * right.z - axis.z * right.y,
+        axis.z * right.x - axis.x * right.z,
+        axis.x * right.y - axis.y * right.x)
+    return right, forward
+end
+
+local function offsetPoint(center, right, axis, forward, x, y, z)
+    return {x=center.x + right.x * x + axis.x * y + forward.x * z,
+        y=center.y + right.y * x + axis.y * y + forward.y * z,
+        z=center.z + right.z * x + axis.z * y + forward.z * z}
+end
+
+local function addCircle(points, center, right, axis, forward, radius, segments)
+    for index=0,segments-1 do
+        local angle1=index / segments * math.pi * 2
+        local angle2=(index + 1) / segments * math.pi * 2
+        local a=offsetPoint(center,right,axis,forward,math.cos(angle1)*radius,0,
+            math.sin(angle1)*radius)
+        local b=offsetPoint(center,right,axis,forward,math.cos(angle2)*radius,0,
+            math.sin(angle2)*radius)
+        addEdge(points,a,b)
+    end
+end
+
+local function addRoundBody(points, startPoint, finishPoint, axis, radius)
+    local right, forward=basis(axis)
+    if not right or not forward then return end
+    local segments=12
+    addCircle(points,startPoint,right,axis,forward,radius,segments)
+    addCircle(points,finishPoint,right,axis,forward,radius,segments)
+    for index=0,segments-1 do
+        local angle=index / segments * math.pi * 2
+        local a=offsetPoint(startPoint,right,axis,forward,math.cos(angle)*radius,0,
+            math.sin(angle)*radius)
+        local b=offsetPoint(finishPoint,right,axis,forward,math.cos(angle)*radius,0,
+            math.sin(angle)*radius)
+        addEdge(points,a,b)
+    end
+end
+
+local function addBox(points, center, axis, halfX, halfY, halfZ)
+    local right, forward=basis(axis)
+    if not right or not forward then return end
+    local vertices={}
+    for _, y in ipairs({-halfY, halfY}) do
+        for _, z in ipairs({-halfZ, halfZ}) do
+            for _, x in ipairs({-halfX, halfX}) do
+                vertices[#vertices+1]=offsetPoint(center,right,axis,forward,x,y,z)
+            end
+        end
+    end
+    local edges={{1,2},{2,4},{4,3},{3,1},{5,6},{6,8},{8,7},{7,5},
+        {1,5},{2,6},{3,7},{4,8}}
+    for _, edge in ipairs(edges) do addEdge(points,vertices[edge[1]],vertices[edge[2]]) end
+end
+
+local function addSphere(points, center, radius)
+    local axes={{x=1,y=0,z=0,ux=0,uy=1,uz=0,vx=0,vy=0,vz=1},
+        {x=0,y=1,z=0,ux=1,uy=0,uz=0,vx=0,vy=0,vz=1},
+        {x=0,y=0,z=1,ux=1,uy=0,uz=0,vx=0,vy=1,vz=0}}
+    for _, circle in ipairs(axes) do
+        local segments=24
+        for index=0,segments-1 do
+            local a1=index / segments * math.pi * 2
+            local a2=(index + 1) / segments * math.pi * 2
+            local a={x=center.x + (circle.ux * math.cos(a1) + circle.vx * math.sin(a1)) * radius,
+                y=center.y + (circle.uy * math.cos(a1) + circle.vy * math.sin(a1)) * radius,
+                z=center.z + (circle.uz * math.cos(a1) + circle.vz * math.sin(a1)) * radius}
+            local b={x=center.x + (circle.ux * math.cos(a2) + circle.vx * math.sin(a2)) * radius,
+                y=center.y + (circle.uy * math.cos(a2) + circle.vy * math.sin(a2)) * radius,
+                z=center.z + (circle.uz * math.cos(a2) + circle.vz * math.sin(a2)) * radius}
+            addEdge(points,a,b)
+        end
+    end
+end
+
+local function addTriangle(points, a, b, c)
+    addPoint(points,a.x,a.y,a.z)
+    addPoint(points,b.x,b.y,b.z)
+    addPoint(points,c.x,c.y,c.z)
+    addPoint(points,c.x,c.y,c.z)
+    addPoint(points,b.x,b.y,b.z)
+    addPoint(points,a.x,a.y,a.z)
+end
+
+local function ringPoint(center,right,axis,forward,radius,angle)
+    return offsetPoint(center,right,axis,forward,math.cos(angle)*radius,0,
+        math.sin(angle)*radius)
+end
+
+local function addCylinderFaces(points,startPoint,finishPoint,axis,radius,segments)
+    local right,forward=basis(axis)
+    if not right or not forward then return end
+    local centerStart=startPoint
+    local centerFinish=finishPoint
+    segments=segments or 12
+    for index=0,segments-1 do
+        local angle1=index/segments*math.pi*2
+        local angle2=(index+1)/segments*math.pi*2
+        local start1=ringPoint(centerStart,right,axis,forward,radius,angle1)
+        local start2=ringPoint(centerStart,right,axis,forward,radius,angle2)
+        local finish1=ringPoint(centerFinish,right,axis,forward,radius,angle1)
+        local finish2=ringPoint(centerFinish,right,axis,forward,radius,angle2)
+        addTriangle(points,start1,finish1,finish2)
+        addTriangle(points,start1,finish2,start2)
+        addTriangle(points,centerStart,start2,start1)
+        addTriangle(points,centerFinish,finish1,finish2)
+    end
+end
+
+local function spherePoint(center,radius,theta,phi)
+    local sine=math.sin(theta)
+    return {x=center.x+sine*math.cos(phi)*radius,
+        y=center.y+math.cos(theta)*radius,
+        z=center.z+sine*math.sin(phi)*radius}
+end
+
+local function addSphereFaces(points,center,radius)
+    local latSegments,lonSegments=8,12
+    for latitude=0,latSegments-1 do
+        local theta1=latitude/latSegments*math.pi
+        local theta2=(latitude+1)/latSegments*math.pi
+        for longitude=0,lonSegments-1 do
+            local phi1=longitude/lonSegments*math.pi*2
+            local phi2=(longitude+1)/lonSegments*math.pi*2
+            local a=spherePoint(center,radius,theta1,phi1)
+            local b=spherePoint(center,radius,theta2,phi1)
+            local c=spherePoint(center,radius,theta2,phi2)
+            local d=spherePoint(center,radius,theta1,phi2)
+            addTriangle(points,a,b,c)
+            addTriangle(points,a,c,d)
+        end
+    end
+end
+
+local function addBoxFaces(points,center,axis,halfX,halfY,halfZ)
+    local right,forward=basis(axis)
+    if not right or not forward then return end
+    local vertices={}
+    for _,y in ipairs({-halfY,halfY}) do
+        for _,z in ipairs({-halfZ,halfZ}) do
+            for _,x in ipairs({-halfX,halfX}) do
+                vertices[#vertices+1]=offsetPoint(center,right,axis,forward,x,y,z)
+            end
+        end
+    end
+    local faces={{1,2,4,3},{5,6,8,7},{1,5,6,2},{3,4,8,7},{1,3,7,5},{2,6,8,4}}
+    for _,face in ipairs(faces) do
+        addTriangle(points,vertices[face[1]],vertices[face[2]],vertices[face[3]])
+        addTriangle(points,vertices[face[1]],vertices[face[3]],vertices[face[4]])
+    end
+end
+
+local function visualPoints(collider,bones)
+    local startPoint,finishPoint,axis=colliderAxis(collider,bones)
+    if not startPoint then return nil end
+    local dimensions=collider.dimensions or {}
+    local scale=collider.scale or {x=1,y=1,z=1}
+    local radius=math.max((dimensions.radius or 0.1)*math.abs(scale.x or 1),0.001)
+    local points={}
+    if collider.shape=='sphere' then
+        local center=collider.targetEnd and
+            {x=(startPoint.x+finishPoint.x)*0.5,y=(startPoint.y+finishPoint.y)*0.5,
+                z=(startPoint.z+finishPoint.z)*0.5} or startPoint
+        addSphereFaces(points,center,radius)
+    elseif collider.shape=='cube' then
+        local lengthValue=math.max((dimensions.y or 1)*math.abs(scale.y or 1),0.001)
+        local center={x=(startPoint.x+finishPoint.x)*0.5,y=(startPoint.y+finishPoint.y)*0.5,
+            z=(startPoint.z+finishPoint.z)*0.5}
+        addBoxFaces(points,center,axis,
+            math.max((dimensions.x or 1)*math.abs(scale.x or 1)*0.5,0.001),
+            lengthValue*0.5,
+            math.max((dimensions.z or 1)*math.abs(scale.z or 1)*0.5,0.001))
+    else
+        local lengthValue=math.max((dimensions.length or 1)*math.abs(scale.y or 1),0.001)
+        local center={x=(startPoint.x+finishPoint.x)*0.5,y=(startPoint.y+finishPoint.y)*0.5,
+            z=(startPoint.z+finishPoint.z)*0.5}
+        local halfAxis=lengthValue*0.5
+        local a={x=center.x-axis.x*halfAxis,y=center.y-axis.y*halfAxis,z=center.z-axis.z*halfAxis}
+        local b={x=center.x+axis.x*halfAxis,y=center.y+axis.y*halfAxis,z=center.z+axis.z*halfAxis}
+        addCylinderFaces(points,a,b,axis,radius)
+        if collider.shape=='capsule' then
+            addSphereFaces(points,a,radius)
+            addSphereFaces(points,b,radius)
+        end
+    end
+    return points
+end
+
+local visualGeneration=0
+
+local function createVisual(collider,bones)
+    local points=visualPoints(collider,bones)
+    if not points or #points==0 then return nil end
+    visualGeneration=visualGeneration+1
+    local object=shape:new('3d',0,0,0)
+    if not object:create(points,nil,'rig_physics_collider_'..visualGeneration) then
+        pcall(function() object:destroy() end)
+        return nil
+    end
+    object:setPos(0,0,0)
+    object.alwaysRender=true
+    return object
+end
+
+function M.destroyVisuals(authoring)
+    if not authoring or not authoring.visuals then return end
+    for _, visual in pairs(authoring.visuals) do
+        if visual.object then pcall(function() visual.object:destroy() end) end
+    end
+    authoring.visuals={}
+end
+
+function M.rebuildVisuals(authoring, bones)
+    if not authoring or not authoring.data then return end
+    M.destroyVisuals(authoring)
+    authoring.visuals={}
+    for _, collider in ipairs(authoring.data.colliders) do
+        if collider.enabled ~= false then
+            local object=createVisual(collider,bones or {})
+            if object then authoring.visuals[collider.id]={object=object,collider=collider} end
+        end
+    end
+end
+
+function M.setVisualVisibility(authoring, visible)
+    if not authoring or not authoring.visuals then return end
+    for id, visual in pairs(authoring.visuals) do
+        local selected=id==authoring.selectedId
+        visual.object.visible=visible==true
+        visual.object.alwaysOnTop=authoring.alwaysOnTop==true
+        visual.object.alwaysOnTopPriority=2
+        visual.object:setColor(selected and 0.1 or 1,selected and 0.85 or 0.55,
+            selected and 1 or 0.1,selected and 0.48 or 0.28)
     end
 end
 

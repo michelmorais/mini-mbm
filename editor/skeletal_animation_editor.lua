@@ -349,6 +349,7 @@ function swlLoadRigPhysics(path)
     end
     tRigPhysicsEditor.reset(state.rigPhysics, data, path)
     state.rigPhysics.loadError = loadError
+    state.rigPhysics.visualsDirty = true
 end
 
 function swlSaveRigPhysics(path)
@@ -376,6 +377,7 @@ function swlMutateRigPhysics(descriptionKey, operation)
     if not ok then return false, result end
     authoring.undo[#authoring.undo + 1] = {data=before, descriptionKey=descriptionKey}
     authoring.redo = {}
+    authoring.visualsDirty = true
     return true, result
 end
 
@@ -384,6 +386,7 @@ function swlRestoreRigPhysicsSnapshot(snapshot)
     state.rigPhysics.data = tRigPhysics.copy(snapshot.data)
     state.rigPhysics.draftSignature = nil
     state.rigPhysics.dirty = true
+    state.rigPhysics.visualsDirty = true
     return true
 end
 
@@ -1478,6 +1481,7 @@ function applyWorkspaceVisibility()
         end
     end
     updateSkeletonVisibility()
+    tRigPhysicsEditor.setVisualVisibility(state.rigPhysics,state.workspace=='rig_physics')
 end
 
 local function setWorkspace(workspace)
@@ -11729,6 +11733,10 @@ local function showPanel()
             end
             if openWorkspaceNode('rig_physics',tLang.L('swl_rig_physics_workspace'),
                     '##swlRigPhysicsWorkspace') then
+                if state.rigPhysics.visualsDirty then
+                    tRigPhysicsEditor.rebuildVisuals(state.rigPhysics,getBones())
+                    state.rigPhysics.visualsDirty=false
+                end
                 if state.rigPhysics.loadError then
                     tImGui.TextColored({r=1,g=0.35,b=0.25,a=1},
                         string.format(tLang.L('swl_rig_physics_load_failed_fmt'),
@@ -11736,11 +11744,17 @@ local function showPanel()
                 end
                 tRigPhysicsEditor.draw(state.rigPhysics, getBones(), tImGui, tLang, {
                     mutate=swlMutateRigPhysics,
+                    commitLive=function(liveEdit)
+                        state.rigPhysics.undo[#state.rigPhysics.undo+1]={
+                            data=liveEdit.before,descriptionKey=liveEdit.descriptionKey}
+                        state.rigPhysics.redo={}
+                    end,
                     undo=function() return swlUndoRigPhysics() end,
                     redo=function() return swlRedoRigPhysics() end,
                     canUndo=#state.rigPhysics.undo > 0,
                     canRedo=#state.rigPhysics.redo > 0,
                 })
+                tRigPhysicsEditor.setVisualVisibility(state.rigPhysics,true)
                 tImGui.TreePop()
             end
             if openWorkspaceNode('subset_bone',tLang.L('swl_subset_bone_workspace'),
@@ -12048,6 +12062,7 @@ function onEndScene()
     destroyObject(state.animationImport.sourceMesh)
     clearPaintVisuals()
     destroySkeletonVisuals()
+    tRigPhysicsEditor.destroyVisuals(state.rigPhysics)
     clearRollback()
 end
 

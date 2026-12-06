@@ -163,7 +163,9 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 - [x] carregar/gravar o protótipo em sidecar junto com o editor esquelético;
 - [x] criar, atualizar, remover e desfazer colliders simples ligados a um ou dois bones;
 - [x] selecionar o bone pelo viewport, destacá-lo e sincronizar `Start bone`/`End bone` (`Shift` + clique);
-- [ ] visualizar a geometria dos colliders no viewport;
+- [x] visualizar faces translúcidas dos colliders no viewport, com `alwaysOnTop` habilitado por padrão;
+- [x] sugerir raio, comprimento e dimensões automaticamente ao trocar os bones, com opção de ajuste manual;
+- [x] editar dimensões com `DragFloat` e atualizar o collider selecionado em tempo real, consolidando o undo ao terminar o arraste;
 - [ ] estender a autoria para partes articuladas e sockets;
 - testar conversão de segmentos 3D para formas 2D;
 - não alterar ainda o formato MSH.
