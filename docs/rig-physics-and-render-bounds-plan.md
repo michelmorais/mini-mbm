@@ -1,6 +1,8 @@
 # Plano de física vinculada a rig e limites de renderização
 
-Status: **estudo arquitetural e plano de evolução; nenhuma parte deste plano está implementada como contrato de runtime**.
+Status: **estudo arquitetural e plano de evolução; o contrato de runtime ainda não está implementado**.
+
+O primeiro protótipo editor-side da Fase 0 foi iniciado em [`rig_physics_model.lua`](../editor/rig_physics_model.lua). Ele valida definições backend-neutral e ainda não altera o runtime, o formato MSH ou o comportamento do frustum.
 
 ## 1. Decisão principal
 
@@ -156,7 +158,7 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 
 ### Fase 0 - protótipo de dados
 
-- definir o modelo Lua de `PHYSICS_RIG`;
+- definir o modelo Lua de `PHYSICS_RIG` (protótipo inicial em `editor/rig_physics_model.lua`);
 - usar IDs de bones, partes e sockets;
 - visualizar colliders no editor esquelético e articulado;
 - testar conversão de segmentos 3D para formas 2D;
