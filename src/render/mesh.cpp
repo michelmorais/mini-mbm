@@ -104,6 +104,7 @@ namespace mbm
     
     void MESH::release()
     {
+        this->clearRenderBounds();
         this->detachSkeletalPoseSharingSource();
         this->detachSkeletalPoseSharingFollowers();
         this->facialState.reset();
@@ -208,6 +209,12 @@ namespace mbm
         if (result != MeshLoadFinishResult::OK)
             return false;
         this->setInternalFileName(fileName);
+        VEC3 renderBoundsMin;
+        VEC3 renderBoundsMax;
+        if (this->mesh->getRenderBounds(renderBoundsMin, renderBoundsMax))
+            this->setRenderBounds(renderBoundsMin, renderBoundsMax);
+        else
+            this->clearRenderBounds();
         this->restartAnimation();
         this->startAutoplayAnimation();
         this->updateAABB();

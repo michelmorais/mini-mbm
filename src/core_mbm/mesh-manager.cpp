@@ -11339,6 +11339,15 @@ namespace mbm
         return this->impl->infoPhysics;
     }
 
+    bool MESH_MBM::getRenderBounds(VEC3 &localMin, VEC3 &localMax) const noexcept
+    {
+        if (!this->impl->hasRenderBounds)
+            return false;
+        localMin = this->impl->renderBoundsMin;
+        localMax = this->impl->renderBoundsMax;
+        return true;
+    }
+
     void MESH_MBM::resetPhysicsInfo()
     {
         this->impl->infoPhysics.release();
@@ -11484,6 +11493,9 @@ namespace mbm
             delete[] impl->buffer;
         impl->buffer = nullptr;
         this->impl->infoPhysics.release();
+        this->impl->renderBoundsMin = VEC3(0, 0, 0);
+        this->impl->renderBoundsMax = VEC3(0, 0, 0);
+        this->impl->hasRenderBounds = false;
         this->impl->infoAnimation.release();
         impl->autoplayAnimation = util::AUTOPLAY_ANIMATION_V11();
         impl->articulatedParts.clear();
@@ -14502,6 +14514,9 @@ namespace mbm
         impl->buffer          = nullptr;
         impl->extraInfo       = nullptr;
         impl->totalFramesMesh = 0;
+        impl->renderBoundsMin = VEC3(0, 0, 0);
+        impl->renderBoundsMax = VEC3(0, 0, 0);
+        impl->hasRenderBounds = false;
 
         impl->coordTexFrame_0     = nullptr;
         impl->sizeCoordTexFrame_0 = 0;
@@ -14667,6 +14682,36 @@ namespace mbm
     bool MESH_MBM::finishLoadFromIntermediate(MESH_LOAD_INTERMEDIATE_V11 &in, const char *fileNamePath)
     {
         this->release();
+        const bool hasAnimatedGeometry = in.canonicalSkeleton.skeletonId != 0 ||
+            in.canonicalWeights.skeletonId != 0 || !in.articulatedParts.empty() || in.facialAsset.meshId != 0;
+        if (!hasAnimatedGeometry)
+        {
+            VEC3 localMin(FLT_MAX, FLT_MAX, FLT_MAX);
+            VEC3 localMax(-FLT_MAX, -FLT_MAX, -FLT_MAX);
+            bool hasVertex = false;
+            for (const IntermediateFrameV11 &frame : in.frames)
+            {
+                if (!frame.position || frame.vertexCount == 0)
+                    continue;
+                for (uint32_t vertex = 0; vertex < frame.vertexCount; ++vertex)
+                {
+                    const VEC3 &position = frame.position[vertex];
+                    localMin.x = std::min(localMin.x, position.x);
+                    localMin.y = std::min(localMin.y, position.y);
+                    localMin.z = std::min(localMin.z, position.z);
+                    localMax.x = std::max(localMax.x, position.x);
+                    localMax.y = std::max(localMax.y, position.y);
+                    localMax.z = std::max(localMax.z, position.z);
+                    hasVertex = true;
+                }
+            }
+            if (hasVertex)
+            {
+                impl->renderBoundsMin = localMin;
+                impl->renderBoundsMax = localMax;
+                impl->hasRenderBounds = true;
+            }
+        }
         impl->fileName       = fileNamePath;
         impl->typeMe         = in.typeMe;
         impl->material       = in.material;

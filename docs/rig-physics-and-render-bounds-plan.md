@@ -173,10 +173,15 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 
 ### Fase 1 - limites de renderização
 
-- introduzir uma fonte explícita de `RENDER_BOUNDS`;
-- preservar o fallback para `INFO_PHYSICS`;
+- [x] introduzir uma fonte explícita de `RENDER_BOUNDS` local, calculada da geometria estática disponível;
+- [x] preservar o fallback para `INFO_PHYSICS` quando não houver bounds explícitos;
 - adicionar validade, origem e invalidação de cache;
 - verificar que poses animadas nunca são ocultadas por bounds antigos.
+
+Nesta primeira entrega, meshes estáticas recebem bounds geométricos explícitos no carregamento.
+Meshes esqueléticas, articuladas e faciais permanecem deliberadamente no caminho de
+`INFO_PHYSICS` até existir um envelope ou cache dependente da pose; isso evita usar um bounds de
+bind pose como se fosse seguro para toda a animação.
 
 ### Fase 2 - runtime de colliders dirigidos por pose
 

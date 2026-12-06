@@ -867,6 +867,10 @@ namespace mbm
         API_IMPL const char *getFilenameMesh() const;
         API_IMPL INFO_PHYSICS &getPhysicsInfo() noexcept;
         API_IMPL const INFO_PHYSICS &getPhysicsInfo() const noexcept;
+        // Returns explicit local-space geometry bounds when this asset has a safe static source.
+        // Rigged, articulated and facial assets deliberately return false until pose-aware bounds
+        // are available; callers must then retain their INFO_PHYSICS fallback.
+        API_IMPL bool getRenderBounds(VEC3 &localMin, VEC3 &localMax) const noexcept;
         API_IMPL void resetPhysicsInfo();
         API_IMPL void appendPhysicsCube(CUBE *cube) noexcept;
         API_IMPL void appendPhysicsSphere(SPHERE *sphere) noexcept;

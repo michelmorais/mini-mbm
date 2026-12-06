@@ -104,6 +104,9 @@ namespace mbm
         VEC3 angleDefault_deprecated;
         util::MATERIAL material;
         INFO_PHYSICS infoPhysics;
+        VEC3 renderBoundsMin;
+        VEC3 renderBoundsMax;
+        bool hasRenderBounds;
         util::INFO_ANIMATION infoAnimation;
         util::AUTOPLAY_ANIMATION_V11 autoplayAnimation;
         util::INFO_DRAW_MODE info_mode;
