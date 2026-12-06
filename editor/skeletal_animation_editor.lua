@@ -32,6 +32,8 @@ tSkeletalVisual = require "skeletal_animation_visual"
 tWeightProfiles = require "skeletal_weight_profiles"
 tSocketAuthoring = require "skeletal_socket_authoring"
 tArticulatedConversion = require "skeletal_articulated_conversion"
+tRigPhysics = require "rig_physics_model"
+tRigPhysicsEditor = require "skeletal_rig_physics_editor"
 
 local function getTemporaryMeshPath()
     return tUtil.getTemporaryFilePath('.msh')
@@ -190,6 +192,7 @@ local state = {
         isolateCut=false,
         confirmed=false,highlightEnabled=true,highlight=nil,highlightMesh=nil,
         highlightSubset=nil,cachedMesh=nil,cachedSubset=nil,metrics=nil,subsetLabels=nil},
+    rigPhysics = tRigPhysicsEditor.newState(),
     modified = false,
     showAdvancedDiagnostics = false,
     boneIndex = 1,
@@ -274,6 +277,7 @@ local function shouldShowSkeleton()
     return state.workspace=='bind' or state.workspace=='bone_editor' or
         state.workspace=='armature_template' or state.workspace=='animation' or
         state.workspace=='articulated_conversion' or state.workspace=='subset_bone' or
+        state.workspace=='rig_physics' or
         (state.workspace=='runtime' and state.skeletalPreview.playing and
             state.skeletalPreview.layerMaskShowSkeleton) or
         (state.workspace=='paint' and state.paint.showSkeleton and
@@ -329,6 +333,80 @@ end
 
 local function fileDir(path)
     return path and path:match('^(.*)[/\\]') or nil
+end
+
+-- These prefixed helpers are deliberately global: this editor is at Lua 5.4's 200-local
+-- ceiling, and extracting sidecar I/O into named editor callbacks avoids adding top-level locals.
+function swlLoadRigPhysics(path)
+    local sidecar = tRigPhysics.sidecarPath(path)
+    local data = tRigPhysics.new()
+    local loadError = nil
+    local file = io.open(sidecar, 'r')
+    if file then
+        file:close()
+        local loaded, err = tRigPhysics.loadFile(sidecar)
+        if loaded then data = loaded else loadError = err end
+    end
+    tRigPhysicsEditor.reset(state.rigPhysics, data, path)
+    state.rigPhysics.loadError = loadError
+end
+
+function swlSaveRigPhysics(path)
+    if not state.rigPhysics or not state.rigPhysics.data then return true end
+    local sidecar = tRigPhysics.sidecarPath(path)
+    if not state.rigPhysics.dirty and state.rigPhysics.meshPath == path then return true end
+    local ok, saved, errorMessage = safeCall(function()
+        return tRigPhysics.saveFile(sidecar, state.rigPhysics.data)
+    end)
+    if not ok or not saved then
+        setStatus(string.format(tLang.L('swl_rig_physics_save_failed_fmt'),
+            tostring(errorMessage or sidecar)), true)
+        return false
+    end
+    state.rigPhysics.meshPath = path
+    state.rigPhysics.dirty = false
+    state.rigPhysics.loadError = nil
+    return true
+end
+
+function swlMutateRigPhysics(descriptionKey, operation)
+    local authoring = state.rigPhysics
+    local before = tRigPhysics.copy(authoring.data)
+    local ok, result = safeCall(operation)
+    if not ok then return false, result end
+    authoring.undo[#authoring.undo + 1] = {data=before, descriptionKey=descriptionKey}
+    authoring.redo = {}
+    return true, result
+end
+
+function swlRestoreRigPhysicsSnapshot(snapshot)
+    if not snapshot or not snapshot.data then return false end
+    state.rigPhysics.data = tRigPhysics.copy(snapshot.data)
+    state.rigPhysics.draftSignature = nil
+    state.rigPhysics.dirty = true
+    return true
+end
+
+function swlUndoRigPhysics()
+    local authoring = state.rigPhysics
+    local entry = table.remove(authoring.undo)
+    if not entry then return false end
+    authoring.redo[#authoring.redo + 1] = {data=tRigPhysics.copy(authoring.data),
+        descriptionKey=entry.descriptionKey}
+    swlRestoreRigPhysicsSnapshot(entry)
+    showHistoryFeedback(tLang.L('swl_rig_physics_undo'))
+    return true
+end
+
+function swlRedoRigPhysics()
+    local authoring = state.rigPhysics
+    local entry = table.remove(authoring.redo)
+    if not entry then return false end
+    authoring.undo[#authoring.undo + 1] = {data=tRigPhysics.copy(authoring.data),
+        descriptionKey=entry.descriptionKey}
+    swlRestoreRigPhysicsSnapshot(entry)
+    showHistoryFeedback(tLang.L('swl_rig_physics_redo'))
+    return true
 end
 
 local function destroyObject(object)
@@ -3922,6 +4000,7 @@ local function loadMesh(path)
     state.facialTargetCount=okFacial and (tonumber(totalFacial) or 0) or 0
     state.meshVisible = true
     state.info = meshDebug:getInfo(path)
+    swlLoadRigPhysics(path)
     refreshBindReport()
     state.modified = false
     state.bindRenameBoneId=nil
@@ -6688,6 +6767,7 @@ local function saveTo(path)
     end
     if state.meshD:save(path, false, false) then
         state.fileName = path
+        if not swlSaveRigPhysics(path) then return false end
         state.modified = false
         rebuildPreview()
         -- Loading a preview mesh can honor the asset's autoplay flag. The skeletal
@@ -11642,6 +11722,22 @@ local function showPanel()
             if openWorkspaceNode('bone_editor',tLang.L('swl_bone_editor_workspace'),
                     '##swlBoneEditorWorkspace') then
                 showBoneEditor()
+                tImGui.TreePop()
+            end
+            if openWorkspaceNode('rig_physics',tLang.L('swl_rig_physics_workspace'),
+                    '##swlRigPhysicsWorkspace') then
+                if state.rigPhysics.loadError then
+                    tImGui.TextColored({r=1,g=0.35,b=0.25,a=1},
+                        string.format(tLang.L('swl_rig_physics_load_failed_fmt'),
+                            tostring(state.rigPhysics.loadError)))
+                end
+                tRigPhysicsEditor.draw(state.rigPhysics, getBones(), tImGui, tLang, {
+                    mutate=swlMutateRigPhysics,
+                    undo=function() return swlUndoRigPhysics() end,
+                    redo=function() return swlRedoRigPhysics() end,
+                    canUndo=#state.rigPhysics.undo > 0,
+                    canRedo=#state.rigPhysics.redo > 0,
+                })
                 tImGui.TreePop()
             end
             if openWorkspaceNode('subset_bone',tLang.L('swl_subset_bone_workspace'),

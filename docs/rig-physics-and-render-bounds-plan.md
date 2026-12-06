@@ -2,7 +2,7 @@
 
 Status: **estudo arquitetural e plano de evolução; o contrato de runtime ainda não está implementado**.
 
-O primeiro protótipo editor-side da Fase 0 foi iniciado em [`rig_physics_model.lua`](../editor/rig_physics_model.lua). Ele valida definições backend-neutral e ainda não altera o runtime, o formato MSH ou o comportamento do frustum.
+O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral, carrega/grava o sidecar `.rigphysics.lua` e ainda não altera o runtime, o formato MSH ou o comportamento do frustum.
 
 ## 1. Decisão principal
 
@@ -158,9 +158,12 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 
 ### Fase 0 - protótipo de dados
 
-- definir o modelo Lua de `PHYSICS_RIG` (protótipo inicial em `editor/rig_physics_model.lua`);
-- usar IDs de bones, partes e sockets;
-- visualizar colliders no editor esquelético e articulado;
+- [x] definir o modelo Lua de `PHYSICS_RIG` (protótipo inicial em `editor/rig_physics_model.lua`);
+- [x] usar IDs estáveis de bones no primeiro worktree;
+- [x] carregar/gravar o protótipo em sidecar junto com o editor esquelético;
+- [x] criar, atualizar, remover e desfazer colliders simples ligados a um ou dois bones;
+- [ ] visualizar a geometria dos colliders no viewport;
+- [ ] estender a autoria para partes articuladas e sockets;
 - testar conversão de segmentos 3D para formas 2D;
 - não alterar ainda o formato MSH.
 
