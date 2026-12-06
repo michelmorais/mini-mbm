@@ -168,7 +168,7 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 - [x] editar dimensões com `DragFloat` e atualizar o collider selecionado em tempo real, consolidando o undo ao terminar o arraste;
 - [x] permitir visualizar a última pose autoral disponível e aplicar o offset local ao referencial do bone;
 - [x] estender a autoria para partes articuladas e sockets, usando o subset/pivô da parte e a transformação de bind do socket;
-- testar conversão de segmentos 3D para formas 2D;
+- [x] testar conversão de segmentos 3D para formas 2D, com preview de círculos, caixas e cápsulas compostas para XY/XZ;
 - não alterar ainda o formato MSH.
 
 ### Fase 1 - limites de renderização

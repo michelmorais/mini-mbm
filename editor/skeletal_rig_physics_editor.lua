@@ -27,11 +27,13 @@
 
 local M = {}
 local model = require 'rig_physics_model'
+local projection = require 'rig_physics_projection'
 
 local SHAPES = {'cube', 'sphere', 'capsule', 'cylinder'}
 local MOTION_MODES = {'follow_pose', 'kinematic', 'dynamic'}
 local PROJECTIONS = {'none', 'xy', 'xz'}
 local TARGET_KINDS = {'bone', 'part', 'socket'}
+local getProjectionPreview
 
 local function targetList(targets, kind)
     if targets and targets.bones then
@@ -315,7 +317,9 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     imgui.PopItemWidth()
     if changed and selected then
         finishLiveEdit(authoring, callbacks)
-        authoring.selectedId = selected == 1 and nil or authoring.data.colliders[selected - 1].id
+        local colliderIndex=tonumber(selected) and math.tointeger(selected-1) or nil
+        local collider=colliderIndex and authoring.data.colliders[colliderIndex] or nil
+        authoring.selectedId = selected == 1 and nil or collider and collider.id or nil
         authoring.draftSignature = nil
         syncDraft(authoring, targets)
         authoring.viewportBoneIndex = authoring.draft.targetIndex
@@ -335,7 +339,7 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         lang.L('swl_rig_physics_target_socket')}
     local kindChanged, kindIndex = imgui.Combo(lang.L('swl_rig_physics_target_kind') ..
         '##rigPhysicsTargetKind',optionIndex(TARGET_KINDS,draft.targetKind),kindNames,-1)
-    if kindChanged and kindIndex then
+    if kindChanged and TARGET_KINDS[kindIndex] then
         finishLiveEdit(authoring,callbacks)
         draft.targetKind=TARGET_KINDS[kindIndex]
         draft.targetIndex=1; draft.targetEndIndex=0; draft.useEnd=false; draft.autoSize=true
@@ -351,7 +355,7 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     local targetChanged, target = imgui.Combo(lang.L('swl_rig_physics_target') .. '##rigPhysicsTarget',
         math.max(1, math.min(draft.targetIndex, #targetOptions)), targetOptions, -1)
     imgui.PopItemWidth()
-    if targetChanged and target then
+    if targetChanged and targetOptionsList[target] then
         draft.targetIndex = target
         draft.unresolvedTarget=false
         draft.autoSize = true
@@ -375,7 +379,7 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
             math.max(1, math.min(draft.targetEndIndex > 0 and draft.targetEndIndex or draft.targetIndex, #targetOptions)),
             targetOptions, -1)
         imgui.PopItemWidth()
-        if endChanged and targetEnd then
+        if endChanged and targetOptionsList[targetEnd] then
             draft.targetEndIndex = targetEnd
             draft.unresolvedTarget=false
             draft.autoSize = true
@@ -392,7 +396,7 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     local shapeChanged, shape = imgui.Combo(lang.L('swl_rig_physics_shape') .. '##rigPhysicsShape',
         optionIndex(SHAPES, draft.shape), shapeNames, -1)
     imgui.PopItemWidth()
-    if shapeChanged and shape then
+    if shapeChanged and SHAPES[shape] then
         draft.shape = SHAPES[shape]
         draft.autoSize = true
         suggestDimensions(draft, targets)
@@ -460,19 +464,30 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     local motionChanged, motion = imgui.Combo(lang.L('swl_rig_physics_motion') .. '##rigPhysicsMotion',
         optionIndex(MOTION_MODES, draft.motion), motionNames, -1)
     imgui.PopItemWidth()
-    if motionChanged and motion then draft.motion = MOTION_MODES[motion] end
+    if motionChanged and MOTION_MODES[motion] then draft.motion = MOTION_MODES[motion] end
     local projectionNames = projectionOptions(lang)
     imgui.PushItemWidth(280)
-    local projectionChanged, projection = imgui.Combo(
+    local projectionChanged, projectionIndex = imgui.Combo(
         lang.L('swl_rig_physics_projection') .. '##rigPhysicsProjection',
         optionIndex(PROJECTIONS, draft.projection), projectionNames, -1)
     imgui.PopItemWidth()
-    if projectionChanged and projection then draft.projection = PROJECTIONS[projection] end
+    if projectionChanged and PROJECTIONS[projectionIndex] then
+        draft.projection = PROJECTIONS[projectionIndex]
+        applyLiveDefinition(authoring,targets,callbacks)
+        finishLiveEdit(authoring,callbacks)
+    end
     draft.sensor = imgui.Checkbox(lang.L('swl_rig_physics_sensor') .. '##rigPhysicsSensor', draft.sensor)
     authoring.alwaysOnTop = imgui.Checkbox(lang.L('swl_rig_physics_always_on_top') ..
         '##rigPhysicsAlwaysOnTop', authoring.alwaysOnTop)
 
     local definition, definitionError = makeDefinition(draft, targets)
+    if definition and draft.projection ~= 'none' and getProjectionPreview then
+        local preview=getProjectionPreview(definition,targets)
+        if preview then
+            imgui.TextDisabled(string.format(lang.L('swl_rig_physics_projection_preview'),
+                string.upper(draft.projection),projection.format(preview)))
+        end
+    end
     if definition then
         local editing = authoring.selectedId ~= nil
         if not editing and imgui.Button(lang.L('swl_rig_physics_add') .. '##rigPhysicsCommit') then
@@ -594,6 +609,21 @@ local function offsetPoint(center, right, axis, forward, x, y, z)
     return {x=center.x + right.x * x + axis.x * y + forward.x * z,
         y=center.y + right.y * x + axis.y * y + forward.y * z,
         z=center.z + right.z * x + axis.z * y + forward.z * z}
+end
+
+getProjectionPreview=function(definition,targets)
+    local startPoint,finishPoint,axis=colliderAxis(definition,targets)
+    if not startPoint then return nil end
+    local right,forward=basis(axis)
+    if not right or not forward then return nil end
+    local offset=definition.offset or {x=0,y=0,z=0}
+    local offsetWorld=offsetPoint({x=0,y=0,z=0},right,axis,forward,
+        offset.x or 0,offset.y or 0,offset.z or 0)
+    startPoint={x=startPoint.x+offsetWorld.x,y=startPoint.y+offsetWorld.y,
+        z=startPoint.z+offsetWorld.z}
+    finishPoint={x=finishPoint.x+offsetWorld.x,y=finishPoint.y+offsetWorld.y,
+        z=finishPoint.z+offsetWorld.z}
+    return projection.fromSegment(definition,startPoint,finishPoint)
 end
 
 local function addCircle(points, center, right, axis, forward, radius, segments)
