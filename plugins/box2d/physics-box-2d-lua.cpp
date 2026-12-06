@@ -49,6 +49,27 @@ namespace mbm
     int onGetJointLua(lua_State *lua, b2Joint *joint);
     PHYSICS_BOX2D *getBox2dFromRawTable(lua_State *lua, const int rawi, const int indexTable);
 
+    static bool pushWeakRenderTable(lua_State *lua, USER_DATA_RENDER_LUA *userData)
+    {
+        if (userData == nullptr)
+            return false;
+        userData->pushWeakTableLua(lua);
+        if (lua_istable(lua, -1))
+            return true;
+        lua_pop(lua, 1);
+        return false;
+    }
+
+    static bool pushWeakRenderTables(lua_State *lua, USER_DATA_RENDER_LUA *userData1, USER_DATA_RENDER_LUA *userData2)
+    {
+        if (!pushWeakRenderTable(lua, userData1))
+            return false;
+        if (pushWeakRenderTable(lua, userData2))
+            return true;
+        lua_pop(lua, 1);
+        return false;
+    }
+
     struct USER_DATA_PHYSICS_2D : public REF_FUNCTION_LUA
     {
         int ref_BeginContact;
@@ -99,18 +120,11 @@ namespace mbm
 
     void lua_box2d_onBox2dDestroyBodyFromList(RENDERIZABLE* ptr)
     {
-        DEVICE * device = DEVICE::getInstance();
-        auto *userScene = static_cast<USER_DATA_SCENE_LUA *>(device->getScene()->getUserData());
-        lua_State * lua = userScene->lua;
-        auto *userData  = static_cast<USER_DATA_RENDER_LUA *>(ptr->getUserData());
-        //if we have animation callback we dont want to take off the reference
-        if (userData->ref_CallBackAnimation == LUA_NOREF &&
-            userData->ref_CallBackTouchDown == LUA_NOREF &&
-            userData->ref_CallBackEffectShader == LUA_NOREF)
-        {
-            userData->unrefAllTableLua(lua);
-        }
-        userData->extra = nullptr;
+        if (ptr == nullptr)
+            return;
+        auto *userData = static_cast<USER_DATA_RENDER_LUA *>(ptr->getUserData());
+        if (userData)
+            userData->extra = nullptr;
     }
 
     int onSetGravityBox2d(lua_State *lua)
@@ -183,7 +197,7 @@ namespace mbm
         }
         else
         {
-            userData->refTableLua(lua, 2, &userData->ref_MeAsTable);
+            userData->refWeakTableLua(lua, 2);
             userData->extra = info;
             lua_pushboolean(lua, 1);
         }
@@ -267,7 +281,7 @@ namespace mbm
         }
         else
         {
-            userData->refTableLua(lua, 2, &userData->ref_MeAsTable);
+            userData->refWeakTableLua(lua, 2);
             userData->extra = info;
             lua_pushboolean(lua, 1);
         }
@@ -316,7 +330,7 @@ namespace mbm
         }
         else
         {
-            userData->refTableLua(lua, 2, &userData->ref_MeAsTable);
+            userData->refWeakTableLua(lua, 2);
             userData->extra = info;
             lua_pushboolean(lua, 1);
         }
@@ -362,7 +376,7 @@ namespace mbm
         }
         else
         {
-            userData->refTableLua(lua, 2, &userData->ref_MeAsTable);
+            userData->refWeakTableLua(lua, 2);
             userData->extra = info;
             lua_pushboolean(lua, 1);
         }
@@ -1211,9 +1225,8 @@ namespace mbm
                 lua_State * lua              = user_data_box2d.lua;
                 const float scale            = p_box2d->getScale();
                 lua_rawgeti(lua, LUA_REGISTRYINDEX, user_data_box2d.ref_CallBack);
-                if (userData->ref_MeAsTable != LUA_NOREF && lua_isfunction(lua, -1))
+                if (lua_isfunction(lua, -1) && pushWeakRenderTable(lua, userData))
                 {
-                    lua_rawgeti(lua, LUA_REGISTRYINDEX, userData->ref_MeAsTable);
                     lua_pushnumber(lua, point.x * scale);
                     lua_pushnumber(lua, point.y * scale);
                     lua_pushnumber(lua, normal.x);
@@ -1230,6 +1243,10 @@ namespace mbm
                         fraction = lua_tonumber(lua, -1);
                         return fraction;
                     }
+                }
+                else
+                {
+                    lua_pop(lua, 1);
                 }
             }
             return fraction;
@@ -1288,9 +1305,8 @@ namespace mbm
                 auto * userData              = static_cast<USER_DATA_RENDER_LUA *>(info->ptr->getUserData());
                 lua_State * lua              = user_data_box2d.lua;
                 lua_rawgeti(lua, LUA_REGISTRYINDEX, user_data_box2d.ref_CallBack);
-                if (userData->ref_MeAsTable != LUA_NOREF && lua_isfunction(lua, -1))
+                if (lua_isfunction(lua, -1) && pushWeakRenderTable(lua, userData))
                 {
-                    lua_rawgeti(lua, LUA_REGISTRYINDEX, userData->ref_MeAsTable);
                     if (lua_pcall(lua, 1, 1, 0))
                     {
                         lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
@@ -1302,6 +1318,10 @@ namespace mbm
                         const bool ret = lua_toboolean(lua, -1);
                         return ret;
                     }
+                }
+                else
+                {
+                    lua_pop(lua, 1);
                 }
             }
             return false;
@@ -1944,14 +1964,13 @@ namespace mbm
                     if (uData->ref_BeginContact != LUA_NOREF)
                     {
                         lua_rawgeti(lua, LUA_REGISTRYINDEX, uData->ref_BeginContact);
-                        if (userData1->ref_MeAsTable != LUA_NOREF && userData2->ref_MeAsTable != LUA_NOREF &&
-                            lua_isfunction(lua, -1))
+                        if (lua_isfunction(lua, -1) && pushWeakRenderTables(lua, userData1, userData2))
                         {
-                            lua_rawgeti(lua, LUA_REGISTRYINDEX, userData1->ref_MeAsTable);
-                            lua_rawgeti(lua, LUA_REGISTRYINDEX, userData2->ref_MeAsTable);
                             if (lua_pcall(lua, 2, 0, 0))
                                 lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
                         }
+                        else
+                            lua_pop(lua, 1);
                     }
                 }
                 break;
@@ -1960,14 +1979,13 @@ namespace mbm
                     if (uData->ref_EndContact != LUA_NOREF)
                     {
                         lua_rawgeti(lua, LUA_REGISTRYINDEX, uData->ref_EndContact);
-                        if (userData1->ref_MeAsTable != LUA_NOREF && userData2->ref_MeAsTable != LUA_NOREF &&
-                            lua_isfunction(lua, -1))
+                        if (lua_isfunction(lua, -1) && pushWeakRenderTables(lua, userData1, userData2))
                         {
-                            lua_rawgeti(lua, LUA_REGISTRYINDEX, userData1->ref_MeAsTable);
-                            lua_rawgeti(lua, LUA_REGISTRYINDEX, userData2->ref_MeAsTable);
                             if (lua_pcall(lua, 2, 0, 0))
                                 lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
                         }
+                        else
+                            lua_pop(lua, 1);
                     }
                 }
                 break;
@@ -1977,8 +1995,7 @@ namespace mbm
                     {
                         lua_settop(lua,0);
                         lua_rawgeti(lua, LUA_REGISTRYINDEX, uData->ref_PreSolve);
-                        if (userData1->ref_MeAsTable != LUA_NOREF && userData2->ref_MeAsTable != LUA_NOREF &&
-                            lua_isfunction(lua, -1))
+                        if (lua_isfunction(lua, -1) && pushWeakRenderTables(lua, userData1, userData2))
                         { /*
                           tManifold = {
                                         type         = 'circles' or 'face_a' or 'face_b',
@@ -1998,8 +2015,6 @@ namespace mbm
                                                          },
                                         }
                           */
-                            lua_rawgeti(lua, LUA_REGISTRYINDEX, userData1->ref_MeAsTable);
-                            lua_rawgeti(lua, LUA_REGISTRYINDEX, userData2->ref_MeAsTable);
                             push_manifold(lua,oldManifold);
                             /*
                             **********************************
@@ -2014,6 +2029,8 @@ namespace mbm
                             if (lua_pcall(lua, 3, 0, 0))
                                 lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
                         }
+                        else
+                            lua_pop(lua, 1);
                     }
                 }
                 break;
@@ -2022,11 +2039,8 @@ namespace mbm
                     if (uData->ref_PostSolve != LUA_NOREF)
                     {
                         lua_rawgeti(lua, LUA_REGISTRYINDEX, uData->ref_PostSolve);
-                        if (userData1->ref_MeAsTable != LUA_NOREF && userData2->ref_MeAsTable != LUA_NOREF && lua_isfunction(lua, -1))
+                        if (lua_isfunction(lua, -1) && pushWeakRenderTables(lua, userData1, userData2))
                         { // tImpulse = { count  = 0,normalImpulses  = {[1] = 0, [2] = 0},tangentImpulses = {[1] = 0, [2] = 0}}
-                            lua_rawgeti(lua, LUA_REGISTRYINDEX, userData1->ref_MeAsTable);
-                            lua_rawgeti(lua, LUA_REGISTRYINDEX, userData2->ref_MeAsTable);
-
                             // table impulse
                             lua_newtable(lua);
                             // impulse->count
@@ -2055,6 +2069,8 @@ namespace mbm
                             if (lua_pcall(lua, 3, 0, 0))
                                 lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
                         }
+                        else
+                            lua_pop(lua, 1);
                     }
                 }
                 break;

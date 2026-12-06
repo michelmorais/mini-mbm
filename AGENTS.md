@@ -251,6 +251,7 @@ All plugins link against `plugin-helper`. It provides:
   - `plugin_register_factory(lua, global_name, metatable_name, luaL_Reg*)` — one-liner for the `luaL_newmetatable → luaL_setfuncs → lua_setglobal → lua_settop` factory pattern
   - `plugin_check_userdata(lua, rawi, indexTable, plugin_id, type_name)` — extracts and validates a `PLUGIN_IDENTIFIER`-stamped userdata; `luaL_error` on mismatch
   - `getMainLuaState(lua)` — returns the main Lua thread for plugin state that outlives the current binding call; preserves the Lua stack
+  - `REF_FUNCTION_LUA::refWeakTableLua()` / `pushWeakTableLua()` — retain and retrieve a Lua owner table without preventing its GC; use for callbacks and associations that must not pin ordinary Lua objects
 
 Plugins may receive any active Lua thread at their entry points. State retained by a plugin
 for lifecycle callbacks or later registry access must use `getMainLuaState(lua)`; state used

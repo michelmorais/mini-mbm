@@ -77,6 +77,7 @@ namespace mbm
         this->on_bullet3d_BeginContact  = nullptr;
         this->on_bullet3d_EndContact    = nullptr;
         this->on_bullet3d_KeepContact   = nullptr;
+        this->on_bullet3d_DestroyBodyFromList = nullptr;
         this->callback_bullet3d_onQueryAABBBullet3d     =   nullptr;
     }
     
@@ -94,6 +95,8 @@ namespace mbm
 
             for (auto infoBullet : this->lsShape)
             {
+                if (this->on_bullet3d_DestroyBodyFromList)
+                    this->on_bullet3d_DestroyBodyFromList(infoBullet->ptr);
                 this->dynamicsWorld->removeCollisionObject(infoBullet->body);
                 delete infoBullet;
             }
@@ -112,6 +115,7 @@ namespace mbm
         this->on_bullet3d_BeginContact  = nullptr;
         this->on_bullet3d_EndContact    = nullptr;
         this->on_bullet3d_KeepContact   = nullptr;
+        this->on_bullet3d_DestroyBodyFromList = nullptr;
         this->callback_bullet3d_onQueryAABBBullet3d     =   nullptr;
         DEVICE* device = DEVICE::getInstance();
         device->removePhysics(this);
@@ -176,6 +180,8 @@ namespace mbm
             SHAPE_INFO_3D* infoBullet = this->lsShape[i];
             if(infoBullet->ptr->getIdScene() == _idScene)
             {
+                if (this->on_bullet3d_DestroyBodyFromList)
+                    this->on_bullet3d_DestroyBodyFromList(infoBullet->ptr);
                 this->dynamicsWorld->removeCollisionObject(infoBullet->body);
                 this->lsShape.erase(this->lsShape.begin() + i);
                 delete infoBullet;
@@ -442,6 +448,8 @@ namespace mbm
         while(this->ls2RemoveBody.size())
         {
             SHAPE_INFO_3D* info = this->ls2RemoveBody[0];
+            if (info && this->on_bullet3d_DestroyBodyFromList)
+                this->on_bullet3d_DestroyBodyFromList(info->ptr);
             this->safeDestroyBody(info);
             this->ls2RemoveBody.erase(this->ls2RemoveBody.cbegin());
         }

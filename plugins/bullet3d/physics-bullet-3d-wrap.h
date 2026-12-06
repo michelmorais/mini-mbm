@@ -67,10 +67,12 @@ namespace mbm
         float   distantceToBeContact;
         bool    stopSimulate;
         typedef void (* On_bullet3d_Collision)(PHYSICS_BULLET*,RENDERIZABLE* info1,RENDERIZABLE* info2);
+        typedef void (* On_bullet3d_DestroyBodyFromList)(RENDERIZABLE *ptr);
         typedef const bool (*Callback_bullet3d_onQueryAABBBullet3d)(RENDERIZABLE *info1, const char *callBackFunction);
         On_bullet3d_Collision   on_bullet3d_BeginContact;
         On_bullet3d_Collision   on_bullet3d_EndContact;
         On_bullet3d_Collision   on_bullet3d_KeepContact;
+        On_bullet3d_DestroyBodyFromList on_bullet3d_DestroyBodyFromList;
         Callback_bullet3d_onQueryAABBBullet3d       callback_bullet3d_onQueryAABBBullet3d;
         PHYSICS_BULLET(SCENE* scene);
         virtual ~PHYSICS_BULLET();

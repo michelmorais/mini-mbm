@@ -59,6 +59,9 @@ class RENDERIZABLE;
         PLUGIN_HELPER_API virtual ~REF_FUNCTION_LUA();
         PLUGIN_HELPER_API void refFunctionLua(lua_State *lua, const int index, int *ref_MeAsTable);
         PLUGIN_HELPER_API void refTableLua(lua_State *lua, const int index, int *ref_MeAsTable);
+        PLUGIN_HELPER_API void refWeakTableLua(lua_State *lua, const int index);
+        PLUGIN_HELPER_API void pushWeakTableLua(lua_State *lua) const;
+        PLUGIN_HELPER_API void clearWeakTableLua(lua_State *lua);
         PLUGIN_HELPER_API void unrefTableLua(lua_State *lua, int *ref_MeAsTable);
         PLUGIN_HELPER_API virtual void unrefAllTableLua(lua_State *lua) = 0; // destroy all
     };

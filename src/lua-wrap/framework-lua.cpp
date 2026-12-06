@@ -1362,7 +1362,7 @@ namespace mbm
                 }
             }
             userData->refFunctionLua(lua, 2, &userData->ref_CallBackTouchDown);
-            userData->refTableLua(lua, 1, &userData->ref_MeAsTable);
+            userData->refWeakTableLua(lua, 1);
             if (inTheList == false)
                 userScene->lsLuaCallBackOnTouchAsynchronous.push_back(ptr);
         }

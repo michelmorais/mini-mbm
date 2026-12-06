@@ -233,7 +233,12 @@ namespace mbm
         lua_rawgeti(lua, LUA_REGISTRYINDEX, userData->ref_CallBackStream);
         if (lua_isfunction(lua, -1))
         {
-            lua_rawgeti(lua, LUA_REGISTRYINDEX, userData->ref_MeAsTable);
+            userData->pushWeakTableLua(lua);
+            if (!lua_istable(lua, -1))
+            {
+                lua_pop(lua, 2);
+                return;
+            }
             lua_pushstring(lua, userData->fileNameStream.c_str());
             if (lua_pcall(lua, 2, 0, 0))
                 lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
@@ -265,7 +270,7 @@ namespace mbm
             audio->userData = new USER_DATA_AUDIO_LUA();
             userData        = static_cast<USER_DATA_AUDIO_LUA *>(audio->userData);
         }
-        userData->refTableLua(lua, 1, &userData->ref_MeAsTable);
+        userData->refWeakTableLua(lua, 1);
         userData->refFunctionLua(lua, 2, &userData->ref_CallBackStream);
         // Wire the C++ end-of-stream callback so the Lua onEnd fires when the
         // audio finishes.  The bridge queues the call onto the scene thread via

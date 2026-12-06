@@ -297,6 +297,8 @@ namespace mbm
             SHAPE_INFO* info = this->lsShape[i];
             if(info->ptr->getIdScene() == _idScene)
             {
+                if (this->on_box2d_DestroyBodyFromList)
+                    this->on_box2d_DestroyBodyFromList(info->ptr);
                 world->DestroyBody(info->body);
                 this->lsShape.erase(this->lsShape.begin() + i);
                 delete info;

@@ -137,6 +137,21 @@ namespace mbm
             *ref_MeAsTable = luaL_ref(lua, LUA_REGISTRYINDEX);
         }
     }
+
+    void REF_FUNCTION_LUA::refWeakTableLua(lua_State *lua, const int index)
+    {
+        plugin_weak_registry_set(lua, this, index);
+    }
+
+    void REF_FUNCTION_LUA::pushWeakTableLua(lua_State *lua) const
+    {
+        plugin_weak_registry_get(lua, this);
+    }
+
+    void REF_FUNCTION_LUA::clearWeakTableLua(lua_State *lua)
+    {
+        plugin_weak_registry_clear(lua, this);
+    }
     
     void REF_FUNCTION_LUA::unrefTableLua(lua_State *lua, int *ref_MeAsTable)
     {
@@ -177,6 +192,7 @@ namespace mbm
     void USER_DATA_RENDER_LUA::unrefAllTableLua(lua_State *lua) // destroy all
     {
         this->cancelPendingAsyncLoad(lua);
+        this->clearWeakTableLua(lua);
         this->unrefTableLua(lua, &this->ref_MeAsTable);
         this->unrefTableLua(lua, &this->ref_CallBackAnimation);
         this->unrefTableLua(lua, &this->ref_CallBackEffectShader);
@@ -192,6 +208,7 @@ namespace mbm
     USER_DATA_AUDIO_LUA::~USER_DATA_AUDIO_LUA() = default;
     void USER_DATA_AUDIO_LUA::unrefAllTableLua(lua_State *lua) // destroy all
     {
+        this->clearWeakTableLua(lua);
         this->unrefTableLua(lua, &this->ref_MeAsTable);
         this->unrefTableLua(lua, &this->ref_CallBackStream);
     }

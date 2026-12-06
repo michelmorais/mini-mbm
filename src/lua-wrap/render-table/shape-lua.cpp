@@ -588,7 +588,12 @@ namespace mbm
         {
 			constexpr int nargs    = 1 + 3;
 			constexpr int nresults = 2;
-			lua_rawgeti(lua, LUA_REGISTRYINDEX, userData->ref_MeAsTable);
+			userData->pushWeakTableLua(lua);
+			if (!lua_istable(lua, -1))
+			{
+				lua_pop(lua, 2);
+				return;
+			}
 
 			push3VectorArrayToTableWithField(lua,dynamicVertex,"x","y","z");
 			lua_pushstring(lua,"vertex");
@@ -665,7 +670,7 @@ namespace mbm
                     }
                     else
                     {
-                        userData->refTableLua(lua, 1, &userData->ref_MeAsTable);
+						userData->refWeakTableLua(lua, 1);
                         userData->refFunctionLua(lua, 2, &userData->ref_CallBackEditVertexBuffer);
                         shape->setOnRenderDynamicBuffer(onRenderDynamicBufferCallBackLua);
                     }

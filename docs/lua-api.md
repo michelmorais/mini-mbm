@@ -934,6 +934,12 @@ The C++ object is deleted by the render type's `__gc` handler after all Lua refe
 Calling `obj:destroy()` does not make later method calls valid; set the Lua variable to `nil` after
 destroying it. A pending `loadAsync` callback is discarded when the object is destroyed.
 
+Callback registrations and physics-body associations use weak native references to the renderizable
+Lua table. They can call back with the original object while it is alive, but they do not keep an
+ordinary Lua-owned object alive after the script drops its last reference. The renderizable
+`__gc` path removes its touch registrations and physics associations before deleting the C++
+object. Engine-owned `NoGC` handles are the exception: they remain strongly owned by the engine.
+
 ---
 
 ## 7. Render Types — Type-Specific Methods

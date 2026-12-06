@@ -491,7 +491,14 @@ namespace mbm
                 lua_rawgeti(lua, LUA_REGISTRYINDEX, dataRenderer->ref_CallBackTouchDown);
                 if (lua_isfunction(this->lua, -1))
                 {
-                    lua_rawgeti(lua, LUA_REGISTRYINDEX, dataRenderer->ref_MeAsTable);
+                    dataRenderer->pushWeakTableLua(lua);
+                    if (!lua_istable(lua, -1))
+                    {
+                        lua_pop(lua, 2);
+                        this->dataScene.lsLuaCallBackOnTouchSynchronous.erase(
+                            this->dataScene.lsLuaCallBackOnTouchSynchronous.begin());
+                        continue;
+                    }
                     lua_pushinteger(this->lua, (int)dataRenderer->x);
                     lua_pushinteger(this->lua, (int)dataRenderer->y);
                     lua_pushinteger(this->lua, (int)dataRenderer->key);

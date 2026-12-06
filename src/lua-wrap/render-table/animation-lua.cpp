@@ -152,7 +152,12 @@ namespace mbm
             lua_rawgeti(lua, LUA_REGISTRYINDEX, userData->ref_CallBackAnimation);
             if (lua_isfunction(lua, -1))
             {
-                lua_rawgeti(lua, LUA_REGISTRYINDEX, userData->ref_MeAsTable);
+                userData->pushWeakTableLua(lua);
+                if (!lua_istable(lua, -1))
+                {
+                    lua_pop(lua, 2);
+                    return;
+                }
                 lua_pushstring(lua, fileNameAnimation);
                 if (lua_pcall(lua, 2, 0, 0))
                     lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
@@ -175,7 +180,12 @@ namespace mbm
             lua_rawgeti(lua, LUA_REGISTRYINDEX, userData->ref_CallBackEffectShader);
             if (lua_isfunction(lua, -1))
             {
-                lua_rawgeti(lua, LUA_REGISTRYINDEX, userData->ref_MeAsTable);
+                userData->pushWeakTableLua(lua);
+                if (!lua_istable(lua, -1))
+                {
+                    lua_pop(lua, 2);
+                    return;
+                }
                 lua_pushstring(lua, shaderName);
                 if (lua_pcall(lua, 2, 0, 0))
                     lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
@@ -197,7 +207,7 @@ namespace mbm
             if(renderizable && renderizable->getUserData())
             {
                 auto *userData     = static_cast<USER_DATA_RENDER_LUA *>(renderizable->getUserData());
-                userData->refTableLua(lua, 1, &userData->ref_MeAsTable);
+                userData->refWeakTableLua(lua, 1);
                 userData->refFunctionLua(lua, 2, &userData->ref_CallBackAnimation);
                 if(userData->ref_CallBackAnimation == LUA_NOREF)
                     animations->setOnEndAnimation(nullptr);
@@ -218,7 +228,7 @@ namespace mbm
             if(renderizable && renderizable->getUserData())
             {
                 auto *userData = static_cast<USER_DATA_RENDER_LUA *>(renderizable->getUserData());
-                userData->refTableLua(lua, 1, &userData->ref_MeAsTable);
+                userData->refWeakTableLua(lua, 1);
                 userData->refFunctionLua(lua, 2, &userData->ref_CallBackEffectShader);
                 if(userData->ref_CallBackEffectShader == LUA_NOREF)
                     animations->setOnEndFx(nullptr);

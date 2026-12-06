@@ -64,6 +64,34 @@ struct USER_DATA_PHYSICS_3D
         return ptr ? static_cast<USER_DATA_RENDER_LUA *>(ptr->getUserData()) : nullptr;
     }
 
+    static bool pushWeakRenderTable(lua_State *lua, USER_DATA_RENDER_LUA *userData)
+    {
+        if (userData == nullptr)
+            return false;
+        userData->pushWeakTableLua(lua);
+        if (lua_istable(lua, -1))
+            return true;
+        lua_pop(lua, 1);
+        return false;
+    }
+
+    static bool pushWeakRenderTables(lua_State *lua, USER_DATA_RENDER_LUA *userData1, USER_DATA_RENDER_LUA *userData2)
+    {
+        if (!pushWeakRenderTable(lua, userData1))
+            return false;
+        if (pushWeakRenderTable(lua, userData2))
+            return true;
+        lua_pop(lua, 1);
+        return false;
+    }
+
+    static void lua_bullet3d_onDestroyBodyFromList(RENDERIZABLE *ptr)
+    {
+        auto *userData = getRenderUserData(ptr);
+        if (userData)
+            userData->extra = nullptr;
+    }
+
     int onAddDynamicBodyBullet3d(lua_State *lua)
     {
         const int             top         = lua_gettop(lua);
@@ -94,7 +122,7 @@ struct USER_DATA_PHYSICS_3D
             }
             else
             {
-                userData->refTableLua(lua, 2, &userData->ref_MeAsTable);
+                userData->refWeakTableLua(lua, 2);
                 lua_pushboolean(lua, 1);
             }
         }
@@ -135,7 +163,7 @@ struct USER_DATA_PHYSICS_3D
             }
             else
             {
-                userData->refTableLua(lua, 2, &userData->ref_MeAsTable);
+                userData->refWeakTableLua(lua, 2);
                 lua_pushboolean(lua, 1);
             }
         }
@@ -175,7 +203,7 @@ struct USER_DATA_PHYSICS_3D
             }
             else
             {
-                userData->refTableLua(lua, 2, &userData->ref_MeAsTable);
+                userData->refWeakTableLua(lua, 2);
                 lua_pushboolean(lua, 1);
             }
         }
@@ -215,7 +243,7 @@ struct USER_DATA_PHYSICS_3D
             }
             else
             {
-                userData->refTableLua(lua, 2, &userData->ref_MeAsTable);
+                userData->refWeakTableLua(lua, 2);
                 lua_pushboolean(lua, 1);
             }
         }
@@ -393,13 +421,13 @@ struct USER_DATA_PHYSICS_3D
             auto *    userData1 = getRenderUserData(info1);
             auto *    userData2 = getRenderUserData(info2);
             lua_getglobal(lua, uData->szBeginContact);
-            if (userData1->ref_MeAsTable != LUA_NOREF && userData2->ref_MeAsTable != LUA_NOREF && lua_isfunction(lua, -1))
+            if (lua_isfunction(lua, -1) && pushWeakRenderTables(lua, userData1, userData2))
             {
-                lua_rawgeti(lua, LUA_REGISTRYINDEX, userData1->ref_MeAsTable);
-                lua_rawgeti(lua, LUA_REGISTRYINDEX, userData2->ref_MeAsTable);
                 if (lua_pcall(lua, 2, 0, 0))
                     lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
             }
+            else
+                lua_pop(lua, 1);
         }
     }
 
@@ -414,13 +442,13 @@ struct USER_DATA_PHYSICS_3D
             auto *    userData1 = getRenderUserData(info1);
             auto *    userData2 = getRenderUserData(info2);
             lua_getglobal(lua, uData->szEndContact);
-            if (userData1->ref_MeAsTable != LUA_NOREF && userData2->ref_MeAsTable != LUA_NOREF && lua_isfunction(lua, -1))
+            if (lua_isfunction(lua, -1) && pushWeakRenderTables(lua, userData1, userData2))
             {
-                lua_rawgeti(lua, LUA_REGISTRYINDEX, userData1->ref_MeAsTable);
-                lua_rawgeti(lua, LUA_REGISTRYINDEX, userData2->ref_MeAsTable);
                 if (lua_pcall(lua, 2, 0, 0))
                     lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
             }
+            else
+                lua_pop(lua, 1);
         }
     }
 
@@ -435,13 +463,13 @@ struct USER_DATA_PHYSICS_3D
             auto *    userData1 = getRenderUserData(info1);
             auto *    userData2 = getRenderUserData(info2);
             lua_getglobal(lua, uData->szKeepContact);
-            if (userData1->ref_MeAsTable != LUA_NOREF && userData2->ref_MeAsTable != LUA_NOREF && lua_isfunction(lua, -1))
+            if (lua_isfunction(lua, -1) && pushWeakRenderTables(lua, userData1, userData2))
             {
-                lua_rawgeti(lua, LUA_REGISTRYINDEX, userData1->ref_MeAsTable);
-                lua_rawgeti(lua, LUA_REGISTRYINDEX, userData2->ref_MeAsTable);
                 if (lua_pcall(lua, 2, 0, 0))
                     lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
             }
+            else
+                lua_pop(lua, 1);
         }
     }
 
@@ -498,9 +526,8 @@ struct USER_DATA_PHYSICS_3D
         if (ptr)
         {
             auto *userData = getRenderUserData(ptr);
-            if (userData->ref_MeAsTable != LUA_NOREF)
+            if (pushWeakRenderTable(lua, userData))
             {
-                lua_rawgeti(lua, LUA_REGISTRYINDEX, userData->ref_MeAsTable);
                 lua_pushnumber(lua, x);
                 lua_pushnumber(lua, y);
                 lua_pushnumber(lua, z);
@@ -564,6 +591,7 @@ struct USER_DATA_PHYSICS_3D
         DEVICE *    device        = DEVICE::getInstance();
         auto  bullet3d            = new PHYSICS_BULLET(device->getScene());
         bullet3d->userData3d      = new USER_DATA_PHYSICS_3D();
+        bullet3d->on_bullet3d_DestroyBodyFromList = lua_bullet3d_onDestroyBodyFromList;
         *udata                    = bullet3d;
         bullet3d->scale           = scale;
         bullet3d->maxSubSteps     = maxSubSteps;
