@@ -1,0 +1,212 @@
+# Plano de física vinculada a rig e limites de renderização
+
+Status: **estudo arquitetural e plano de evolução; nenhuma parte deste plano está implementada como contrato de runtime**.
+
+## 1. Decisão principal
+
+Separar três conceitos que hoje compartilham `INFO_PHYSICS`:
+
+1. **Limites de renderização** (`RENDER_BOUNDS` ou `VISIBILITY_BOUNDS`): usados pelo AABB, seleção, enquadramento e frustum.
+2. **Física estática legada** (`INFO_PHYSICS`): mantida para compatibilidade com assets e APIs existentes.
+3. **Física vinculada a rig** (`PHYSICS_RIG`): descrições de colliders ligados a bones, partes articuladas ou sockets.
+
+O frustum deve consultar somente os limites de renderização. Um collider físico nunca deve ser a única fonte de verdade para decidir se uma mesh animada será desenhada.
+
+## 2. Motivação e estado atual
+
+`INFO_PHYSICS` contém listas de cubos, esferas, triângulos e poliedros, sem identidade ou vínculo com bone, parte, subset ou pivot ([`physics.h`](../include/core_mbm/physics.h)).
+
+Atualmente, `RENDERIZABLE::updateAABB()` deriva o AABB de `getInfoPhysics()` ([`renderizable.cpp`](../src/core_mbm/renderizable.cpp)), e `CORE_MANAGER` atualiza esse AABB antes de consultar `isOnFrustum()` ([`core-manager-common.cpp`](../src/core_mbm/core-manager-common.cpp)). O frustum testa o AABB resultante, não as formas individuais ([`frustum.cpp`](../src/core_mbm/frustum.cpp)).
+
+Isso funciona para meshes estáticas, mas mistura visibilidade com colisão. Em uma mesh esquelética, um volume de colisão criado para um braço pode ser menor que a geometria deformada, enquanto um collider criado apenas para gameplay pode deliberadamente não cobrir toda a mesh.
+
+O editor já evidencia essa sobreposição: o Mesh Frame Editor possui um worktree de `boundaries`, mas atualmente carrega e grava esses limites através de `getPhysics()`/`setPhysics()` ([`mesh_frame_editor.lua`](../editor/mesh_frame_editor.lua), [`mesh_frame_boundaries.lua`](../editor/mesh_frame_boundaries.lua)).
+
+## 3. Resolução dos limites para o frustum
+
+A resolução deve ter uma ordem explícita:
+
+1. `RENDER_BOUNDS` explícito, válido e compatível com o estado atual da mesh;
+2. bounds derivados de uma pose atual ou de um envelope pré-calculado do rig;
+3. bounds derivados da geometria disponível;
+4. `INFO_PHYSICS`, como fallback de compatibilidade para assets antigos;
+5. na ausência de dados confiáveis, bounds conservadores ou ausência de culling.
+
+O fallback para `INFO_PHYSICS` é importante para não alterar o comportamento de meshes existentes, mas não deve ser usado como bounds atual de uma mesh esquelética quando o rig, a pose ou as animações invalidaram esse dado.
+
+O resultado deve carregar um estado de validade e uma origem, conceitualmente equivalente a:
+
+- `explicit`
+- `pose`
+- `geometry`
+- `legacy_physics`
+- `conservative_fallback`
+
+Alterações em skeleton, pesos, animações, partes, subsets ou escala devem invalidar o cache correspondente.
+
+### 3.1 Skeleton
+
+O primeiro modelo recomendado é um envelope conservador calculado a partir das poses relevantes. Ele pode ser pré-calculado por clip e unido em um envelope do asset. Isso evita recalcular o AABB completo da mesh a cada frame e reduz o risco de uma pose estendida ser cortada pelo frustum.
+
+Uma etapa posterior pode usar a pose atual para obter bounds mais apertados, desde que o custo e a invalidação sejam medidos.
+
+### 3.2 Mesh articulada
+
+Os bounds devem ser obtidos pela união dos subsets ou partes transformados pela hierarquia articulada. O collider de uma parte não deve definir sozinho o bounds visual da mesh inteira.
+
+### 3.3 Facial e outros deformadores
+
+Bounds dependentes de morph ou de outro deformador devem participar do mesmo mecanismo de `RENDER_BOUNDS`. Eles não devem criar novas exceções semânticas em `getInfoPhysics()`.
+
+## 4. Física vinculada a rig
+
+`PHYSICS_RIG` deve representar uma definição autoral, não um `b2Body` ou `btRigidBody` persistido.
+
+Cada definição deve poder conter:
+
+- forma autoral: caixa, esfera, cápsula, cilindro ou poliedro;
+- alvo estável: `boneId`, `partId` ou `socketId`;
+- transformação local em relação ao alvo;
+- dimensões, raio, comprimento e espessura;
+- opcionalmente, dois endpoints para volumes definidos entre joints;
+- regra de projeção para 2D;
+- sensor, grupo, máscara e parâmetros físicos que sejam comuns aos backends.
+
+O dado persistido deve expressar a intenção, por exemplo “cápsula entre dois bones com determinado raio”, e não somente o retângulo resultante de uma pose específica.
+
+IDs estáveis devem ser usados na persistência. Nomes podem ser usados na interface do editor, mas não devem ser a identidade primária do collider.
+
+## 5. Runtime físico
+
+Há dois modos diferentes e eles não devem ser confundidos.
+
+### 5.1 Collider dirigido por animação
+
+O skeleton ou a parte articulada controla a transformação do collider. Esse modo atende hitboxes, sensores, ataques e áreas de interação. Para Box2D, a primeira implementação deve priorizar corpos cinemáticos ou sensores.
+
+Um corpo Box2D realmente dinâmico não deve ser reposicionado pela animação a cada frame, porque o solver deixa de ser a autoridade sobre a transformação.
+
+### 5.2 Ragdoll ou física dirigida pelo solver
+
+Cada segmento pode ter um corpo físico, joints e restrições, e o resultado físico pode alimentar a pose do skeleton. Esse é um projeto posterior, com requisitos próprios de estabilidade, ownership da pose, joints, massa, limites angulares e sincronização.
+
+O primeiro MVP de colliders vinculados a bones não deve prometer ragdoll.
+
+## 6. Relação com `INFO_PHYSICS`
+
+`INFO_PHYSICS` deve permanecer funcionando para:
+
+- assets legados;
+- colliders estáticos existentes;
+- APIs Lua atuais;
+- conversão de formas legadas para os backends físicos.
+
+Ele não deve receber diretamente a responsabilidade por:
+
+- identificar bones ou partes;
+- atualizar transformações por pose;
+- controlar múltiplos corpos físicos;
+- definir os bounds de renderização de uma mesh animada.
+
+Um backend pode converter uma definição de `PHYSICS_RIG` para formas nativas, mas essa conversão deve ocorrer no runtime e fora da representação legada de `INFO_PHYSICS`.
+
+No Box2D atual, várias formas de `INFO_PHYSICS` são agrupadas em um `SHAPE_INFO` e em um único corpo associado ao `RENDERIZABLE` ([`box-2d-wrap.cpp`](../plugins/box2d/box-2d-wrap.cpp)). Isso não fornece identidade individual suficiente para uma física por bone.
+
+## 7. Editores
+
+### 7.1 Physic Editor
+
+Deve continuar sendo o editor de física estática e de compatibilidade. A entrada pode oferecer rotas separadas para:
+
+- limites de renderização;
+- física estática legada;
+- física vinculada a skeleton;
+- física vinculada a articulação.
+
+Ele não deve duplicar a seleção de bones, timeline e avaliação de pose.
+
+### 7.2 Skeletal Animation Editor
+
+Deve ser o editor principal para colliders de bones, pois já possui skeleton, seleção, pose, clips e timeline. O usuário deve poder:
+
+- selecionar um bone ou dois endpoints;
+- escolher a forma física;
+- definir espessura, raio, comprimento e offset;
+- visualizar bind pose, pose atual ou clip amostrado;
+- alternar entre visualização da mesh, bounds e colliders;
+- salvar e desfazer a definição do rig de forma transacional.
+
+### 7.3 Editor articulado
+
+Deve oferecer a mesma ideia usando `partId`, subset e pivot como referências. A UI pode compartilhar o modelo e a visualização, mas não deve presumir que bone e parte articulada tenham a mesma semântica.
+
+## 8. Persistência no MSH
+
+`SECTION_DETAIL_PHYSICS` deve continuar representando os volumes legados/estáticos. O formato MSH v11 já possui seções próprias para skeleton, animação, partes articuladas e sockets ([`header-mesh.h`](../include/core_mbm/header-mesh.h), [`mesh-v11-format.md`](mesh-v11-format.md)).
+
+Depois de validar o modelo no editor, a persistência recomendada é uma seção dedicada de colliders de rig. Uma seção genérica pode atender bones, partes e sockets por meio de um tipo de alvo, evitando formatos duplicados.
+
+O formato deve guardar definições autorais e IDs estáveis, nunca identificadores de corpos do Box2D/Bullet.
+
+Durante o protótipo, é aceitável manter a definição em um arquivo de projeto Lua ou sidecar. Isso permite validar UX, coordenadas, performance e política de runtime antes de congelar uma nova seção MSH.
+
+Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualquer nova seção; o formato atual rejeita seções desconhecidas nos loaders completos.
+
+## 9. Fases sugeridas
+
+### Fase 0 - protótipo de dados
+
+- definir o modelo Lua de `PHYSICS_RIG`;
+- usar IDs de bones, partes e sockets;
+- visualizar colliders no editor esquelético e articulado;
+- testar conversão de segmentos 3D para formas 2D;
+- não alterar ainda o formato MSH.
+
+### Fase 1 - limites de renderização
+
+- introduzir uma fonte explícita de `RENDER_BOUNDS`;
+- preservar o fallback para `INFO_PHYSICS`;
+- adicionar validade, origem e invalidação de cache;
+- verificar que poses animadas nunca são ocultadas por bounds antigos.
+
+### Fase 2 - runtime de colliders dirigidos por pose
+
+- materializar colliders em corpos cinemáticos ou sensores;
+- atualizar transformações somente quando a pose mudar;
+- garantir identificação do collider nos callbacks;
+- medir custo com muitos bones e muitos personagens.
+
+### Fase 3 - persistência MSH
+
+- definir seção v11 versionada;
+- atualizar os dois loaders e o writer;
+- migrar o editor para salvar a seção;
+- preservar `INFO_PHYSICS` existente sem conversão destrutiva.
+
+### Fase 4 - ragdoll, se necessário
+
+- decidir autoridade entre solver e animação;
+- definir joints, massa, limites e sincronização;
+- tratar como projeto separado do sistema de hitboxes.
+
+## 10. Critérios de aceitação arquitetural
+
+- uma mesh antiga mantém o mesmo frustum e a mesma física sem migração obrigatória;
+- o frustum nunca depende da presença de um collider de gameplay;
+- um collider pode ser identificado individualmente e associado ao bone/parte correto;
+- a animação pode controlar colliders cinemáticos sem criar corpos dinâmicos incoerentes;
+- a alteração de um collider não altera silenciosamente o bounds visual;
+- bounds obsoletos são invalidados ou substituídos por uma alternativa conservadora;
+- skeleton, partes articuladas e sockets usam IDs estáveis;
+- o editor esquelético consegue autorar colliders sem duplicar a lógica de avaliação de pose;
+- o formato MSH mantém compatibilidade e validação explícita de versões.
+
+## 11. Questões ainda abertas
+
+- O primeiro uso será apenas hitbox/sensor ou já deve suportar corpos cinemáticos completos?
+- O envelope de bounds deve considerar todos os clips ou somente clips selecionados pelo projeto?
+- A definição de um collider deve permitir um único bone, dois bones ou ambos?
+- A projeção para Box2D deve ser XY, XZ ou configurável por asset?
+- Materiais, filtros e grupos serão parte do asset ou da instância de gameplay?
+- A persistência inicial em sidecar Lua será suficiente para validar o fluxo antes da seção MSH?
+

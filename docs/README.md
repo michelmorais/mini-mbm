@@ -54,6 +54,7 @@ coverage but no dedicated guide in this repository.
 - [New render backend instructions](new-backend-instructions.md)
 - [Particles 3D study](particles-3d-study.md)
 - [Renderable architecture](renderizable-architecture.md)
+- [Rig physics and render bounds plan](rig-physics-and-render-bounds-plan.md)
 
 ## Plans, investigations, and known issues
 
