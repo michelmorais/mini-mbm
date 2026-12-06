@@ -223,7 +223,7 @@ porque requer uma sessão gráfica funcional.
 - [x] materializar colliders suportados em corpos cinemáticos ou sensores Box2D;
 - [x] atualizar transformações somente quando a pose, a transformação do objeto ou a definição mudar;
 - [x] garantir identificação do collider nos callbacks;
-- medir custo com muitos bones e muitos personagens.
+- [x] medir custo com muitos bones e muitos personagens.
 
 O módulo [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua) entrega a primeira ponte
 runtime-neutral. O adaptador [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua) cria um
@@ -242,6 +242,17 @@ callbacks registrados em `world:setContactListener(...)` podem identificar o col
 do nome visual do proxy. O helper `rig_physics_box2d.getColliderIdentity(body)` retorna essa tabela
 ou `nil` para corpos que não pertencem ao sistema de rig physics. `options.rigId`, quando usado ao
 criar o adaptador, também é propagado para a identidade.
+
+O custo do runtime é acompanhado por `src/test-lib/rig_physics_runtime_test.lua`, executável com
+o Lua incluído. A execução de referência é:
+
+`bin/debug/linux_x86/lua-5.4.1.exe src/test-lib/rig_physics_runtime_test.lua`
+
+O benchmark usa 16 personagens, 32 bones, 24 colliders por personagem e separa 60
+frames sem mudança de pose de 120 frames com pose alterada. O primeiro cenário confirma que o
+cache não relê poses; o segundo mede o custo efetivo de resolver os colliders. Esse número é uma
+baseline do resolvedor e do ciclo de vida do backend mockado, sem incluir o solver ou a criação
+real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de integração física.
 
 ### Fase 3 - persistência MSH
 

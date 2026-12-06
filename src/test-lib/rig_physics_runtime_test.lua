@@ -104,4 +104,83 @@ assert(replacement and world.destroyed == 1 and proxyEvents.destroy == 1)
 backend.destroy(replacement)
 assert(world.destroyed == 2 and proxyEvents.destroy == 2)
 
+local function benchmarkRigPhysicsRuntime()
+    local characterCount = 16
+    local boneCount = 32
+    local colliderCount = 24
+    local cachedFrames = 60
+    local changedFrames = 120
+    local rig = {colliders={}}
+    for index=1,colliderCount do
+        local startBone = ((index - 1) % (boneCount - 1)) + 1
+        rig.colliders[index] = {
+            id='benchmark_collider_' .. tostring(index),
+            target={kind='bone', id=startBone},
+            targetEnd={kind='bone', id=startBone + 1},
+            shape='cube', dimensions={x=1, y=0.5, z=0.5}, projection='xy',
+            motion='kinematic', sensor=true,
+            offset={x=0, y=0, z=0}, rotation={x=0, y=0, z=0, w=1},
+            scale={x=1, y=1, z=1},
+        }
+    end
+
+    local characters = {}
+    local runtimes = {}
+    for character=1,characterCount do
+        local data = {time=0, poseReads=0, pose={}}
+        for bone=1,boneCount do
+            data.pose[bone] = {boneId=bone, globalMatrix=matrix(bone * 0.25, 0, 0)}
+        end
+        local mesh = {
+            getSkeletalAnimationPose=function() data.poseReads=data.poseReads+1; return data.pose end,
+            getSkeletalAnimationTime=function() return data.time end,
+            getSkeletalAnimationAbsoluteLayerTime=function() return data.time end,
+            getTotalArticulatedParts=function() return 0 end,
+            getSkeletalSocketReport=function() return {} end,
+            getPos=function() return {x=character * 10, y=0, z=0} end,
+            getScale=function() return {x=1, y=1, z=1} end,
+            getAngle=function() return {x=0, y=0, z=0} end,
+        }
+        characters[character] = data
+        runtimes[character] = runtimeModule.new(mesh, rig)
+    end
+
+    for character=1,characterCount do assert(runtimes[character]:update()) end
+    for character=1,characterCount do characters[character].poseReads=0 end
+    collectgarbage('collect')
+
+    local cachedStart = os.clock()
+    for frame=1,cachedFrames do
+        for character=1,characterCount do
+            assert(runtimes[character]:update() == false)
+        end
+    end
+    local cachedSeconds = os.clock() - cachedStart
+    local cachedPoseReads = 0
+    for character=1,characterCount do cachedPoseReads=cachedPoseReads+characters[character].poseReads end
+    assert(cachedPoseReads == 0)
+
+    local changedStart = os.clock()
+    for frame=1,changedFrames do
+        for character=1,characterCount do
+            local data = characters[character]
+            data.time = frame / 60
+            local translation = math.sin(frame * 0.03 + character * 0.1) * 0.25
+            for bone=1,boneCount do data.pose[bone].globalMatrix[13]=bone * 0.25 + translation end
+            assert(runtimes[character]:update())
+        end
+    end
+    local changedSeconds = os.clock() - changedStart
+    local changedPoseReads = 0
+    for character=1,characterCount do changedPoseReads=changedPoseReads+characters[character].poseReads end
+    assert(changedPoseReads == characterCount * changedFrames)
+
+    print(string.format(
+        'rig physics benchmark: characters=%d bones=%d colliders=%d cached=%d frames %.3f ms, changed=%d frames %.3f ms (%.3f ms/frame), poseReads=%d',
+        characterCount, boneCount, colliderCount, cachedFrames, cachedSeconds * 1000,
+        changedFrames, changedSeconds * 1000, changedSeconds * 1000 / changedFrames, changedPoseReads))
+end
+
+benchmarkRigPhysicsRuntime()
+
 print('rig physics runtime tests passed')
