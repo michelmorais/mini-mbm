@@ -212,7 +212,7 @@ namespace mbm
         VEC3 renderBoundsMin;
         VEC3 renderBoundsMax;
         if (this->mesh->getRenderBounds(renderBoundsMin, renderBoundsMax))
-            this->setRenderBounds(renderBoundsMin, renderBoundsMax);
+            this->setRenderBounds(renderBoundsMin, renderBoundsMax, RENDER_BOUNDS_SOURCE::GEOMETRY);
         else
             this->clearRenderBounds();
         this->restartAnimation();

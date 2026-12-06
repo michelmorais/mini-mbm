@@ -66,6 +66,7 @@ namespace mbm
         VEC3        renderBoundsMin;
         VEC3        renderBoundsMax;
         bool        hasRenderBounds;
+        RENDER_BOUNDS_SOURCE renderBoundsSource;
         // True offset, in world space, from `position` to the AABB's actual geometric center --
         // (0,0,0) whenever the underlying geometry happens to be centered on its own pivot (the
         // overwhelmingly common case), non-zero for anything anchored elsewhere (a building
@@ -94,6 +95,7 @@ namespace mbm
             renderBoundsMin(0, 0, 0),
             renderBoundsMax(0, 0, 0),
             hasRenderBounds(false),
+            renderBoundsSource(RENDER_BOUNDS_SOURCE::NONE),
             boundingAABBCenterOffset(0, 0, 0)
         {
         }
@@ -280,11 +282,13 @@ namespace mbm
         this->impl->boundingAABB = newBoundingAABB;
     }
 
-    void RENDERIZABLE::setRenderBounds(const VEC3 &localMin, const VEC3 &localMax) noexcept
+    void RENDERIZABLE::setRenderBounds(const VEC3 &localMin, const VEC3 &localMax,
+                                       const RENDER_BOUNDS_SOURCE source) noexcept
     {
         this->impl->renderBoundsMin = localMin;
         this->impl->renderBoundsMax = localMax;
         this->impl->hasRenderBounds = true;
+        this->impl->renderBoundsSource = source;
     }
 
     void RENDERIZABLE::clearRenderBounds() noexcept
@@ -292,11 +296,17 @@ namespace mbm
         this->impl->renderBoundsMin = VEC3(0, 0, 0);
         this->impl->renderBoundsMax = VEC3(0, 0, 0);
         this->impl->hasRenderBounds = false;
+        this->impl->renderBoundsSource = RENDER_BOUNDS_SOURCE::NONE;
     }
 
     bool RENDERIZABLE::hasRenderBounds() const noexcept
     {
         return this->impl->hasRenderBounds;
+    }
+
+    RENDER_BOUNDS_SOURCE RENDERIZABLE::getRenderBoundsSource() const noexcept
+    {
+        return this->impl->renderBoundsSource;
     }
 
     const VEC3 & RENDERIZABLE::getBoundingAABBCenterOffset() const noexcept
@@ -641,6 +651,7 @@ namespace mbm
             const INFO_PHYSICS *infoPhysics = this->getInfoPhysics();
             if (infoPhysics)
             {
+                this->impl->renderBoundsSource = RENDER_BOUNDS_SOURCE::LEGACY_PHYSICS;
                 float x = 0, y = 0;
                 if (this->is3DObject())
                 {
@@ -763,6 +774,10 @@ namespace mbm
                         this->setBoundingAABBCenterOffset(VEC3(0, 0, 0));
                     }
                 }
+            }
+            else
+            {
+                this->impl->renderBoundsSource = RENDER_BOUNDS_SOURCE::NONE;
             }
         }
     }

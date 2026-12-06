@@ -1,6 +1,6 @@
 # Plano de física vinculada a rig e limites de renderização
 
-Status: **estudo arquitetural e plano de evolução; o contrato de runtime ainda não está implementado**.
+Status: **contrato de runtime inicial implementado; colliders de rig ainda estão em protótipo editor-side**.
 
 O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral, carrega/grava o sidecar `.rigphysics.lua` e ainda não altera o runtime, o formato MSH ou o comportamento do frustum.
 
@@ -175,7 +175,7 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 
 - [x] introduzir uma fonte explícita de `RENDER_BOUNDS` local, calculada da geometria estática disponível;
 - [x] preservar o fallback para `INFO_PHYSICS` quando não houver bounds explícitos;
-- adicionar validade, origem e invalidação de cache;
+- [x] adicionar validade, origem e invalidação de cache para bounds explícitos;
 - verificar que poses animadas nunca são ocultadas por bounds antigos.
 
 Nesta primeira entrega, meshes estáticas recebem bounds geométricos explícitos no carregamento.
