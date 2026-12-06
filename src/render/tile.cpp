@@ -101,6 +101,12 @@ namespace mbm
         const std::string fileNameCopy(fileName);
         MESH_MANAGER::getInstance()->loadAsync(fileName, [this, fileNameCopy, callback](MESH_MBM *mesh, bool ok)
         {
+            if (!RENDERIZABLE::isAlive(this))
+            {
+                if (callback)
+                    callback(false);
+                return;
+            }
             if (!ok || !mesh)
             {
                 if (callback)

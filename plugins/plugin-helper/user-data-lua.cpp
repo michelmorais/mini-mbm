@@ -158,10 +158,25 @@ namespace mbm
         this->ref_CallBackTouchDown = LUA_NOREF;
         this->ref_MeAsTable         = LUA_NOREF;
         this->extra                 = nullptr;
+        this->pendingAsync          = nullptr;
+        this->cancelPendingAsync    = nullptr;
     }
     USER_DATA_RENDER_LUA::~USER_DATA_RENDER_LUA() = default;
+    void USER_DATA_RENDER_LUA::cancelPendingAsyncLoad(lua_State *lua)
+    {
+        if (this->pendingAsync == nullptr || this->cancelPendingAsync == nullptr)
+            return;
+
+        void *pendingAsync = this->pendingAsync;
+        const CANCEL_PENDING_ASYNC cancel = this->cancelPendingAsync;
+        this->pendingAsync = nullptr;
+        this->cancelPendingAsync = nullptr;
+        cancel(lua, pendingAsync);
+    }
+
     void USER_DATA_RENDER_LUA::unrefAllTableLua(lua_State *lua) // destroy all
     {
+        this->cancelPendingAsyncLoad(lua);
         this->unrefTableLua(lua, &this->ref_MeAsTable);
         this->unrefTableLua(lua, &this->ref_CallBackAnimation);
         this->unrefTableLua(lua, &this->ref_CallBackEffectShader);

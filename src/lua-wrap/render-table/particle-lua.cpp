@@ -29,10 +29,12 @@ extern "C"
 #include <plugin-helper/user-data-lua.h>
 #include <core_mbm/dynamic-var.h>
 #include <core_mbm/header-mesh.h>
+#include <core_mbm/renderizable.h>
 #include <core_mbm/util-interface.h>
 #include <core_mbm/scene.h>
 #include <render/particle.h>
 #include <lua-wrap/vec3-lua.h>
+#include <memory>
 
 #if DEBUG_FREE_LUA
 	#include <core_mbm/util-interface.h>
@@ -433,9 +435,43 @@ namespace mbm
         struct AsyncLoadCtxParticle
         {
             lua_State *lua;
+            RENDERIZABLE *owner;
             int        refCallback;
-            int        refSelf;
+            int        refThread;
+            bool       cancelled;
         };
+
+        void cancelAsyncLoadParticle(lua_State *lua, void *pendingAsync)
+        {
+            auto *ctx = static_cast<AsyncLoadCtxParticle *>(pendingAsync);
+            ctx->cancelled = true;
+            plugin_weak_registry_clear(lua, ctx);
+            if (ctx->refCallback != LUA_NOREF)
+            {
+                luaL_unref(lua, LUA_REGISTRYINDEX, ctx->refCallback);
+                ctx->refCallback = LUA_NOREF;
+            }
+            if (ctx->refThread != LUA_NOREF)
+            {
+                luaL_unref(lua, LUA_REGISTRYINDEX, ctx->refThread);
+                ctx->refThread = LUA_NOREF;
+            }
+        }
+
+        void finishAsyncLoadParticle(AsyncLoadCtxParticle *ctx)
+        {
+            lua_State *lua = ctx->lua;
+            if (RENDERIZABLE::isAlive(ctx->owner))
+            {
+                auto *userData = static_cast<USER_DATA_RENDER_LUA *>(ctx->owner->getUserData());
+                if (userData && userData->pendingAsync == ctx)
+                {
+                    userData->pendingAsync = nullptr;
+                    userData->cancelPendingAsync = nullptr;
+                }
+            }
+            cancelAsyncLoadParticle(lua, ctx);
+        }
     }
 
     int onLoadAsyncParticleLua(lua_State *lua)
@@ -449,30 +485,56 @@ namespace mbm
         const unsigned int numParticle    = effectiveTop >= 3 ? luaL_checkinteger(lua, 3) : 0;
         const char *       operatorShader = effectiveTop >= 4 && lua_type(lua,4) == LUA_TSTRING ? lua_tostring(lua, 4) : "*";
         const char *       newCodeLine    = effectiveTop >= 5 && lua_type(lua,5) == LUA_TSTRING ? lua_tostring(lua, 5) : nullptr;
-        auto *ctx        = new AsyncLoadCtxParticle();
+        auto *userData = static_cast<USER_DATA_RENDER_LUA *>(particle->getUserData());
+        if (userData)
+            userData->cancelPendingAsyncLoad(lua);
+        auto ctx         = std::make_shared<AsyncLoadCtxParticle>();
         ctx->lua         = lua;
+        ctx->owner       = particle;
+        ctx->cancelled   = false;
         lua_pushvalue(lua, top);
         ctx->refCallback = luaL_ref(lua, LUA_REGISTRYINDEX);
-        lua_pushvalue(lua, 1);
-        ctx->refSelf     = luaL_ref(lua, LUA_REGISTRYINDEX);
+        plugin_weak_registry_set(lua, ctx.get(), 1);
+        lua_pushthread(lua);
+        ctx->refThread   = luaL_ref(lua, LUA_REGISTRYINDEX);
+        if (userData)
+        {
+            userData->pendingAsync = ctx.get();
+            userData->cancelPendingAsync = cancelAsyncLoadParticle;
+        }
         particle->loadAsync(fileName, operatorShader, newCodeLine, numParticle, true, [ctx](bool success)
         {
             lua_State *lua = ctx->lua;
-            lua_rawgeti(lua, LUA_REGISTRYINDEX, ctx->refCallback);
-            if (lua_isfunction(lua, -1))
+            bool callbackFailed = false;
+            std::string callbackError;
+            if (!ctx->cancelled && RENDERIZABLE::isAlive(ctx->owner))
             {
-                lua_rawgeti(lua, LUA_REGISTRYINDEX, ctx->refSelf);
-                lua_pushboolean(lua, success);
-                if (lua_pcall(lua, 2, 0, 0))
-                    lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
+                lua_rawgeti(lua, LUA_REGISTRYINDEX, ctx->refCallback);
+                if (lua_isfunction(lua, -1))
+                {
+                    plugin_weak_registry_get(lua, ctx.get());
+                    if (lua_isnil(lua, -1))
+                    {
+                        lua_pop(lua, 2);
+                    }
+                    else
+                    {
+                        lua_pushboolean(lua, success);
+                        if (lua_pcall(lua, 2, 0, 0))
+                        {
+                            callbackFailed = true;
+                            callbackError = lua_tostring(lua, -1) ? lua_tostring(lua, -1) : "unknown Lua callback error";
+                        }
+                    }
+                }
+                else
+                {
+                    lua_pop(lua, 1);
+                }
             }
-            else
-            {
-                lua_pop(lua, 1);
-            }
-            luaL_unref(lua, LUA_REGISTRYINDEX, ctx->refCallback);
-            luaL_unref(lua, LUA_REGISTRYINDEX, ctx->refSelf);
-            delete ctx;
+            finishAsyncLoadParticle(ctx.get());
+            if (callbackFailed)
+                lua_error_debug(lua, "\n%s", callbackError.c_str());
         });
         return 0;
     }

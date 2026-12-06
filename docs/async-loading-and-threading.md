@@ -39,6 +39,37 @@ thread as everything else. If you're chasing a bug you suspect is about "callbac
 to the frame," check whether it's actually about *which thread* first computed a value that later
 gets used unsynchronized — that's a different bug with different symptoms (see below).
 
+## Lua state lifetime and ownership
+
+Lua 5.4 uses `lua_State *` for both the main state and Lua threads. The pointer received by a
+Lua binding identifies the thread that is executing that call; it is not guaranteed to be the
+main state.
+
+| State | Created by | Scope | Lifetime |
+|---|---|---|---|
+| Main scene state | `SCENE_SCRIPT::createSceneLua()` via `luaL_newstate()` | One independent Lua VM for the scene | From scene initialization until `lua_close()` in `SCENE_SCRIPT` destruction |
+| Lua thread / coroutine | `coroutine.create()`, `coroutine.wrap()`, or `lua_newthread()` | Shares the main state's registry and globals, but has its own stack and execution context | Until the coroutine finishes and no Lua or registry reference keeps its thread object alive |
+| Binding-call state | The `lua_State *` argument passed to a C binding | The currently executing Lua call | Only for the active call unless explicitly retained |
+
+The following operations do not create a new Lua state or thread: `lua_call`, `lua_pcall`,
+`lua_resume`, `lua_yield`, `require`, `luaL_ref`, `lua_pushthread`, and `lua_tothread`.
+`luaL_ref` keeps a referenced value in the registry, but does not keep the originating coroutine
+alive.
+
+Code that retains Lua state beyond the current binding call must choose the ownership model
+explicitly:
+
+- Use `mbm::getMainLuaState(lua)` for plugin or engine state that belongs to the scene VM and
+  does not depend on the initiating coroutine's stack.
+- When a deferred callback must continue using the initiating Lua thread, store the thread itself
+  with `lua_pushthread()` followed by `luaL_ref(lua, LUA_REGISTRYINDEX)`. Release that thread
+  reference after the callback completes.
+
+The thread reference keeps the Lua thread alive within its VM. It does not extend the lifetime of
+the VM itself: `lua_close()` invalidates the main state and all of its threads. Native worker
+threads do not create Lua states implicitly and must not call the Lua API; Lua work belongs on the
+engine's main thread.
+
 ## The async worker-thread contract
 
 `MESH_MANAGER::loadAsync()` (`mesh-manager.cpp`) does file I/O and mesh-format parsing on a small
@@ -47,12 +78,15 @@ comments: worker threads only do **pure CPU work** — no GPU context, no global
 Lua. `pumpAsyncLoads()` (main thread only) does the GPU-affine finishing work (buffer/texture
 creation) and fires the Lua completion callback.
 
-The Lua mesh binding roots the callback, mesh table **and initiating Lua thread**
-in the registry until completion returns. Keeping only the function and `self`
-does not keep a completed coroutine alive. Without the thread reference, a later
-callback can run on a collected stack, and reentrant `addPath` during save can
-collect its live authoring objects. `normal-map-runtime-test.lua` covers a
-short-lived coroutine, forced GC, callback extraction/save and reference release.
+The Lua bindings for asynchronous `mesh`, `sprite`, `background`, `tile` and `particle`
+loads retain the callback and **initiating Lua thread** in the registry until completion
+returns. The object table is held only as a weak registry value so dropping the last Lua
+reference still permits `__gc` to release the C++ object. `destroy()` and the renderizable
+`__gc` path cancel the pending operation and release the callback/thread references.
+Keeping only the function and `self` does not keep a completed coroutine alive. Without
+the thread reference, a later callback can run on a collected stack, and reentrant
+`addPath` during save can collect its live authoring objects. `normal-map-runtime-test.lua`
+covers a short-lived coroutine, forced GC, callback extraction/save and reference release.
 
 **This contract was violated by a function nobody expected to be thread-affine**: `util::openFile()`
 (`file-util.cpp`) — a "just open a file" utility — has a side effect of calling `util::addPath()`

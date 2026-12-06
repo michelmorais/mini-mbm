@@ -362,6 +362,19 @@ ERROR_AT(lineNum, fileName, "message");
 - Modules loaded via `require "tiny_obj_loader"` (from `modules/`)
 - `mbm.doCommands(cmd, param)` → bridges to `OnDoNativeCommand` C++ callback
 
+### Lua state lifetime
+
+- `SCENE_SCRIPT::createSceneLua()` creates one main Lua VM per scene with `luaL_newstate()`.
+- `coroutine.create()`, `coroutine.wrap()`, and `lua_newthread()` create Lua threads that share
+  the VM registry and globals but have independent stacks and coroutine lifetimes.
+- A `lua_State *` received by a binding is the currently executing thread and may not be the main
+  state. Persisted plugin state must use `mbm::getMainLuaState(lua)`.
+- Deferred callbacks that must continue on the initiating coroutine must retain the thread with
+  `lua_pushthread()` and `luaL_ref(lua, LUA_REGISTRYINDEX)` until completion. References to only
+  callback functions or userdata do not retain the coroutine.
+- Native worker threads must not call the Lua API. Lua callbacks are dispatched on the engine's
+  main thread.
+
 ---
 
 ## Game Development

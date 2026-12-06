@@ -30,6 +30,51 @@
 
 namespace mbm
 {
+    namespace
+    {
+        constexpr const char *weakRegistryName = "_mbmPluginWeakValues";
+
+        void pushWeakRegistry(lua_State *lua)
+        {
+            lua_getfield(lua, LUA_REGISTRYINDEX, weakRegistryName);
+            if (!lua_isnil(lua, -1))
+                return;
+
+            lua_pop(lua, 1);
+            lua_createtable(lua, 0, 0);
+            lua_createtable(lua, 0, 1);
+            lua_pushliteral(lua, "v");
+            lua_setfield(lua, -2, "__mode");
+            lua_setmetatable(lua, -2);
+            lua_pushvalue(lua, -1);
+            lua_setfield(lua, LUA_REGISTRYINDEX, weakRegistryName);
+        }
+    }
+
+    void plugin_weak_registry_set(lua_State *lua, const void *key, const int index)
+    {
+        const int absoluteIndex = lua_absindex(lua, index);
+        pushWeakRegistry(lua);
+        lua_pushvalue(lua, absoluteIndex);
+        lua_rawsetp(lua, -2, key);
+        lua_pop(lua, 1);
+    }
+
+    void plugin_weak_registry_get(lua_State *lua, const void *key)
+    {
+        pushWeakRegistry(lua);
+        lua_rawgetp(lua, -1, key);
+        lua_replace(lua, -2);
+    }
+
+    void plugin_weak_registry_clear(lua_State *lua, const void *key)
+    {
+        pushWeakRegistry(lua);
+        lua_pushnil(lua);
+        lua_rawsetp(lua, -2, key);
+        lua_pop(lua, 1);
+    }
+
     static const char * informationSetPhysics =  "\nExpected table physics's information\nExample:\n"
                 "{} unique table or array table as described bellow\n"
                 "{type='convexPolygon',points={{x=0,y=0},{x=20,y=0},{x=10,y=10}}} ordered convex contour\n"

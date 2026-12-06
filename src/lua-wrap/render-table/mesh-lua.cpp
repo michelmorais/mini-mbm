@@ -28,11 +28,13 @@ extern "C"
 
 #include <cstring>
 #include <cstdlib>
+#include <memory>
 #include <vector>
 #include <plugin-helper/user-data-lua.h>
 #include <lua-wrap/common-methods-lua.h>
 #include <core_mbm/mesh-manager.h>
 #include <render/mesh.h>
+#include <core_mbm/renderizable.h>
 #include <platform/mismatch-platform.h>
 #include <core_mbm/scene.h>
 
@@ -1250,20 +1252,51 @@ namespace mbm
     }
 
     // Background-thread-friendly equivalent of "load":
-    // mesh:loadAsync(fileName, function(tmesh, success) ... end). The callback's refs (and a ref to
-    // `self`) are held in the registry for the pending load's duration - this both lets the callback
-    // receive `self` back and keeps the Lua object (and therefore the underlying C++ object, since
-    // its __gc won't fire while referenced) alive even if the script drops every other reference to
-    // it before the load completes.
+    // mesh:loadAsync(fileName, function(tmesh, success) ... end). The callback and initiating
+    // thread are held in the registry only for the pending load's duration; `self` is a weak value.
+    // Destroying or collecting the mesh cancels the context before its C++ object is reclaimed.
     namespace
     {
         struct AsyncLoadCtxMesh
         {
             lua_State *lua;
+            RENDERIZABLE *owner;
             int        refCallback;
-            int        refSelf;
             int        refThread;
+            bool       cancelled;
         };
+
+        void cancelAsyncLoadMesh(lua_State *lua, void *pendingAsync)
+        {
+            auto *ctx = static_cast<AsyncLoadCtxMesh *>(pendingAsync);
+            ctx->cancelled = true;
+            plugin_weak_registry_clear(lua, ctx);
+            if (ctx->refCallback != LUA_NOREF)
+            {
+                luaL_unref(lua, LUA_REGISTRYINDEX, ctx->refCallback);
+                ctx->refCallback = LUA_NOREF;
+            }
+            if (ctx->refThread != LUA_NOREF)
+            {
+                luaL_unref(lua, LUA_REGISTRYINDEX, ctx->refThread);
+                ctx->refThread = LUA_NOREF;
+            }
+        }
+
+        void finishAsyncLoadMesh(AsyncLoadCtxMesh *ctx)
+        {
+            lua_State *lua = ctx->lua;
+            if (RENDERIZABLE::isAlive(ctx->owner))
+            {
+                auto *userData = static_cast<USER_DATA_RENDER_LUA *>(ctx->owner->getUserData());
+                if (userData && userData->pendingAsync == ctx)
+                {
+                    userData->pendingAsync = nullptr;
+                    userData->cancelPendingAsync = nullptr;
+                }
+            }
+            cancelAsyncLoadMesh(lua, ctx);
+        }
     }
 
     int onLoadAsyncMeshLua(lua_State *lua)
@@ -1272,35 +1305,58 @@ namespace mbm
         const char *fileName = luaL_checkstring(lua, 2);
         if (lua_type(lua, 3) != LUA_TFUNCTION)
             return lua_error_debug(lua, "expected [function] as callback for loadAsync");
-        auto *ctx        = new AsyncLoadCtxMesh();
+        auto *userData = static_cast<USER_DATA_RENDER_LUA *>(mesh->getUserData());
+        if (userData)
+            userData->cancelPendingAsyncLoad(lua);
+        auto ctx         = std::make_shared<AsyncLoadCtxMesh>();
         ctx->lua         = lua;
+        ctx->owner       = mesh;
+        ctx->cancelled   = false;
         lua_pushvalue(lua, 3);
         ctx->refCallback = luaL_ref(lua, LUA_REGISTRYINDEX);
-        lua_pushvalue(lua, 1);
-        ctx->refSelf     = luaL_ref(lua, LUA_REGISTRYINDEX);
+        plugin_weak_registry_set(lua, ctx.get(), 1);
         // onInitScene can run in a short-lived coroutine. The callback also needs
         // its Lua stack alive, including across reentrant addPath/GC during save.
         lua_pushthread(lua);
         ctx->refThread = luaL_ref(lua, LUA_REGISTRYINDEX);
+        if (userData)
+        {
+            userData->pendingAsync = ctx.get();
+            userData->cancelPendingAsync = cancelAsyncLoadMesh;
+        }
         mesh->loadAsync(fileName, [ctx](bool success)
         {
             lua_State *lua = ctx->lua;
-            lua_rawgeti(lua, LUA_REGISTRYINDEX, ctx->refCallback);
-            if (lua_isfunction(lua, -1))
+            bool callbackFailed = false;
+            std::string callbackError;
+            if (!ctx->cancelled && RENDERIZABLE::isAlive(ctx->owner))
             {
-                lua_rawgeti(lua, LUA_REGISTRYINDEX, ctx->refSelf);
-                lua_pushboolean(lua, success);
-                if (lua_pcall(lua, 2, 0, 0))
-                    lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
+                lua_rawgeti(lua, LUA_REGISTRYINDEX, ctx->refCallback);
+                if (lua_isfunction(lua, -1))
+                {
+                    plugin_weak_registry_get(lua, ctx.get());
+                    if (lua_isnil(lua, -1))
+                    {
+                        lua_pop(lua, 2);
+                    }
+                    else
+                    {
+                        lua_pushboolean(lua, success);
+                        if (lua_pcall(lua, 2, 0, 0))
+                        {
+                            callbackFailed = true;
+                            callbackError = lua_tostring(lua, -1) ? lua_tostring(lua, -1) : "unknown Lua callback error";
+                        }
+                    }
+                }
+                else
+                {
+                    lua_pop(lua, 1);
+                }
             }
-            else
-            {
-                lua_pop(lua, 1);
-            }
-            luaL_unref(lua, LUA_REGISTRYINDEX, ctx->refCallback);
-            luaL_unref(lua, LUA_REGISTRYINDEX, ctx->refSelf);
-            luaL_unref(lua, LUA_REGISTRYINDEX, ctx->refThread);
-            delete ctx;
+            finishAsyncLoadMesh(ctx.get());
+            if (callbackFailed)
+                lua_error_debug(lua, "\n%s", callbackError.c_str());
         });
         return 0;
     }

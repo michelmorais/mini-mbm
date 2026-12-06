@@ -127,6 +127,12 @@ namespace mbm
     // Calls luaL_error on type mismatch — never returns nullptr on success.
     extern "C" PLUGIN_HELPER_API void *plugin_check_userdata(lua_State *lua, int rawi, int indexTable, int plugin_id, const char *type_name);
 
+    // Weak registry values for deferred Lua callbacks. The key is native-only and the value does
+    // not keep the Lua object alive; get pushes nil when the object has already been collected.
+    extern "C" PLUGIN_HELPER_API void plugin_weak_registry_set(lua_State *lua, const void *key, int index);
+    extern "C" PLUGIN_HELPER_API void plugin_weak_registry_get(lua_State *lua, const void *key);
+    extern "C" PLUGIN_HELPER_API void plugin_weak_registry_clear(lua_State *lua, const void *key);
+
 }
 
 

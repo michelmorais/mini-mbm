@@ -28,8 +28,10 @@ extern "C"
 #include <lua-wrap/common-methods-lua.h>
 #include <lua-wrap/render-table/background-lua.h>
 #include <render/background.h>
+#include <core_mbm/renderizable.h>
 #include <platform/mismatch-platform.h>
 #include <core_mbm/scene.h>
+#include <memory>
 
 #if DEBUG_FREE_LUA
 	#include <core_mbm/util-interface.h>
@@ -135,9 +137,43 @@ namespace mbm
         struct AsyncLoadCtxBackGround
         {
             lua_State *lua;
+            RENDERIZABLE *owner;
             int        refCallback;
-            int        refSelf;
+            int        refThread;
+            bool       cancelled;
         };
+
+        void cancelAsyncLoadBackGround(lua_State *lua, void *pendingAsync)
+        {
+            auto *ctx = static_cast<AsyncLoadCtxBackGround *>(pendingAsync);
+            ctx->cancelled = true;
+            plugin_weak_registry_clear(lua, ctx);
+            if (ctx->refCallback != LUA_NOREF)
+            {
+                luaL_unref(lua, LUA_REGISTRYINDEX, ctx->refCallback);
+                ctx->refCallback = LUA_NOREF;
+            }
+            if (ctx->refThread != LUA_NOREF)
+            {
+                luaL_unref(lua, LUA_REGISTRYINDEX, ctx->refThread);
+                ctx->refThread = LUA_NOREF;
+            }
+        }
+
+        void finishAsyncLoadBackGround(AsyncLoadCtxBackGround *ctx)
+        {
+            lua_State *lua = ctx->lua;
+            if (RENDERIZABLE::isAlive(ctx->owner))
+            {
+                auto *userData = static_cast<USER_DATA_RENDER_LUA *>(ctx->owner->getUserData());
+                if (userData && userData->pendingAsync == ctx)
+                {
+                    userData->pendingAsync = nullptr;
+                    userData->cancelPendingAsync = nullptr;
+                }
+            }
+            cancelAsyncLoadBackGround(lua, ctx);
+        }
     }
 
     int onLoadAsyncBackGroundLua(lua_State *lua)
@@ -149,30 +185,56 @@ namespace mbm
         BACKGROUND * backGround   = getBackGroundFromRawTable(lua, 1, 1);
         const char * fileName     = luaL_checkstring(lua, 2);
         const bool   hasAlpha     = effectiveTop >= 3 ? (lua_toboolean(lua, 3) ? true : false) : false;
-        auto *ctx        = new AsyncLoadCtxBackGround();
+        auto *userData = static_cast<USER_DATA_RENDER_LUA *>(backGround->getUserData());
+        if (userData)
+            userData->cancelPendingAsyncLoad(lua);
+        auto ctx         = std::make_shared<AsyncLoadCtxBackGround>();
         ctx->lua         = lua;
+        ctx->owner       = backGround;
+        ctx->cancelled   = false;
         lua_pushvalue(lua, top);
         ctx->refCallback = luaL_ref(lua, LUA_REGISTRYINDEX);
-        lua_pushvalue(lua, 1);
-        ctx->refSelf     = luaL_ref(lua, LUA_REGISTRYINDEX);
+        plugin_weak_registry_set(lua, ctx.get(), 1);
+        lua_pushthread(lua);
+        ctx->refThread   = luaL_ref(lua, LUA_REGISTRYINDEX);
+        if (userData)
+        {
+            userData->pendingAsync = ctx.get();
+            userData->cancelPendingAsync = cancelAsyncLoadBackGround;
+        }
         backGround->loadAsync(fileName, hasAlpha, true, [ctx](bool success)
         {
             lua_State *lua = ctx->lua;
-            lua_rawgeti(lua, LUA_REGISTRYINDEX, ctx->refCallback);
-            if (lua_isfunction(lua, -1))
+            bool callbackFailed = false;
+            std::string callbackError;
+            if (!ctx->cancelled && RENDERIZABLE::isAlive(ctx->owner))
             {
-                lua_rawgeti(lua, LUA_REGISTRYINDEX, ctx->refSelf);
-                lua_pushboolean(lua, success);
-                if (lua_pcall(lua, 2, 0, 0))
-                    lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
+                lua_rawgeti(lua, LUA_REGISTRYINDEX, ctx->refCallback);
+                if (lua_isfunction(lua, -1))
+                {
+                    plugin_weak_registry_get(lua, ctx.get());
+                    if (lua_isnil(lua, -1))
+                    {
+                        lua_pop(lua, 2);
+                    }
+                    else
+                    {
+                        lua_pushboolean(lua, success);
+                        if (lua_pcall(lua, 2, 0, 0))
+                        {
+                            callbackFailed = true;
+                            callbackError = lua_tostring(lua, -1) ? lua_tostring(lua, -1) : "unknown Lua callback error";
+                        }
+                    }
+                }
+                else
+                {
+                    lua_pop(lua, 1);
+                }
             }
-            else
-            {
-                lua_pop(lua, 1);
-            }
-            luaL_unref(lua, LUA_REGISTRYINDEX, ctx->refCallback);
-            luaL_unref(lua, LUA_REGISTRYINDEX, ctx->refSelf);
-            delete ctx;
+            finishAsyncLoadBackGround(ctx.get());
+            if (callbackFailed)
+                lua_error_debug(lua, "\n%s", callbackError.c_str());
         });
         return 0;
     }

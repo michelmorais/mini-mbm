@@ -28,11 +28,13 @@ extern "C"
 #include <lua-wrap/common-methods-lua.h>
 #include <plugin-helper/user-data-lua.h>
 #include <render/tile.h>
+#include <core_mbm/renderizable.h>
 #include <core_mbm/util-interface.h>
 #include <core_mbm/header-mesh.h>
 #include <core_mbm/scene.h>
 #include <platform/mismatch-platform.h>
 #include <utility>//pair
+#include <memory>
 
 
 namespace mbm
@@ -177,16 +179,50 @@ namespace mbm
         return 1;
     }
 
-    // Background-thread-friendly equivalent of "load" - see mesh-lua.cpp's onLoadAsyncMeshLua for
-    // the full rationale of the ref-holding mechanism.
+    // Background-thread-friendly equivalent of "load". The callback/thread refs are temporary and
+    // the self value is weak; USER_DATA_RENDER_LUA cancels the context before object reclamation.
     namespace
     {
         struct AsyncLoadCtxTile
         {
             lua_State *lua;
+            RENDERIZABLE *owner;
             int        refCallback;
-            int        refSelf;
+            int        refThread;
+            bool       cancelled;
         };
+
+        void cancelAsyncLoadTile(lua_State *lua, void *pendingAsync)
+        {
+            auto *ctx = static_cast<AsyncLoadCtxTile *>(pendingAsync);
+            ctx->cancelled = true;
+            plugin_weak_registry_clear(lua, ctx);
+            if (ctx->refCallback != LUA_NOREF)
+            {
+                luaL_unref(lua, LUA_REGISTRYINDEX, ctx->refCallback);
+                ctx->refCallback = LUA_NOREF;
+            }
+            if (ctx->refThread != LUA_NOREF)
+            {
+                luaL_unref(lua, LUA_REGISTRYINDEX, ctx->refThread);
+                ctx->refThread = LUA_NOREF;
+            }
+        }
+
+        void finishAsyncLoadTile(AsyncLoadCtxTile *ctx)
+        {
+            lua_State *lua = ctx->lua;
+            if (RENDERIZABLE::isAlive(ctx->owner))
+            {
+                auto *userData = static_cast<USER_DATA_RENDER_LUA *>(ctx->owner->getUserData());
+                if (userData && userData->pendingAsync == ctx)
+                {
+                    userData->pendingAsync = nullptr;
+                    userData->cancelPendingAsync = nullptr;
+                }
+            }
+            cancelAsyncLoadTile(lua, ctx);
+        }
     }
 
     int onLoadAsyncTileLua(lua_State *lua)
@@ -195,30 +231,56 @@ namespace mbm
         const char *fileName = luaL_checkstring(lua, 2);
         if (lua_type(lua, 3) != LUA_TFUNCTION)
             return lua_error_debug(lua, "expected [function] as callback for loadAsync");
-        auto *ctx        = new AsyncLoadCtxTile();
+        auto *userData = static_cast<USER_DATA_RENDER_LUA *>(tile->getUserData());
+        if (userData)
+            userData->cancelPendingAsyncLoad(lua);
+        auto ctx         = std::make_shared<AsyncLoadCtxTile>();
         ctx->lua         = lua;
+        ctx->owner       = tile;
+        ctx->cancelled   = false;
         lua_pushvalue(lua, 3);
         ctx->refCallback = luaL_ref(lua, LUA_REGISTRYINDEX);
-        lua_pushvalue(lua, 1);
-        ctx->refSelf     = luaL_ref(lua, LUA_REGISTRYINDEX);
+        plugin_weak_registry_set(lua, ctx.get(), 1);
+        lua_pushthread(lua);
+        ctx->refThread   = luaL_ref(lua, LUA_REGISTRYINDEX);
+        if (userData)
+        {
+            userData->pendingAsync = ctx.get();
+            userData->cancelPendingAsync = cancelAsyncLoadTile;
+        }
         tile->loadAsync(fileName, [ctx](bool success)
         {
             lua_State *lua = ctx->lua;
-            lua_rawgeti(lua, LUA_REGISTRYINDEX, ctx->refCallback);
-            if (lua_isfunction(lua, -1))
+            bool callbackFailed = false;
+            std::string callbackError;
+            if (!ctx->cancelled && RENDERIZABLE::isAlive(ctx->owner))
             {
-                lua_rawgeti(lua, LUA_REGISTRYINDEX, ctx->refSelf);
-                lua_pushboolean(lua, success);
-                if (lua_pcall(lua, 2, 0, 0))
-                    lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
+                lua_rawgeti(lua, LUA_REGISTRYINDEX, ctx->refCallback);
+                if (lua_isfunction(lua, -1))
+                {
+                    plugin_weak_registry_get(lua, ctx.get());
+                    if (lua_isnil(lua, -1))
+                    {
+                        lua_pop(lua, 2);
+                    }
+                    else
+                    {
+                        lua_pushboolean(lua, success);
+                        if (lua_pcall(lua, 2, 0, 0))
+                        {
+                            callbackFailed = true;
+                            callbackError = lua_tostring(lua, -1) ? lua_tostring(lua, -1) : "unknown Lua callback error";
+                        }
+                    }
+                }
+                else
+                {
+                    lua_pop(lua, 1);
+                }
             }
-            else
-            {
-                lua_pop(lua, 1);
-            }
-            luaL_unref(lua, LUA_REGISTRYINDEX, ctx->refCallback);
-            luaL_unref(lua, LUA_REGISTRYINDEX, ctx->refSelf);
-            delete ctx;
+            finishAsyncLoadTile(ctx.get());
+            if (callbackFailed)
+                lua_error_debug(lua, "\n%s", callbackError.c_str());
         });
         return 0;
     }

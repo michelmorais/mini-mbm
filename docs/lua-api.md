@@ -927,10 +927,12 @@ For 2D world objects in the same layer, higher `z` values render on top. For til
 ### 6.8 Destroy
 
 ```lua
-obj:destroy()    -- removes from scene and frees memory immediately
-obj = nil        -- also assign nil to prevent accidental access and allow Lua GC
+obj:destroy()    -- removes from scene, releases Lua callbacks and cancels pending async work
+obj = nil        -- drop the script reference; userdata is reclaimed by Lua GC when unreferenced
 ```
-Objects are also garbage-collected automatically when they go out of scope (via `__gc`).
+The C++ object is deleted by the render type's `__gc` handler after all Lua references are gone.
+Calling `obj:destroy()` does not make later method calls valid; set the Lua variable to `nil` after
+destroying it. A pending `loadAsync` callback is discarded when the object is destroyed.
 
 ---
 
@@ -955,7 +957,10 @@ m:load("file.mbm")   -- load mesh; returns bool
 parsing happen on a worker thread, and the callback always fires later — from the engine's normal
 per-frame update, never inline from the `loadAsync` call itself, not even when the file turns out
 to already be cached. Do not assume the mesh is ready on the line right after calling it.
-The binding retains the callback, mesh table and initiating Lua thread until completion.
+The binding temporarily retains the callback and initiating Lua thread until completion; the mesh
+table is observed through a weak registry value. If Lua collects or destroys the mesh while the
+load is pending, the callback is discarded and the native completion path ignores the deleted
+object safely.
 A coroutine may finish and lose its script references while the load is pending;
 its stack remains alive through the callback, including extraction/save and GC.
 

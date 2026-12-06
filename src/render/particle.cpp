@@ -162,6 +162,12 @@ namespace mbm
             MESH_MANAGER::getInstance()->loadAsync(fileNameTextureOrMesh, [this, fileNameCopy, operatorShaderCopy, newCodeLineCopy,
                       totalParticleToLoad, sizeOfParticle, initializeParticleData, callback](MESH_MBM *mesh, bool ok)
             {
+                if (!RENDERIZABLE::isAlive(this))
+                {
+                    if (callback)
+                        callback(false);
+                    return;
+                }
                 if (!ok || mesh == nullptr)
                 {
                     if (callback)

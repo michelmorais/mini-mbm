@@ -601,7 +601,7 @@ namespace mbm
         auto * userScene      = static_cast<USER_DATA_SCENE_LUA *>(device->getScene()->getUserData());
         auto *userDataRender = static_cast<USER_DATA_RENDER_LUA *>(ptr->getUserData());
         if (userDataRender)
-            userDataRender->unrefAllTableLua(lua); // destroy all
+            userDataRender->unrefAllTableLua(lua); // cancel pending work and destroy all
         userScene->remove(ptr);
         return 0;
     }

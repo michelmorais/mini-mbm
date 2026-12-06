@@ -65,6 +65,8 @@ class RENDERIZABLE;
 
     struct USER_DATA_RENDER_LUA : public REF_FUNCTION_LUA
     {
+        using CANCEL_PENDING_ASYNC = void (*)(lua_State *lua, void *pendingAsync);
+
         float x, y, z; // where touch down
         int   key;
         int   ref_MeAsTable; // me as lua script
@@ -72,8 +74,11 @@ class RENDERIZABLE;
         int   ref_CallBackEffectShader;
         int   ref_CallBackTouchDown;
         void *extra;
+        void *pendingAsync;
+        CANCEL_PENDING_ASYNC cancelPendingAsync;
         PLUGIN_HELPER_API USER_DATA_RENDER_LUA();
         PLUGIN_HELPER_API virtual ~USER_DATA_RENDER_LUA();
+        PLUGIN_HELPER_API void cancelPendingAsyncLoad(lua_State *lua);
         PLUGIN_HELPER_API virtual void unrefAllTableLua(lua_State *lua);
     };
 
