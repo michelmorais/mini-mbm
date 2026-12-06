@@ -222,7 +222,7 @@ porque requer uma sessão gráfica funcional.
 - [x] separar o ciclo de vida `create/update/destroy` do backend físico concreto;
 - [x] materializar colliders suportados em corpos cinemáticos ou sensores Box2D;
 - [x] atualizar transformações somente quando a pose, a transformação do objeto ou a definição mudar;
-- garantir identificação do collider nos callbacks;
+- [x] garantir identificação do collider nos callbacks;
 - medir custo com muitos bones e muitos personagens.
 
 O módulo [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua) entrega a primeira ponte
@@ -234,6 +234,14 @@ autoridade do solver seja definida; o proxy não altera `INFO_PHYSICS` da mesh o
 O runtime usa os relógios de animação e a transformação da mesh para evitar copiar a pose em frames
 inalterados. `runtime:invalidate()` fica disponível para mudanças externas de pose que não avancem
 um relógio, como uma pose autoral ou uma alteração manual de camada.
+
+Cada estado resolvido também carrega uma identidade estável em `state.identity`. No adaptador Box2D,
+essa identidade é anexada ao proxy como `proxy.rigPhysicsCollider`, com `colliderId`, `target`,
+`targetEnd`, `shape` e `projection`; `proxy.rigPhysicsColliderId` é mantido como atalho. Assim,
+callbacks registrados em `world:setContactListener(...)` podem identificar o collider sem depender
+do nome visual do proxy. O helper `rig_physics_box2d.getColliderIdentity(body)` retorna essa tabela
+ou `nil` para corpos que não pertencem ao sistema de rig physics. `options.rigId`, quando usado ao
+criar o adaptador, também é propagado para a identidade.
 
 ### Fase 3 - persistência MSH
 

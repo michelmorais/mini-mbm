@@ -20,7 +20,14 @@
 
 local M = {}
 
-M.VERSION = 1
+M.VERSION = 2
+
+local function copy(value)
+    if type(value) ~= 'table' then return value end
+    local result = {}
+    for key, item in pairs(value) do result[key] = copy(item) end
+    return result
+end
 
 local function positive(value, fallback)
     value = tonumber(value) or fallback
@@ -88,6 +95,27 @@ local function defaultShapeFactory(state, id)
     return object
 end
 
+local function colliderIdentity(definition, state, rigId)
+    local identity = state.identity or {
+        colliderId=tostring(definition.id),
+        target=definition.target,
+        targetEnd=definition.targetEnd,
+        shape=definition.shape,
+        projection=definition.projection,
+    }
+    identity = copy(identity)
+    if rigId ~= nil then identity.rigId = rigId end
+    return identity
+end
+
+local function tagProxy(proxy, definition, state, rigId)
+    local identity = colliderIdentity(definition, state, rigId)
+    proxy.rigPhysicsCollider = identity
+    proxy.rigPhysicsColliderId = identity.colliderId
+    proxy.rigPhysicsTarget = copy(identity.target)
+    proxy.rigPhysicsTargetEnd = copy(identity.targetEnd)
+end
+
 local function setProxyTransform(world, proxy, state)
     local position = state.position
     local angle = state.angle or 0
@@ -123,6 +151,7 @@ function M.new(world, options)
         assert(definition.motion ~= 'dynamic', 'rig_physics_box2d_dynamic_not_supported')
         local spec = geometry(definition, state)
         local proxy = makeShape(state, definition.id)
+        tagProxy(proxy, definition, state, options.rigId)
         proxy:create(spec.kind, spec.width, spec.height)
         proxy:setPhysics(spec.physics)
         setProxyTransform(world, proxy, state)
@@ -143,6 +172,7 @@ function M.new(world, options)
             destroyHandle(backend, handle)
             return backend.create(definition, state)
         end
+        tagProxy(handle.proxy, definition, state, options.rigId)
         setProxyTransform(world, handle.proxy, state)
     end
 
@@ -151,6 +181,13 @@ function M.new(world, options)
     end
 
     return backend
+end
+
+function M.getColliderIdentity(body)
+    if type(body) ~= 'table' then return nil end
+    local identity = body.rigPhysicsCollider
+    if type(identity) ~= 'table' or identity.colliderId == nil then return nil end
+    return identity
 end
 
 return M

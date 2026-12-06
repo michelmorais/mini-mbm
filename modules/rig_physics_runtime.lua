@@ -27,7 +27,7 @@
 
 local M = {}
 
-M.VERSION = 1
+M.VERSION = 2
 
 local function finite(value)
     return type(value) == 'number' and value == value and math.abs(value) < math.huge
@@ -141,6 +141,11 @@ local function appendTarget(values, target)
     target = target or {}
     values[#values + 1] = tostring(target.kind or '')
     values[#values + 1] = key(target.id or '')
+end
+
+local function copyTarget(target)
+    if type(target) ~= 'table' then return nil end
+    return {kind=target.kind, id=target.id}
 end
 
 local function definitionSignature(rig)
@@ -278,6 +283,7 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
     local dimensions = definition.dimensions or {}
     local state = {
         id=definition.id,
+        colliderId=key(definition.id),
         target=definition.target,
         targetEnd=definition.targetEnd,
         shape=definition.shape,
@@ -289,6 +295,13 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
         center=midpoint(startProjected, finishProjected),
         dimensions=dimensions,
         offset=offset,
+        identity={
+            colliderId=key(definition.id),
+            target=copyTarget(definition.target),
+            targetEnd=copyTarget(definition.targetEnd),
+            shape=definition.shape,
+            projection=projection,
+        },
     }
     local worldCenter = worldPoint(runtime.mesh, state.center)
     if projection == 'xy' or projection == 'xz' then
@@ -316,6 +329,8 @@ local function signature(states)
         values[#values+1] = state.projection or ''
         values[#values+1] = state.motion or ''
         values[#values+1] = state.sensor and '1' or '0'
+        appendTarget(values, state.target)
+        appendTarget(values, state.targetEnd)
         local dimensions, rotation, scaleValue = state.dimensions or {}, state.rotation or {}, state.scale or {}
         values[#values+1] = string.format('%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g',
             state.start.x, state.start.y, state.start.z,
@@ -437,6 +452,11 @@ function M.new(mesh, rig, backend)
 
     function runtime:getState(id)
         return self.states[id]
+    end
+
+    function runtime:getColliderIdentity(id)
+        local state = self.states[id]
+        return state and state.identity or nil
     end
 
     function runtime:destroy()
