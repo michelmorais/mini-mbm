@@ -1438,13 +1438,13 @@ local function saveAssignedMesh()
         os.remove(sourcePath)
     end
     local callOk,saved=dpCall(function()
-        local sourceSaved=state.meshDebug:save(sourcePath,false,false,true)
+        local sourceSaved=state.meshDebug:save(sourcePath,false,false,true,false,false,false)
         if sourceSaved~=true then return false end
         exportDebug=meshDebug:new()
         local loaded=exportDebug:load(sourcePath)
         if loaded~=true then return false end
         exportDebug:removeNormalMap()
-        return exportDebug:save(path,false,false,false)
+        return exportDebug:save(path,false,false,false,false,false,false)
     end)
     cleanup()
     if not callOk or saved~=true then
@@ -1931,7 +1931,7 @@ local function refreshTargetPreview()
     local path=tUtil.getTemporaryFilePath('_facial_target_preview.msh')
     local sourcePath=tUtil.getTemporaryFilePath('_facial_target_preview_source.msh')
     local savedOk,saved=dpCall(function()
-        return state.meshDebug:save(sourcePath,false,false,true)
+        return state.meshDebug:save(sourcePath,false,false,true,false,false,false)
     end)
     if not savedOk or saved~=true then
         os.remove(sourcePath)
@@ -1956,7 +1956,7 @@ local function refreshTargetPreview()
     end
     dpCall(function() previewDebug:removeNormalMap() end)
     local previewSavedOk,previewSaved=dpCall(function()
-        return previewDebug:save(path,false,false,true)
+        return previewDebug:save(path,false,false,true,false,false,false)
     end)
     previewDebug=nil
     dpCall(function() meshDebug:fakeRelease(sourcePath) end)
@@ -2011,7 +2011,9 @@ local function buildMirrorPreview(plan,selected)
     if not plan or not plan.result or not selected or not state.meshDebug or not state.mesh then return false end
     local sourcePath=tUtil.getTemporaryFilePath('_facial_mirror_source.msh')
     local outputPath=tUtil.getTemporaryFilePath('_facial_mirror_preview.msh')
-    local savedOk,saved=dpCall(function() return state.meshDebug:save(sourcePath,false,false,true) end)
+    local savedOk,saved=dpCall(function()
+        return state.meshDebug:save(sourcePath,false,false,true,false,false,false)
+    end)
     if not savedOk or saved~=true then os.remove(sourcePath); return false end
     local copy=meshDebug:new()
     local loadedOk,loaded=dpCall(function() return copy:load(sourcePath) end)
@@ -2031,7 +2033,9 @@ local function buildMirrorPreview(plan,selected)
     end)
     local outputOk,output=false,false
     if addOk and index then
-        outputOk,output=dpCall(function() return copy:save(outputPath,false,false,true) end)
+        outputOk,output=dpCall(function()
+            return copy:save(outputPath,false,false,true,false,false,false)
+        end)
     end
     dpCall(function() meshDebug:fakeRelease(sourcePath) end)
     os.remove(sourcePath)

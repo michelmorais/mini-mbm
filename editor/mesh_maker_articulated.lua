@@ -131,7 +131,10 @@ local function load(path)
 end
 local function save(path)
     assert(E.data,'missing_mesh')
-    local d=IO.build(E.base,E.project); assert(d:save(path,false,false),'save_mesh_failed')
+    local d=IO.build(E.base,E.project)
+    -- Articulated pose envelopes are not sampled by the current bounds calculator yet.
+    -- Do not carry a possibly stale persisted envelope into the exported mesh.
+    assert(d:save(path,false,false,false,false,false,false),'save_mesh_failed')
     E.path=path; E.modified=false; E.status=L('saved'); return true
 end
 local function history(redo)

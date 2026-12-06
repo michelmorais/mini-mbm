@@ -142,6 +142,23 @@ Deve ser o editor principal para colliders de bones, pois já possui skeleton, s
 
 Deve oferecer a mesma ideia usando `partId`, subset e pivot como referências. A UI pode compartilhar o modelo e a visualização, mas não deve presumir que bone e parte articulada tenham a mesma semântica.
 
+### 7.4 Política de recálculo no salvamento
+
+A opção `Recalculate render bounds on save` deve aparecer somente em editores que geram ou
+alteram a geometria/frame que pode ser usada pelo cálculo atual de bounds. Nesta fase ela está
+disponível no editor esquelético, no `mesh_debug`, no `mesh_frame_editor`, no `sprite_maker`, no
+`image_mesh_editor`, no `font_maker` e no `particle_editor`.
+
+Editores de física estática, textura, shader e material não devem oferecer essa opção: suas
+alterações não mudam o envelope visual. Editores faciais e articulados também permanecem sem a
+opção enquanto o cálculo não amostrar seus deformadores; ao exportar uma mesh modificada, devem
+descartar bounds persistidos potencialmente obsoletos, mantendo o fallback seguro para
+`INFO_PHYSICS`.
+
+O estado da opção é uma preferência da sessão do editor, não parte do asset. O padrão é desligado
+para evitar pausas inesperadas em salvamentos comuns. O cálculo só é executado quando o usuário o
+solicita explicitamente.
+
 ## 8. Persistência no MSH
 
 `SECTION_DETAIL_PHYSICS` deve continuar representando os volumes legados/estáticos. O formato MSH v11 já possui seções próprias para skeleton, animação, partes articuladas e sockets ([`header-mesh.h`](../include/core_mbm/header-mesh.h), [`mesh-v11-format.md`](mesh-v11-format.md)).

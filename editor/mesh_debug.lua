@@ -39,6 +39,7 @@ tMeshNormals.preview = require "mesh_debug_normal_preview"
 tConvexPreview = require "convex_polyhedron_preview"
 local Simplification = require "mesh_debug_simplification"
 local CaptureVolume = require "mesh_debug_capture_volume"
+tRenderBoundsSave = require "render_bounds_save"
 tImageMeshWorktree = require "image_mesh_worktree"
 
 -- Preview creation runs before the bounds helpers below are defined. Forward-declare the
@@ -148,6 +149,7 @@ function onInitScene()
     sLastMeshPath         = mbm.get('user_home') or mbm.get('HOME') or '~'
     sLastFolderPath       = sLastMeshPath
     bShowMeshTree         = true
+    tRenderBoundsSaveOptions = {calculateRenderBoundsOnSave = false}
     tWindowsTitle         = {
         title_mesh_tree   = "title_mesh_tree",
         title_apply_all   = "title_apply_all"
@@ -1908,7 +1910,9 @@ local function saveGeneratedMesh(meshD, outMshPath)
         return false, errCheck or 'Mesh check failed.'
     end
 
-    if not meshD:save(outMshPath, false, false) then
+    if not tRenderBoundsSave.save(meshD, outMshPath, {
+            calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+        }) then
         return false, 'Failed to save generated MSH.'
     end
     return true
@@ -3279,7 +3283,10 @@ local function convertObjToMesh(objPath, tParsed)
         mshPath = objPath .. '.msh'
     end
 
-    if not meshD:save(mshPath, false, false) then
+    if not tRenderBoundsSave.save(meshD, mshPath, {
+            modified = true,
+            calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+        }) then
         tUtil.showMessage(string.format("Failed to save converted mesh: %s", mshPath))
         return false
     end
@@ -3557,7 +3564,10 @@ function onAddColoredCube()
         tUtil.showMessage(string.format(tLang.L('colored_cube_check_failed_fmt'), tostring(errCheck)))
         return
     end
-    if not meshD:save(mshPath, false, false) then
+    if not tRenderBoundsSave.save(meshD, mshPath, {
+            modified = true,
+            calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+        }) then
         tUtil.showMessage(string.format(tLang.L('colored_cube_save_failed_fmt'), mshPath))
         return
     end
@@ -7450,7 +7460,10 @@ function saveCapturedSplitAs(tEntry)
         end
     end
 
-    local okSave = sourceForCopy:save(newFile, false, false)
+    local okSave = tRenderBoundsSave.save(sourceForCopy, newFile, {
+        modified = true,
+        calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+    })
     sourceForCopy = nil -- meshDebug userdata is released by Lua GC; it has no :destroy() method
     if okSave then
         sLastMeshPath = newFile
@@ -8462,7 +8475,10 @@ function showFrameNode(tEntry, meshD, index)
             local newFile = mbm.saveFile(sLastMeshPath, ext)
             if newFile and newFile ~= '' then
                 local wasLegacy = isLegacyTextureAnimationEffectStorage(tEntry.info)
-                if meshD:save(newFile, false, false) then
+                if tRenderBoundsSave.save(meshD, newFile, {
+                        modified = tEntry.modified,
+                        calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+                    }) then
                     local newInfo = refreshEntryInfoFromFile(nil, newFile)
                     if wasLegacy and not isLegacyTextureAnimationEffectStorage(newInfo) then
                         tUtil.showMessage(string.format(tLang.L('mesh_migrated_save_fmt'), tUtil.getShortName(newFile)))
@@ -9396,7 +9412,10 @@ function showMeshOptions(tEntry, index)
             tUtil.showMessageWarn('Cannot save — animation frame bounds exceeded:\n' .. animErr)
         else
             local wasLegacy = isLegacyTextureAnimationEffectStorage(tEntry.info)
-            local ok = meshD:save(tEntry.fileName, false, false)
+            local ok = tRenderBoundsSave.save(meshD, tEntry.fileName, {
+                modified = tEntry.modified,
+                calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+            })
             if ok then
                 tEntry.modified = false
                 local newInfo = refreshEntryInfoFromFile(tEntry)
@@ -9484,14 +9503,20 @@ function doSaveAs(tEntry, index)
     local wasLegacy = isLegacyTextureAnimationEffectStorage(tEntry.info)
     if not hasDeselected then
         -- All frames selected: simple save
-        ok = meshD:save(newFile, false, false)
+        ok = tRenderBoundsSave.save(meshD, newFile, {
+            modified = tEntry.modified,
+            calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+        })
     else
         local tempD = buildFilteredMeshForSave(tEntry)
         if not tempD then
             tUtil.showMessageWarn('Nothing to save (all frames deselected)')
             return
         end
-        ok = tempD:save(newFile, false, false)
+        ok = tRenderBoundsSave.save(tempD, newFile, {
+            modified = true,
+            calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+        })
     end
 
     if ok then
@@ -9643,10 +9668,16 @@ local function saveMeshEntryToPath(tEntry, outFile)
         if not tempD then
             return false, tLang.L('no_frames_to_save')
         end
-        return tempD:save(outFile, false, false)
+        return tRenderBoundsSave.save(tempD, outFile, {
+            modified = true,
+            calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+        })
     end
 
-    return tEntry.meshDebug:save(outFile, false, false)
+    return tRenderBoundsSave.save(tEntry.meshDebug, outFile, {
+        modified = tEntry.modified,
+        calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+    })
 end
 
 -- Every texture path actually referenced by a mesh entry: primary + material-role
@@ -9834,7 +9865,10 @@ function exportSelectedFrameSubsets(tEntry)
         end
 
         local outputPath = string.format('%s-f%d-s%d.%s', stem, sourceFrame, sourceSubset, ext)
-        if hasExactlyOneOccurrence and isolatedMesh:save(outputPath, false, false) then
+        if hasExactlyOneOccurrence and tRenderBoundsSave.save(isolatedMesh, outputPath, {
+                modified = true,
+                calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+            }) then
             -- An earlier export with the same suffixed name may still be held by Mesh Debug's
             -- file cache. Invalidate it so reopening the output immediately shows this newly
             -- isolated one-subset file rather than the previous cached multi-subset version.
@@ -10729,7 +10763,10 @@ local function applyAllSave(sType, bRecalcNormals, reviewed)
             return 'failed', tLang.L('apply_all_anim_bounds_failed') .. ': ' .. animErr
         end
         local wasLegacy = isLegacyTextureAnimationEffectStorage(tEntry.info)
-        local ok = tEntry.meshDebug:save(tEntry.fileName, false, false)
+        local ok = tRenderBoundsSave.save(tEntry.meshDebug, tEntry.fileName, {
+            modified = tEntry.modified,
+        calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+        })
         if ok then
             tEntry.modified = false
             local newInfo = refreshEntryInfoFromFile(tEntry)
@@ -11266,6 +11303,8 @@ function main_menu_mesh_debug()
         end
         if tImGui.BeginMenu(tLang.L("menu_options")) then
             tLang.renderLanguageSubmenu()
+            tImGui.Separator()
+            tRenderBoundsSave.menu(tImGui, tLang, tRenderBoundsSaveOptions, #tLoadedMeshes > 0)
             require('mesh_cgal').menu()
             tImGui.Separator()
             local pressedLT, _ = tImGui.MenuItem(tLang.L('list_textures'))

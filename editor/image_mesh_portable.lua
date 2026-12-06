@@ -23,7 +23,7 @@
 local IO=require 'image_mesh_io'
 local M={}
 -- Stage the complete module before replacing any previously exported files.
-function M.save(asset,path,dpCall,crop,shared,normalOnly)
+function M.save(asset,path,dpCall,crop,shared,normalOnly,calculateRenderBounds)
     local stem=IO.directory(path)..'/'..path:match('[^/\\]+$'):gsub('%.msh$',''):sub(1,48)
     shared=shared or {}
     local plans,files,pending={},{},{}
@@ -101,7 +101,8 @@ function M.save(asset,path,dpCall,crop,shared,normalOnly)
                 assert(asset:prepareNormalMap(1,p.subset,'generate'))
             end end
         end
-        assert(asset:save(meshFile.temporary,false,false,true,true),tLang.L('ime_export_failed'))
+        assert(asset:save(meshFile.temporary,false,false,true,true,
+            calculateRenderBounds == true,false),tLang.L('ime_export_failed'))
         for _,f in ipairs(files) do
             if IO.exists(f.target) then assert(os.rename(f.target,f.backup));f.backedUp=true end
             assert(os.rename(f.temporary,f.target));f.installed=true

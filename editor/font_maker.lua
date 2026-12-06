@@ -30,6 +30,7 @@
 
 tImGui        =     require "ImGui"
 tUtil         =     require "editor_utils"
+tRenderBoundsSave = require "render_bounds_save"
 
 
 function onInitScene()
@@ -52,6 +53,7 @@ function onInitScene()
     sAnimationName       = ''
     defaultText          = "\nSymbols:'\"\\/ :;.,<>|+-=_!?@#$€%¨&*()~^`[]{}'\nNumber:0123456789\nabcdefghijklmnopqrstuvxyz\nABCDEFGHIJKLMNOPQRSTUVXYZ\nSpace Space,[\t]Tab\tTab\nàèìòù ÀÈÌÒÙ áéíóú ÁÉÍÓÚ\nãõÃÕ âêîôû ÂÊÎÔÛ çÇ\nÄÅÆ ËÏ ÐÑ ÖØ ÜÝÞß äåæ ëï ðñ öø üýþ\n¡¢£¥§©® °±²³ ¼½¾¿ ×÷\nTime:"
     sAdditionalText       = ''
+    tRenderBoundsSaveOptions = {calculateRenderBoundsOnSave = false}
     selectedLetter       = ''
     tAnimTypes           = {'PAUSED','GROWING','GROWING_LOOP', 'DECREASING', 'DECREASING_LOOP', 'RECURSIVE', 'RECURSIVE_LOOP'}
     tColorFont           = {r=0,g=0,b=0}
@@ -209,7 +211,8 @@ function onSaveFont()
         if fileName then
             if meshD:load(tGlobalFont.tText) then
                 if meshD:copyAnimationsFromMesh(tGlobalFont.tText) then --copy animations created
-                    if meshD:save(fileName) then
+                    if tRenderBoundsSave.save(meshD,fileName,{modified=true,
+                            calculateRenderBounds=tRenderBoundsSaveOptions.calculateRenderBoundsOnSave}) then
                         tUtil.showMessage(tLang.L("font_saved_ok"))
                         if mbm.is('linux') then
                             local tDestTexture = fileName:split('/')
@@ -309,7 +312,9 @@ function createLetterFace(tLetter,width_texture,height_texture)
                     })
  
      local calcNormal,calcUv = true,false
-     if tMesh:save(sFileName,calcNormal,calcUv) then
+     if tRenderBoundsSave.save(tMesh,sFileName,{recalculateNormal=calcNormal,
+             recalculateUV=calcUv,modified=true,
+             calculateRenderBounds=tRenderBoundsSaveOptions.calculateRenderBoundsOnSave}) then
         tUtil.showMessage("Mesh created successfully ")
          return true
      else
@@ -776,6 +781,8 @@ function main_menu_font_maker()
         end
         if tImGui.BeginMenu(tLang.L("menu_options")) then
             tLang.renderLanguageSubmenu()
+            tImGui.Separator()
+            tRenderBoundsSave.menu(tImGui,tLang,tRenderBoundsSaveOptions,true)
             tImGui.EndMenu()
         end
         if tImGui.BeginMenu(tLang.L("menu_about")) then
