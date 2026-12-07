@@ -161,7 +161,10 @@ function M.new(world, options)
         local proxy = makeShape(state, definition.id)
         tagProxy(proxy, definition, state, options.rigId)
         proxy:create(spec.kind, spec.width, spec.height)
-        proxy:setPhysics(spec.physics)
+        -- Procedural `shape` objects install their matching physics geometry in
+        -- `create` (rectangle -> cube, circle -> sphere). Other factories may
+        -- expose setPhysics instead, so keep that optional extension point.
+        if type(proxy.setPhysics) == 'function' then proxy:setPhysics(spec.physics) end
         if options.onCreate then options.onCreate(proxy, definition, state) end
         setProxyTransform(world, proxy, state)
         local added = world:addKinematicBody(proxy, options.density or 1,

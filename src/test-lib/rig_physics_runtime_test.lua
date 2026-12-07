@@ -102,6 +102,28 @@ local handle = backend.create(definition, state)
 assert(world.added == 1 and proxyEvents.create == 1 and proxyEvents.setPhysics == 1)
 backend.update(handle, state, definition)
 assert(world.transforms == 2)
+
+local shapeLikeWorld = {added=0, transforms=0, destroyed=0}
+function shapeLikeWorld:addKinematicBody() self.added=self.added+1; return true end
+function shapeLikeWorld:setTransform() self.transforms=self.transforms+1 end
+function shapeLikeWorld:destroyBody() self.destroyed=self.destroyed+1 end
+local shapeLikeBackend = box2dBackend.new(shapeLikeWorld, {
+    shapeFactory=function()
+        local proxy = {}
+        function proxy:create(_, width, height)
+            proxyEvents.create=proxyEvents.create+1
+            proxyEvents.width=width
+            proxyEvents.height=height
+        end
+        function proxy:setPos() end
+        function proxy:setAngle() end
+        return proxy
+    end,
+})
+local shapeLikeHandle = shapeLikeBackend.create(definition, state)
+assert(shapeLikeHandle and shapeLikeWorld.added == 1)
+shapeLikeBackend.destroy(shapeLikeHandle)
+assert(shapeLikeWorld.destroyed == 1)
 definition.dimensions.x = 6
 local replacement = backend.update(handle, state, definition)
 assert(replacement and world.destroyed == 1 and proxyEvents.destroy == 1)
@@ -114,7 +136,7 @@ local zyState = {projection='zy', start={x=2, y=3, z=4}, finish={x=6, y=9, z=10}
     center={x=4, y=6, z=7}, position={x=7, y=6, z=4}, angle=math.pi * 0.25,
     scale=zyDefinition.scale}
 local zyHandle = backend.create(zyDefinition, zyState)
-assert(proxyEvents.create == 3 and proxyEvents.width == 6 and proxyEvents.height == 2)
+assert(proxyEvents.create == 4 and proxyEvents.width == 6 and proxyEvents.height == 2)
 backend.destroy(zyHandle)
 assert(world.destroyed == 3 and proxyEvents.destroy == 3)
 
