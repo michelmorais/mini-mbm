@@ -33,7 +33,7 @@ M.VERSION = 1
 local TARGET_KINDS = {bone = true, part = true, socket = true}
 local SHAPES = {cube = true, sphere = true, capsule = true, cylinder = true,
     convex_polyhedron = true}
-local PROJECTIONS = {none = true, xy = true, xz = true}
+local PROJECTIONS = {none = true, xy = true, xz = true, zy = true}
 local MOTION_MODES = {follow_pose = true, kinematic = true, dynamic = true}
 
 local function copy(value)

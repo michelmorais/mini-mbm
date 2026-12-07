@@ -279,6 +279,8 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
         startProjected.z, finishProjected.z = 0, 0
     elseif projection == 'xz' then
         startProjected.y, finishProjected.y = 0, 0
+    elseif projection == 'zy' then
+        startProjected.x, finishProjected.x = 0, 0
     end
     local dimensions = definition.dimensions or {}
     local state = {
@@ -304,12 +306,18 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
         },
     }
     local worldCenter = worldPoint(runtime.mesh, state.center)
-    if projection == 'xy' or projection == 'xz' then
-        local dx = finishProjected.x-startProjected.x
-        local dy = projection == 'xy' and finishProjected.y-startProjected.y or finishProjected.z-startProjected.z
+    if projection == 'xy' or projection == 'xz' or projection == 'zy' then
+        local horizontalStart = projection == 'zy' and startProjected.z or startProjected.x
+        local horizontalFinish = projection == 'zy' and finishProjected.z or finishProjected.x
+        local verticalStart = projection == 'xz' and startProjected.z or startProjected.y
+        local verticalFinish = projection == 'xz' and finishProjected.z or finishProjected.y
+        local dx = horizontalFinish-horizontalStart
+        local dy = verticalFinish-verticalStart
         state.angle = math.atan(dy, dx) + quaternionAngleZ(definition.rotation)
         if projection == 'xz' then
             state.position = {x=worldCenter.x, y=worldCenter.z, z=worldCenter.y}
+        elseif projection == 'zy' then
+            state.position = {x=worldCenter.z, y=worldCenter.y, z=worldCenter.x}
         else
             state.position = worldCenter
         end

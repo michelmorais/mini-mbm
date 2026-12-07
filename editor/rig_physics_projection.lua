@@ -27,6 +27,7 @@ local M = {}
 
 local function project(point, plane)
     if plane == 'xz' then return {x=point.x,y=point.z} end
+    if plane == 'zy' then return {x=point.z,y=point.y} end
     return {x=point.x,y=point.y}
 end
 
@@ -39,7 +40,8 @@ local function scaleValue(value, factor)
 end
 
 function M.fromSegment(definition, startPoint, finishPoint)
-    if type(definition) ~= 'table' or (definition.projection ~= 'xy' and definition.projection ~= 'xz') or
+    if type(definition) ~= 'table' or (definition.projection ~= 'xy' and definition.projection ~= 'xz' and
+        definition.projection ~= 'zy') or
             type(startPoint) ~= 'table' or type(finishPoint) ~= 'table' then return nil end
     local plane=definition.projection
     local start=project(startPoint,plane)
@@ -49,8 +51,12 @@ function M.fromSegment(definition, startPoint, finishPoint)
     local angle=segmentLength>1e-8 and math.atan(dy,dx) or 0
     local dimensions=definition.dimensions or {}
     local scale=definition.scale or {x=1,y=1,z=1}
-    local radius=scaleValue(dimensions.radius or 0.1,scale.x)
-    local axisLength=scaleValue(dimensions.length or 1,scale.y)
+    local widthScale=plane == 'zy' and scale.z or scale.x
+    local heightScale=plane == 'xz' and scale.z or scale.y
+    local radiusScale=math.max(widthScale,heightScale)
+    local radius=scaleValue(dimensions.radius or 0.1,radiusScale)
+    local axisScale=heightScale
+    local axisLength=scaleValue(dimensions.length or 1,axisScale)
     local center=start
     if definition.targetEnd then
         center={x=(start.x+finish.x)*0.5,y=(start.y+finish.y)*0.5}
@@ -64,8 +70,10 @@ function M.fromSegment(definition, startPoint, finishPoint)
     end
     if definition.shape == 'cube' then
         result.kind='box'
-        result.width=scaleValue(dimensions.x or 1,scale.x)
-        result.length=scaleValue(dimensions.y or 1,scale.y)
+        local widthDimension=plane == 'zy' and dimensions.z or dimensions.x
+        local lengthDimension=plane == 'xz' and dimensions.z or dimensions.y
+        result.width=scaleValue(widthDimension or 1,plane == 'zy' and scale.z or scale.x)
+        result.length=scaleValue(lengthDimension or 1,plane == 'xz' and scale.z or scale.y)
         return result
     end
     if definition.shape == 'capsule' then

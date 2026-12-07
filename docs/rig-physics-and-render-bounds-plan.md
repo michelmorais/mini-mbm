@@ -2,7 +2,7 @@
 
 Status: **bounds de renderização, editor de rig physics, runtime neutro e adaptador Box2D cinemático implementados; dynamic, integração Box2D real e round-trip FBX/Blender ainda são pendências da v1**.
 
-O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral e carrega/grava o sidecar `.rigphysics.lua`. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua).
+O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral e carrega/grava o sidecar `.rigphysics.lua`. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua). O [`physic_editor.lua`](../editor/physic_editor.lua) oferece uma prévia Box2D para meshes esqueléticas: carrega um clip, usa as projeções autorais do sidecar ou aplica XY/XZ/ZY apenas à simulação.
 
 ## 1. Decisão principal
 
@@ -236,7 +236,7 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 - [x] editar dimensões com `DragFloat` e atualizar o collider selecionado em tempo real, consolidando o undo ao terminar o arraste;
 - [x] permitir visualizar a última pose autoral disponível e aplicar o offset local ao referencial do bone;
 - [x] estender a autoria para partes articuladas e sockets, usando o subset/pivô da parte e a transformação de bind do socket;
-- [x] testar conversão de segmentos 3D para formas 2D, com preview de círculos, caixas e cápsulas compostas para XY/XZ;
+- [x] testar conversão de segmentos 3D para formas 2D, com preview de círculos, caixas e cápsulas compostas para XY/XZ/ZY;
 - não alterar ainda o formato MSH.
 
 ### Fase 1 - limites de renderização
@@ -276,15 +276,16 @@ melhoria opcional, não um bloqueador desta v1.
 - [x] atualizar transformações somente quando a pose, a transformação do objeto ou a definição mudar;
 - [x] garantir identificação do collider nos callbacks;
 - [x] medir custo com muitos bones e muitos personagens.
+- [x] oferecer prévia no Physics Editor com seleção de clip e projeção configurada ou sobrescrita para XY/XZ/ZY;
 - [ ] materializar colliders `dynamic` com pose inicial e ownership transferido ao solver;
-- [ ] validar projeções XY/XZ em uma cena de integração, usando um personagem do `/home/michel/TitanWork`;
+- [ ] validar projeções XY/XZ/ZY em uma cena de integração, usando um personagem do `/home/michel/TitanWork`;
 - [ ] implementar e testar `categoryBits`, `maskBits` e `groupIndex`, além dos overrides físicos;
 - [ ] validar o round-trip do sidecar e sua resolução após exportação/importação FBX via Blender.
 
 O módulo [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua) entrega a primeira ponte
 runtime-neutral. O adaptador [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua) cria um
 renderizável proxy oculto por collider, registra-o como corpo cinemático/sensor e sincroniza sua
-transformação com a pose. Ele suporta projeções `xy` e `xz`, caixas e esferas diretamente, e
+transformação com a pose. Ele suporta projeções `xy`, `xz` e `zy`, caixas e esferas diretamente, e
 aproxima cápsulas/cilindros por retângulos 2D. Colliders `dynamic` continuam rejeitados até que a
 implementação da v1 seja concluída com a autoridade do solver definida acima; o protótipo atual
 ainda os rejeita e o proxy não altera `INFO_PHYSICS` da mesh original.
@@ -328,7 +329,7 @@ real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de inte
 
 - [ ] concluir o suporte a `dynamic` da v1 sem sobrescrever a transformação pelo runtime de pose;
 - [ ] executar a cena de integração Box2D real, cobrindo criação, atualização, contato, identidade e destruição;
-- [ ] validar XY/XZ no personagem de teste do TitanWork;
+- [ ] validar XY/XZ/ZY no personagem de teste do TitanWork;
 - [ ] validar sidecar Lua após salvar/reabrir e após o fluxo FBX/Blender;
 - [ ] executar a matriz final de build/teste com Lua, ImGui e Box2D habilitados;
 - [ ] registrar a decisão final de performance a partir da baseline do benchmark.
@@ -353,7 +354,7 @@ Decisões registradas:
 
 - a v1 suporta sensores, corpos cinemáticos e corpos dinâmicos; ragdoll permanece separado;
 - `dynamic` é solver-owned depois da pose inicial e não recebe `setTransform` contínuo da animação;
-- a projeção 2D é configurável entre XY e XZ;
+- a projeção 2D é configurável entre XY, XZ e ZY;
 - um collider pode ter um alvo ou dois endpoints;
 - o culling por bounds de renderização foi validado manualmente;
 - o sidecar Lua continua sendo a persistência provisória do `PHYSICS_RIG` até que o contrato MSH seja congelado.
@@ -362,7 +363,7 @@ Pendências que bloqueiam o merge:
 
 - implementação e teste do caminho `dynamic`;
 - teste real de fixtures Box2D, incluindo callbacks e destruição;
-- teste de projeção XY/XZ no TitanWork;
+- teste de projeção XY/XZ/ZY no TitanWork;
 - suporte a filtros, grupos e parâmetros físicos;
 - round-trip do sidecar e compatibilidade de IDs após FBX/Blender;
 - validação final de build, performance e documentação.

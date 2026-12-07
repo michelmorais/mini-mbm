@@ -31,7 +31,7 @@ local projection = require 'rig_physics_projection'
 
 local SHAPES = {'cube', 'sphere', 'capsule', 'cylinder'}
 local MOTION_MODES = {'follow_pose', 'kinematic', 'dynamic'}
-local PROJECTIONS = {'none', 'xy', 'xz'}
+local PROJECTIONS = {'none', 'xy', 'xz', 'zy'}
 local TARGET_KINDS = {'bone', 'part', 'socket'}
 local getProjectionPreview
 
@@ -199,7 +199,7 @@ end
 
 local function projectionOptions(lang)
     return {lang.L('swl_rig_physics_projection_none'), lang.L('swl_rig_physics_projection_xy'),
-        lang.L('swl_rig_physics_projection_xz')}
+        lang.L('swl_rig_physics_projection_xz'), lang.L('swl_rig_physics_projection_zy')}
 end
 
 local function optionIndex(options, value)

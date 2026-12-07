@@ -31,10 +31,26 @@
 tImGui        =     require "ImGui"
 tUtil         =     require "editor_utils"
 tConvexPreview =    require "convex_polyhedron_preview"
+tRigPhysicsModel =  require "rig_physics_model"
 require "box2d"
 
+-- pcall wrapper used by the editor's protected engine calls. Keep diagnostics visible while
+-- preserving every return value for callers that need the original pcall contract.
+function dpCall(fn,...)
+    local result = table.pack(pcall(fn,...))
+    if not result[1] then
+        print('[physic_editor] ' .. tostring(result[2]))
+    end
+    return table.unpack(result,1,result.n)
+end
 
 function onInitScene()
+    -- The launcher registers the editor directory, while the rig runtime modules live beside the
+    -- engine's other Lua modules. Add that directory before requiring them so direct editor launch
+    -- and the launcher use the same resolution path.
+    mbm.addPath('modules')
+    tRigPhysicsRuntimeModule = require "rig_physics_runtime"
+    tRigPhysicsBox2d = require "rig_physics_box2d"
     camera2d		     = mbm.getCamera("2d")
     camera2d:setPos(-150,0)
     camera3d             = mbm.getCamera("3d")
@@ -55,6 +71,11 @@ function onInitScene()
     tSpriteRef3d         = nil
     scale                = 1
     tSimulate            = {}
+    tRigPhysics          = nil
+    tRigPhysicsLoadError = nil
+    tRigPhysicsRuntime   = nil
+    tRigSimulation       = nil
+    tRigSimulationOptions = {clipIndex=1, projectionIndex=1}
     tMouseJoint          = nil --point to mouse joint when created
     tMeshJoint           = nil --point to mesh that we have selected (clicked)
     tJoint =
@@ -100,6 +121,194 @@ function onInitScene()
         iPrimitivesCircle  = 5,
         iConvexPolyhedronPoints = 8
         }
+end
+
+function rigProjectionOptions()
+    return {
+        tLang.L('rig_simulation_projection_configured'),
+        tLang.L('rig_simulation_projection_xy'),
+        tLang.L('rig_simulation_projection_xz'),
+        tLang.L('rig_simulation_projection_zy'),
+    }
+end
+
+function rigProjectionValue(index)
+    if index == 2 then return 'xy' end
+    if index == 3 then return 'xz' end
+    if index == 4 then return 'zy' end
+    return 'configured'
+end
+
+function hasRigProjection(projection)
+    return projection == 'xy' or projection == 'xz' or projection == 'zy'
+end
+
+function loadRigPhysicsSidecar(path)
+    tRigPhysics = nil
+    tRigPhysicsLoadError = nil
+    if not path or path == '' or not path:lower():match('%.msh$') then return end
+    local sidecar = tRigPhysicsModel.sidecarPath(path)
+    local file = io.open(sidecar,'r')
+    if not file then return end
+    file:close()
+    local ok, loaded, loadError = dpCall(function()
+        return tRigPhysicsModel.loadFile(sidecar)
+    end)
+    if ok and loaded then
+        tRigPhysics = loaded
+    else
+        tRigPhysicsLoadError = loadError or loaded
+    end
+end
+
+function destroySimulationBody(world, body)
+    if not world or not body then return end
+    world:destroyBody(body)
+    if body.destroy then body:destroy() end
+end
+
+function stopPhysicsSimulation()
+    if tRigPhysicsRuntime then
+        local ok, errorMessage = dpCall(function()
+            tRigPhysicsRuntime:destroy()
+        end)
+        if not ok then print('[physic_editor] failed to destroy rig runtime: ' .. tostring(errorMessage)) end
+        tRigPhysicsRuntime = nil
+    end
+
+    if tPhysicSimulate then
+        for i=1,#tSimulate do
+            destroySimulationBody(tPhysicSimulate,tSimulate[i])
+        end
+    end
+    tPhysicSimulate = nil
+    tSimulate = {}
+    tRigSimulation = nil
+    tMouseJoint = nil
+    tMeshJoint = nil
+    if tMesh and tMesh.stopSkeletalAnimation then
+        tMesh:stopSkeletalAnimation()
+    end
+    camera2d:setPos(0,0)
+end
+
+function rigSimulationShapeFactory(state,id)
+    local object = shape:new('2dw',state.position.x,state.position.y,state.position.z or 0)
+    object.name = 'rig_physics_simulation_' .. tostring(id)
+    object.visible = true
+    object.alwaysRender = true
+    object.alwaysOnTop = true
+    return object
+end
+
+function rigSimulationDefinition(projection)
+    if not tRigPhysics then return nil,'rig_simulation_no_sidecar' end
+    local rig = tRigPhysicsModel.copy(tRigPhysics)
+    local projectedCount = 0
+    for _,definition in ipairs(rig.colliders) do
+        if definition.enabled ~= false then
+            if projection ~= 'configured' then definition.projection = projection end
+            if not hasRigProjection(definition.projection) then
+                definition.enabled = false
+            else
+                projectedCount = projectedCount + 1
+            end
+            if definition.motion == 'dynamic' then
+                return nil,'rig_simulation_dynamic_not_supported'
+            end
+        end
+    end
+    if projectedCount == 0 then return nil,'rig_simulation_no_projected_colliders' end
+    return rig
+end
+
+function rigSimulationClipNames()
+    local names = {}
+    if not tMesh or not tMesh.getTotalSkeletalAnimations then return names end
+    local total = tonumber(tMesh:getTotalSkeletalAnimations()) or 0
+    for index=1,total do
+        names[index] = tMesh:getSkeletalAnimationName(index) or ('Clip ' .. tostring(index))
+    end
+    return names
+end
+
+function startRigPhysicsSimulation()
+    if not tMesh or not bIs3d or not tRigPhysics then
+        tUtil.showMessageWarn(tLang.L('rig_simulation_requires_sidecar'))
+        return false
+    end
+    local clipNames = rigSimulationClipNames()
+    local clipName = clipNames[tRigSimulationOptions.clipIndex]
+    if not clipName then
+        tUtil.showMessageWarn(tLang.L('rig_simulation_requires_clip'))
+        return false
+    end
+    local projection = rigProjectionValue(tRigSimulationOptions.projectionIndex)
+    local rig, rigError = rigSimulationDefinition(projection)
+    if not rig then
+        local message = rigError == 'rig_simulation_dynamic_not_supported'
+            and tLang.L('rig_simulation_dynamic_not_supported')
+            or tLang.L('rig_simulation_no_projected_colliders')
+        tUtil.showMessageWarn(message)
+        return false
+    end
+
+    stopPhysicsSimulation()
+    if not tMesh:playSkeletalAnimation(clipName) then
+        tUtil.showMessageWarn(tLang.L('rig_simulation_clip_failed'))
+        return false
+    end
+
+    local iW,iH = mbm.getSizeScreen()
+    tPhysicSimulate = box2d:new(0,-90.8,10,10,3,1)
+    local ground = shape:new('2dw',0,-300)
+    ground:create('rectangle',math.max(iW * 4,2000),40)
+    ground:setColor(0.35,0.35,0.35,0.35)
+    ground.alwaysOnTop = true
+    if not tPhysicSimulate:addStaticBody(ground) then
+        ground:destroy()
+        tPhysicSimulate = nil
+        tMesh:stopSkeletalAnimation()
+        tUtil.showMessageWarn(tLang.L('rig_simulation_world_failed'))
+        return false
+    end
+    tSimulate = {ground}
+    tRigSimulation = {
+        clipName=clipName,
+        projection=projection,
+        rig=rig,
+        lastError=nil,
+        errorShown=false,
+    }
+    tRigPhysicsRuntime = tRigPhysicsRuntimeModule.new(tMesh,rig,
+        tRigPhysicsBox2d.new(tPhysicSimulate,{
+            rigId=sLastEditorFileName,
+            shapeFactory=rigSimulationShapeFactory,
+            onCreate=function(proxy,definition)
+                if definition.sensor == false then proxy:setColor(1,0.35,0.1,0.45)
+                else proxy:setColor(0.2,0.8,1,0.35) end
+            end,
+        }))
+    camera2d:setPos(0,0)
+    return true
+end
+
+function addRigSimulationPrimitive(kind)
+    if not tPhysicSimulate or not tRigSimulation then return end
+    local x,y = 120,260
+    local object = shape:new('2dw',x,y)
+    if kind == 'circle' then
+        object:create('circle',80,80)
+        object:setColor(1,1,0,0.4)
+    elseif kind == 'triangle' then
+        object:create('triangle',100,100)
+        object:setColor(0,1,1,0.4)
+    else
+        object:create('rectangle',100,100)
+        object:setColor(1,1,1,0.4)
+    end
+    table.insert(tSimulate,object)
+    tPhysicSimulate:addDynamicBody(object)
 end
 
 
@@ -932,7 +1141,7 @@ end
 -- per-point XYZ gizmos so dragging follows only the selected world axis, even when the camera
 -- is orbiting around the object.
 function rayAxisParameter(sx,sy,origin,axis)
-    local ok,ox,oy,oz,dx,dy,dz = pcall(mbm.getPickRay,sx,sy)
+    local ok,ox,oy,oz,dx,dy,dz = dpCall(mbm.getPickRay,sx,sy)
     if not ok then return nil end
     local wx,wy,wz = ox-origin.x,oy-origin.y,oz-origin.z
     local rayAxisDot = dx*axis.x + dy*axis.y + dz*axis.z
@@ -967,7 +1176,7 @@ end
 -- regardless of camera orbit during the drag). planePt/planeNormal are {x,y,z} tables. Same
 -- technique as the removed mesh_debug.lua bone-gizmo drag.
 function rayPlaneHit(sx, sy, planePt, planeNormal)
-    local okRay, ox, oy, oz, dx, dy, dz = pcall(mbm.getPickRay, sx, sy)
+    local okRay, ox, oy, oz, dx, dy, dz = dpCall(mbm.getPickRay, sx, sy)
     if not okRay then return nil end
     local denom = planeNormal.x * dx + planeNormal.y * dy + planeNormal.z * dz
     if math.abs(denom) < 1e-6 then return nil end
@@ -983,7 +1192,7 @@ end
 function hitTestPhysicsHandles3d(tInfoPhysic, sx, sy)
     local tHandles = tInfoPhysic and tInfoPhysic.tHandles
     if not tHandles then return nil end
-    local okRay, ox, oy, oz, dx, dy, dz = pcall(mbm.getPickRay, sx, sy)
+    local okRay, ox, oy, oz, dx, dy, dz = dpCall(mbm.getPickRay, sx, sy)
     if not okRay then return nil end
     local radius = tInfoPhysic.handleRadius or 5
 
@@ -1383,6 +1592,9 @@ end
 function onLoadMesh()
     local file_name = mbm.openFile(sLastEditorFileName,'*.spt','*.msh')
     if file_name then
+        stopPhysicsSimulation()
+        tRigPhysics = nil
+        tRigPhysicsLoadError = nil
         if tPhysicsOptions then
             tPhysicsOptions.bPromoteConfirmPending = false
             tPhysicsOptions.iPendingPrimitive = nil
@@ -1460,6 +1672,7 @@ function onLoadMesh()
             bShowEditPhysics = true
             sLastEditorFileName = file_name
             tInfoPhysics = tMesh:getPhysics()
+            loadRigPhysicsSidecar(file_name)
             camera2d:setPos(-150,0)
 
             -- Auto-detect a promoted sprite on load: the eight-point convex type is an unambiguous signal (2D
@@ -1776,6 +1989,63 @@ function onLoadMesh()
     end
 end
 
+function showRigSimulationMenu()
+    if not tRigPhysics then
+        if tRigPhysicsLoadError then
+            tImGui.TextDisabled(string.format(tLang.L('rig_simulation_sidecar_failed_fmt'),
+                tostring(tRigPhysicsLoadError)))
+        else
+            tImGui.TextDisabled(tLang.L('rig_simulation_requires_sidecar'))
+        end
+        return
+    end
+
+    local clipNames = rigSimulationClipNames()
+    if #clipNames == 0 then
+        tImGui.TextDisabled(tLang.L('rig_simulation_requires_clip'))
+        return
+    end
+    if tRigSimulationOptions.clipIndex > #clipNames then tRigSimulationOptions.clipIndex = 1 end
+    local changed,clipIndex = tImGui.Combo(tLang.L('rig_simulation_clip'),
+        tRigSimulationOptions.clipIndex,clipNames,-1)
+    if changed then tRigSimulationOptions.clipIndex = clipIndex end
+
+    local projectionNames = rigProjectionOptions()
+    local projectionChanged,projectionIndex = tImGui.Combo(tLang.L('rig_simulation_projection'),
+        tRigSimulationOptions.projectionIndex,projectionNames,-1)
+    if projectionChanged then tRigSimulationOptions.projectionIndex = projectionIndex end
+
+    local counts = {xy=0,xz=0,zy=0}
+    for _,definition in ipairs(tRigPhysics.colliders or {}) do
+        if definition.enabled ~= false and counts[definition.projection] ~= nil then
+            counts[definition.projection] = counts[definition.projection] + 1
+        end
+    end
+    tImGui.TextDisabled(string.format(tLang.L('rig_simulation_configured_fmt'),counts.xy,counts.xz,counts.zy))
+    tImGui.Separator()
+
+    if not tRigSimulation then
+        if select(1,tImGui.MenuItem(tLang.L('rig_simulation_start'),nil,false)) then
+            startRigPhysicsSimulation()
+        end
+    else
+        tImGui.Text(tLang.L('rig_simulation_running'))
+        if select(1,tImGui.MenuItem(tLang.L('stop_simulation'),nil,false)) then
+            stopPhysicsSimulation()
+        end
+        tImGui.Separator()
+        if select(1,tImGui.MenuItem(tLang.L('add_rectangle'),nil,false)) then
+            addRigSimulationPrimitive('rectangle')
+        end
+        if select(1,tImGui.MenuItem(tLang.L('add_circle'),nil,false)) then
+            addRigSimulationPrimitive('circle')
+        end
+        if select(1,tImGui.MenuItem(tLang.L('add_triangle'),nil,false)) then
+            addRigSimulationPrimitive('triangle')
+        end
+    end
+end
+
 function main_menu_physic_editor()
     if (tImGui.BeginMainMenuBar()) then
         if tImGui.BeginMenu(tLang.L("menu_file")) then
@@ -1818,16 +2088,11 @@ function main_menu_physic_editor()
                 bShowEditPhysics = true
             end
 
-            -- Bullet3D simulation isn't wired up in this editor yet -- the whole "Simulate"
-            -- workflow below (box2d:new, shape:new('2dw',...), tMesh:getAnim() for the preview
-            -- sprite) is Box2D-only and would either do nothing meaningful or error against a
-            -- 3D-only object, so grey the submenu out entirely once bIs3d (covers both a real
-            -- .msh load and a sprite promoted to Cube/Complex/Sphere physics).
-            local bSimulateOpen = tImGui.BeginMenu(tLang.L("simulate"), not bIs3d)
-            if bIs3d and tImGui.IsItemHovered(0) then
-                tImGui.SetTooltip(tLang.L("simulate_not_available_3d"))
-            end
+            local bSimulateOpen = tImGui.BeginMenu(tLang.L("simulate"), true)
             if bSimulateOpen then
+                if bIs3d then
+                    showRigSimulationMenu()
+                else
                 local xCam = 100000
                 if tInfoPhysics and #tInfoPhysics > 0 then
                     local pressed,checked = tImGui.MenuItem(tLang.L("add_mesh"), nil, false)
@@ -1898,19 +2163,12 @@ function main_menu_physic_editor()
                         end
                         tImGui.Separator()
                         if select(1,tImGui.MenuItem(tLang.L("stop_simulation"), nil, false)) then
-                            camera2d:setPos(0,0)
-                            for i=1, #tSimulate do
-                                tPhysicSimulate:destroyBody(tSimulate[i])
-                                tSimulate[i]:destroy()
-                            end
-                            tPhysicSimulate     = nil
-                            tSimulate   = {}
-                            tMouseJoint = nil
-                            tMeshJoint  = nil
+                            stopPhysicsSimulation()
                         end
                     end
                 else
                     tImGui.MenuItem(tLang.L("no_physics_available"), nil, false)
+                end
                 end
                 tImGui.EndMenu()
             end
@@ -2688,7 +2946,7 @@ function onTouchDown(key,x,y)
                     end
                 end
                 if kind then
-                    local okRay, ox, oy, oz = pcall(mbm.getPickRay, x, y)
+                    local okRay, ox, oy, oz = dpCall(mbm.getPickRay, x, y)
                     local nx, ny, nz = hx, hy, hz
                     if okRay then
                         nx, ny, nz = hx - ox, hy - oy, hz - oz
@@ -3217,6 +3475,22 @@ end
 function onLoop(delta)
     main_menu_physic_editor()
     tex_alpha_pattern:setPos(camera2d.x,camera2d.y)
+
+    if tRigPhysicsRuntime and tRigSimulation then
+        local ok,updated,errorMessage = dpCall(function()
+            return tRigPhysicsRuntime:update()
+        end)
+        local runtimeError = not ok and updated or
+            (updated == false and errorMessage ~= 'unchanged' and errorMessage or nil)
+        if runtimeError then
+            tRigSimulation.lastError = tostring(runtimeError)
+            if not tRigSimulation.errorShown then
+                tRigSimulation.errorShown = true
+                tUtil.showMessageWarn(string.format(tLang.L('rig_simulation_update_failed_fmt'),
+                    tostring(runtimeError)))
+            end
+        end
+    end
     
     if tGlobalFont then
         updateText(tGlobalFont.tText,false)
@@ -3262,5 +3536,12 @@ function onLoop(delta)
         if bShowEditPhysics then
             showEditPhysics()
         end
+    end
+
+    if tRigSimulation then
+        local status = string.format(tLang.L('rig_simulation_status_fmt'),
+            tRigSimulation.clipName,tRigSimulation.projection)
+        if tRigSimulation.lastError then status = status .. '\n' .. tostring(tRigSimulation.lastError) end
+        tUtil.showStatusMessage('Rig Physics',status)
     end
 end
