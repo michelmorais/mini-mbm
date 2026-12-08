@@ -289,6 +289,7 @@ function onInitScene()
     tSimulate            = {}
     tRigPhysics          = nil
     tRigPhysicsLoadError = nil
+    tRigPhysicsBoneMetadata = {}
     tRigPhysicsRuntime   = nil
     tRigSimulation       = nil
     tBox2dSimulation     = nil
@@ -376,6 +377,35 @@ function loadRigPhysicsSidecar(path)
     else
         tRigPhysicsLoadError = loadError or loaded
     end
+end
+
+function loadRigPhysicsBoneMetadata(path)
+    tRigPhysicsBoneMetadata = {}
+    if not path or path == '' or not path:lower():match('%.msh$') or
+        not meshDebug or type(meshDebug.new) ~= 'function' then
+        return
+    end
+    local okDebug, debugMesh = dpCall(function()
+        local value = meshDebug:new()
+        if not value:load(path) then
+            return nil
+        end
+        return value
+    end)
+    if not okDebug or not debugMesh then return end
+
+    local okReport, report = dpCall(function() return debugMesh:getSkeletonBindReport(false) end)
+    if okReport and type(report) == 'table' and type(report.bones) == 'table' then
+        for _, bone in ipairs(report.bones) do
+            if bone.boneId ~= nil and type(bone.tailOffset) == 'table' then
+                tRigPhysicsBoneMetadata[tostring(bone.boneId)] = {
+                    tailOffset=tRigPhysicsModel.copy(bone.tailOffset),
+                }
+            end
+        end
+    end
+    -- meshDebug userdata has no destroy method; dropping the local releases it by GC.
+    debugMesh = nil
 end
 
 function destroySimulationBody(world, body)
@@ -668,6 +698,13 @@ function rigSimulationDefinition()
     local effectiveProjection = nil
     for _,definition in ipairs(rig.colliders) do
         if definition.enabled ~= false then
+            if definition.target and definition.target.kind == 'bone' then
+                local metadata = tRigPhysicsBoneMetadata and
+                    tRigPhysicsBoneMetadata[tostring(definition.target.id)] or nil
+                if metadata and metadata.tailOffset then
+                    definition.target.tailOffset = tRigPhysicsModel.copy(metadata.tailOffset)
+                end
+            end
             projectedCount = projectedCount + 1
             effectiveProjection = 'xy'
             if definition.motion == 'dynamic' then
@@ -2519,6 +2556,7 @@ function onLoadMesh()
         stopPhysicsSimulation()
         tRigPhysics = nil
         tRigPhysicsLoadError = nil
+        tRigPhysicsBoneMetadata = {}
         if tMesh then
             tMesh:destroy()
             tMesh = nil
@@ -2594,6 +2632,7 @@ function onLoadMesh()
                 tUtil.showMessageWarn('Unsupported 3D physics entries were skipped for this 2D sprite.')
             end
             loadRigPhysicsSidecar(file_name)
+            loadRigPhysicsBoneMetadata(file_name)
             camera2d:setPos(-150,0)
 
             if bIs3d then

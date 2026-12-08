@@ -86,7 +86,12 @@ local function targetAxisAngleZ(target)
     -- Bones are authored along their local +Y axis. A single-target collider has no
     -- targetEnd from which to derive a segment angle, so use that animated bone axis.
     -- This matches the skeletal editor's head-to-tail preview for the usual +Y tail.
-    local axis = matrixVector(target.matrix, {x=0, y=1, z=0})
+    local localAxis = target.tailOffset
+    if type(localAxis) ~= 'table' or
+        math.abs(localAxis.x or 0) + math.abs(localAxis.y or 0) + math.abs(localAxis.z or 0) <= 0.000001 then
+        localAxis = {x=0, y=1, z=0}
+    end
+    local axis = matrixVector(target.matrix, localAxis)
     if math.abs(axis.x) + math.abs(axis.y) <= 0.000001 then return 0 end
     return math.atan(axis.y, axis.x)
 end
@@ -116,9 +121,14 @@ local function readPose(mesh)
     local pose = mesh:getSkeletalAnimationPose()
     if type(pose) ~= 'table' then return nil, 'rig_physics_pose_unavailable' end
     local result = {}
-    for _, bone in ipairs(pose) do
+    for index, bone in ipairs(pose) do
         if type(bone) == 'table' and bone.boneId ~= nil and type(bone.globalMatrix) == 'table' then
-            result[key(bone.boneId)] = bone
+            result[key(bone.boneId)] = {
+                boneId=bone.boneId,
+                parentIndex=bone.parentIndex,
+                poseIndex=index,
+                globalMatrix=bone.globalMatrix,
+            }
         end
     end
     return result
@@ -163,11 +173,14 @@ local function appendTarget(values, target)
     target = target or {}
     values[#values + 1] = tostring(target.kind or '')
     values[#values + 1] = key(target.id or '')
+    appendVector(values, target.tailOffset)
 end
 
 local function copyTarget(target)
     if type(target) ~= 'table' then return nil end
-    return {kind=target.kind, id=target.id}
+    local result = {kind=target.kind, id=target.id}
+    if target.tailOffset then result.tailOffset = vector(target.tailOffset) end
+    return result
 end
 
 local function definitionSignature(rig)
@@ -265,7 +278,8 @@ local function targetTransform(runtime, target, bones, parts, sockets)
     if target.kind == 'bone' then
         local pose = bones[targetId]
         if not pose then return nil, 'rig_physics_bone_not_evaluated' end
-        return {matrix=pose.globalMatrix, position=matrixPoint(pose.globalMatrix, {x=0,y=0,z=0})}
+        return {matrix=pose.globalMatrix, position=matrixPoint(pose.globalMatrix, {x=0,y=0,z=0}),
+            parentIndex=pose.parentIndex, poseIndex=pose.poseIndex}
     elseif target.kind == 'part' then
         local name = parts[targetId]
         if not name then return nil, 'rig_physics_part_not_found' end
@@ -282,15 +296,52 @@ local function targetTransform(runtime, target, bones, parts, sockets)
     return nil, 'rig_physics_invalid_target_kind'
 end
 
+local function singleTargetLength(definition)
+    local dimensions = definition.dimensions or {}
+    if definition.shape == 'cube' then return tonumber(dimensions.y) or 0 end
+    if definition.shape == 'capsule' or definition.shape == 'cylinder' then
+        return tonumber(dimensions.length) or 0
+    end
+    return 0
+end
+
+local function singleTargetFinish(definition, target, start, bones)
+    if not target or target.kind ~= 'bone' then return nil end
+    local tailOffset = target.tailOffset
+    if type(tailOffset) == 'table' and
+        math.abs(tailOffset.x or 0) + math.abs(tailOffset.y or 0) + math.abs(tailOffset.z or 0) > 0.000001 then
+        return {matrix=start.matrix,
+            position=add(start.position, matrixVector(start.matrix, tailOffset))}
+    end
+
+    if start.poseIndex ~= nil then
+        for _, candidate in pairs(bones) do
+            if candidate.parentIndex == start.poseIndex then
+                return {matrix=start.matrix,
+                    position=matrixPoint(candidate.globalMatrix, {x=0, y=0, z=0})}
+            end
+        end
+    end
+
+    local length = singleTargetLength(definition)
+    if length > 0 then
+        return {matrix=start.matrix,
+            position=add(start.position, matrixVector(start.matrix, {x=0, y=length, z=0}))}
+    end
+    return nil
+end
+
 local function resolveCollider(runtime, definition, bones, parts, sockets)
     local start, err = targetTransform(runtime, definition.target, bones, parts, sockets)
     if not start then return nil, err end
+    local startTransform = start
     local finish = start
     if definition.targetEnd then
         finish, err = targetTransform(runtime, definition.targetEnd, bones, parts, sockets)
         if not finish then return nil, err end
+    else
+        finish = singleTargetFinish(definition, definition.target, startTransform, bones) or finish
     end
-    local startTransform = start
     local offset = vector(definition.offset)
     start = add(start.position, matrixVector(start.matrix, offset))
     finish = add(finish.position, matrixVector(finish.matrix, offset))
@@ -321,7 +372,8 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
     local dx = finishProjected.x - startProjected.x
     local dy = finishProjected.y - startProjected.y
     local axisAngle = math.abs(dx) + math.abs(dy) > 0.000001 and math.atan(dy, dx)
-        or targetAxisAngleZ(startTransform)
+        or targetAxisAngleZ({matrix=startTransform.matrix,
+            tailOffset=definition.target and definition.target.tailOffset})
     state.angle = shapeAngle(definition.shape, axisAngle) + quaternionAngleZ(definition.rotation)
     state.physicsPosition = {x=worldCenter.x, y=worldCenter.y}
     state.renderPosition = worldCenter

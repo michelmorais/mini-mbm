@@ -188,12 +188,18 @@ local singleBoneRuntime = runtimeModule.new(singleBoneMesh, singleBoneRig)
 assert(singleBoneRuntime:update())
 local singleBoneState = singleBoneRuntime:getState('single-bone')
 assert(singleBoneState and math.abs(singleBoneState.angle - math.pi * 0.5) < 0.00001)
+singleBoneRig.colliders[1].target.tailOffset = {x=4, y=0, z=0}
+singleBoneRuntime:invalidate()
+assert(singleBoneRuntime:update())
+singleBoneState = singleBoneRuntime:getState('single-bone')
+assert(singleBoneState and math.abs(singleBoneState.center.x - 2) < 0.00001 and
+    math.abs(singleBoneState.center.y) < 0.00001 and math.abs(singleBoneState.angle) < 0.00001)
 singleBoneRig.colliders[1].shape = 'cube'
 singleBoneRig.colliders[1].dimensions = {x=2, y=4, z=2}
 singleBoneRuntime:invalidate()
 assert(singleBoneRuntime:update())
 singleBoneState = singleBoneRuntime:getState('single-bone')
-assert(singleBoneState and math.abs(singleBoneState.angle) < 0.00001)
+assert(singleBoneState and math.abs(singleBoneState.angle + math.pi * 0.5) < 0.00001)
 singleBoneRuntime:destroy()
 
 local function benchmarkRigPhysicsRuntime()

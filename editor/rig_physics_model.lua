@@ -64,6 +64,7 @@ local function validateTarget(target, name)
     assert(type(target) == 'table', name .. '_target')
     assert(TARGET_KINDS[target.kind], name .. '_target_kind')
     assert(validStableId(target.id), name .. '_target_id')
+    if target.tailOffset ~= nil then validateVector(target.tailOffset, name .. '_tail_offset') end
 end
 
 local function validatePositive(value, name)
@@ -195,6 +196,11 @@ local function vectorLiteral(value)
 end
 
 local function targetLiteral(value)
+    local tailOffset = value.tailOffset
+    if tailOffset then
+        return string.format('{kind=%q,id=%s,tailOffset=%s}', value.kind, stableId(value.id),
+            vectorLiteral(tailOffset))
+    end
     return string.format('{kind=%q,id=%s}', value.kind, stableId(value.id))
 end
 

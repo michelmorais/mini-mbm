@@ -163,7 +163,11 @@ local function targetFromDraft(draft, targets, index)
     local target = targetList(targets,draft.targetKind)[index]
     local id=target and (target.id or target.boneId) or nil
     if not target or id == nil then return nil end
-    return {kind=draft.targetKind, id=id}
+    local result = {kind=draft.targetKind, id=id}
+    if draft.targetKind == 'bone' and target.tailOffset then
+        result.tailOffset = model.copy(target.tailOffset)
+    end
+    return result
 end
 
 local function makeDefinition(draft, targets)
