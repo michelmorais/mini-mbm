@@ -1,6 +1,6 @@
 # Plano de física vinculada a rig e limites de renderização
 
-Status: **bounds de renderização, editor de rig physics, runtime neutro e adaptador Box2D cinemático implementados; dynamic, integração Box2D real e round-trip FBX/Blender ainda são pendências da v1**.
+Status: **bounds de renderização, editor de rig physics, runtime neutro e adaptador Box2D cinemático implementados; dynamic, integração Box2D real, round-trip FBX/Blender e a refatoração WorkTree do Physics Editor ainda são pendências da v1**.
 
 O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral e carrega/grava o sidecar `.rigphysics.lua`. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua). O [`physic_editor.lua`](../editor/physic_editor.lua) oferece uma prévia Box2D para meshes esqueléticas: carrega um clip, usa as projeções autorais do sidecar ou aplica XY/XZ/ZY apenas à simulação.
 
@@ -171,6 +171,26 @@ Deve continuar sendo o editor de física estática e de compatibilidade. A entra
 
 Ele não deve duplicar a seleção de bones, timeline e avaliação de pose.
 
+Para sprites e outros assets 2D autorais, a persistência legada continua sendo a mesma do MSH:
+`INFO_PHYSICS` é gravado em `SECTION_DETAIL_PHYSICS`, inclusive quando o arquivo tem tipo `sprite`
+e extensão `.spt`. Os fluxos de `sprite_maker.lua` e `articulated_sprite_io.lua` já usam
+`setPhysics()` antes do salvamento. `PHYSICS_RIG` não deve substituir essa representação para um
+sprite sem bone, parte ou socket.
+
+O editor pode normalizar temporariamente as formas para um documento interno comum, mas esse
+documento deve ter um adaptador de persistência explícito:
+
+- `legacy_2d` e `legacy_3d` leem e gravam `INFO_PHYSICS`;
+- `rig` lê e grava `PHYSICS_RIG` no editor esquelético ou no futuro editor articulado;
+- a conversão entre os dois não ocorre automaticamente ao abrir um asset;
+- uma conversão futura, se necessária, deve ser uma ação explícita de importação, com confirmação e
+  validação das perdas semânticas.
+
+Objetos 2D puramente procedurais, como uma `shape` criada em runtime, não possuem neste milestone
+um arquivo autoral próprio para receber física do Physics Editor. Eles continuam usando
+`setPhysics()` ou a configuração Lua que os cria. O editor trabalha com assets persistíveis, como
+`.spt` e `.msh` com tipo `sprite`.
+
 ### 7.2 Skeletal Animation Editor
 
 Deve ser o editor principal para colliders de bones, pois já possui skeleton, seleção, pose, clips e timeline. O usuário deve poder:
@@ -189,11 +209,13 @@ Deve oferecer a mesma ideia usando `partId`, subset e pivot como referências. A
 ### 7.4 Política de recálculo no salvamento
 
 A opção `Recalculate render bounds on save` deve aparecer somente em editores que geram ou
-alteram a geometria/frame que pode ser usada pelo cálculo atual de bounds. Nesta fase ela está
+alteram a geometria/frame que pode ser usada pelo cálculo atual de bounds, ou no WorkTree que
+edita explicitamente o envelope de renderização. Nesta fase ela está
 disponível no editor esquelético, no `mesh_debug`, no `mesh_frame_editor`, no `sprite_maker`, no
 `image_mesh_editor`, no `font_maker` e no `particle_editor`.
 
-Editores de física estática, textura, shader e material não devem oferecer essa opção: suas
+Editores de física estática fora do WorkTree `Render Bounds`, textura, shader e material não devem
+oferecer essa opção: suas
 alterações não mudam o envelope visual. Editores faciais e articulados também permanecem sem a
 opção enquanto o cálculo não amostrar seus deformadores; ao exportar uma mesh modificada, devem
 descartar bounds persistidos potencialmente obsoletos, mantendo o fallback seguro para
@@ -201,7 +223,12 @@ descartar bounds persistidos potencialmente obsoletos, mantendo o fallback segur
 
 O estado da opção é uma preferência da sessão do editor, não parte do asset. O padrão é desligado
 para evitar pausas inesperadas em salvamentos comuns. O cálculo só é executado quando o usuário o
-solicita explicitamente.
+solicita explicitamente. A exceção é o WorkTree `Render Bounds`: nele o cálculo/persistência de
+bounds é o próprio objetivo da tela e deve ser uma condição explícita de salvamento, sempre
+verdadeira. A UI deve mostrar `Recalculate render bounds on save` marcada e não permitir desligá-la
+nesse contexto. O WorkTree pode permitir edição manual antes do salvamento, mas deve validar e
+persistir o resultado final como bounds explícitos; não deve salvar uma seção de bounds apenas
+porque o usuário abriu a tela.
 
 ## 8. Persistência no MSH
 
@@ -367,4 +394,311 @@ Pendências que bloqueiam o merge:
 - suporte a filtros, grupos e parâmetros físicos;
 - round-trip do sidecar e compatibilidade de IDs após FBX/Blender;
 - validação final de build, performance e documentação.
+
+## 12. Extensão do Physics Editor por WorkTrees
+
+Esta seção estende o plano original para transformar o `physic_editor.lua` em uma ferramenta de
+autoria e teste com escopos explícitos. A extensão faz parte do caminho de validação da v1, mas não
+altera a decisão arquitetural principal: bounds de renderização, `INFO_PHYSICS` e `PHYSICS_RIG`
+continuam sendo dados distintos.
+
+### 12.1 Diagnóstico do editor atual
+
+O editor atual combina no mesmo painel e no mesmo menu:
+
+- edição de `INFO_PHYSICS`;
+- escolha entre visualização 2D e 3D;
+- uma conversão implícita de formas 2D para formas consideradas 3D;
+- simulação Box2D convencional;
+- prévia Box2D de colliders ligados a rig;
+- preparação de objetos temporários para o backend físico.
+
+O booleano `bIs3d` é usado simultaneamente como estado da câmera, classificação do objeto e filtro
+de formas disponíveis. Isso torna a UI ambígua e permite que uma mudança de viewport altere a
+semântica da edição. A refatoração deve separar, no mínimo:
+
+- `assetKind`: `sprite`, `mesh`, `skeletal_mesh`, `articulated_mesh` ou `unknown`;
+- `activeWorktree`: o único WorkTree ativo;
+- `editTarget`: `legacy_2d` ou `legacy_3d` para o contrato de `INFO_PHYSICS`;
+- `presentationContext`: fluxo de apresentação/editor (`2dw` ou `3d`) e fluxo de simulação ativo;
+- `capabilities`: resultado da detecção do asset e dos plugins disponíveis.
+
+A câmera passa a ser uma ferramenta de navegação dentro de um contexto escolhido pelo tipo de
+asset e pelo WorkTree. Ela não promove uma física 2D para 3D nem seleciona o backend de simulação.
+
+### 12.2 WorkTrees e nomes
+
+O nome recomendado para o WorkTree que projeta rig 3D em um mundo Box2D é **`Box2D Rig 2.5D`**.
+Ele comunica o backend, a origem dos colliders e o objetivo 2.5D melhor que “Box2D simulation
+2D.5”. “Projected Rig” pode ser usado como subtítulo, mas não como contrato persistido.
+
+O editor deve apresentar somente um WorkTree ativo por vez. Os demais podem permanecer recolhidos,
+mas seus controles, overlays, handles, simulações e callbacks de atualização ficam desabilitados.
+Trocar de WorkTree deve executar uma transição explícita, equivalente aos padrões já usados em
+`mesh_frame_editor.lua` e `skeletal_animation_editor.lua`:
+
+1. parar e destruir a simulação e os proxies do WorkTree anterior;
+2. esconder handles, linhas, faces translúcidas e marcadores que pertencem ao WorkTree anterior;
+3. limpar estado temporário de seleção e edição;
+4. selecionar o novo WorkTree e inicializar somente seus dados necessários;
+5. reconstruir visualizações apenas quando o estado ou a seleção mudar.
+
+O WorkTree não deve repetir `load`, `save`, `seek`, criação de corpos ou varreduras completas a cada
+frame. A atualização contínua fica limitada ao que for realmente dependente da simulação, da pose
+ou da interação corrente.
+
+### 12.2.1 Contextos de apresentação
+
+O editor não deve alternar o mesmo `sprite` ou `mesh` entre `2dw` e `3d` apenas mudando uma flag.
+O tipo de coordenada é definido na criação do renderizável; uma troca exige reconstruir os objetos
+visuais, suas linhas, handles, materiais auxiliares e câmera. Fazer isso repetidamente durante a
+edição aumenta o risco de referências antigas, objetos duplicados e estados de seleção inválidos.
+
+A solução recomendada é manter fluxos de apresentação explícitos:
+
+- `editor_2d`: cria e atualiza os renderizáveis de edição em `2dw`;
+- `editor_3d`: cria e atualiza os renderizáveis de edição em `3d`;
+- `box2d_simulation`: cria seus próprios objetos temporários em `2dw`;
+- `bullet3d_simulation`: cria seus próprios objetos temporários em `3d`;
+- `rig_3d_with_2d_proxy`: mantém a mesh fonte em `3d` e os proxies projetados em `2dw`.
+
+Para a v1, o tipo de asset escolhe o fluxo de edição e não há um botão genérico para converter a
+mesma edição entre 2D e 3D:
+
+- sprite autoral usa `editor_2d`;
+- mesh estática, esquelética ou articulada usa `editor_3d`;
+- o WorkTree Box2D Rig 2.5D usa deliberadamente os dois contextos, com objetos distintos;
+- uma inspeção 3D de sprite, se necessária no futuro, será uma prévia explícita e não uma mudança
+  do alvo físico.
+
+Se uma versão futura precisar alternar contextos na mesma sessão, a troca deverá reconstruir o
+contexto a partir de um documento autoral canônico e substituir o conjunto visual inteiro. Ela não
+deve reaproveitar um renderizável criado com o tipo de coordenada anterior.
+
+| WorkTree | Objetivo | Dados que pode alterar | Requisito de ativação |
+|---|---|---|---|
+| **Edição de Física** | Criar, editar e remover primitivas legadas | `INFO_PHYSICS` | asset com física legada editável |
+| **Render Bounds** | Editar o envelope usado por seleção e frustum | `SECTION_RENDER_BOUNDS` | asset com bounds persistíveis |
+| **Box2D Simulation** | Testar física 2D convencional | somente estado temporário do mundo | plugin Box2D e asset compatível |
+| **Box2D Rig 2.5D** | Projetar rig 3D para fixtures Box2D | somente estado temporário; lê `PHYSICS_RIG` | mesh esquelética/articulada, sidecar e Box2D |
+| **Bullet3D Simulation** | Testar dinâmica 3D | somente estado temporário do mundo | mesh 3D e plugin Bullet3D |
+
+As simulações não salvam corpos, fixtures ou transforms de solver no asset. O WorkTree de rig
+physics do editor esquelético continua sendo a origem de autoria de `PHYSICS_RIG`; o Physics Editor
+apenas o consome para teste.
+
+### 12.3 WorkTree `Edição de Física`
+
+Este é o primeiro WorkTree e substitui o painel monolítico atual para a autoria de `INFO_PHYSICS`.
+Ele não inicia simulação e não edita bounds de renderização.
+
+Para sprites, o alvo é explicitamente 2D e a lista inicial permanece composta por retângulo,
+retângulos triangulados, círculo, círculo triangulado e triângulo. Para meshes 3D, o alvo é
+explicitamente 3D e a lista inicial contém cubo, esfera e poliedro convexo. O tipo de objeto e a
+capacidade do asset decidem quais controles aparecem.
+
+Não deve existir neste WorkTree um controle genérico “câmera 2D/câmera 3D” que promova um collider.
+Sprites permanecem no fluxo `editor_2d`; meshes permanecem no fluxo `editor_3d`. Se uma conversão
+entre modelos for necessária no futuro, ela deverá ser uma operação explícita, com confirmação e
+contrato de conversão próprio. A navegação da câmera não muda `editTarget`.
+
+Regras de persistência:
+
+- alterações deste WorkTree escrevem somente `INFO_PHYSICS`;
+- em sprites autorais, isso significa persistir a lista na `SECTION_DETAIL_PHYSICS` do próprio
+  `.spt`/MSH com tipo `sprite`;
+- uma forma legada não recebe `boneId`, `partId`, `socketId` ou projeção de rig;
+- adicionar/remover uma forma não altera `RENDER_BOUNDS` automaticamente;
+- o centro, dimensões e pontos editados devem continuar no espaço esperado pelo formato legado;
+- o salvamento deve preservar formas existentes que não pertencem ao conjunto exibido, ou informar
+  claramente qualquer conversão destrutiva antes de executá-la.
+
+### 12.4 WorkTree `Render Bounds`
+
+Este WorkTree edita exclusivamente o envelope usado para enquadramento, seleção e frustum. Ele não
+é uma segunda página de `Edição de Física`.
+
+A visualização deve exibir, no mínimo, `min`, `max`, `center`, extensão e a origem/validade atual
+(`explicit`, `geometry`, `pose`, `legacy_physics` ou `conservative_fallback`). A representação
+autoritativa continua sendo a definida pelo contrato MSH; `center` e extensão são derivados quando
+isso for apropriado e devem permanecer coerentes com `min`/`max`.
+
+O WorkTree deve oferecer:
+
+- edição numérica e, quando suportado, handles do AABB;
+- preview do volume e indicação de quando ele será usado pelo frustum;
+- `Reset/Derive from geometry` sem tocar em `INFO_PHYSICS`;
+- invalidação explícita de bounds antigos;
+- integração com `Recalculate render bounds on save` como condição obrigatória e explícita.
+
+Neste WorkTree, `Recalculate render bounds on save` não é uma preferência opcional: deve aparecer
+marcada e bloqueada como verdadeira. O salvamento deve validar/recalcular e persistir
+`SECTION_RENDER_BOUNDS`; abrir a tela não deve salvar nem alterar o asset. Caso o usuário faça uma
+edição manual do AABB, o resultado editado deve ser validado e persistido como bounds explícitos,
+sem ser silenciosamente substituído por um cálculo diferente.
+
+Para um asset sem seção persistível ou sem cálculo seguro, o WorkTree fica desabilitado com a
+razão apresentada ao usuário. O fallback para `INFO_PHYSICS` continua sendo decisão do runtime,
+não uma cópia automática feita por este WorkTree.
+
+### 12.5 WorkTree `Box2D Simulation`
+
+Este WorkTree migra o fluxo hoje acessível por `Physics -> Simulate` para um espaço de teste
+isolado. Ao entrar nele, o editor deve preparar uma simulação com chão estático e inserir o objeto
+compatível usando a física 2D legada. O início automático é parte da UX solicitada, mas devem
+existir também `Start`, `Stop` e `Reset` para tornar o ciclo de vida explícito e reproduzível.
+
+O escopo inicial é:
+
+- sprites e formas 2D baseadas em `INFO_PHYSICS`;
+- adição de retângulo, círculo e triângulo de teste;
+- câmera 2D de simulação separada da câmera de edição;
+- limpeza garantida de corpos, objetos temporários, joints e callbacks ao sair do WorkTree;
+- diagnóstico claro quando Box2D não está disponível ou quando o asset não tem uma representação
+  2D compatível.
+
+Esse WorkTree não deve carregar automaticamente o sidecar de `PHYSICS_RIG`. A entrada de rig tem
+um propósito e regras de projeção diferentes e pertence ao WorkTree `Box2D Rig 2.5D`.
+
+### 12.6 WorkTree `Box2D Rig 2.5D`
+
+Este WorkTree é o teste de integração do recurso em desenvolvimento. Ele deve ser habilitado para
+meshes esqueléticas e, posteriormente, para meshes articuladas que tenham um resolvedor equivalente.
+Ao entrar, deve:
+
+1. validar o sidecar `PHYSICS_RIG` e a existência de um clip;
+2. criar o mundo Box2D, o chão e os proxies temporários;
+3. escolher a projeção autoral ou uma substituição explícita entre XY, XZ e ZY;
+4. iniciar o clip selecionado e atualizar os colliders somente quando a pose mudar;
+5. mostrar a identidade de cada collider e o estado de suporte do seu tipo de corpo;
+6. destruir toda a simulação ao sair, sem alterar a mesh ou o sidecar.
+
+O WorkTree deve distinguir `sensor`, `kinematic` e `dynamic`. O caminho `dynamic` da v1 deve
+receber a pose inicial e transferir a autoridade ao solver; ele não pode continuar recebendo
+`setTransform` a cada atualização da animação. Enquanto esse caminho ainda estiver pendente, o
+controle deve aparecer como não disponível e informar o motivo, em vez de falhar durante a
+simulação.
+
+Para meshes articuladas, a mesma área poderá consumir colliders ligados a partes, subsets ou pivôs,
+mas somente depois que a resolução desses alvos estiver definida. Não se deve usar `boneId` como
+atalho para uma parte articulada.
+
+Este será o WorkTree usado para o teste com o personagem do `/home/michel/TitanWork`. O teste deve
+verificar separadamente XY, XZ e ZY, a criação das fixtures reais, contatos, identidade,
+destruição e o comportamento de um collider dinâmico liberado ao solver.
+
+### 12.7 WorkTree `Bullet3D Simulation`
+
+Este WorkTree é separado do Box2D e deve ser habilitado somente quando o plugin Bullet3D estiver
+carregado e o asset for uma mesh 3D. A cena inicial deve conter:
+
+- plano XYZ ou chão 3D estático;
+- mesh selecionada como corpo de teste;
+- adição de cubo e esfera dinâmicos;
+- visualização de gravidade, escala, estado de execução e reset;
+- contatos e ray cast somente como instrumentos de diagnóstico, quando necessários.
+
+O binding atual suporta corpos estáticos, dinâmicos, cinemáticos e `dynamic character`, além de
+fricção, massa, velocidade, forças, impulsos e callbacks. O editor deve começar usando somente o
+subconjunto validado para o smoke test e não duplicar controles que o binding não expõe.
+
+Uma pirâmide 3D não deve ser tratada como se fosse o triângulo 2D do WorkTree Box2D. Como esse
+tipo de forma ainda não está implementado e não faz parte desta extensão, ele fica explicitamente
+fora do escopo do WorkTree `Bullet3D Simulation`. Não será criado proxy, forma aproximada ou nova
+API para a pirâmide neste milestone.
+
+O WorkTree não grava a forma de teste no `INFO_PHYSICS` da mesh. Autoria de colliders legados e
+simulação são operações distintas.
+
+### 12.8 Matriz de disponibilidade por objeto
+
+| Asset carregado | Edição de Física | Render Bounds | Box2D Simulation | Box2D Rig 2.5D | Bullet3D Simulation |
+|---|---:|---:|---:|---:|---:|
+| Sprite 2D | 2D | conforme suporte de persistência | sim | não | não |
+| Mesh 3D estática | 3D | sim | somente se houver projeção 2D explícita | não | sim, com plugin |
+| Mesh esquelética | 3D legada | sim | não como atalho de rig | sim, com sidecar | sim, com plugin |
+| Mesh articulada | 3D legada | conforme envelope disponível | não como atalho de rig | depois do resolvedor de partes | sim, com plugin |
+| Asset inválido/sem suporte | desabilitado | desabilitado | desabilitado | desabilitado | desabilitado |
+
+Cada item desabilitado deve ter uma mensagem curta explicando o requisito ausente: tipo de asset,
+plugin, sidecar, clip, seção de bounds ou resolvedor de partes. A UI não deve simplesmente esconder
+uma capacidade que o usuário espera encontrar.
+
+### 12.9 Fase 6 - refatoração e testes do Physics Editor
+
+#### Fase 6A - contrato de capacidades e shell de WorkTrees
+
+- [ ] mapear o asset carregado para `assetKind` e `capabilities`;
+- [ ] substituir o estado semântico baseado apenas em `bIs3d` por `activeWorktree`, `editTarget`
+  e `presentationContext`;
+- [ ] separar o documento autoral normalizado dos renderizáveis de `editor_2d`, `editor_3d` e das
+  simulações;
+- [ ] implementar a transição de WorkTree com cleanup idempotente;
+- [ ] garantir que apenas o WorkTree ativo desenhe controles e execute atualizações;
+- [ ] adicionar um smoke test Lua para abrir/fechar cada WorkTree sem deixar simulação ou overlay
+  vivo.
+
+#### Fase 6B - separação de `Edição de Física`
+
+- [ ] preservar a edição 2D de sprites sem promover o asset pela câmera;
+- [ ] preservar a edição 3D de meshes com cubo, esfera e poliedro convexo;
+- [ ] separar os construtores e validadores 2D/3D;
+- [ ] validar que o salvamento altera somente `INFO_PHYSICS`;
+- [ ] validar que `RENDER_BOUNDS` e `PHYSICS_RIG` não são alterados por essa tela.
+
+#### Fase 6C - WorkTree `Render Bounds`
+
+- [ ] extrair o editor de AABB para o WorkTree próprio;
+- [ ] mostrar min/max, centro, extensão, origem e validade;
+- [ ] conectar reset, invalidação e preview ao contrato existente de bounds;
+- [ ] manter `Recalculate render bounds on save` explícito e sempre verdadeiro neste WorkTree;
+- [ ] executar regressão de frustum com mesh pivotada fora do centro, incluindo o caso de `y=0`.
+
+#### Fase 6D - WorkTree `Box2D Simulation`
+
+- [ ] migrar o fluxo normal de `Physics -> Simulate` para o WorkTree;
+- [ ] iniciar automaticamente ao entrar e oferecer `Start/Stop/Reset`;
+- [ ] garantir cleanup ao trocar de WorkTree, carregar outro asset ou fechar o editor;
+- [ ] validar sprites e formas legadas com fixtures reais Box2D;
+- [ ] manter o sidecar de rig fora desse caminho.
+
+#### Fase 6E - WorkTree `Box2D Rig 2.5D`
+
+- [ ] separar a prévia atual de rig do menu de simulação comum;
+- [ ] validar sidecar, clip, projeção e identidade dos colliders antes de criar o mundo;
+- [ ] executar o teste real com `/home/michel/TitanWork` para XY, XZ e ZY;
+- [ ] concluir o caminho `dynamic` com ownership do solver;
+- [ ] testar filtros, parâmetros físicos, contatos e destruição;
+- [ ] testar sidecar após salvar/reabrir e após importação/exportação FBX via Blender.
+
+#### Fase 6F - WorkTree `Bullet3D Simulation`
+
+- [ ] carregar Bullet3D somente quando o plugin estiver disponível;
+- [ ] criar plano XYZ, mesh, cubo e esfera de teste;
+- [ ] validar transformações, gravidade, reset, contatos e cleanup;
+- [ ] manter a pirâmide 3D fora da UI e do contrato desta entrega;
+- [ ] manter qualquer limitação do binding visível no diagnóstico do WorkTree.
+
+#### Fase 6G - aceitação da refatoração
+
+- [ ] nenhum WorkTree ativo deixa corpos, callbacks, linhas ou faces do WorkTree anterior;
+- [ ] mudar a câmera não muda o tipo de física nem o arquivo de persistência;
+- [ ] cada WorkTree salva somente o contrato que lhe pertence;
+- [ ] os testes Lua passam com o interpretador bundled;
+- [ ] a matriz manual cobre sprite 2D, mesh 3D, mesh esquelética e mesh articulada;
+- [ ] a cena Box2D real do TitanWork e o smoke test Bullet3D são executados antes do merge.
+
+### 12.10 Critérios de aceite desta extensão
+
+- o usuário identifica visualmente qual WorkTree está ativo e quais estão indisponíveis;
+- `Edição de Física` não contém controles de simulação nem edição de bounds;
+- `Render Bounds` não cria, remove ou redimensiona colliders físicos;
+- `Box2D Simulation` não interpreta automaticamente um sidecar de rig;
+- `Box2D Rig 2.5D` é a única rota do Physics Editor que transforma colliders de bones/partes em
+  proxies Box2D;
+- `Bullet3D Simulation` não reutiliza a semântica de projeção 2D;
+- a câmera é apenas viewport;
+- a saída de cada simulação é temporária e o salvamento permanece explícito;
+- limitações de backend, inclusive `dynamic` pendente e pirâmide 3D fora do escopo, aparecem antes
+  da execução e não como erro tardio do loop.
 
