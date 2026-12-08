@@ -665,9 +665,10 @@ uma capacidade que o usuário espera encontrar.
 
 #### Fase 6D - WorkTree `Box2D Simulation`
 
-- [ ] migrar o fluxo normal de `Physics -> Simulate` para o WorkTree;
-- [ ] iniciar automaticamente ao entrar e oferecer `Start/Stop/Reset`;
-- [ ] garantir cleanup ao trocar de WorkTree, carregar outro asset ou fechar o editor;
+- [x] migrar o fluxo normal de `Physics -> Simulate` para o WorkTree;
+- [x] iniciar automaticamente ao entrar e oferecer `Start/Stop/Reset`;
+- [x] garantir cleanup ao trocar de WorkTree, carregar outro asset ou fechar o painel;
+- [x] manter o estado da simulação temporário, sem salvar corpos ou fixtures no asset;
 - [ ] validar sprites e formas legadas com fixtures reais Box2D;
 - [ ] manter o sidecar de rig fora desse caminho.
 

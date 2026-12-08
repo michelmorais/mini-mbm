@@ -89,7 +89,8 @@ function physicsEditorRefreshCapabilities()
     state.capabilities = {
         legacy_physics = hasAsset,
         render_bounds = hasAsset and (lowerPath:match('%.spt$') ~= nil or lowerPath:match('%.msh$') ~= nil),
-        box2d_simulation = hasAsset and isSprite,
+        box2d_simulation = hasAsset and isSprite and type(tInfoPhysics) == 'table'
+            and #tInfoPhysics > 0,
         box2d_rig_2_5d = hasAsset and not isSprite and tRigPhysics ~= nil and
             (skeletalCount > 0 or articulatedCount > 0),
         bullet3d_simulation = false,
@@ -101,7 +102,7 @@ function physicsEditorWorktreeDefinitions()
     return {
         {key='legacy_physics', label=tLang.L('physics_worktree_physics_edit'), capability='legacy_physics', ready=true},
         {key='render_bounds', label=tLang.L('physics_worktree_render_bounds'), capability='render_bounds', ready=true},
-        {key='box2d_simulation', label=tLang.L('physics_worktree_box2d_simulation'), capability='box2d_simulation', ready=false},
+        {key='box2d_simulation', label=tLang.L('physics_worktree_box2d_simulation'), capability='box2d_simulation', ready=true},
         {key='box2d_rig_2_5d', label=tLang.L('physics_worktree_box2d_rig_2_5d'), capability='box2d_rig_2_5d', ready=false},
         {key='bullet3d_simulation', label=tLang.L('physics_worktree_bullet3d_simulation'), capability='bullet3d_simulation', ready=false},
     }
@@ -160,6 +161,8 @@ function setPhysicsEditorWorktree(key)
         setPhysicsEditorReferenceMarkersVisible(true)
     elseif key == 'render_bounds' then
         updateRenderBoundsVisual()
+    elseif key == 'box2d_simulation' then
+        startBox2dSimulation()
     end
     return true
 end
@@ -184,6 +187,8 @@ function showPhysicsEditorWorktreeShell(content)
                     content()
                 elseif definition.key == 'render_bounds' then
                     showRenderBoundsWorktree()
+                elseif definition.key == 'box2d_simulation' then
+                    showBox2dSimulationWorktree()
                 else
                     tImGui.TextDisabled(tLang.L('physics_worktree_pending'))
                 end
@@ -240,6 +245,7 @@ function onInitScene()
     tRigPhysicsLoadError = nil
     tRigPhysicsRuntime   = nil
     tRigSimulation       = nil
+    tBox2dSimulation     = nil
     tRigSimulationOptions = {clipIndex=1, projectionIndex=1}
     tMouseJoint          = nil --point to mouse joint when created
     tMeshJoint           = nil --point to mesh that we have selected (clicked)
@@ -340,6 +346,20 @@ function destroySimulationBody(world, body)
     if body.destroy then body:destroy() end
 end
 
+function stopBox2dSimulation()
+    if tPhysicSimulate then
+        for i=1,#tSimulate do
+            destroySimulationBody(tPhysicSimulate,tSimulate[i])
+        end
+    end
+    tPhysicSimulate = nil
+    tSimulate = {}
+    tBox2dSimulation = nil
+    tMouseJoint = nil
+    tMeshJoint = nil
+    camera2d:setPos(0,0)
+end
+
 function stopPhysicsSimulation()
     if tRigPhysicsRuntime then
         local ok, errorMessage = dpCall(function()
@@ -349,20 +369,146 @@ function stopPhysicsSimulation()
         tRigPhysicsRuntime = nil
     end
 
-    if tPhysicSimulate then
-        for i=1,#tSimulate do
-            destroySimulationBody(tPhysicSimulate,tSimulate[i])
-        end
-    end
-    tPhysicSimulate = nil
-    tSimulate = {}
+    stopBox2dSimulation()
     tRigSimulation = nil
-    tMouseJoint = nil
-    tMeshJoint = nil
     if tMesh and tMesh.stopSkeletalAnimation then
         tMesh:stopSkeletalAnimation()
     end
-    camera2d:setPos(0,0)
+end
+
+function startBox2dSimulation()
+    if not tMesh or not bSpriteBackedObject or not tInfoPhysics or #tInfoPhysics == 0 then
+        tUtil.showMessageWarn(tLang.L('box2d_simulation_requires_sprite_physics'))
+        return false
+    end
+    stopBox2dSimulation()
+
+    local gravityX,gravityY = 0,-90.8
+    local world = box2d:new(gravityX,gravityY,10,10,3,1)
+    if not world then
+        tUtil.showMessageWarn(tLang.L('box2d_simulation_world_failed'))
+        return false
+    end
+    tPhysicSimulate = world
+
+    local screenW,screenH = mbm.getSizeScreen()
+    local simulationX = 100000
+    camera2d:setPos(simulationX,0)
+    local _,groundY = mbm.to2dw(0,screenH)
+    local ground = shape:new('2dw',simulationX,groundY)
+    ground:create('rectangle',math.max(screenW * 4,2000),200)
+    ground:setColor(0.35,0.35,0.35,0.35)
+    ground.alwaysOnTop = true
+    if not world:addStaticBody(ground) then
+        ground:destroy()
+        stopBox2dSimulation()
+        tUtil.showMessageWarn(tLang.L('box2d_simulation_world_failed'))
+        return false
+    end
+    tSimulate = {ground}
+
+    local meshDebugObject = meshDebug:new()
+    if not meshDebugObject:load(sLastEditorFileName) then
+        stopBox2dSimulation()
+        tUtil.showMessageWarn(tLang.L('box2d_simulation_asset_failed'))
+        return false
+    end
+    meshDebugObject:setPhysics(tInfoPhysics)
+    local temporaryPath = tUtil.getTemporaryFilePath('.xxx')
+    if not meshDebugObject:save(temporaryPath) then
+        stopBox2dSimulation()
+        tUtil.showMessageWarn(tLang.L('box2d_simulation_asset_failed'))
+        return false
+    end
+
+    local objectX,objectY = mbm.to2dw(0,0)
+    local simulationSprite = sprite:new('2dw',objectX,objectY)
+    if not simulationSprite:load(temporaryPath) then
+        simulationSprite:destroy()
+        stopBox2dSimulation()
+        tUtil.showMessageWarn(tLang.L('box2d_simulation_asset_failed'))
+        return false
+    end
+    local currentAnimation = select(2,tMesh:getAnim())
+    simulationSprite:setAnim(currentAnimation)
+    if not world:addDynamicBody(simulationSprite) then
+        simulationSprite:destroy()
+        stopBox2dSimulation()
+        tUtil.showMessageWarn(tLang.L('box2d_simulation_world_failed'))
+        return false
+    end
+    table.insert(tSimulate,simulationSprite)
+    camera2d.mx,camera2d.my = simulationX,0
+    tBox2dSimulation = {
+        assetPath = sLastEditorFileName,
+        cameraX = simulationX,
+        ground = ground,
+        sprite = simulationSprite,
+    }
+    return true
+end
+
+function resetBox2dSimulation()
+    return startBox2dSimulation()
+end
+
+function addBox2dSimulationPrimitive(kind)
+    if not tPhysicSimulate or not tBox2dSimulation then return false end
+    local x = tBox2dSimulation.cameraX
+    local _,y = mbm.to2dw(0,0)
+    local object = shape:new('2dw',x,y)
+    if kind == 'circle' then
+        object:create('circle',100,100)
+        object:setColor(1,1,0,0.3)
+    elseif kind == 'triangle' then
+        object:create('triangle',100,100)
+        object:setColor(0,1,1,0.3)
+    else
+        object:create('rectangle',100,100)
+        object:setColor(1,1,1,0.3)
+    end
+    if not tPhysicSimulate:addDynamicBody(object) then
+        object:destroy()
+        return false
+    end
+    table.insert(tSimulate,object)
+    return true
+end
+
+function showBox2dSimulationWorktree()
+    tImGui.Text(tLang.L('box2d_simulation_title'))
+    tImGui.TextDisabled(tLang.L('box2d_simulation_changes'))
+    if not tBox2dSimulation then
+        tImGui.TextDisabled(tLang.L('box2d_simulation_stopped'))
+        if tImGui.Button(tLang.L('box2d_simulation_start') .. '##box2dSimulationStart') then
+            startBox2dSimulation()
+        end
+        return
+    end
+
+    tImGui.Text(tLang.L('box2d_simulation_running'))
+    if tImGui.Button(tLang.L('stop_simulation') .. '##box2dSimulationStop') then
+        stopBox2dSimulation()
+        return
+    end
+    tImGui.SameLine()
+    if tImGui.Button(tLang.L('box2d_simulation_reset') .. '##box2dSimulationReset') then
+        resetBox2dSimulation()
+        return
+    end
+    tImGui.TextDisabled(string.format(tLang.L('box2d_simulation_status_fmt'),#tSimulate))
+    tImGui.Separator()
+    if tImGui.Button(tLang.L('add_rectangle') .. '##box2dSimulationRectangle') then
+        addBox2dSimulationPrimitive('rectangle')
+    end
+    tImGui.SameLine()
+    if tImGui.Button(tLang.L('add_circle') .. '##box2dSimulationCircle') then
+        addBox2dSimulationPrimitive('circle')
+    end
+    tImGui.SameLine()
+    if tImGui.Button(tLang.L('add_triangle') .. '##box2dSimulationTriangle') then
+        addBox2dSimulationPrimitive('triangle')
+    end
 end
 
 function rigSimulationShapeFactory(state,id)
@@ -2647,82 +2793,15 @@ function main_menu_physic_editor()
                 if bIs3d then
                     showRigSimulationMenu()
                 else
-                local xCam = 100000
-                if tInfoPhysics and #tInfoPhysics > 0 then
-                    local pressed,checked = tImGui.MenuItem(tLang.L("add_mesh"), nil, false)
-                    if pressed and sLastEditorFileName then
-                        camera2d:setPos(xCam,0)
-
-                        if #tSimulate == 0 then
-                            local iW, iH              = mbm.getSizeScreen()
-                            local gravity_x           = 0
-                            local gravity_y           = -90.8
-                            local scale_box_2d        = 10
-                            local velocityIterations  = 10
-                            local positionIterations  = 3
-                            local multiplyStep        = 1
-                           
-                            tPhysicSimulate = box2d:new(gravity_x,gravity_y,scale_box_2d,velocityIterations,positionIterations,multiplyStep)
-                            local x,y       = mbm.to2dw(0,iH)
-                            local tShape    = shape:new('2dw',xCam,y)
-                            tShape:create('rectangle',xCam-iW,200)
-                            tPhysicSimulate:addStaticBody(tShape)
-                            table.insert(tSimulate,tShape)
-
-                            camera2d.mx,camera2d.my = xCam,0
+                    if tInfoPhysics and #tInfoPhysics > 0 then
+                        local pressed = tImGui.MenuItem(tLang.L('box2d_simulation_open'),nil,false)
+                        if pressed then
+                            bShowEditPhysics = true
+                            setPhysicsEditorWorktree('box2d_simulation')
                         end
-
-                        local tMeshDebug = meshDebug:new()
-                        if tMeshDebug:load(sLastEditorFileName) then
-                            tMeshDebug:setPhysics(tInfoPhysics)
-                            local tmpname = tUtil.getTemporaryFilePath('.xxx')
-                            if tMeshDebug:save(tmpname) then
-                                local x,y = mbm.to2dw(0,0)
-                                local spt = sprite:new('2dw',xCam,y)
-                                spt:load(tmpname)
-                                local current_item     = select(2,tMesh:getAnim())
-                                spt:setAnim(current_item)
-                                table.insert(tSimulate,spt)
-                                tPhysicSimulate:addDynamicBody(spt)
-                            else
-                                tUtil.showMessageWarn(string.format(tLang.L("failed_to_save_mesh_fmt"), tmpname))
-                            end
-                        else
-                            tUtil.showMessageWarn(string.format(tLang.L("failed_to_load_edit_fmt"), sLastEditorFileName))
-                        end
+                    else
+                        tImGui.MenuItem(tLang.L("no_physics_available"),nil,false)
                     end
-                    if #tSimulate > 0 then
-                        local yCam       = select(2,mbm.to2dw(0,0))
-                        tImGui.Separator()
-                        if select(1,tImGui.MenuItem(tLang.L("add_rectangle"), nil, false)) then
-                            local tShape = shape:new('2dw',xCam,yCam)
-                            tShape:create('Rectangle',100,100)
-                            tShape:setColor(1,1,1,0.3)
-                            table.insert(tSimulate,tShape)
-                            tPhysicSimulate:addDynamicBody(tShape)
-                        end
-                        if select(1,tImGui.MenuItem(tLang.L("add_circle"), nil, false)) then
-                            local tShape = shape:new('2dw',xCam,yCam)
-                            tShape:create('Circle',100,100)
-                            tShape:setColor(1,1,0,0.3)
-                            table.insert(tSimulate,tShape)
-                            tPhysicSimulate:addDynamicBody(tShape)
-                        end
-                        if select(1,tImGui.MenuItem(tLang.L("add_triangle"), nil, false)) then
-                            local tShape = shape:new('2dw',xCam,yCam)
-                            tShape:create('Triangle',100,100)
-                            tShape:setColor(0,1,1,0.3)
-                            table.insert(tSimulate,tShape)
-                            tPhysicSimulate:addDynamicBody(tShape)
-                        end
-                        tImGui.Separator()
-                        if select(1,tImGui.MenuItem(tLang.L("stop_simulation"), nil, false)) then
-                            stopPhysicsSimulation()
-                        end
-                    end
-                else
-                    tImGui.MenuItem(tLang.L("no_physics_available"), nil, false)
-                end
                 end
                 tImGui.EndMenu()
             end
@@ -3283,6 +3362,7 @@ function showEditPhysics()
                         table.remove(tInfoPhysics,i)
                         tPhysic:destroy()
                         tInfoPhysics:unSelectFrame()
+                        physicsEditorRefreshCapabilities()
                         tImGui.TreePop()
                         break
                     end
@@ -3296,6 +3376,9 @@ function showEditPhysics()
         tImGui.PopItemWidth()
     end
     if closed_clicked then
+        if ensurePhysicsEditorState().activeWorktree == 'box2d_simulation' then
+            stopPhysicsSimulation()
+        end
         bShowEditPhysics = false
     end
     tImGui.End()
@@ -3314,6 +3397,7 @@ function onKeyDown(key)
             table.remove(tInfoPhysics,tInfoPhysics.iIndexSelected)
             tPhysic:destroy()
             tInfoPhysics:unSelectFrame()
+            physicsEditorRefreshCapabilities()
         end
     elseif keyControlPressed then
         if key == mbm.getKeyCode('S') then -- Ctrl+S
@@ -3358,6 +3442,25 @@ function setTarget(x,y)
     tJoint.target.x,tJoint.target.y = x,y
 end
 
+function beginBox2dSimulationPointer(x,y)
+    if not tPhysicSimulate or not tBox2dSimulation then return end
+    bEnableMoveWorld = true
+    local worldX,worldY = mbm.to2dw(x,y)
+    for i=2,#tSimulate do
+        local object = tSimulate[i]
+        if tPhysicSimulate:testPoint(object,worldX,worldY) and tMouseJoint == nil then
+            tJoint.maxForce = 1000 * tPhysicSimulate:getMass(object)
+            setTarget(worldX,worldY)
+            if tPhysicSimulate:joint(object,object,tJoint) > 0 then
+                tMouseJoint = tPhysicSimulate:getJoint(object)
+                tMeshJoint = object
+                bEnableMoveWorld = false
+                break
+            end
+        end
+    end
+end
+
 
 function onTouchDown(key,x,y)
     local IsAnyWindowHovered = tImGui.IsAnyWindowHovered()
@@ -3384,6 +3487,11 @@ function onTouchDown(key,x,y)
                 bEnableMoveWorld = false
             end
         end
+        return
+    end
+
+    if ensurePhysicsEditorState().activeWorktree == 'box2d_simulation' then
+        if key == 0 then beginBox2dSimulationPointer(x,y) end
         return
     end
 
@@ -3463,22 +3571,6 @@ function onTouchDown(key,x,y)
             end
         end
 
-        if not bIs3d then
-            x,y = mbm.to2dw(x,y)
-            for i = 2, #tSimulate do
-                local tMesh = tSimulate[i]
-                if tPhysicSimulate:testPoint(tMesh,x,y) and tMouseJoint == nil then
-                    tJoint.maxForce =  1000 * tPhysicSimulate:getMass(tMesh)
-                    setTarget(x,y) -- update the target
-                    if tPhysicSimulate:joint(tMesh,tMesh,tJoint) > 0 then
-                        tMouseJoint = tPhysicSimulate:getJoint(tMesh)
-                        tMeshJoint  = tSimulate[i]
-                        bEnableMoveWorld = false
-                        break
-                    end
-                end
-            end
-        end
     end
 end
 
@@ -3611,6 +3703,20 @@ function onTouchMove(key,x,y)
         return
     end
 
+    if ensurePhysicsEditorState().activeWorktree == 'box2d_simulation' then
+        if tMouseJoint and isClickedMouseLeft then
+            local worldX,worldY = mbm.to2dw(x,y)
+            setTarget(worldX,worldY)
+        elseif bEnableMoveWorld and isClickedMouseLeft then
+            local px = (camera2d.mx - x) * camera2d.sx
+            local py = (camera2d.my - y) * camera2d.sy
+            camera2d.mx = x
+            camera2d.my = y
+            camera2d:setPos(camera2d.x + px,camera2d.y - py)
+        end
+        return
+    end
+
     if bEnableMoveWorld and isClickedMouseLeft and not bMovingAnyPoint and not IsAnyWindowHovered then
         local px = (camera2d.mx - x) * camera2d.sx
         local py = (camera2d.my - y) * camera2d.sy
@@ -3651,6 +3757,17 @@ function onTouchUp(key,x,y)
     if key == 1 and bIs3d then
         cameraMousePan.active = false
         cameraMousePan.x, cameraMousePan.y = x, y
+        return
+    end
+    if ensurePhysicsEditorState().activeWorktree == 'box2d_simulation' then
+        isClickedMouseLeft = false
+        bEnableMoveWorld = true
+        if tMouseJoint and tPhysicSimulate then
+            tPhysicSimulate:destroyJoint(tMeshJoint)
+            tMouseJoint = nil
+            tMeshJoint = nil
+        end
+        camera2d.mx, camera2d.my = x, y
         return
     end
     isClickedMouseLeft = false
@@ -3720,6 +3837,7 @@ function addPhysics(tInfoPhysicsInner)
     tInfoPhysicsInner.selectable = true
     table.insert(tInfoPhysics,tInfoPhysicsInner)
     updatePhysics(tInfoPhysicsInner)
+    physicsEditorRefreshCapabilities()
 end
 
 function addConvexPolyhedronPoint(tPhysic)
@@ -4047,10 +4165,8 @@ function onLoop(delta)
         tAABBCenterMarker:setPos(cx, cy, bIs3d and cz or -100)
     end
 
-    if #tSimulate == 0 then
-        if bShowEditPhysics then
-            showEditPhysics()
-        end
+    if bShowEditPhysics then
+        showEditPhysics()
     end
 
     if tRigSimulation then
@@ -4058,5 +4174,9 @@ function onLoop(delta)
             tRigSimulation.clipName,tRigSimulation.projection)
         if tRigSimulation.lastError then status = status .. '\n' .. tostring(tRigSimulation.lastError) end
         tUtil.showStatusMessage('Rig Physics',status)
+    end
+    if tBox2dSimulation then
+        tUtil.showStatusMessage('Box2D Simulation',
+            string.format(tLang.L('box2d_simulation_status_fmt'),#tSimulate))
     end
 end
