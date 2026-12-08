@@ -130,22 +130,22 @@ assert(replacement and world.destroyed == 1 and proxyEvents.destroy == 1)
 backend.destroy(replacement)
 assert(world.destroyed == 2 and proxyEvents.destroy == 2)
 
-local zyDefinition = {id='zy-arm', shape='cube', dimensions={x=4, y=2, z=6}, projection='zy',
+local xyDefinition = {id='xy-arm', shape='cube', dimensions={x=4, y=2, z=6}, projection='xz',
     motion='kinematic', sensor=true, scale={x=1, y=1, z=1}}
-local zyState = {projection='zy', start={x=2, y=3, z=4}, finish={x=6, y=9, z=10},
-    center={x=4, y=6, z=7}, position={x=7, y=6, z=4}, angle=math.pi * 0.25,
-    scale=zyDefinition.scale}
-local zyHandle = backend.create(zyDefinition, zyState)
-assert(proxyEvents.create == 4 and proxyEvents.width == 6 and proxyEvents.height == 2)
-backend.destroy(zyHandle)
+local xyState = {projection='xz', start={x=2, y=3, z=4}, finish={x=6, y=9, z=10},
+    center={x=4, y=6, z=7}, position={x=4, y=6, z=7}, angle=math.pi * 0.25,
+    scale=xyDefinition.scale}
+local xyHandle = backend.create(xyDefinition, xyState)
+assert(proxyEvents.create == 4 and proxyEvents.width == 4 and proxyEvents.height == 2)
+backend.destroy(xyHandle)
 assert(world.destroyed == 3 and proxyEvents.destroy == 3)
 
-local zyPose = {
+local xyPose = {
     {boneId=1, globalMatrix=matrix(2, 3, 4)},
     {boneId=2, globalMatrix=matrix(6, 9, 10)},
 }
-local zyMesh = {
-    getSkeletalAnimationPose=function() return zyPose end,
+local xyMesh = {
+    getSkeletalAnimationPose=function() return xyPose end,
     getSkeletalAnimationTime=function() return 0 end,
     getSkeletalAnimationAbsoluteLayerTime=function() return nil end,
     getTotalArticulatedParts=function() return 0 end,
@@ -154,21 +154,20 @@ local zyMesh = {
     getScale=function() return {x=1, y=1, z=1} end,
     getAngle=function() return {x=0, y=0, z=0} end,
 }
-local zyRig = {colliders={{id='zy-runtime', target={kind='bone', id=1}, targetEnd={kind='bone', id=2},
+local xyRig = {colliders={{id='xy-runtime', target={kind='bone', id=1}, targetEnd={kind='bone', id=2},
     shape='cube', dimensions={x=4, y=2, z=6}, projection='zy', motion='kinematic', sensor=true,
     offset={x=0, y=0, z=0}, rotation={x=0, y=0, z=0, w=1}, scale={x=1, y=1, z=1}}}}
-local zyRuntime = runtimeModule.new(zyMesh, zyRig)
-assert(zyRuntime:update())
-local resolvedZy = zyRuntime:getState('zy-runtime')
-assert(resolvedZy and math.abs(resolvedZy.position.x) < 0.00001 and
-    math.abs(resolvedZy.position.y - 6) < 0.00001 and math.abs(resolvedZy.position.z - 7) < 0.00001 and
-    math.abs(resolvedZy.physicsPosition.x - 7) < 0.00001 and
-    math.abs(resolvedZy.physicsPosition.y - 6) < 0.00001 and
-    math.abs(resolvedZy.renderRotation.x) < 0.00001 and
-    math.abs(resolvedZy.renderRotation.y - math.pi * 0.5) < 0.00001 and
-    math.abs(resolvedZy.renderRotation.z + math.pi * 0.25) < 0.00001 and
-    math.abs(resolvedZy.angle - math.pi * 0.25) < 0.00001)
-zyRuntime:destroy()
+local xyRuntime = runtimeModule.new(xyMesh, xyRig)
+assert(xyRuntime:update())
+local resolvedXy = xyRuntime:getState('xy-runtime')
+assert(resolvedXy and math.abs(resolvedXy.position.x - 4) < 0.00001 and
+    math.abs(resolvedXy.position.y - 6) < 0.00001 and math.abs(resolvedXy.position.z - 7) < 0.00001 and
+    math.abs(resolvedXy.physicsPosition.x - 4) < 0.00001 and
+    math.abs(resolvedXy.physicsPosition.y - 6) < 0.00001 and
+    math.abs(resolvedXy.renderRotation.x) < 0.00001 and
+    math.abs(resolvedXy.renderRotation.y) < 0.00001 and
+    math.abs(resolvedXy.renderRotation.z - 0.9827937) < 0.00001)
+xyRuntime:destroy()
 
 local function benchmarkRigPhysicsRuntime()
     local characterCount = 16

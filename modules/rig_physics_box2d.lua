@@ -41,26 +41,17 @@ end
 
 local function projectedSegmentLength(state)
     local start, finish = state.start or {}, state.finish or {}
-    local horizontalStart = state.projection == 'zy' and (start.z or 0) or (start.x or 0)
-    local horizontalFinish = state.projection == 'zy' and (finish.z or 0) or (finish.x or 0)
-    local verticalStart = state.projection == 'xz' and (start.z or 0) or (start.y or 0)
-    local verticalFinish = state.projection == 'xz' and (finish.z or 0) or (finish.y or 0)
-    local dx = horizontalFinish - horizontalStart
-    local dy = verticalFinish - verticalStart
+    local dx = (finish.x or 0) - (start.x or 0)
+    local dy = (finish.y or 0) - (start.y or 0)
     return math.sqrt(dx * dx + dy * dy)
 end
 
 local function geometry(definition, state)
-    assert(state.projection == 'xy' or state.projection == 'xz' or state.projection == 'zy',
-        'rig_physics_box2d_projection_required')
     local dimensions = definition.dimensions or {}
     local scale = definition.scale or state.scale or {}
-    local scaleX, scaleY, scaleZ = scaleValue(scale, 'x'), scaleValue(scale, 'y'), scaleValue(scale, 'z')
+    local scaleX, scaleY = scaleValue(scale, 'x'), scaleValue(scale, 'y')
     local widthScale = scaleX
-    local heightScale = state.projection == 'xz' and scaleZ or scaleY
-    if state.projection == 'zy' then
-        widthScale, heightScale = scaleZ, scaleY
-    end
+    local heightScale = scaleY
     local shape = definition.shape
     if shape == 'sphere' then
         local radius = positive(dimensions.radius, 0.5) * math.max(widthScale, heightScale)
@@ -69,11 +60,8 @@ local function geometry(definition, state)
     end
 
     if shape == 'cube' then
-        local widthDimension = state.projection == 'zy' and dimensions.z or dimensions.x
-        local width = positive(widthDimension, 1) * widthScale
-        local heightDimension = state.projection == 'xz' and dimensions.z or dimensions.y
-        if state.projection == 'zy' then heightDimension = dimensions.y end
-        local height = positive(heightDimension, 1) * heightScale
+        local width = positive(dimensions.x, 1) * widthScale
+        local height = positive(dimensions.y, 1) * heightScale
         return {kind='rectangle', width=width, height=height,
             physics={{type='cube', center={x=0, y=0, z=0},
                 half={x=width * 0.5, y=height * 0.5, z=0}}}}

@@ -2,9 +2,11 @@
 
 Status: **bounds de renderização, editor de rig physics, runtime neutro e adaptador Box2D cinemático implementados; dynamic, integração Box2D real, round-trip FBX/Blender e a refatoração WorkTree do Physics Editor ainda são pendências da v1**.
 
-O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral e carrega/grava o sidecar `.rigphysics.lua`. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua). O [`physic_editor.lua`](../editor/physic_editor.lua) oferece uma prévia Box2D para meshes esqueléticas: carrega um clip, usa as projeções autorais do sidecar ou aplica XY/XZ/ZY apenas à simulação.
+O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral e carrega/grava o sidecar `.rigphysics.lua`. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua). O [`physic_editor.lua`](../editor/physic_editor.lua) oferece uma prévia Box2D para meshes esqueléticas: carrega um clip e usa o mapeamento direto XY.
 
-No editor esquelético, a projeção 2D de Rig Physics é uma propriedade global do rig, persistida no campo raiz `projection` do sidecar. Todos os colliders autorados recebem essa mesma projeção; a duplicação do campo em cada collider é mantida apenas para compatibilidade do runtime e de sidecars existentes. Ao abrir um sidecar antigo sem projeção raiz, o editor infere uma projeção única quando possível e normaliza colliders mistos para XY, deixando o documento sujo para que a correção possa ser salva explicitamente.
+No editor esquelético, Rig Physics usa diretamente o plano XY. Não há seleção de projeção por
+collider, por rig ou por simulação. O campo legado `projection` pode continuar no sidecar para
+compatibilidade de leitura, mas é normalizado para `xy` ao abrir e salvar o asset.
 
 ## 1. Decisão principal
 
@@ -73,7 +75,7 @@ Cada definição deve poder conter:
 - transformação local em relação ao alvo;
 - dimensões, raio, comprimento e espessura;
 - opcionalmente, dois endpoints para volumes definidos entre joints;
-- regra de projeção para 2D;
+- mapeamento direto XY para o solver 2D;
 - sensor, grupo, máscara e parâmetros físicos que sejam comuns aos backends.
 
 O dado persistido deve expressar a intenção, por exemplo “cápsula entre dois bones com determinado raio”, e não somente o retângulo resultante de uma pose específica.
@@ -265,7 +267,7 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 - [x] editar dimensões com `DragFloat` e atualizar o collider selecionado em tempo real, consolidando o undo ao terminar o arraste;
 - [x] permitir visualizar a última pose autoral disponível e aplicar o offset local ao referencial do bone;
 - [x] estender a autoria para partes articuladas e sockets, usando o subset/pivô da parte e a transformação de bind do socket;
-- [x] testar conversão de segmentos 3D para formas 2D, com preview de círculos, caixas e cápsulas compostas para XY/XZ/ZY;
+- [x] testar conversão direta de segmentos 3D para formas 2D no plano XY;
 - não alterar ainda o formato MSH.
 
 ### Fase 1 - limites de renderização
@@ -305,9 +307,9 @@ melhoria opcional, não um bloqueador desta v1.
 - [x] atualizar transformações somente quando a pose, a transformação do objeto ou a definição mudar;
 - [x] garantir identificação do collider nos callbacks;
 - [x] medir custo com muitos bones e muitos personagens.
-- [x] oferecer prévia no Physics Editor com seleção de clip e projeção configurada ou sobrescrita para XY/XZ/ZY;
+- [x] oferecer prévia no Physics Editor com seleção de clip e mapeamento direto XY;
 - [ ] materializar colliders `dynamic` com pose inicial e ownership transferido ao solver;
-- [ ] validar projeções XY/XZ/ZY em uma cena de integração, usando um personagem do `/home/michel/TitanWork`;
+- [ ] validar o mapeamento direto XY em uma cena de integração, usando um personagem do `/home/michel/TitanWork`;
 - [ ] implementar e testar `categoryBits`, `maskBits` e `groupIndex`, além dos overrides físicos;
 - [ ] validar o round-trip do sidecar e sua resolução após exportação/importação FBX via Blender.
 
@@ -358,7 +360,7 @@ real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de inte
 
 - [ ] concluir o suporte a `dynamic` da v1 sem sobrescrever a transformação pelo runtime de pose;
 - [ ] executar a cena de integração Box2D real, cobrindo criação, atualização, contato, identidade e destruição;
-- [ ] validar XY/XZ/ZY no personagem de teste do TitanWork;
+- [ ] validar o mapeamento direto XY no personagem de teste do TitanWork;
 - [ ] validar sidecar Lua após salvar/reabrir e após o fluxo FBX/Blender;
 - [ ] executar a matriz final de build/teste com Lua, ImGui e Box2D habilitados;
 - [ ] registrar a decisão final de performance a partir da baseline do benchmark.
@@ -383,9 +385,8 @@ Decisões registradas:
 
 - a v1 suporta sensores, corpos cinemáticos e corpos dinâmicos; ragdoll permanece separado;
 - `dynamic` é solver-owned depois da pose inicial e não recebe `setTransform` contínuo da animação;
-- a projeção 2D é configurável entre XY, XZ e ZY;
-- a projeção 2D de um rig é única durante a autoria; todos os colliders do sidecar usam a mesma escolha;
-- sidecars antigos sem projeção raiz são normalizados no editor sem exigir conversão do MSH;
+- Rig Physics usa exclusivamente o mapeamento direto XY nesta entrega;
+- o campo legado `projection` é aceito apenas para compatibilidade e é normalizado para `xy`;
 - um collider pode ter um alvo ou dois endpoints;
 - o culling por bounds de renderização foi validado manualmente;
 - o sidecar Lua continua sendo a persistência provisória do `PHYSICS_RIG` até que o contrato MSH seja congelado.
@@ -394,7 +395,7 @@ Pendências que bloqueiam o merge:
 
 - implementação e teste do caminho `dynamic`;
 - teste real de fixtures Box2D, incluindo callbacks e destruição;
-- teste de projeção XY/XZ/ZY no TitanWork;
+- teste do mapeamento direto XY no TitanWork;
 - suporte a filtros, grupos e parâmetros físicos;
 - round-trip do sidecar e compatibilidade de IDs após FBX/Blender;
 - validação final de build, performance e documentação.
@@ -572,25 +573,23 @@ Ao entrar, deve:
 
 1. validar o sidecar `PHYSICS_RIG` e a existência de um clip;
 2. criar o mundo Box2D, o chão e os proxies temporários;
-3. escolher a projeção autoral ou uma substituição explícita entre XY, XZ e ZY;
+3. usar o plano XY com mapeamento direto `(x,y)`;
 4. iniciar o clip selecionado e atualizar os colliders somente quando a pose mudar;
 5. mostrar a identidade de cada collider e o estado de suporte do seu tipo de corpo;
 6. destruir toda a simulação ao sair, sem alterar a mesh ou o sidecar.
 
 O cenário de prévia é 3D: a mesh, o chão procedural e os proxies dos colliders são renderizados como
-objetos `3d`. O Box2D continua sendo um solver 2D e recebe apenas as coordenadas do plano efetivo.
-O mapeamento é `XY -> (x,y)`, `XZ -> (x,z)` e `ZY -> (z,y)`. A coordenada normal ao plano é
-mantida somente para a apresentação 3D, no plano que passa pelo transform da mesh.
+objetos `3d`. O Box2D continua sendo um solver 2D e recebe diretamente `(x,y)` da mesh. A
+coordenada `z` não participa desta simulação. Isso evita interpretações diferentes para o chão,
+shapes e colliders entre o editor e o runtime.
 
 O chão procedural e os previews preenchidos continuam usando as primitivas 3D que já carregam sua
-geometria física nativa. A rotação visual deve manter a face voltada para a câmera do plano
-selecionado, e a rotação 2D deve ocorrer dentro desse plano; somá-la à rotação de inclinação faria o
-collider sair do plano durante a simulação.
+geometria física nativa. Como o plano é sempre XY, o chão de largura 500 é centrado em X, de -250
+a +250, com Y constante; shapes e colliders usam a mesma orientação.
 
-`Configured` usa a projeção global persistida no sidecar e não altera o arquivo. Se um sidecar
-externo ainda contiver colliders ativos em planos diferentes, a simulação configurada deve ser
-recusada; a correção deve ser feita no editor esquelético, escolhendo uma única projeção global. O
-padrão de autoria e fallback é `XY`.
+`Configured` usa o mapeamento direto XY e não altera o arquivo durante a simulação. Sidecars
+antigos que contenham `xz` ou `zy` são aceitos para leitura, mas seus colliders são tratados como
+XY e o editor os normaliza para `xy` ao salvar.
 
 O WorkTree deve distinguir `sensor`, `kinematic` e `dynamic`. O caminho `dynamic` da v1 deve
 receber a pose inicial e transferir a autoridade ao solver; ele não pode continuar recebendo
@@ -603,8 +602,8 @@ mas somente depois que a resolução desses alvos estiver definida. Não se deve
 atalho para uma parte articulada.
 
 Este será o WorkTree usado para o teste com o personagem do `/home/michel/TitanWork`. O teste deve
-verificar separadamente XY, XZ e ZY, a criação das fixtures reais, contatos, identidade,
-destruição e o comportamento de um collider dinâmico liberado ao solver.
+verificar o mapeamento XY direto, a criação das fixtures reais, contatos, identidade, destruição e
+o comportamento de um collider dinâmico liberado ao solver.
 
 ### 12.7 WorkTree `Bullet3D Simulation`
 
@@ -697,20 +696,18 @@ uma capacidade que o usuário espera encontrar.
 #### Fase 6E - WorkTree `Box2D Rig 2.5D`
 
 - [x] separar a prévia atual de rig do menu de simulação comum;
-- [x] validar sidecar, clip, projeção e identidade dos colliders antes de criar o mundo;
+- [x] validar sidecar, clip, mapeamento XY e identidade dos colliders antes de criar o mundo;
 - [x] manter a mesh, o chão e os proxies em uma cena 3D, com Box2D restrito ao plano projetado;
 - [x] separar coordenadas `physicsPosition` e `renderPosition` no runtime;
-- [x] alinhar a câmera 3D automaticamente ao plano XY, XZ ou ZY;
-- [x] derivar o chão procedural dos bounds projetados, sem carregar mesh externa;
-- [x] rejeitar `Configured` quando colliders ativos usam planos diferentes na mesma simulação;
-- [x] mover `2D Projection` para a área global de Rig Physics e aplicar a escolha a todos os colliders;
-- [x] normalizar sidecars antigos para uma projeção global sem descartar a leitura de arquivos existentes;
-- [x] desenhar chão e colliders como faces preenchidas, orientadas para a câmera em XY, XZ ou ZY;
+- [x] manter a câmera 3D e o chão no plano XY, sem conversão de eixos;
+- [x] derivar o chão procedural dos bounds XY, sem carregar mesh externa;
+- [x] normalizar sidecars antigos para `xy` sem descartar a leitura de arquivos existentes;
+- [x] desenhar chão e colliders preenchidos com a mesma orientação XY;
 - [x] oferecer retângulo, círculo e triângulo temporários com dimensões editáveis;
 - [x] permitir adicionar no centro por botão e no plano projetado por clique direito;
 - [x] confirmar a criação no `onTouchUp` e cancelar quando o gesto moveu a câmera;
 - [x] selecionar e arrastar shapes temporários com mouse joint no plano projetado;
-- [ ] executar o teste real com `/home/michel/TitanWork` para XY, XZ e ZY;
+- [ ] executar o teste real com `/home/michel/TitanWork` usando o mapeamento direto XY;
 - [ ] concluir o caminho `dynamic` com ownership do solver;
 - [ ] testar filtros, parâmetros físicos, contatos e destruição;
 - [ ] testar sidecar após salvar/reabrir e após importação/exportação FBX via Blender.

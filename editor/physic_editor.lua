@@ -256,7 +256,7 @@ function onInitScene()
         triangle = {width=100,height=100},
         sprite = {scale=1},
     }
-    tRigSimulationOptions = {clipIndex=1, projectionIndex=1}
+    tRigSimulationOptions = {clipIndex=1}
     tRigSimulationOptions.addKindIndex = 1
     tRigSimulationOptions.rectangle = {width=100,height=100}
     tRigSimulationOptions.circle = {width=100,height=100}
@@ -315,26 +315,6 @@ function onInitScene()
         capabilities = {},
     }
     physicsEditorRefreshCapabilities()
-end
-
-function rigProjectionOptions()
-    return {
-        tLang.L('rig_simulation_projection_configured'),
-        tLang.L('rig_simulation_projection_xy'),
-        tLang.L('rig_simulation_projection_xz'),
-        tLang.L('rig_simulation_projection_zy'),
-    }
-end
-
-function rigProjectionValue(index)
-    if index == 2 then return 'xy' end
-    if index == 3 then return 'xz' end
-    if index == 4 then return 'zy' end
-    return 'configured'
-end
-
-function hasRigProjection(projection)
-    return projection == 'xy' or projection == 'xz' or projection == 'zy'
 end
 
 function loadRigPhysicsSidecar(path)
@@ -579,44 +559,28 @@ function rigSimulationMeshWorldCenter()
     }
 end
 
-function rigSimulationPlaneDepth(projection)
+function rigSimulationPlaneDepth()
     local position = tMesh and tMesh:getPos() or {}
-    if projection == 'xz' then return position.y or 0 end
-    if projection == 'zy' then return position.x or 0 end
     return position.z or 0
 end
 
-function rigSimulationRenderPosition(projection,x,y,depth)
-    if projection == 'xz' then return {x=x,y=depth,z=y} end
-    if projection == 'zy' then return {x=depth,y=y,z=x} end
+function rigSimulationRenderPosition(_,x,y,depth)
     return {x=x,y=y,z=depth}
 end
 
-function rigSimulationVisualRotation(projection,angle)
-    angle = angle or 0
-    if projection == 'xz' then return {x=-math.pi * 0.5,y=0,z=-angle} end
-    if projection == 'zy' then return {x=0,y=math.pi * 0.5,z=-angle} end
-    return {x=0,y=0,z=angle}
+function rigSimulationVisualRotation(_,angle)
+    return {x=0,y=0,z=angle or 0}
 end
 
-function rigSimulationProjectionSpec(projection)
+function rigSimulationProjectionSpec()
     local center = rigSimulationMeshWorldCenter()
     local width,height,depth = tMesh:getSize()
     local objectScale = tMesh:getScale() or {}
     local sx,sy,sz = math.abs(objectScale.x or 1),math.abs(objectScale.y or 1),math.abs(objectScale.z or 1)
-    local uCenter,vCenter,uSize,vSize
-    if projection == 'xz' then
-        uCenter,vCenter = center.x,center.z
-        uSize,vSize = math.abs(width or 300) * sx,math.abs(depth or 300) * sz
-    elseif projection == 'zy' then
-        uCenter,vCenter = center.z,center.y
-        uSize,vSize = math.abs(depth or 300) * sz,math.abs(height or 300) * sy
-    else
-        uCenter,vCenter = center.x,center.y
-        uSize,vSize = math.abs(width or 300) * sx,math.abs(height or 300) * sy
-    end
-    return {projection=projection,uCenter=uCenter,uSize=uSize,vCenter=vCenter,vSize=vSize,
-        depth=rigSimulationPlaneDepth(projection)}
+    local uCenter,vCenter = center.x,center.y
+    local uSize,vSize = math.abs(width or 300) * sx,math.abs(height or 300) * sy
+    return {projection='xy',uCenter=uCenter,uSize=uSize,vCenter=vCenter,vSize=vSize,
+        depth=rigSimulationPlaneDepth()}
 end
 
 function rigSimulationCreateGround(projection)
@@ -654,27 +618,16 @@ function rigSimulationShapeFactory(state,id)
     return object
 end
 
-function rigSimulationDefinition(projection)
+function rigSimulationDefinition()
     if not tRigPhysics then return nil,nil,'rig_simulation_no_sidecar' end
     local rig = tRigPhysicsModel.copy(tRigPhysics)
     local projectedCount = 0
     local effectiveProjection = nil
     for _,definition in ipairs(rig.colliders) do
         if definition.enabled ~= false then
-            if projection ~= 'configured' then
-                definition.projection = projection
-            elseif not hasRigProjection(definition.projection) then
-                definition.projection = 'xy'
-            end
-            if not hasRigProjection(definition.projection) then
-                definition.enabled = false
-            else
-                projectedCount = projectedCount + 1
-                if effectiveProjection and effectiveProjection ~= definition.projection then
-                    return nil,nil,'rig_simulation_mixed_projections'
-                end
-                effectiveProjection = definition.projection
-            end
+            definition.projection = 'xy'
+            projectedCount = projectedCount + 1
+            effectiveProjection = 'xy'
             if definition.motion == 'dynamic' then
                 return nil,nil,'rig_simulation_dynamic_not_supported'
             end
@@ -705,13 +658,10 @@ function startRigPhysicsSimulation()
         tUtil.showMessageWarn(tLang.L('rig_simulation_requires_clip'))
         return false
     end
-    local projection = rigProjectionValue(tRigSimulationOptions.projectionIndex)
-    local rig, effectiveProjection, rigError = rigSimulationDefinition(projection)
+    local rig, effectiveProjection, rigError = rigSimulationDefinition()
     if not rig then
         local message = rigError == 'rig_simulation_dynamic_not_supported'
             and tLang.L('rig_simulation_dynamic_not_supported')
-            or rigError == 'rig_simulation_mixed_projections'
-            and tLang.L('rig_simulation_mixed_projections')
             or tLang.L('rig_simulation_no_projected_colliders')
         tUtil.showMessageWarn(message)
         return false
@@ -737,7 +687,7 @@ function startRigPhysicsSimulation()
     tRigSimulation = {
         clipName=clipName,
         projection=effectiveProjection,
-        projectionMode=projection,
+        projectionMode='xy',
         rig=rig,
         lastError=nil,
         errorShown=false,
@@ -761,39 +711,22 @@ function getRigSimulationSelectedKind()
 end
 
 function rigSimulationPlaneHit(screenX,screenY)
-    if not tRigSimulation or not hasRigProjection(tRigSimulation.projection) then return nil end
+    if not tRigSimulation then return nil end
     local ok,ox,oy,oz,dx,dy,dz = dpCall(mbm.getPickRay,screenX,screenY)
     if not ok then return nil end
-    local projection = tRigSimulation.projection
-    local depth = rigSimulationPlaneDepth(projection)
-    local denominator,planeOrigin
-    if projection == 'xz' then
-        denominator,planeOrigin = dy,depth
-    elseif projection == 'zy' then
-        denominator,planeOrigin = dx,depth
-    else
-        denominator,planeOrigin = dz,depth
-    end
+    local depth = rigSimulationPlaneDepth()
+    local denominator,planeOrigin = dz,depth
     if math.abs(denominator) < 0.000001 then return nil end
     local distance
-    if projection == 'xz' then
-        distance = (planeOrigin - oy) / denominator
-    elseif projection == 'zy' then
-        distance = (planeOrigin - ox) / denominator
-    else
-        distance = (planeOrigin - oz) / denominator
-    end
+    distance = (planeOrigin - oz) / denominator
     if distance < 0 then return nil end
     local worldX,worldY,worldZ = ox + dx * distance,oy + dy * distance,oz + dz * distance
-    if projection == 'xz' then return worldX,worldZ end
-    if projection == 'zy' then return worldZ,worldY end
     return worldX,worldY
 end
 
 function syncRigSimulationPrimitives()
     if not tPhysicSimulate or not tRigSimulation then return end
-    local projection = tRigSimulation.projection
-    local depth = rigSimulationPlaneDepth(projection)
+    local depth = rigSimulationPlaneDepth()
     local physicsScale = tPhysicSimulate:getScale()
     for index=2,#tSimulate do
         local object = tSimulate[index]
@@ -801,8 +734,8 @@ function syncRigSimulationPrimitives()
         if physicsX and physicsY then
             local worldX,worldY = physicsX * physicsScale,physicsY * physicsScale
             local angle = (object:getAngle() or {}).z or 0
-            local position = rigSimulationRenderPosition(projection,worldX,worldY,depth)
-            local rotation = rigSimulationVisualRotation(projection,angle)
+            local position = rigSimulationRenderPosition('xy',worldX,worldY,depth)
+            local rotation = rigSimulationVisualRotation('xy',angle)
             object:setPos(position.x,position.y,position.z)
             object:setAngle(rotation.x,rotation.y,rotation.z)
         end
@@ -812,12 +745,12 @@ end
 function addRigSimulationPrimitive(kind,worldX,worldY)
     if not tPhysicSimulate or not tRigSimulation then return end
     local options = tRigSimulationOptions[kind] or {}
-    local spec = rigSimulationProjectionSpec(tRigSimulation.projection)
+    local spec = rigSimulationProjectionSpec()
     local x,y = worldX,worldY
     if x == nil or y == nil then
         x,y = spec.uCenter,spec.vCenter
     end
-    local renderPosition = rigSimulationRenderPosition(tRigSimulation.projection,x,y,spec.depth)
+    local renderPosition = rigSimulationRenderPosition('xy',x,y,spec.depth)
     local object = shape:new('3d',renderPosition.x,renderPosition.y,renderPosition.z)
     local width = options.width or 100
     local height = options.height or 100
@@ -836,9 +769,7 @@ function addRigSimulationPrimitive(kind,worldX,worldY)
     object.alwaysOnTop = true
     local added = tPhysicSimulate:addDynamicBody(object)
     object:setPos(renderPosition.x,renderPosition.y,renderPosition.z)
-    object:setAngle(rigSimulationVisualRotation(tRigSimulation.projection,0).x,
-        rigSimulationVisualRotation(tRigSimulation.projection,0).y,
-        rigSimulationVisualRotation(tRigSimulation.projection,0).z)
+    object:setAngle(0,0,0)
     tPhysicSimulate:setTransform(object,x,y,0)
     if not added then
         object:destroy()
@@ -963,13 +894,7 @@ function initRigCameraProjection(projection)
     local distance = math.max(math.abs(width or 300),math.abs(height or 300),math.abs(depth or 300),100) * 2.5
     tCam3d.fx,tCam3d.fy,tCam3d.fz = center.x,center.y,center.z
     tCam3d.distance = distance
-    if projection == 'xz' then
-        tCam3d.azimuth,tCam3d.elevation = 0,math.pi * 0.5
-    elseif projection == 'zy' then
-        tCam3d.azimuth,tCam3d.elevation = math.pi * 0.5,0
-    else
-        tCam3d.azimuth,tCam3d.elevation = 0,0
-    end
+    tCam3d.azimuth,tCam3d.elevation = 0,0
     applyCam3d(tCam3d)
 end
 
@@ -2947,19 +2872,15 @@ function showBox2dRig2d5Worktree()
         tRigSimulationOptions.clipIndex,clipNames,-1)
     if changed then tRigSimulationOptions.clipIndex = clipIndex end
 
-    local projectionNames = rigProjectionOptions()
-    local projectionChanged,projectionIndex = tImGui.Combo(tLang.L('rig_simulation_projection'),
-        tRigSimulationOptions.projectionIndex,projectionNames,-1)
-    if projectionChanged then tRigSimulationOptions.projectionIndex = projectionIndex end
     if isRunning then tImGui.EndDisabled() end
 
-    local counts = {xy=0,xz=0,zy=0}
+    local configuredCount = 0
     for _,definition in ipairs(tRigPhysics.colliders or {}) do
-        if definition.enabled ~= false and counts[definition.projection] ~= nil then
-            counts[definition.projection] = counts[definition.projection] + 1
+        if definition.enabled ~= false then
+            configuredCount = configuredCount + 1
         end
     end
-    tImGui.TextDisabled(string.format(tLang.L('rig_simulation_configured_fmt'),counts.xy,counts.xz,counts.zy))
+    tImGui.TextDisabled(string.format(tLang.L('rig_simulation_configured_xy_fmt'),configuredCount))
     for _,definition in ipairs(tRigPhysics.colliders or {}) do
         if definition.enabled ~= false then
             local target = definition.target or {}

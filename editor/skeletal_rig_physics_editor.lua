@@ -31,8 +31,6 @@ local projection = require 'rig_physics_projection'
 
 local SHAPES = {'cube', 'sphere', 'capsule', 'cylinder'}
 local MOTION_MODES = {'follow_pose', 'kinematic', 'dynamic'}
-local PROJECTIONS = {'none', 'xy', 'xz', 'zy'}
-local GLOBAL_PROJECTIONS = {'xy', 'xz', 'zy'}
 local TARGET_KINDS = {'bone', 'part', 'socket'}
 local getProjectionPreview
 
@@ -145,11 +143,11 @@ local function draftFor(authoring, targets)
     local index = selectedIndex(authoring)
     if index > 0 then
         local draft = draftFromCollider(authoring.data.colliders[index], targets)
-        draft.projection = authoring.projection or 'xy'
+        draft.projection = 'xy'
         return draft
     end
     local draft = defaultDraft()
-    draft.projection = authoring.projection or 'xy'
+    draft.projection = 'xy'
     draft.targetEndIndex = #targetList(targets,'bone') > 1 and 2 or 0
     draft.useEnd = false
     return draft
@@ -158,7 +156,7 @@ end
 local function syncDraft(authoring, targets)
     local signature = tostring(authoring.selectedId or '<new>') .. ':' ..
         tostring(#targetList(targets,'bone')) .. ':' .. tostring(#targetList(targets,'part')) .. ':' ..
-        tostring(#targetList(targets,'socket')) .. ':' .. tostring(authoring.projection or 'xy')
+        tostring(#targetList(targets,'socket'))
     if authoring.draftSignature ~= signature then
         authoring.draft = draftFor(authoring, targets)
         authoring.draftSignature = signature
@@ -183,7 +181,7 @@ local function makeDefinition(draft, targets)
     definition.targetEnd = draft.useEnd and targetFromDraft(draft, targets, draft.targetEndIndex) or nil
     definition.shape = draft.shape
     definition.dimensions = model.copy(draft.dimensions)
-    definition.projection = draft.projection
+    definition.projection = 'xy'
     definition.motion = draft.motion
     definition.sensor = draft.sensor
     definition.offset = model.copy(draft.offset or {x=0,y=0,z=0})
@@ -201,11 +199,6 @@ end
 local function motionOptions(lang)
     return {lang.L('swl_rig_physics_motion_follow'), lang.L('swl_rig_physics_motion_kinematic'),
         lang.L('swl_rig_physics_motion_dynamic')}
-end
-
-local function projectionOptions(lang)
-    return {lang.L('swl_rig_physics_projection_none'), lang.L('swl_rig_physics_projection_xy'),
-        lang.L('swl_rig_physics_projection_xz'), lang.L('swl_rig_physics_projection_zy')}
 end
 
 local function optionIndex(options, value)
@@ -228,14 +221,11 @@ end
 function M.reset(authoring, data, meshPath)
     M.destroyVisuals(authoring)
     authoring.data = data or model.new()
-    authoring.projection = authoring.data.projection or 'xy'
-    if authoring.projection ~= 'xy' and authoring.projection ~= 'xz' and authoring.projection ~= 'zy' then
-        authoring.projection = 'xy'
-    end
+    authoring.projection = 'xy'
     local normalized = false
     for _, collider in ipairs(authoring.data.colliders) do
-        if collider.projection ~= authoring.projection then
-            collider.projection = authoring.projection
+        if collider.projection ~= 'xy' then
+            collider.projection = 'xy'
             normalized = true
         end
     end
@@ -317,34 +307,7 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         authoring.visualsDirty=true
         if callbacks and callbacks.poseChanged then callbacks.poseChanged() end
     end
-    local globalProjectionNames = {lang.L('swl_rig_physics_projection_xy'),
-        lang.L('swl_rig_physics_projection_xz'), lang.L('swl_rig_physics_projection_zy')}
-    imgui.PushItemWidth(280)
-    local globalProjectionChanged, globalProjectionIndex = imgui.Combo(
-        lang.L('swl_rig_physics_projection_global') .. '##rigPhysicsProjectionGlobal',
-        optionIndex(GLOBAL_PROJECTIONS, authoring.projection or 'xy'), globalProjectionNames, -1)
-    imgui.PopItemWidth()
-    if globalProjectionChanged and GLOBAL_PROJECTIONS[globalProjectionIndex] then
-        local value = GLOBAL_PROJECTIONS[globalProjectionIndex]
-        if value ~= authoring.projection then
-            local ok = mutate(callbacks, 'swl_history_rig_physics_projection', function()
-                authoring.projection = value
-                authoring.data.projection = value
-                for _, collider in ipairs(authoring.data.colliders) do
-                    collider.projection = value
-                end
-                if authoring.draft then authoring.draft.projection = value end
-                return true
-            end)
-            if ok ~= false then
-                authoring.dirty = true
-                authoring.draftSignature = nil
-                authoring.visualsDirty = true
-                if callbacks and callbacks.changed then callbacks.changed() end
-            end
-        end
-    end
-    imgui.TextDisabled(lang.L('swl_rig_physics_projection_global_hint'))
+    imgui.TextDisabled(lang.L('swl_rig_physics_mapping_xy'))
     imgui.TextDisabled(string.format(lang.L('swl_rig_physics_sidecar'), authoring.meshPath or ''))
     if totalTargets == 0 then
         imgui.TextWrapped(lang.L('swl_rig_physics_requires_skeleton'))
@@ -511,7 +474,7 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         optionIndex(MOTION_MODES, draft.motion), motionNames, -1)
     imgui.PopItemWidth()
     if motionChanged and MOTION_MODES[motion] then draft.motion = MOTION_MODES[motion] end
-    draft.projection = authoring.projection or 'xy'
+    draft.projection = 'xy'
     draft.sensor = imgui.Checkbox(lang.L('swl_rig_physics_sensor') .. '##rigPhysicsSensor', draft.sensor)
     authoring.alwaysOnTop = imgui.Checkbox(lang.L('swl_rig_physics_always_on_top') ..
         '##rigPhysicsAlwaysOnTop', authoring.alwaysOnTop)

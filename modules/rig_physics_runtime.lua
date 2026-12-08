@@ -54,17 +54,8 @@ local function midpoint(left, right)
     return scale(add(left, right), 0.5)
 end
 
-local function renderRotation(projection, angle)
-    angle = angle or 0
-    if projection == 'xz' then
-        -- Face the default XY primitive toward the +Y camera used by the XZ view.
-        -- Keep the 2D angle in the plane instead of adding it to the tilt axis.
-        return {x=-math.pi * 0.5, y=0, z=-angle}
-    elseif projection == 'zy' then
-        -- Face the primitive toward the +X camera used by the ZY view.
-        return {x=0, y=math.pi * 0.5, z=-angle}
-    end
-    return {x=0, y=0, z=angle}
+local function renderRotation(angle)
+    return {x=0, y=0, z=angle or 0}
 end
 
 local function quaternionAngleZ(rotation)
@@ -167,7 +158,7 @@ local function definitionSignature(rig)
         values[#values + 1] = key(definition.id or '')
         values[#values + 1] = definition.enabled == false and '0' or '1'
         values[#values + 1] = definition.shape or ''
-        values[#values + 1] = definition.projection or 'none'
+        values[#values + 1] = 'xy'
         values[#values + 1] = definition.motion or 'follow_pose'
         values[#values + 1] = definition.sensor == false and '0' or '1'
         appendTarget(values, definition.target)
@@ -285,16 +276,9 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
     local offset = vector(definition.offset)
     start = add(start.position, matrixVector(start.matrix, offset))
     finish = add(finish.position, matrixVector(finish.matrix, offset))
-    local projection = definition.projection or 'none'
+    local projection = 'xy'
     local startProjected = vector(start)
     local finishProjected = vector(finish)
-    if projection == 'xy' then
-        startProjected.z, finishProjected.z = 0, 0
-    elseif projection == 'xz' then
-        startProjected.y, finishProjected.y = 0, 0
-    elseif projection == 'zy' then
-        startProjected.x, finishProjected.x = 0, 0
-    end
     local dimensions = definition.dimensions or {}
     local state = {
         id=definition.id,
@@ -319,34 +303,15 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
         },
     }
     local worldCenter = worldPoint(runtime.mesh, state.center)
-    if projection == 'xy' or projection == 'xz' or projection == 'zy' then
-        local horizontalStart = projection == 'zy' and startProjected.z or startProjected.x
-        local horizontalFinish = projection == 'zy' and finishProjected.z or finishProjected.x
-        local verticalStart = projection == 'xz' and startProjected.z or startProjected.y
-        local verticalFinish = projection == 'xz' and finishProjected.z or finishProjected.y
-        local dx = horizontalFinish-horizontalStart
-        local dy = verticalFinish-verticalStart
-        state.angle = math.atan(dy, dx) + quaternionAngleZ(definition.rotation)
-        if projection == 'xz' then
-            state.physicsPosition = {x=worldCenter.x, y=worldCenter.z}
-            state.renderPosition = {x=worldCenter.x, y=worldCenter.y, z=worldCenter.z}
-        elseif projection == 'zy' then
-            state.physicsPosition = {x=worldCenter.z, y=worldCenter.y}
-            state.renderPosition = {x=worldCenter.x, y=worldCenter.y, z=worldCenter.z}
-        else
-            state.physicsPosition = {x=worldCenter.x, y=worldCenter.y}
-            state.renderPosition = worldCenter
-        end
-        state.renderRotation = renderRotation(projection, state.angle)
-        -- Keep position as a compatibility alias for consumers that only need the visual
-        -- position. New physics backends must use physicsPosition explicitly.
-        state.position = state.renderPosition
-    else
-        state.physicsPosition = {x=worldCenter.x, y=worldCenter.y}
-        state.renderPosition = worldCenter
-        state.renderRotation = renderRotation('xy', state.angle)
-        state.position = state.renderPosition
-    end
+    local dx = finishProjected.x - startProjected.x
+    local dy = finishProjected.y - startProjected.y
+    state.angle = math.atan(dy, dx) + quaternionAngleZ(definition.rotation)
+    state.physicsPosition = {x=worldCenter.x, y=worldCenter.y}
+    state.renderPosition = worldCenter
+    state.renderRotation = renderRotation(state.angle)
+    -- Keep position as a compatibility alias for consumers that only need the visual
+    -- position. New physics backends must use physicsPosition explicitly.
+    state.position = state.renderPosition
     state.rotation = definition.rotation
     state.scale = definition.scale
     return state

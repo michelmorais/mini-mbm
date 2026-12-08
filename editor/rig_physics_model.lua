@@ -276,24 +276,14 @@ function M.validate(rig)
     assert(rig.schema == M.SCHEMA, 'rig_physics_invalid_schema')
     assert(rig.version == M.VERSION, 'rig_physics_unsupported_version')
     assert(type(rig.colliders) == 'table', 'rig_physics_invalid_colliders')
-    if rig.projection == nil then
-        local inferred
-        local mixed = false
-        for _, collider in ipairs(rig.colliders or {}) do
-            local candidate = collider.projection
-            if candidate == 'xy' or candidate == 'xz' or candidate == 'zy' then
-                if inferred and inferred ~= candidate then mixed = true end
-                if not inferred then inferred = candidate end
-            end
-        end
-        rig.projection = not mixed and (inferred or 'xy') or 'xy'
-    end
-    assert(rig.projection == 'xy' or rig.projection == 'xz' or rig.projection == 'zy',
-        'rig_physics_invalid_projection')
+    -- Rig Physics uses the direct XY mapping. Keep accepting the legacy field so old
+    -- sidecars remain readable, but normalize its semantic value at load time.
+    rig.projection = 'xy'
     assert(type(rig.nextColliderId) == 'number' and math.tointeger(rig.nextColliderId) and
         rig.nextColliderId > 0, 'rig_physics_invalid_next_id')
     local ids = {}
     for _, collider in ipairs(rig.colliders) do
+        if collider.projection ~= 'xy' then collider.projection = 'xy' end
         M.validateCollider(collider)
         assert(not ids[collider.id], 'rig_physics_duplicate_collider_id')
         ids[collider.id] = true
