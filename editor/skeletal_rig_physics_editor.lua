@@ -574,14 +574,22 @@ local function colliderAxis(collider, targets)
 end
 
 local function basis(axis)
-    local reference = math.abs(axis.y) > 0.9 and {x=1, y=0, z=0} or {x=0, y=1, z=0}
-    local right = normalize(axis.y * reference.z - axis.z * reference.y,
-        axis.z * reference.x - axis.x * reference.z,
-        axis.x * reference.y - axis.y * reference.x)
+    -- Keep the authoring dimensions stable for the XY rig: X is the transverse
+    -- width, Y is the bone-axis length, and Z is the depth. Project world +Z
+    -- onto the plane perpendicular to the bone, then derive the width axis.
+    -- The previous cross-product reference selected Z as width for a vertical
+    -- bone, making the width/depth fields appear swapped in the viewport.
+    local dot = axis.z
+    local forward = normalize(-axis.x * dot, -axis.y * dot, 1 - axis.z * dot)
+    if not forward then
+        dot = axis.y
+        forward = normalize(-axis.x * dot, 1 - axis.y * dot, -axis.z * dot)
+    end
+    if not forward then return nil, nil end
+    local right = normalize(axis.y * forward.z - axis.z * forward.y,
+        axis.z * forward.x - axis.x * forward.z,
+        axis.x * forward.y - axis.y * forward.x)
     if not right then return nil, nil end
-    local forward = normalize(axis.y * right.z - axis.z * right.y,
-        axis.z * right.x - axis.x * right.z,
-        axis.x * right.y - axis.y * right.x)
     return right, forward
 end
 
