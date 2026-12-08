@@ -99,11 +99,11 @@ end
 
 function physicsEditorWorktreeDefinitions()
     return {
-        {key='legacy_physics', label='Physics Edit', capability='legacy_physics', ready=true},
-        {key='render_bounds', label='Render Bounds', capability='render_bounds', ready=true},
-        {key='box2d_simulation', label='Box2D Simulation', capability='box2d_simulation', ready=false},
-        {key='box2d_rig_2_5d', label='Box2D Rig 2.5D', capability='box2d_rig_2_5d', ready=false},
-        {key='bullet3d_simulation', label='Bullet3D Simulation', capability='bullet3d_simulation', ready=false},
+        {key='legacy_physics', label=tLang.L('physics_worktree_physics_edit'), capability='legacy_physics', ready=true},
+        {key='render_bounds', label=tLang.L('physics_worktree_render_bounds'), capability='render_bounds', ready=true},
+        {key='box2d_simulation', label=tLang.L('physics_worktree_box2d_simulation'), capability='box2d_simulation', ready=false},
+        {key='box2d_rig_2_5d', label=tLang.L('physics_worktree_box2d_rig_2_5d'), capability='box2d_rig_2_5d', ready=false},
+        {key='bullet3d_simulation', label=tLang.L('physics_worktree_bullet3d_simulation'), capability='bullet3d_simulation', ready=false},
     }
 end
 
@@ -128,6 +128,12 @@ function setPhysicsEditorVisualVisibility(visible)
     end
 end
 
+function setPhysicsEditorReferenceMarkersVisible(visible)
+    if tAABBCenterMarker then
+        tAABBCenterMarker.visible = visible == true
+    end
+end
+
 function setPhysicsEditorWorktree(key)
     local state = ensurePhysicsEditorState()
     local selected = nil
@@ -145,10 +151,13 @@ function setPhysicsEditorWorktree(key)
         stopPhysicsSimulation()
     end
     setPhysicsEditorVisualVisibility(false)
+    setPhysicsEditorReferenceMarkersVisible(false)
     if tRenderBoundsVisual then tRenderBoundsVisual.visible = false end
+    for _,handle in ipairs(tRenderBoundsHandles or {}) do handle.visible = false end
     state.activeWorktree = key
     if key == 'legacy_physics' then
         setPhysicsEditorVisualVisibility(true)
+        setPhysicsEditorReferenceMarkersVisible(true)
     elseif key == 'render_bounds' then
         updateRenderBoundsVisual()
     end
@@ -176,15 +185,16 @@ function showPhysicsEditorWorktreeShell(content)
                 elseif definition.key == 'render_bounds' then
                     showRenderBoundsWorktree()
                 else
-                    tImGui.TextDisabled('This Worktree is not implemented in the current milestone.')
+                    tImGui.TextDisabled(tLang.L('physics_worktree_pending'))
                 end
             else
-                tImGui.TextDisabled('Select this Worktree to edit it')
+                tImGui.TextDisabled(tLang.L('physics_worktree_select'))
             end
             tImGui.TreePop()
         end
         if not enabled then
-            tImGui.TextDisabled(definition.ready and 'Unavailable' or 'Pending milestone')
+            tImGui.TextDisabled(definition.ready and tLang.L('physics_worktree_unavailable')
+                or tLang.L('physics_worktree_pending'))
         end
     end
     tImGui.Separator()
@@ -219,6 +229,8 @@ function onInitScene()
     tRenderBoundsGeometry = nil
     tRenderBoundsSource  = nil
     tRenderBoundsVisual  = nil
+    tRenderBoundsHandles = {}
+    tRenderBoundsDragging = nil
     bShowEditPhysics     = false
     bIs3d                = false
     bSpriteBackedObject  = false
@@ -703,6 +715,11 @@ function destroyRenderBoundsVisual()
         tRenderBoundsVisual:destroy()
         tRenderBoundsVisual = nil
     end
+    for _,handle in ipairs(tRenderBoundsHandles or {}) do
+        handle:destroy()
+    end
+    tRenderBoundsHandles = {}
+    tRenderBoundsDragging = nil
 end
 
 function renderBoundsPoints(bounds)
@@ -744,7 +761,69 @@ function updateRenderBoundsVisual()
     else
         tRenderBoundsVisual:set(renderBoundsPoints(tRenderBounds),1)
     end
+    if not bIs3d then
+        local visualScale = tMesh and tMesh.sx or 1
+        tRenderBoundsVisual:setScale(visualScale,visualScale,visualScale)
+    end
     tRenderBoundsVisual.visible = ensurePhysicsEditorState().activeWorktree == 'render_bounds'
+    if bIs3d then
+        for _,handle in ipairs(tRenderBoundsHandles) do handle.visible = false end
+        return
+    end
+    if #tRenderBoundsHandles == 0 then
+        for i=1,4 do
+            local handle = shape:new('2dw')
+            handle:create('circle',18,18,12,false,
+                string.format('renderBoundsHandle_%d_%d',os.time(),i))
+            handle:setColor(1,0,1,0.9)
+            handle.alwaysOnTop = true
+            tRenderBoundsHandles[i] = handle
+        end
+    end
+    local visualScale = tMesh and tMesh.sx or 1
+    local positions = {
+        {tRenderBounds.minX,tRenderBounds.minY},
+        {tRenderBounds.minX,tRenderBounds.maxY},
+        {tRenderBounds.maxX,tRenderBounds.maxY},
+        {tRenderBounds.maxX,tRenderBounds.minY},
+    }
+    local handlesVisible = ensurePhysicsEditorState().activeWorktree == 'render_bounds'
+    for i,position in ipairs(positions) do
+        tRenderBoundsHandles[i]:setPos(position[1] * visualScale,position[2] * visualScale)
+        tRenderBoundsHandles[i].visible = handlesVisible
+    end
+end
+
+function renderBoundsHandleAt(x,y)
+    if bIs3d or ensurePhysicsEditorState().activeWorktree ~= 'render_bounds' then return 0 end
+    for i,handle in ipairs(tRenderBoundsHandles or {}) do
+        if handle.visible and handle:isOver(x,y) then return i end
+    end
+    return 0
+end
+
+function moveRenderBoundsHandle(index,x,y)
+    if not tRenderBounds or index == nil or index == 0 then return end
+    local worldX,worldY = mbm.to2dw(x,y)
+    local visualScale = math.max(tMesh and tMesh.sx or 1,0.0001)
+    local localX,localY = worldX / visualScale, worldY / visualScale
+    local epsilon = 0.001
+    if index == 1 then
+        tRenderBounds.minX = math.min(localX,tRenderBounds.maxX - epsilon)
+        tRenderBounds.minY = math.min(localY,tRenderBounds.maxY - epsilon)
+    elseif index == 2 then
+        tRenderBounds.minX = math.min(localX,tRenderBounds.maxX - epsilon)
+        tRenderBounds.maxY = math.max(localY,tRenderBounds.minY + epsilon)
+    elseif index == 3 then
+        tRenderBounds.maxX = math.max(localX,tRenderBounds.minX + epsilon)
+        tRenderBounds.maxY = math.max(localY,tRenderBounds.minY + epsilon)
+    elseif index == 4 then
+        tRenderBounds.maxX = math.max(localX,tRenderBounds.minX + epsilon)
+        tRenderBounds.minY = math.min(localY,tRenderBounds.maxY - epsilon)
+    end
+    tRenderBoundsDirty = true
+    tRenderBoundsSource = 'explicit'
+    updateRenderBoundsVisual()
 end
 
 function loadRenderBoundsEditor()
@@ -760,7 +839,7 @@ function loadRenderBoundsEditor()
         tRenderBoundsDebug = nil
         tRenderBoundsPath = nil
         tRenderBounds = nil
-        tUtil.showMessageWarn('Could not load the mesh for Render Bounds editing.')
+        tUtil.showMessageWarn(tLang.L('physics_render_bounds_load_failed'))
         return false
     end
     local persisted = tRenderBoundsDebug:getRenderBounds()
@@ -778,7 +857,7 @@ function loadRenderBoundsEditor()
     if not tRenderBounds then
         tRenderBoundsDebug = nil
         tRenderBoundsPath = nil
-        tUtil.showMessageWarn('Could not calculate Render Bounds for this asset.')
+        tUtil.showMessageWarn(tLang.L('physics_render_bounds_calculate_failed'))
         return false
     end
     tRenderBoundsGeometry = geometryBounds
@@ -790,22 +869,41 @@ end
 
 function saveRenderBoundsMesh()
     if not tRenderBoundsDebug or not tRenderBounds then
-        tUtil.showMessageWarn('Load an asset in Render Bounds first.')
+        tUtil.showMessageWarn(tLang.L('physics_render_bounds_load_first'))
         return
     end
     if not tRenderBoundsDebug:setRenderBounds(
             {x=tRenderBounds.minX,y=tRenderBounds.minY,z=tRenderBounds.minZ},
             {x=tRenderBounds.maxX,y=tRenderBounds.maxY,z=tRenderBounds.maxZ}) then
-        tUtil.showMessageWarn('Render Bounds are invalid.')
+        tUtil.showMessageWarn(tLang.L('physics_render_bounds_invalid'))
         return
     end
     if tRenderBoundsDebug:save(sLastEditorFileName,false,false,false,false,true,true) then
         tRenderBoundsDirty = false
         tRenderBoundsSource = 'explicit'
-        tUtil.showMessage('Render Bounds saved.')
+        tUtil.showMessage(tLang.L('physics_render_bounds_saved'))
     else
-        tUtil.showMessageWarn('Could not save Render Bounds.')
+        tUtil.showMessageWarn(tLang.L('physics_render_bounds_save_failed'))
     end
+end
+
+function resetRenderBoundsToGeometry()
+    if not tRenderBoundsDebug then return false end
+    local geometryBounds = computeRenderBoundsFromGeometry(tRenderBoundsDebug)
+    if not geometryBounds then return false end
+    tRenderBoundsGeometry = geometryBounds
+    tRenderBounds = {
+        minX=geometryBounds.minX,
+        minY=geometryBounds.minY,
+        minZ=geometryBounds.minZ,
+        maxX=geometryBounds.maxX,
+        maxY=geometryBounds.maxY,
+        maxZ=geometryBounds.maxZ,
+    }
+    tRenderBoundsDirty = true
+    tRenderBoundsSource = 'geometry'
+    updateRenderBoundsVisual()
+    return true
 end
 
 function showRenderBoundsWorktree()
@@ -815,12 +913,13 @@ function showRenderBoundsWorktree()
     local extentY = math.max(bounds.maxY - bounds.minY,0.001)
     local extentZ = math.max(bounds.maxZ - bounds.minZ,0.001)
     local step = math.max(math.max(extentX,math.max(extentY,extentZ)) * 0.01,0.001)
-    tImGui.Text('Render bounds envelope')
-    tImGui.TextDisabled('Source: ' .. tostring(tRenderBoundsSource or 'unknown'))
+    tImGui.Text(tLang.L('physics_render_bounds_envelope'))
+    tImGui.TextDisabled(string.format(tLang.L('physics_render_bounds_source_fmt'),
+        tostring(tRenderBoundsSource or 'unknown')))
     tImGui.BeginDisabled(true)
     tImGui.Checkbox(tLang.L('recalculate_render_bounds_on_save'), true)
     tImGui.EndDisabled()
-    tImGui.TextDisabled('Validity: ordered and finite')
+    tImGui.TextDisabled(tLang.L('physics_render_bounds_validity'))
     local changed = false
     local minChanged,newMinX = tImGui.DragFloat('Min X##renderBoundsMinX',bounds.minX,step,0,0,'%.3f')
     local maxChanged,newMaxX = tImGui.DragFloat('Max X##renderBoundsMaxX',bounds.maxX,step,0,0,'%.3f')
@@ -842,22 +941,24 @@ function showRenderBoundsWorktree()
     local cx = (bounds.minX + bounds.maxX) * 0.5
     local cy = (bounds.minY + bounds.maxY) * 0.5
     local cz = (bounds.minZ + bounds.maxZ) * 0.5
-    tImGui.Text(string.format('Center: (%.3f, %.3f, %.3f)',cx,cy,cz))
-    tImGui.Text(string.format('Size: (%.3f, %.3f, %.3f)',
+    tImGui.Text(string.format(tLang.L('physics_render_bounds_center_fmt'),cx,cy,cz))
+    tImGui.Text(string.format(tLang.L('physics_render_bounds_size_fmt'),
         bounds.maxX-bounds.minX,bounds.maxY-bounds.minY,bounds.maxZ-bounds.minZ))
-    if tRenderBoundsGeometry and tImGui.Button('Reset / Derive from geometry##renderBoundsReset') then
-        for key,value in pairs(tRenderBoundsGeometry) do bounds[key] = value end
-        tRenderBoundsDirty = true
-        tRenderBoundsSource = 'geometry'
-        updateRenderBoundsVisual()
+    if tImGui.Button(tLang.L('physics_render_bounds_reset_geometry') .. '##renderBoundsReset') then
+        if resetRenderBoundsToGeometry() then
+            bounds = tRenderBounds
+            tUtil.showMessage(tLang.L('physics_render_bounds_derived'))
+        else
+            tUtil.showMessageWarn(tLang.L('physics_render_bounds_calculate_failed'))
+        end
     end
     if tImGui.Button(tLang.L('save_mesh') .. '##renderBoundsSave') then saveRenderBoundsMesh() end
     tImGui.SameLine()
-    if tImGui.Button('Reload##renderBoundsReload') then
+    if tImGui.Button(tLang.L('physics_render_bounds_reload') .. '##renderBoundsReload') then
         tRenderBoundsPath = nil
         loadRenderBoundsEditor()
     end
-    tImGui.TextDisabled('Changes affect only SECTION_RENDER_BOUNDS.')
+    tImGui.TextDisabled(tLang.L('physics_render_bounds_changes'))
 end
 
 function isPhysicsEditorVisible(tInfoPhysic)
@@ -911,6 +1012,11 @@ function physicsInputFloat(label,value,bHighlight,step,stepFast,format,flags)
         tImGui.PopStyleColor(1)
     end
     return result,newValue
+end
+
+function physicsEditorMouseCaptured()
+    return tImGui.GetWantCaptureMouse() or tImGui.IsAnyWindowHovered()
+        or (tImGui.IsAnyItemActive and tImGui.IsAnyItemActive())
 end
 
 
@@ -2106,7 +2212,7 @@ function onLoadMesh()
         -- add_physic_btn below) instead of guessing for an off-center-pivot mesh (e.g. a building
         -- anchored at its floor).
         tAABBCenterMarker:setColor(1,1,0)
-        tAABBCenterMarker.visible = true
+        tAABBCenterMarker.visible = ensurePhysicsEditorState().activeWorktree == 'legacy_physics'
         tAABBCenterMarker.alwaysOnTop = true
 
         if tMesh:load(file_name) then
@@ -2607,6 +2713,8 @@ function main_menu_physic_editor()
             tImGui.EndMenu()
         end
 
+        tLang.renderLanguageSubmenu()
+
         if tImGui.BeginMenu(tLang.L("menu_options")) then
             local pressed,checked = tImGui.MenuItem(tLang.L("show_alpha_pattern"), true, tex_alpha_pattern.visible)
             if pressed then
@@ -2631,8 +2739,6 @@ function main_menu_physic_editor()
             else
                 tex_alpha_pattern.visible = true
             end
-
-            tLang.renderLanguageSubmenu()
 
             tImGui.EndMenu()
         end
@@ -2689,12 +2795,14 @@ function showEditPhysics()
 
     local width = 250
     local x_pos, y_pos = 0, 0
-    local max_width = 250
+    local fixedWorktreeItemWidth = 160
     local tSizeBtn   = {x=width - 20,y=0} -- size button
-    tUtil.setInitialWindowPositionLeft(tWindowsTitle.title_edit_physics,x_pos,y_pos,width,max_width)
+    tUtil.setInitialWindowPositionLeft(tWindowsTitle.title_edit_physics,x_pos,y_pos,width)
     local is_opened, closed_clicked = tImGui.Begin(tLang.L(tWindowsTitle.title_edit_physics), true, 0)
     
     if is_opened then
+        -- The panel may be resized, but its controls retain the compact authoring width.
+        tImGui.PushItemWidth(fixedWorktreeItemWidth)
         showPhysicsEditorWorktreeShell(function()
 
         tImGui.Text(tLang.L("primitive_type"))
@@ -2705,7 +2813,7 @@ function showEditPhysics()
             indexPrimitive       = tImGui.RadioButton(tLang.L("rectangle_triangle"), indexPrimitive, 2)
             if indexPrimitive == 2 then
                 tImGui.SameLine()
-                tUtil.pushResponsiveItemWidth(70)
+                tImGui.PushItemWidth(70)
                 local step,step_fast,flags = 2,2,0
                 local result, iValue = tImGui.InputInt('##PrimitivesRect',tPhysicsOptions.iPrimitivesRectangle,step,step_fast,flags)
                 if result  and iValue > 1 and iValue < 1000 and iValue % 2 == 0 then
@@ -2720,7 +2828,7 @@ function showEditPhysics()
             indexPrimitive       = tImGui.RadioButton(tLang.L("circle_triangle"), indexPrimitive, 4)
             if indexPrimitive == 4 then
                 tImGui.SameLine()
-                tUtil.pushResponsiveItemWidth(70)
+                tImGui.PushItemWidth(70)
                 local step,step_fast,flags = 1,1,0
                 local result, iValue = tImGui.InputInt('##PrimitivesCircle',tPhysicsOptions.iPrimitivesCircle,step,step_fast,flags)
                 if result  and iValue > 3 and iValue < 1000 then
@@ -2736,7 +2844,7 @@ function showEditPhysics()
             indexPrimitive       = tImGui.RadioButton(tLang.L("convex_polyhedron"), indexPrimitive, 7)
             if indexPrimitive == 7 then
                 tImGui.SameLine()
-                tUtil.pushResponsiveItemWidth(70)
+                tImGui.PushItemWidth(70)
                 local result, iValue = tImGui.InputInt('##ConvexPolyhedronPoints', tPhysicsOptions.iConvexPolyhedronPoints, 1, 4, 0)
                 if result and iValue >= 4 and iValue <= 100 then
                     tPhysicsOptions.iConvexPolyhedronPoints = iValue
@@ -2849,7 +2957,7 @@ function showEditPhysics()
         local step_fast  =  10.0
         local format     = "%.3f"
         local flags      =  0
-        tUtil.pushResponsiveItemWidth(150)
+        tImGui.PushItemWidth(150)
         if tImGui.TreeNode('##physics_tree', tLang.L("physics")) then
             tInfoPhysics:highLightPoint(nil) --disable high light before each loop
             for i=1, #tInfoPhysics do
@@ -3169,6 +3277,7 @@ function showEditPhysics()
         end
         tImGui.PopItemWidth()
         end)
+        tImGui.PopItemWidth()
     end
     if closed_clicked then
         bShowEditPhysics = false
@@ -3237,6 +3346,10 @@ end
 function onTouchDown(key,x,y)
     local IsAnyWindowHovered = tImGui.IsAnyWindowHovered()
     isClickedMouseLeft = key == 0
+    if physicsEditorMouseCaptured() then
+        isClickedMouseLeft = false
+        return
+    end
     if bIs3d and key == 1 and not IsAnyWindowHovered then
         cameraMousePan.active = true
         cameraMousePan.x, cameraMousePan.y = x, y
@@ -3246,6 +3359,17 @@ function onTouchDown(key,x,y)
     camera2d.my = y
     lastMouse3d.x = x
     lastMouse3d.y = y
+
+    if ensurePhysicsEditorState().activeWorktree == 'render_bounds' then
+        if key == 0 and not bIs3d then
+            local handleIndex = renderBoundsHandleAt(x,y)
+            if handleIndex ~= 0 then
+                tRenderBoundsDragging = handleIndex
+                bEnableMoveWorld = false
+            end
+        end
+        return
+    end
 
     if not IsAnyWindowHovered and tInfoPhysics then
         -- 3D handle-drag hit-test takes priority over both orbit and the ordinary 2D-flavored
@@ -3344,6 +3468,7 @@ end
 
 function onTouchMove(key,x,y)
     local IsAnyWindowHovered = tImGui.IsAnyWindowHovered()
+    if physicsEditorMouseCaptured() then return end
 
     if bIs3d then
         ensureCam3dState()
@@ -3361,6 +3486,19 @@ function onTouchMove(key,x,y)
             tCam3d.fz = tCam3d.fz + rz * (cameraMousePan.x - x) * panScale
             cameraMousePan.x, cameraMousePan.y = x, y
             applyCam3d(tCam3d)
+            return
+        end
+        if ensurePhysicsEditorState().activeWorktree == 'render_bounds' then
+            if isClickedMouseLeft then
+                local dx = x - lastMouse3d.x
+                local dy = y - lastMouse3d.y
+                tCam3d.azimuth = tCam3d.azimuth + dx * 0.005
+                tCam3d.elevation = tCam3d.elevation + dy * 0.005
+                local limit = math.pi * 0.49
+                tCam3d.elevation = math.max(-limit,math.min(limit,tCam3d.elevation))
+                applyCam3d(tCam3d)
+            end
+            lastMouse3d.x, lastMouse3d.y = x, y
             return
         end
         local tSelected = (tInfoPhysics and tInfoPhysics.iIndexSelected ~= 0)
@@ -3465,6 +3603,11 @@ function onTouchMove(key,x,y)
         camera2d:setPos(camera2d.x + px,camera2d.y - py)
     end
 
+    if ensurePhysicsEditorState().activeWorktree == 'render_bounds' then
+        if tRenderBoundsDragging then moveRenderBoundsHandle(tRenderBoundsDragging,x,y) end
+        return
+    end
+
     if not IsAnyWindowHovered and tInfoPhysics then
         if isClickedMouseLeft then
             local index_sel    =  tInfoPhysics:getIndexSelectedFrame()
@@ -3495,6 +3638,12 @@ function onTouchUp(key,x,y)
         return
     end
     isClickedMouseLeft = false
+    if key == 0 and tRenderBoundsDragging then
+        tRenderBoundsDragging = nil
+        bEnableMoveWorld = true
+        camera2d.mx, camera2d.my = x, y
+        return
+    end
     bMovingAnyPoint = false
     bEnableMoveWorld = true
     if tInfoPhysics then
@@ -3527,8 +3676,7 @@ end
 
 
 function onTouchZoom(zoom)
-    local IsAnyWindowHovered = tImGui.IsAnyWindowHovered()
-    if tMesh and not IsAnyWindowHovered then
+    if tMesh and not physicsEditorMouseCaptured() then
         if bIs3d then
             ensureCam3dState()
             tCam3d.distance = tCam3d.distance - (zoom * 20)
@@ -3543,6 +3691,10 @@ function onTouchZoom(zoom)
             tMesh:setScale(scale,scale,scale)
             if tInfoPhysics then
                 tInfoPhysics:setScale(scale,scale,scale)
+            end
+            if ensurePhysicsEditorState().activeWorktree == 'render_bounds' and tRenderBoundsVisual then
+                tRenderBoundsVisual:setScale(scale,scale,scale)
+                updateRenderBoundsVisual()
             end
         end
     end

@@ -652,6 +652,14 @@ uma capacidade que o usuário espera encontrar.
 - [x] mostrar min/max, centro, extensão, origem e validade;
 - [x] conectar reset/derivação da geometria e preview ao contrato existente de bounds;
 - [x] manter `Recalculate render bounds on save` explícito e sempre verdadeiro neste WorkTree;
+- [x] sincronizar preview e handles 2D com o zoom do sprite;
+- [x] permitir redimensionamento direto pelos quatro cantos do retângulo 2D;
+- [x] impedir que DragFloat, zoom ou outros eventos da janela ImGui atinjam a viewport;
+- [x] manter o marcador amarelo do centro do AABB restrito à `Edição de Física`;
+- [x] recalcular a geometria ao solicitar `Resetar / derivar da geometria`;
+- [x] permitir redimensionar a janela sem expandir horizontalmente os campos internos;
+- [x] localizar os rótulos em português/inglês; o nome canônico permanece `Render Bounds`,
+      apresentado como `Limites de Renderização` em português;
 - [ ] executar regressão de frustum com mesh pivotada fora do centro, incluindo o caso de `y=0`.
 
 #### Fase 6D - WorkTree `Box2D Simulation`
