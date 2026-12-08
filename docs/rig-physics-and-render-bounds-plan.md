@@ -671,6 +671,7 @@ uma capacidade que o usuário espera encontrar.
 - [x] manter o estado da simulação temporário, sem salvar corpos ou fixtures no asset;
 - [x] oferecer seleção de retângulo, círculo, triângulo ou sprite atual, com inserção no centro
       da viewport e inserção contextual pelo botão direito;
+- [x] parametrizar dimensões com `DragFloat` por tipo e escala inicial do sprite em `1.0`;
 - [ ] validar sprites e formas legadas com fixtures reais Box2D;
 - [ ] manter o sidecar de rig fora desse caminho.
 

@@ -246,7 +246,13 @@ function onInitScene()
     tRigPhysicsRuntime   = nil
     tRigSimulation       = nil
     tBox2dSimulation     = nil
-    tBox2dSimulationOptions = {kindIndex=1}
+    tBox2dSimulationOptions = {
+        kindIndex = 1,
+        rectangle = {width=100,height=100},
+        circle = {width=100,height=100},
+        triangle = {width=100,height=100},
+        sprite = {scale=1},
+    }
     tRigSimulationOptions = {clipIndex=1, projectionIndex=1}
     tMouseJoint          = nil --point to mouse joint when created
     tMeshJoint           = nil --point to mesh that we have selected (clicked)
@@ -387,7 +393,7 @@ function box2dSimulationViewportCenter()
     return mbm.to2dw(screenW * 0.5,screenH * 0.5)
 end
 
-function createBox2dSimulationSprite(x,y)
+function createBox2dSimulationSprite(x,y,initialScale)
     local meshDebugObject = meshDebug:new()
     if not meshDebugObject:load(sLastEditorFileName) then return nil end
     meshDebugObject:setPhysics(tInfoPhysics)
@@ -399,6 +405,8 @@ function createBox2dSimulationSprite(x,y)
         return nil
     end
     simulationSprite:setAnim(select(2,tMesh:getAnim()))
+    local spriteScale = math.max(tonumber(initialScale) or 1,0.05)
+    simulationSprite:setScale(spriteScale,spriteScale,spriteScale)
     return simulationSprite
 end
 
@@ -467,8 +475,9 @@ function addBox2dSimulationPrimitive(kind,worldX,worldY)
         worldX,worldY = box2dSimulationViewportCenter()
     end
     local x,y = worldX,worldY
+    local options = tBox2dSimulationOptions[kind]
     if kind == 'sprite' then
-        local object = createBox2dSimulationSprite(x,y)
+        local object = createBox2dSimulationSprite(x,y,options and options.scale or 1)
         if not object then return false end
         if not tPhysicSimulate:addDynamicBody(object) then
             object:destroy()
@@ -478,14 +487,16 @@ function addBox2dSimulationPrimitive(kind,worldX,worldY)
         return true
     end
     local object = shape:new('2dw',x,y)
+    local width = options and options.width or 100
+    local height = options and options.height or 100
     if kind == 'circle' then
-        object:create('circle',100,100)
+        object:create('circle',width,height)
         object:setColor(1,1,0,0.3)
     elseif kind == 'triangle' then
-        object:create('triangle',100,100)
+        object:create('triangle',width,height)
         object:setColor(0,1,1,0.3)
     else
-        object:create('rectangle',100,100)
+        object:create('rectangle',width,height)
         object:setColor(1,1,1,0.3)
     end
     if not tPhysicSimulate:addDynamicBody(object) then
@@ -525,8 +536,22 @@ function showBox2dSimulationWorktree()
     kindIndex = tImGui.RadioButton(tLang.L('triangle') .. '##box2dSimulationTriangle',kindIndex,3)
     kindIndex = tImGui.RadioButton(tLang.L('box2d_simulation_sprite') .. '##box2dSimulationSprite',kindIndex,4)
     tBox2dSimulationOptions.kindIndex = kindIndex
+    local selectedKind = getBox2dSimulationSelectedKind()
+    local selectedOptions = tBox2dSimulationOptions[selectedKind]
+    if selectedKind == 'sprite' then
+        local changed,newScale = tImGui.DragFloat(tLang.L('scale') .. '##box2dSimulationScale',
+            selectedOptions.scale,0.05,0.05,100,'%.2f')
+        if changed then selectedOptions.scale = math.max(newScale,0.05) end
+    else
+        local widthChanged,newWidth = tImGui.DragFloat(tLang.L('width') .. '##box2dSimulationWidth',
+            selectedOptions.width,1,1,10000,'%.1f')
+        if widthChanged then selectedOptions.width = math.max(newWidth,1) end
+        local heightChanged,newHeight = tImGui.DragFloat(tLang.L('height') .. '##box2dSimulationHeight',
+            selectedOptions.height,1,1,10000,'%.1f')
+        if heightChanged then selectedOptions.height = math.max(newHeight,1) end
+    end
     if tImGui.Button(tLang.L('box2d_simulation_add_selected') .. '##box2dSimulationAdd') then
-        addBox2dSimulationPrimitive(getBox2dSimulationSelectedKind())
+        addBox2dSimulationPrimitive(selectedKind)
     end
 end
 
