@@ -696,6 +696,7 @@ uma capacidade que o usuário espera encontrar.
 - [x] oferecer retângulo, círculo e triângulo temporários com dimensões editáveis;
 - [x] permitir adicionar no centro por botão e no plano projetado por clique direito;
 - [x] confirmar a criação no `onTouchUp` e cancelar quando o gesto moveu a câmera;
+- [x] selecionar e arrastar shapes temporários com mouse joint no plano projetado;
 - [ ] executar o teste real com `/home/michel/TitanWork` para XY, XZ e ZY;
 - [ ] concluir o caminho `dynamic` com ownership do solver;
 - [ ] testar filtros, parâmetros físicos, contatos e destruição;
