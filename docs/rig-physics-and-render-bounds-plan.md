@@ -722,6 +722,8 @@ uma capacidade que o usuário espera encontrar.
 - [x] permitir adicionar no centro por botão e no plano projetado por clique direito;
 - [x] confirmar a criação no `onTouchUp` e cancelar quando o gesto moveu a câmera;
 - [x] selecionar e arrastar shapes temporários com mouse joint no plano projetado;
+- [x] selecionar e arrastar a personagem na view 3D, aplicando sua posição diferencial ao runtime;
+- [x] restaurar a posição inicial temporária da mesh ao parar, resetar ou sair da simulação;
 - [ ] executar o teste real com `/home/michel/TitanWork` usando o mapeamento direto XY;
 - [ ] adicionar controles de posição e rotação iniciais temporárias da mesh e restaurar o transform ao sair;
 - [ ] definir e testar a política para rotação X/Y antes da projeção direta XY;

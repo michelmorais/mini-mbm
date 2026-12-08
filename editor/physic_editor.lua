@@ -305,7 +305,10 @@ function onInitScene()
     tRigSimulationOptions.rectangle = {width=100,height=100}
     tRigSimulationOptions.circle = {width=100,height=100}
     tRigSimulationOptions.triangle = {width=100,height=100}
-    tRigSimulationPointer = {active=false,moved=false,dragging=false,x=0,y=0}
+    tRigSimulationPointer = {
+        active=false,moved=false,dragging=false,draggingMesh=false,
+        x=0,y=0,meshOffsetX=0,meshOffsetY=0,
+    }
     tMouseJoint          = nil --point to mouse joint when created
     tMeshJoint           = nil --point to mesh that we have selected (clicked)
     tJoint =
@@ -432,6 +435,11 @@ function stopPhysicsSimulation()
     if tRigSimulationPointer then
         tRigSimulationPointer.active = false
         tRigSimulationPointer.dragging = false
+        tRigSimulationPointer.draggingMesh = false
+    end
+    local initialMeshPosition = tRigSimulation and tRigSimulation.meshInitialPosition
+    if initialMeshPosition and tMesh then
+        tMesh:setPos(initialMeshPosition.x,initialMeshPosition.y,initialMeshPosition.z)
     end
     if tRigPhysicsRuntime then
         local ok, errorMessage = dpCall(function()
@@ -768,6 +776,10 @@ function startRigPhysicsSimulation()
         clipName=clipName,
         mapping='XY',
         rig=rig,
+        meshInitialPosition=(function()
+            local position = tMesh:getPos() or {}
+            return {x=position.x or 0,y=position.y or 0,z=position.z or 0}
+        end)(),
         lastError=nil,
         errorShown=false,
     }
@@ -2998,6 +3010,7 @@ function showBox2dRig2d5Worktree()
         addRigSimulationPrimitive(selectedKind)
     end
     tImGui.TextDisabled(tLang.L('rig_simulation_right_click_hint'))
+    tImGui.TextDisabled(tLang.L('rig_simulation_drag_mesh_hint'))
     tImGui.Separator()
 
     if not tRigSimulation then
@@ -3764,6 +3777,37 @@ function beginRigSimulationPointer(x,y)
     return false
 end
 
+function beginRigSimulationMeshPointer(x,y)
+    if not tMesh or not tRigSimulation or not tRigSimulationPointer then return false end
+    if type(tMesh.collide) ~= 'function' then return false end
+    local ok,hit = dpCall(function() return tMesh:collide(x,y,true) end)
+    if not ok or not hit then return false end
+    local worldX,worldY = rigSimulationPlaneHit(x,y)
+    if not worldX or not worldY then return false end
+    local position = tMesh:getPos() or {}
+    tRigSimulationPointer.draggingMesh = true
+    tRigSimulationPointer.moved = false
+    tRigSimulationPointer.meshOffsetX = worldX - (position.x or 0)
+    tRigSimulationPointer.meshOffsetY = worldY - (position.y or 0)
+    bEnableMoveWorld = false
+    return true
+end
+
+function moveRigSimulationMeshPointer(x,y)
+    if not tRigSimulationPointer or not tRigSimulationPointer.draggingMesh then return false end
+    local worldX,worldY = rigSimulationPlaneHit(x,y)
+    if not worldX or not worldY then return true end
+    local position = tMesh and tMesh:getPos() or {}
+    local nextX = worldX - (tRigSimulationPointer.meshOffsetX or 0)
+    local nextY = worldY - (tRigSimulationPointer.meshOffsetY or 0)
+    tMesh:setPos(nextX,nextY,position.z or rigSimulationPlaneDepth())
+    if math.abs(x - tRigSimulationPointer.x) > 2 or
+        math.abs(y - tRigSimulationPointer.y) > 2 then
+        tRigSimulationPointer.moved = true
+    end
+    return true
+end
+
 
 function onTouchDown(key,x,y)
     local IsAnyWindowHovered = tImGui.IsAnyWindowHovered()
@@ -3810,6 +3854,10 @@ function onTouchDown(key,x,y)
 
     if ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d' and key == 0 then
         if beginRigSimulationPointer(x,y) then return end
+        if beginRigSimulationMeshPointer(x,y) then
+            tRigSimulationPointer.x,tRigSimulationPointer.y = x,y
+            return
+        end
     end
 
     if not IsAnyWindowHovered and tInfoPhysics then
@@ -3915,6 +3963,12 @@ function onTouchMove(key,x,y)
             tCam3d.fz = tCam3d.fz + rz * (cameraMousePan.x - x) * panScale
             cameraMousePan.x, cameraMousePan.y = x, y
             applyCam3d(tCam3d)
+            return
+        end
+        if ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d' and
+            tRigSimulationPointer.draggingMesh and isClickedMouseLeft then
+            moveRigSimulationMeshPointer(x,y)
+            lastMouse3d.x,lastMouse3d.y = x,y
             return
         end
         if ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d' and
@@ -4108,6 +4162,13 @@ function onTouchUp(key,x,y)
             tMeshJoint = nil
         end
         camera2d.mx, camera2d.my = x, y
+        return
+    end
+    if key == 0 and ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d' and
+        tRigSimulationPointer.draggingMesh then
+        isClickedMouseLeft = false
+        bEnableMoveWorld = true
+        tRigSimulationPointer.draggingMesh = false
         return
     end
     if key == 0 and ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d' and
