@@ -44,6 +44,35 @@ function dpCall(fn,...)
     return table.unpack(result,1,result.n)
 end
 
+function ensureRigPhysicsModulePath()
+    local source = debug.getinfo(1, 'S').source or ''
+    if source:sub(1, 1) ~= '@' then return nil end
+    local editorFile = source:sub(2):gsub('\\', '/')
+    local editorDirectory = editorFile:match('^(.*)/[^/]*$')
+    if not editorDirectory then return nil end
+
+    local modulesDirectory = editorDirectory .. '/../modules'
+    local luaPattern = modulesDirectory .. '/?.lua'
+    if not package.path:find(luaPattern, 1, true) then
+        package.path = luaPattern .. ';' .. package.path
+    end
+    return modulesDirectory
+end
+
+function alphaPatternVisible()
+    return tex_alpha_pattern ~= nil and tex_alpha_pattern.visible == true
+end
+
+function setAlphaPatternVisible(visible)
+    if tex_alpha_pattern then tex_alpha_pattern.visible = visible == true end
+end
+
+function updateAlphaPatternPosition()
+    if tex_alpha_pattern and camera2d then
+        tex_alpha_pattern:setPos(camera2d.x, camera2d.y)
+    end
+end
+
 function ensurePhysicsEditorState()
     if type(tPhysicsEditorState) ~= 'table' then
         tPhysicsEditorState = {
@@ -91,7 +120,8 @@ function physicsEditorRefreshCapabilities()
         render_bounds = hasAsset and (lowerPath:match('%.spt$') ~= nil or lowerPath:match('%.msh$') ~= nil),
         box2d_simulation = hasAsset and isSprite and type(tInfoPhysics) == 'table'
             and #tInfoPhysics > 0,
-        box2d_rig_2_5d = hasAsset and not isSprite and tRigPhysics ~= nil and skeletalCount > 0,
+        box2d_rig_2_5d = hasAsset and not isSprite and tRigPhysics ~= nil and skeletalCount > 0
+            and type(tRigPhysicsRuntimeModule) == 'table' and type(tRigPhysicsBox2d) == 'table',
         bullet3d_simulation = false,
     }
     return state
@@ -209,12 +239,25 @@ function showPhysicsEditorWorktreeShell(content)
 end
 
 function onInitScene()
-    -- The launcher registers the editor directory, while the rig runtime modules live beside the
-    -- engine's other Lua modules. Add that directory before requiring them so direct editor launch
-    -- and the launcher use the same resolution path.
-    mbm.addPath('modules')
-    tRigPhysicsRuntimeModule = require "rig_physics_runtime"
-    tRigPhysicsBox2d = require "rig_physics_box2d"
+    -- Resolve modules relative to this editor file. A relative mbm.addPath('modules') depends on
+    -- the process working directory and fails when the editor is launched from an asset folder.
+    local modulesDirectory = ensureRigPhysicsModulePath()
+    if modulesDirectory then mbm.addPath(modulesDirectory) end
+    tRigPhysicsRuntimeModule = nil
+    tRigPhysicsBox2d = nil
+    tRigPhysicsModuleLoadError = nil
+    local okRuntime, runtimeModule = dpCall(function() return require "rig_physics_runtime" end)
+    if okRuntime then
+        tRigPhysicsRuntimeModule = runtimeModule
+    else
+        tRigPhysicsModuleLoadError = runtimeModule
+    end
+    local okBox2d, box2dModule = dpCall(function() return require "rig_physics_box2d" end)
+    if okBox2d then
+        tRigPhysicsBox2d = box2dModule
+    elseif not tRigPhysicsModuleLoadError then
+        tRigPhysicsModuleLoadError = box2dModule
+    end
     camera2d		     = mbm.getCamera("2d")
     camera2d:setPos(-150,0)
     camera3d             = mbm.getCamera("3d")
@@ -647,7 +690,8 @@ function rigSimulationClipNames()
 end
 
 function startRigPhysicsSimulation()
-    if not tMesh or not bIs3d or not tRigPhysics then
+    if not tMesh or not bIs3d or not tRigPhysics or
+        type(tRigPhysicsRuntimeModule) ~= 'table' or type(tRigPhysicsBox2d) ~= 'table' then
         tUtil.showMessageWarn(tLang.L('rig_simulation_requires_sidecar'))
         return false
     end
@@ -3010,9 +3054,9 @@ function main_menu_physic_editor()
         tLang.renderLanguageSubmenu()
 
         if tImGui.BeginMenu(tLang.L("menu_options")) then
-            local pressed,checked = tImGui.MenuItem(tLang.L("show_alpha_pattern"), true, tex_alpha_pattern.visible)
+            local pressed,checked = tImGui.MenuItem(tLang.L("show_alpha_pattern"), true, alphaPatternVisible())
             if pressed then
-                tex_alpha_pattern.visible = checked
+                setAlphaPatternVisible(checked)
                 bUseSolidColorBackGround = not checked
             end
 
@@ -3022,7 +3066,7 @@ function main_menu_physic_editor()
             bUseSolidColorBackGround = tImGui.Checkbox(tLang.L("background_solid_color"), bUseSolidColorBackGround)
 
             if bUseSolidColorBackGround then
-                tex_alpha_pattern.visible = false
+                setAlphaPatternVisible(false)
                 local label    = 'Background'
                 local flags    = 0
                 local clicked, tRgb = tImGui.ColorEdit3(label, tUtil.tColorBackground, flags)
@@ -3031,7 +3075,7 @@ function main_menu_physic_editor()
                     mbm.setColor(tUtil.tColorBackground.r,tUtil.tColorBackground.g,tUtil.tColorBackground.b)
                 end
             else
-                tex_alpha_pattern.visible = true
+                setAlphaPatternVisible(true)
             end
 
             tImGui.EndMenu()
@@ -3690,6 +3734,7 @@ function onTouchDown(key,x,y)
         return
     end
     if bIs3d and key == 1 and not IsAnyWindowHovered then
+        if not cameraMousePan then return end
         cameraMousePan.active = true
         cameraMousePan.x, cameraMousePan.y = x, y
         tRigSimulationPointer.active =
@@ -3813,7 +3858,7 @@ function onTouchMove(key,x,y)
 
     if bIs3d then
         ensureCam3dState()
-        if cameraMousePan.active and not IsAnyWindowHovered then
+        if cameraMousePan and cameraMousePan.active and not IsAnyWindowHovered then
             if tRigSimulationPointer.active and
                 (math.abs(x - cameraMousePan.x) > 2 or math.abs(y - cameraMousePan.y) > 2) then
                 tRigSimulationPointer.moved = true
@@ -3999,6 +4044,7 @@ end
 
 function onTouchUp(key,x,y)
     if key == 1 and bIs3d then
+        if not cameraMousePan then return end
         local addPrimitive = tRigSimulationPointer.active and
             not tRigSimulationPointer.moved and tRigSimulation ~= nil and
             ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d' and
@@ -4376,7 +4422,7 @@ end
 
 function onLoop(delta)
     main_menu_physic_editor()
-    tex_alpha_pattern:setPos(camera2d.x,camera2d.y)
+    updateAlphaPatternPosition()
 
     if tRigPhysicsRuntime and tRigSimulation then
         local ok,updated,errorMessage = dpCall(function()
@@ -4402,7 +4448,7 @@ function onLoop(delta)
     end
 
     tUtil.showOverlayMessage()
-    tex_alpha_pattern:setPos(camera2d.x,camera2d.y)
+    updateAlphaPatternPosition()
 
     if bIs3d and tMesh then
         ensureCam3dState()
