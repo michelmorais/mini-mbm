@@ -872,9 +872,11 @@ function saveRenderBoundsMesh()
         tUtil.showMessageWarn(tLang.L('physics_render_bounds_load_first'))
         return
     end
+    local minZ = bIs3d and tRenderBounds.minZ or 0
+    local maxZ = bIs3d and tRenderBounds.maxZ or 0
     if not tRenderBoundsDebug:setRenderBounds(
-            {x=tRenderBounds.minX,y=tRenderBounds.minY,z=tRenderBounds.minZ},
-            {x=tRenderBounds.maxX,y=tRenderBounds.maxY,z=tRenderBounds.maxZ}) then
+            {x=tRenderBounds.minX,y=tRenderBounds.minY,z=minZ},
+            {x=tRenderBounds.maxX,y=tRenderBounds.maxY,z=maxZ}) then
         tUtil.showMessageWarn(tLang.L('physics_render_bounds_invalid'))
         return
     end
@@ -891,6 +893,10 @@ function resetRenderBoundsToGeometry()
     if not tRenderBoundsDebug then return false end
     local geometryBounds = computeRenderBoundsFromGeometry(tRenderBoundsDebug)
     if not geometryBounds then return false end
+    if not bIs3d then
+        geometryBounds.minZ = 0
+        geometryBounds.maxZ = 0
+    end
     tRenderBoundsGeometry = geometryBounds
     tRenderBounds = {
         minX=geometryBounds.minX,
@@ -929,10 +935,14 @@ function showRenderBoundsWorktree()
     local maxYChanged,newMaxY = tImGui.DragFloat('Max Y##renderBoundsMaxY',bounds.maxY,step,0,0,'%.3f')
     if minYChanged then bounds.minY = math.min(newMinY,bounds.maxY); changed = true end
     if maxYChanged then bounds.maxY = math.max(newMaxY,bounds.minY); changed = true end
-    local minZChanged,newMinZ = tImGui.DragFloat('Min Z##renderBoundsMinZ',bounds.minZ,step,0,0,'%.3f')
-    local maxZChanged,newMaxZ = tImGui.DragFloat('Max Z##renderBoundsMaxZ',bounds.maxZ,step,0,0,'%.3f')
-    if minZChanged then bounds.minZ = math.min(newMinZ,bounds.maxZ); changed = true end
-    if maxZChanged then bounds.maxZ = math.max(newMaxZ,bounds.minZ); changed = true end
+    if bIs3d then
+        local minZChanged,newMinZ = tImGui.DragFloat('Min Z##renderBoundsMinZ',bounds.minZ,step,0,0,'%.3f')
+        local maxZChanged,newMaxZ = tImGui.DragFloat('Max Z##renderBoundsMaxZ',bounds.maxZ,step,0,0,'%.3f')
+        if minZChanged then bounds.minZ = math.min(newMinZ,bounds.maxZ); changed = true end
+        if maxZChanged then bounds.maxZ = math.max(newMaxZ,bounds.minZ); changed = true end
+    else
+        bounds.minZ, bounds.maxZ = 0, 0
+    end
     if changed then
         tRenderBoundsDirty = true
         tRenderBoundsSource = 'explicit'
@@ -941,9 +951,15 @@ function showRenderBoundsWorktree()
     local cx = (bounds.minX + bounds.maxX) * 0.5
     local cy = (bounds.minY + bounds.maxY) * 0.5
     local cz = (bounds.minZ + bounds.maxZ) * 0.5
-    tImGui.Text(string.format(tLang.L('physics_render_bounds_center_fmt'),cx,cy,cz))
-    tImGui.Text(string.format(tLang.L('physics_render_bounds_size_fmt'),
-        bounds.maxX-bounds.minX,bounds.maxY-bounds.minY,bounds.maxZ-bounds.minZ))
+    if bIs3d then
+        tImGui.Text(string.format(tLang.L('physics_render_bounds_center_fmt'),cx,cy,cz))
+        tImGui.Text(string.format(tLang.L('physics_render_bounds_size_fmt'),
+            bounds.maxX-bounds.minX,bounds.maxY-bounds.minY,bounds.maxZ-bounds.minZ))
+    else
+        tImGui.Text(string.format(tLang.L('physics_render_bounds_center_2d_fmt'),cx,cy))
+        tImGui.Text(string.format(tLang.L('physics_render_bounds_size_2d_fmt'),
+            bounds.maxX-bounds.minX,bounds.maxY-bounds.minY))
+    end
     if tImGui.Button(tLang.L('physics_render_bounds_reset_geometry') .. '##renderBoundsReset') then
         if resetRenderBoundsToGeometry() then
             bounds = tRenderBounds

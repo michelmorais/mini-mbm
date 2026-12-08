@@ -658,6 +658,7 @@ uma capacidade que o usuário espera encontrar.
 - [x] manter o marcador amarelo do centro do AABB restrito à `Edição de Física`;
 - [x] recalcular a geometria ao solicitar `Resetar / derivar da geometria`;
 - [x] permitir redimensionar a janela sem expandir horizontalmente os campos internos;
+- [x] em sprites 2D, exibir e editar somente XY; manter Z zerado no payload comum de bounds;
 - [x] localizar os rótulos em português/inglês; o nome canônico permanece `Render Bounds`,
       apresentado como `Limites de Renderização` em português;
 - [ ] executar regressão de frustum com mesh pivotada fora do centro, incluindo o caso de `y=0`.
