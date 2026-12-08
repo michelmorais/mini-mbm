@@ -677,8 +677,8 @@ uma capacidade que o usuário espera encontrar.
 
 #### Fase 6E - WorkTree `Box2D Rig 2.5D`
 
-- [ ] separar a prévia atual de rig do menu de simulação comum;
-- [ ] validar sidecar, clip, projeção e identidade dos colliders antes de criar o mundo;
+- [x] separar a prévia atual de rig do menu de simulação comum;
+- [x] validar sidecar, clip, projeção e identidade dos colliders antes de criar o mundo;
 - [ ] executar o teste real com `/home/michel/TitanWork` para XY, XZ e ZY;
 - [ ] concluir o caminho `dynamic` com ownership do solver;
 - [ ] testar filtros, parâmetros físicos, contatos e destruição;

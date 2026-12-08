@@ -91,8 +91,7 @@ function physicsEditorRefreshCapabilities()
         render_bounds = hasAsset and (lowerPath:match('%.spt$') ~= nil or lowerPath:match('%.msh$') ~= nil),
         box2d_simulation = hasAsset and isSprite and type(tInfoPhysics) == 'table'
             and #tInfoPhysics > 0,
-        box2d_rig_2_5d = hasAsset and not isSprite and tRigPhysics ~= nil and
-            (skeletalCount > 0 or articulatedCount > 0),
+        box2d_rig_2_5d = hasAsset and not isSprite and tRigPhysics ~= nil and skeletalCount > 0,
         bullet3d_simulation = false,
     }
     return state
@@ -103,7 +102,7 @@ function physicsEditorWorktreeDefinitions()
         {key='legacy_physics', label=tLang.L('physics_worktree_physics_edit'), capability='legacy_physics', ready=true},
         {key='render_bounds', label=tLang.L('physics_worktree_render_bounds'), capability='render_bounds', ready=true},
         {key='box2d_simulation', label=tLang.L('physics_worktree_box2d_simulation'), capability='box2d_simulation', ready=true},
-        {key='box2d_rig_2_5d', label=tLang.L('physics_worktree_box2d_rig_2_5d'), capability='box2d_rig_2_5d', ready=false},
+        {key='box2d_rig_2_5d', label=tLang.L('physics_worktree_box2d_rig_2_5d'), capability='box2d_rig_2_5d', ready=true},
         {key='bullet3d_simulation', label=tLang.L('physics_worktree_bullet3d_simulation'), capability='bullet3d_simulation', ready=false},
     }
 end
@@ -163,6 +162,8 @@ function setPhysicsEditorWorktree(key)
         updateRenderBoundsVisual()
     elseif key == 'box2d_simulation' then
         startBox2dSimulation()
+    elseif key == 'box2d_rig_2_5d' then
+        startRigPhysicsSimulation()
     end
     return true
 end
@@ -189,6 +190,8 @@ function showPhysicsEditorWorktreeShell(content)
                     showRenderBoundsWorktree()
                 elseif definition.key == 'box2d_simulation' then
                     showBox2dSimulationWorktree()
+                elseif definition.key == 'box2d_rig_2_5d' then
+                    showBox2dRig2d5Worktree()
                 else
                     tImGui.TextDisabled(tLang.L('physics_worktree_pending'))
                 end
@@ -2733,7 +2736,7 @@ function onLoadMesh()
     end
 end
 
-function showRigSimulationMenu()
+function showBox2dRig2d5Worktree()
     if not tRigPhysics then
         if tRigPhysicsLoadError then
             tImGui.TextDisabled(string.format(tLang.L('rig_simulation_sidecar_failed_fmt'),
@@ -2750,6 +2753,8 @@ function showRigSimulationMenu()
         return
     end
     if tRigSimulationOptions.clipIndex > #clipNames then tRigSimulationOptions.clipIndex = 1 end
+    local isRunning = tRigSimulation ~= nil
+    if isRunning then tImGui.BeginDisabled(true) end
     local changed,clipIndex = tImGui.Combo(tLang.L('rig_simulation_clip'),
         tRigSimulationOptions.clipIndex,clipNames,-1)
     if changed then tRigSimulationOptions.clipIndex = clipIndex end
@@ -2758,6 +2763,7 @@ function showRigSimulationMenu()
     local projectionChanged,projectionIndex = tImGui.Combo(tLang.L('rig_simulation_projection'),
         tRigSimulationOptions.projectionIndex,projectionNames,-1)
     if projectionChanged then tRigSimulationOptions.projectionIndex = projectionIndex end
+    if isRunning then tImGui.EndDisabled() end
 
     local counts = {xy=0,xz=0,zy=0}
     for _,definition in ipairs(tRigPhysics.colliders or {}) do
@@ -2766,25 +2772,41 @@ function showRigSimulationMenu()
         end
     end
     tImGui.TextDisabled(string.format(tLang.L('rig_simulation_configured_fmt'),counts.xy,counts.xz,counts.zy))
+    for _,definition in ipairs(tRigPhysics.colliders or {}) do
+        if definition.enabled ~= false then
+            local target = definition.target or {}
+            local targetEnd = definition.targetEnd
+            local targetText = tostring(target.kind or '?') .. ':' .. tostring(target.id or '?')
+            if targetEnd then
+                targetText = targetText .. ' -> ' .. tostring(targetEnd.kind or '?') .. ':' .. tostring(targetEnd.id or '?')
+            end
+            tImGui.TextDisabled(tostring(definition.id) .. ' | ' .. targetText)
+        end
+    end
     tImGui.Separator()
 
     if not tRigSimulation then
-        if select(1,tImGui.MenuItem(tLang.L('rig_simulation_start'),nil,false)) then
+        if tImGui.Button(tLang.L('rig_simulation_start') .. '##box2dRigStart') then
             startRigPhysicsSimulation()
         end
     else
         tImGui.Text(tLang.L('rig_simulation_running'))
-        if select(1,tImGui.MenuItem(tLang.L('stop_simulation'),nil,false)) then
+        if tImGui.Button(tLang.L('stop_simulation') .. '##box2dRigStop') then
             stopPhysicsSimulation()
+            return
+        end
+        if tImGui.Button(tLang.L('box2d_simulation_reset') .. '##box2dRigReset') then
+            startRigPhysicsSimulation()
+            return
         end
         tImGui.Separator()
-        if select(1,tImGui.MenuItem(tLang.L('add_rectangle'),nil,false)) then
+        if tImGui.Button(tLang.L('add_rectangle') .. '##box2dRigRectangle') then
             addRigSimulationPrimitive('rectangle')
         end
-        if select(1,tImGui.MenuItem(tLang.L('add_circle'),nil,false)) then
+        if tImGui.Button(tLang.L('add_circle') .. '##box2dRigCircle') then
             addRigSimulationPrimitive('circle')
         end
-        if select(1,tImGui.MenuItem(tLang.L('add_triangle'),nil,false)) then
+        if tImGui.Button(tLang.L('add_triangle') .. '##box2dRigTriangle') then
             addRigSimulationPrimitive('triangle')
         end
     end
@@ -2835,7 +2857,18 @@ function main_menu_physic_editor()
             local bSimulateOpen = tImGui.BeginMenu(tLang.L("simulate"), true)
             if bSimulateOpen then
                 if bIs3d then
-                    showRigSimulationMenu()
+                    local state = ensurePhysicsEditorState()
+                    if state.capabilities.box2d_rig_2_5d then
+                        local pressed = tImGui.MenuItem(tLang.L('rig_simulation_open_worktree'),nil,false)
+                        if pressed then
+                            bShowEditPhysics = true
+                            setPhysicsEditorWorktree('box2d_rig_2_5d')
+                        end
+                    elseif not tRigPhysics then
+                        tImGui.TextDisabled(tLang.L('rig_simulation_requires_sidecar'))
+                    else
+                        tImGui.TextDisabled(tLang.L('rig_simulation_requires_clip'))
+                    end
                 else
                     if tInfoPhysics and #tInfoPhysics > 0 then
                         local pressed = tImGui.MenuItem(tLang.L('box2d_simulation_open'),nil,false)
