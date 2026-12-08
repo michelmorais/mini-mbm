@@ -29,7 +29,7 @@ local projectionModule = require 'rig_physics_projection'
 local asymmetricProjectionOk = projectionModule.validate({colliders={{id='front-cube', shape='cube',
     dimensions={x=10, y=14, z=1}, rotation={x=0, y=0, z=0, w=1}, enabled=true}}},
     {angleY=0})
-assert(not asymmetricProjectionOk)
+assert(asymmetricProjectionOk)
 local frontProjectionOk = projectionModule.validate({colliders={{id='front-cube', shape='cube',
     dimensions={x=10, y=14, z=10}, rotation={x=0, y=0, z=0, w=1}, enabled=true}}},
     {angleY=0})
@@ -37,8 +37,7 @@ assert(frontProjectionOk)
 local sideProjectionOk, sideProjectionIssues = projectionModule.validate({colliders={{id='side-cube',
     shape='cube', dimensions={x=10, y=14, z=1}, rotation={x=0, y=0, z=0, w=1}, enabled=true}}},
     {angleY=math.pi * 0.5})
-assert(not sideProjectionOk and #sideProjectionIssues == 1 and
-    sideProjectionIssues[1].code == 'cube_width_depth_mismatch')
+assert(sideProjectionOk and #sideProjectionIssues == 0)
 local invariantSideOk = projectionModule.validate({colliders={{id='side-sphere', shape='sphere',
     dimensions={radius=2}, rotation={x=0, y=0, z=0, w=1}, enabled=true}}},
     {angleY=-math.pi * 0.5})
@@ -47,25 +46,19 @@ local backProjectionOk = projectionModule.validate({colliders={{id='back-cube', 
     dimensions={x=10, y=14, z=10}, rotation={x=0, y=0, z=0, w=1}, enabled=true}}},
     {angleY=math.pi})
 assert(backProjectionOk)
-local twoEndpointMetadataOk = projectionModule.validate({colliders={{id='two-endpoint',
+local twoEndpointDepthOk = projectionModule.validate({colliders={{id='two-endpoint',
     target={kind='bone', id=1, tailOffset={x=0, y=1, z=9}},
     targetEnd={kind='bone', id=2, tailOffset={x=0, y=1, z=-9}}, shape='cube',
-    dimensions={x=10, y=14, z=10}, rotation={x=0, y=0, z=0, w=1}, enabled=true}}},
-    {angleY=0})
-assert(twoEndpointMetadataOk)
-local twoEndpointPoseDepthOk, twoEndpointPoseDepthIssues = projectionModule.validate({colliders={{
-    id='two-endpoint-depth', target={kind='bone', id=1, tailOffset={x=0, y=1, z=9}},
-    targetEnd={kind='bone', id=2, tailOffset={x=0, y=1, z=-9}}, shape='cube',
-    dimensions={x=10, y=14, z=10}, rotation={x=0, y=0, z=0, w=1}, enabled=true}}},
-    {angleY=0, boneDepths={['1']=0, ['2']=3}})
-assert(not twoEndpointPoseDepthOk and #twoEndpointPoseDepthIssues == 1 and
-    twoEndpointPoseDepthIssues[1].code == 'depth_dependent_target')
-local singleEndpointDepthOk, singleEndpointDepthIssues = projectionModule.validate({colliders={{
+    dimensions={x=10, y=14, z=1}, offset={x=0, y=0, z=7},
+    rotation={x=0, y=0, z=0, w=1}, enabled=true}}},
+    {angleY=0, boneDepths={['1']=40, ['2']=-18}})
+assert(twoEndpointDepthOk)
+local singleEndpointDepthOk = projectionModule.validate({colliders={{
     id='single-endpoint-depth', target={kind='bone', id=1, tailOffset={x=0, y=1, z=9}},
-    shape='sphere', dimensions={radius=2}, rotation={x=0, y=0, z=0, w=1}, enabled=true}}},
-    {angleY=0})
-assert(not singleEndpointDepthOk and #singleEndpointDepthIssues == 1 and
-    singleEndpointDepthIssues[1].code == 'depth_dependent_target')
+    shape='sphere', dimensions={radius=2}, offset={x=0, y=0, z=-4},
+    rotation={x=0, y=0, z=0, w=1}, enabled=true}}},
+    {angleY=0, boneDepths={['1']=33}})
+assert(singleEndpointDepthOk)
 
 local function matrix(x, y, z)
     return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1}

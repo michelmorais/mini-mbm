@@ -613,26 +613,29 @@ profundidade visual. Nada disso é gravado no arquivo do rig.
 
 ### 12.6.1 Política de transformações para Box2D Rig 2.5D
 
-O Box2D Rig 2.5D não tenta converter uma transformação 3D arbitrária para o plano XY. A
-transformação física suportada é composta por:
+O Box2D Rig 2.5D possui um contrato explícito de projeção direta XY. Ele resolve a pose e os
+endpoints em 3D, aplica as transformações suportadas e descarta a coordenada Z ao materializar a
+fixture Box2D. A transformação física suportada é composta por:
 
 - translação diferencial `X/Y` da mesh;
 - rotação global `Z`, aplicada à posição e à orientação 2D dos colliders;
 - orientação discreta `left/right`, representada por espelhamento no eixo X somente quando o
   collider é compatível com essa projeção;
-- pose esquelética projetada diretamente de `globalMatrix` para `X/Y`.
+- pose esquelética projetada diretamente de `globalMatrix` para `X/Y`; a profundidade absoluta ou
+  relativa dos bones não é uma condição de rejeição.
 
 A rotação visual `Y` usada pelo personagem do Titan para olhar para a esquerda ou para a direita
-não deve ser convertida automaticamente em uma nova largura ou profundidade da fixture Box2D.
-Rotacionar uma mesh plana em `Y` altera a largura projetada por causa da profundidade `Z` e pode
-colapsar a largura quando chega a 90 graus. O editor deve validar essa conversão antes de iniciar
-a simulação: se a geometria 3D não for compatível com a projeção direta XY, a simulação é recusada
-com diagnóstico por collider. O mesmo `PHYSICS_RIG` continua válido para Bullet3D.
+não é convertida em uma nova largura ou profundidade da fixture Box2D. Os estados `left`, `right`,
+`front` e `back` controlam a apresentação e o espelhamento 2D, mas não alteram o contrato de
+projeção. Portanto, `globalMatrix[15]`, `tailOffset.z`, `offset.z` e `dimensions.z` podem conter
+valores arbitrários sem tornar o rig incompatível. `dimensions.z` continua disponível para uma
+simulação 3D, mas é ignorada pela fixture Box2D; a largura e a altura 2D usam `dimensions.x` e
+`dimensions.y`.
 
-Por exemplo, um cubo com `width=10` e `depth=1` deve ser recusado em qualquer modo, inclusive no
-modo frontal. Isso antecipa uma futura troca para `left/right` e evita que o desenvolvedor aceite
-um rig que só funciona por acidente enquanto está na orientação neutra. O Box2D não deve trocar
-esses valores silenciosamente nem fabricar uma aproximação diferente do collider autoral.
+O editor deve rejeitar somente dados que não possam ser materializados no contrato direto XY,
+como shapes não suportados, targets inexistentes ou rotações locais incompatíveis. A validação não
+deve exigir que um bone esteja em `Z=0`, nem comparar largura e profundidade do cubo para decidir
+se a simulação Box2D pode iniciar. O mesmo `PHYSICS_RIG` continua válido para Bullet3D.
 
 O editor deve expor quatro estados distintos: `front` (`Y=0`), `left` (`Y=-90 deg`), `right`
 (`Y=+90 deg`) e `back` (`Y=180 deg`). O estado inicial é sempre `front` quando a mesh não possui
@@ -762,13 +765,13 @@ uma capacidade que o usuário espera encontrar.
 - [x] selecionar e arrastar shapes temporários com mouse joint no plano projetado;
 - [x] selecionar e arrastar a personagem na view 3D, aplicando sua posição diferencial ao runtime;
 - [x] restaurar a posição inicial temporária da mesh ao parar, resetar ou sair da simulação;
-- [x] definir a política de rotação: `Z` físico, `left/right` validado como espelhamento X e `X/Y` fora do Box2D;
-- [x] recusar projeções laterais incompatíveis, com diagnóstico por collider, sem alterar a definição 3D;
+- [x] definir a política de rotação: `Z` físico, `left/right` como espelhamento X e `X/Y` fora do Box2D;
+- [x] validar a projeção direta XY sem rejeitar profundidade Z ou `dimensions.z`;
 - [x] distinguir explicitamente os modos `front`, `left`, `right` e `back` no editor;
 - [x] validar novamente toda troca de orientação durante a simulação antes de aplicá-la;
 - [ ] executar o teste real com `/home/michel/TitanWork` usando o mapeamento direto XY;
 - [x] adicionar controles temporários de posição visual, rotação Z e orientação `left/right`;
-- [ ] validar poses esqueléticas com rotação no plano XY e rejeitar/avisar sobre rotação fora do plano;
+- [ ] validar poses esqueléticas e rotações locais somente quando produzirem dados incompatíveis com o contrato direto XY;
 - [ ] concluir o caminho `dynamic` com ownership do solver;
 - [ ] testar filtros, parâmetros físicos, contatos e destruição;
 - [ ] testar sidecar após salvar/reabrir e após importação/exportação FBX via Blender.

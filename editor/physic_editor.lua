@@ -747,20 +747,8 @@ function rigSimulationDefinition(requestedAngleY)
     if angleY == nil and tMesh and type(tMesh.getAngle) == 'function' then
         angleY = (tMesh:getAngle() or {}).y or 0
     end
-    local boneDepths = {}
-    if tMesh and type(tMesh.getSkeletalAnimationPose) == 'function' then
-        local okPose, pose = dpCall(function() return tMesh:getSkeletalAnimationPose() end)
-        if okPose and type(pose) == 'table' then
-            for _,bone in ipairs(pose) do
-                if type(bone) == 'table' and bone.boneId ~= nil then
-                    local matrix = bone.globalMatrix or {}
-                    boneDepths[tostring(bone.boneId)] = matrix[15] or 0
-                end
-            end
-        end
-    end
     local valid, issues = tRigPhysicsProjectionModule.validate(rig,
-        {angleY=angleY,boneDepths=boneDepths})
+        {angleY=angleY})
     if not valid then
         tRigSimulationValidationIssues = issues
         return nil,nil,'rig_simulation_projection_incompatible'
@@ -795,8 +783,6 @@ function rigSimulationProjectionIssueText(issue)
     local messages = {
         unsupported_shape='rig_simulation_projection_issue_unsupported_shape',
         non_planar_rotation='rig_simulation_projection_issue_non_planar_rotation',
-        cube_width_depth_mismatch='rig_simulation_projection_issue_cube_width_depth_mismatch',
-        depth_dependent_target='rig_simulation_projection_issue_depth_dependent_target',
         unsupported_y_rotation='rig_simulation_projection_issue_unsupported_y_rotation',
     }
     local key = messages[issue and issue.code] or 'rig_simulation_projection_issue_unknown'

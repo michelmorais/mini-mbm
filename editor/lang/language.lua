@@ -3759,8 +3759,6 @@ M.en = {
     rig_simulation_projection_issue_fmt = "Collider %s: %s",
     rig_simulation_projection_issue_unsupported_shape = "shape is not supported by the Box2D adapter",
     rig_simulation_projection_issue_non_planar_rotation = "rotation contains X/Y components",
-    rig_simulation_projection_issue_cube_width_depth_mismatch = "cube width and depth are not compatible with a future facing change",
-    rig_simulation_projection_issue_depth_dependent_target = "target or offset depends on depth Z and is not safe for a future facing change",
     rig_simulation_projection_issue_unsupported_y_rotation = "mesh Y rotation is not front or side facing",
     rig_simulation_projection_issue_unknown = "projection is not compatible",
     -- Texture packer
@@ -9397,8 +9395,6 @@ M.pt_br = {
     rig_simulation_projection_issue_fmt = "Collider %s: %s",
     rig_simulation_projection_issue_unsupported_shape = "a forma não é suportada pelo adaptador Box2D",
     rig_simulation_projection_issue_non_planar_rotation = "a rotação contém componentes X/Y",
-    rig_simulation_projection_issue_cube_width_depth_mismatch = "a largura e a profundidade do cubo não são compatíveis com uma futura troca de facing",
-    rig_simulation_projection_issue_depth_dependent_target = "o alvo ou offset depende da profundidade Z e não é seguro para uma futura troca de facing",
     rig_simulation_projection_issue_unsupported_y_rotation = "a rotação Y da mesh não é frontal nem lateral",
     rig_simulation_projection_issue_unknown = "a projeção não é compatível",
     -- Texture packer
