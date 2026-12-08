@@ -340,6 +340,20 @@ function updatePhysics(tPhysic)
     tInfoPhysics:updateCircles()
 end
 
+function ensureCam3dState()
+    if type(tCam3d) ~= 'table' then
+        tCam3d = {azimuth=0, elevation=0.4, distance=600, fx=0, fy=0, fz=0}
+    else
+        tCam3d.azimuth = tonumber(tCam3d.azimuth) or 0
+        tCam3d.elevation = tonumber(tCam3d.elevation) or 0.4
+        tCam3d.distance = tonumber(tCam3d.distance) or 600
+        tCam3d.fx = tonumber(tCam3d.fx) or 0
+        tCam3d.fy = tonumber(tCam3d.fy) or 0
+        tCam3d.fz = tonumber(tCam3d.fz) or 0
+    end
+    return tCam3d
+end
+
 function cam3dGetPos(c)
     local x = c.fx + c.distance * math.cos(c.elevation) * math.sin(c.azimuth)
     local y = c.fy + c.distance * math.sin(c.elevation)
@@ -360,6 +374,7 @@ end
 -- tMesh:getSize() only ever returns w,h (no depth), the same nil/0 fallback that already handled
 -- an unloaded mesh's degenerate 0-distance case covers this too.
 function initCam3dFraming()
+    ensureCam3dState()
     local w,h,d = tMesh:getSize()
     if not w or w == 0 then w = 300 end
     if not h or h == 0 then h = 300 end
@@ -3015,6 +3030,7 @@ function onTouchMove(key,x,y)
     local IsAnyWindowHovered = tImGui.IsAnyWindowHovered()
 
     if bIs3d then
+        ensureCam3dState()
         local tSelected = (tInfoPhysics and tInfoPhysics.iIndexSelected ~= 0)
             and tInfoPhysics[tInfoPhysics.iIndexSelected] or nil
 
@@ -3177,6 +3193,7 @@ function onTouchZoom(zoom)
     local IsAnyWindowHovered = tImGui.IsAnyWindowHovered()
     if tMesh and not IsAnyWindowHovered then
         if bIs3d then
+            ensureCam3dState()
             tCam3d.distance = tCam3d.distance - (zoom * 20)
             tCam3d.distance = math.max(tCam3d.distance, 10)
             tCam3d.distance = math.min(tCam3d.distance, 20000)
@@ -3500,6 +3517,7 @@ function onLoop(delta)
     tex_alpha_pattern:setPos(camera2d.x,camera2d.y)
 
     if bIs3d and tMesh then
+        ensureCam3dState()
         applyCam3d(tCam3d)
         tUtil.setInitialWindowPositionRight(tLang.L('mesh_preview_orbit'), 0, 0, 160, 160, 160)
         tImGui.Begin(tLang.L('mesh_preview_orbit'), true,
