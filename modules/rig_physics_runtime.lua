@@ -158,7 +158,6 @@ local function definitionSignature(rig)
         values[#values + 1] = key(definition.id or '')
         values[#values + 1] = definition.enabled == false and '0' or '1'
         values[#values + 1] = definition.shape or ''
-        values[#values + 1] = 'xy'
         values[#values + 1] = definition.motion or 'follow_pose'
         values[#values + 1] = definition.sensor == false and '0' or '1'
         appendTarget(values, definition.target)
@@ -276,7 +275,6 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
     local offset = vector(definition.offset)
     start = add(start.position, matrixVector(start.matrix, offset))
     finish = add(finish.position, matrixVector(finish.matrix, offset))
-    local projection = 'xy'
     local startProjected = vector(start)
     local finishProjected = vector(finish)
     local dimensions = definition.dimensions or {}
@@ -286,7 +284,6 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
         target=definition.target,
         targetEnd=definition.targetEnd,
         shape=definition.shape,
-        projection=projection,
         motion=definition.motion or 'follow_pose',
         sensor=definition.sensor ~= false,
         start=startProjected,
@@ -299,7 +296,6 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
             target=copyTarget(definition.target),
             targetEnd=copyTarget(definition.targetEnd),
             shape=definition.shape,
-            projection=projection,
         },
     }
     local worldCenter = worldPoint(runtime.mesh, state.center)
@@ -322,7 +318,6 @@ local function signature(states)
     for _, state in ipairs(states) do
         values[#values+1] = state.id
         values[#values+1] = state.shape or ''
-        values[#values+1] = state.projection or ''
         values[#values+1] = state.motion or ''
         values[#values+1] = state.sensor and '1' or '0'
         appendTarget(values, state.target)

@@ -98,7 +98,6 @@ local function colliderIdentity(definition, state, rigId)
         target=definition.target,
         targetEnd=definition.targetEnd,
         shape=definition.shape,
-        projection=definition.projection,
     }
     identity = copy(identity)
     if rigId ~= nil then identity.rigId = rigId end
@@ -127,7 +126,7 @@ local function configurationSignature(definition, spec)
     local dimensions = definition.dimensions or {}
     local scale = definition.scale or {}
     return string.format('%s|%s|%.9g|%.9g|%.9g|%.9g|%.9g|%.9g|%s',
-        tostring(definition.shape), tostring(definition.projection), spec.width, spec.height,
+        tostring(definition.shape), 'xy', spec.width, spec.height,
         scale.x or 1, scale.y or 1, scale.z or 1, dimensions.radius or dimensions.length or 0,
         definition.sensor ~= false and 'sensor' or 'solid')
 end

@@ -27,12 +27,10 @@
 
 local M = {}
 local model = require 'rig_physics_model'
-local projection = require 'rig_physics_projection'
 
 local SHAPES = {'cube', 'sphere', 'capsule', 'cylinder'}
 local MOTION_MODES = {'follow_pose', 'kinematic', 'dynamic'}
 local TARGET_KINDS = {'bone', 'part', 'socket'}
-local getProjectionPreview
 
 local function targetList(targets, kind)
     if targets and targets.bones then
@@ -56,7 +54,7 @@ end
 
 local function defaultDraft()
     return {targetKind='bone', targetIndex=1, targetEndIndex=0, useEnd=false, shape='capsule',
-        dimensions={radius=0.1, length=1, x=1, y=1, z=1}, projection='xy',
+        dimensions={radius=0.1, length=1, x=1, y=1, z=1},
         motion='follow_pose', sensor=true, autoSize=true, suggestedRadius=0.1,
         suggestedLength=1, offset={x=0,y=0,z=0}, base=nil, id=nil}
 end
@@ -83,7 +81,6 @@ local function draftFromCollider(collider, targets)
     draft.useEnd = draft.targetEndIndex > 0
     draft.shape = collider.shape
     draft.dimensions = model.copy(collider.dimensions)
-    draft.projection = collider.projection or 'none'
     draft.motion = collider.motion or 'follow_pose'
     draft.sensor = collider.sensor ~= false
     draft.autoSize = false
@@ -143,11 +140,9 @@ local function draftFor(authoring, targets)
     local index = selectedIndex(authoring)
     if index > 0 then
         local draft = draftFromCollider(authoring.data.colliders[index], targets)
-        draft.projection = 'xy'
         return draft
     end
     local draft = defaultDraft()
-    draft.projection = 'xy'
     draft.targetEndIndex = #targetList(targets,'bone') > 1 and 2 or 0
     draft.useEnd = false
     return draft
@@ -181,7 +176,6 @@ local function makeDefinition(draft, targets)
     definition.targetEnd = draft.useEnd and targetFromDraft(draft, targets, draft.targetEndIndex) or nil
     definition.shape = draft.shape
     definition.dimensions = model.copy(draft.dimensions)
-    definition.projection = 'xy'
     definition.motion = draft.motion
     definition.sensor = draft.sensor
     definition.offset = model.copy(draft.offset or {x=0,y=0,z=0})
@@ -215,26 +209,17 @@ function M.newState()
     return {data=model.new(), selectedId=nil, draft=nil, draftSignature=nil,
         meshPath=nil, dirty=false, undo={}, redo={}, viewportBoneIndex=1,
         viewportEndpoint='start', visuals={}, visualsDirty=false, alwaysOnTop=true,
-        useAuthoringPose=false, projection='xy'}
+        useAuthoringPose=false}
 end
 
 function M.reset(authoring, data, meshPath)
     M.destroyVisuals(authoring)
     authoring.data = data or model.new()
-    authoring.projection = 'xy'
-    local normalized = false
-    for _, collider in ipairs(authoring.data.colliders) do
-        if collider.projection ~= 'xy' then
-            collider.projection = 'xy'
-            normalized = true
-        end
-    end
-    authoring.data.projection = authoring.projection
     authoring.meshPath = meshPath
     authoring.selectedId = nil
     authoring.draft = nil
     authoring.draftSignature = nil
-    authoring.dirty = normalized
+    authoring.dirty = false
     authoring.undo = {}
     authoring.redo = {}
     authoring.viewportBoneIndex = 1
@@ -474,19 +459,11 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         optionIndex(MOTION_MODES, draft.motion), motionNames, -1)
     imgui.PopItemWidth()
     if motionChanged and MOTION_MODES[motion] then draft.motion = MOTION_MODES[motion] end
-    draft.projection = 'xy'
     draft.sensor = imgui.Checkbox(lang.L('swl_rig_physics_sensor') .. '##rigPhysicsSensor', draft.sensor)
     authoring.alwaysOnTop = imgui.Checkbox(lang.L('swl_rig_physics_always_on_top') ..
         '##rigPhysicsAlwaysOnTop', authoring.alwaysOnTop)
 
     local definition, definitionError = makeDefinition(draft, targets)
-    if definition and draft.projection ~= 'none' and getProjectionPreview then
-        local preview=getProjectionPreview(definition,targets)
-        if preview then
-            imgui.TextDisabled(string.format(lang.L('swl_rig_physics_projection_preview'),
-                string.upper(draft.projection),projection.format(preview)))
-        end
-    end
     if definition then
         local editing = authoring.selectedId ~= nil
         if not editing and imgui.Button(lang.L('swl_rig_physics_add') .. '##rigPhysicsCommit') then
@@ -608,21 +585,6 @@ local function offsetPoint(center, right, axis, forward, x, y, z)
     return {x=center.x + right.x * x + axis.x * y + forward.x * z,
         y=center.y + right.y * x + axis.y * y + forward.y * z,
         z=center.z + right.z * x + axis.z * y + forward.z * z}
-end
-
-getProjectionPreview=function(definition,targets)
-    local startPoint,finishPoint,axis=colliderAxis(definition,targets)
-    if not startPoint then return nil end
-    local right,forward=basis(axis)
-    if not right or not forward then return nil end
-    local offset=definition.offset or {x=0,y=0,z=0}
-    local offsetWorld=offsetPoint({x=0,y=0,z=0},right,axis,forward,
-        offset.x or 0,offset.y or 0,offset.z or 0)
-    startPoint={x=startPoint.x+offsetWorld.x,y=startPoint.y+offsetWorld.y,
-        z=startPoint.z+offsetWorld.z}
-    finishPoint={x=finishPoint.x+offsetWorld.x,y=finishPoint.y+offsetWorld.y,
-        z=finishPoint.z+offsetWorld.z}
-    return projection.fromSegment(definition,startPoint,finishPoint)
 end
 
 local function addCircle(points, center, right, axis, forward, radius, segments)

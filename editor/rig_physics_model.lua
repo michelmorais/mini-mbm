@@ -33,7 +33,6 @@ M.VERSION = 1
 local TARGET_KINDS = {bone = true, part = true, socket = true}
 local SHAPES = {cube = true, sphere = true, capsule = true, cylinder = true,
     convex_polyhedron = true}
-local PROJECTIONS = {none = true, xy = true, xz = true, zy = true}
 local MOTION_MODES = {follow_pose = true, kinematic = true, dynamic = true}
 
 local function copy(value)
@@ -106,7 +105,6 @@ function M.new()
     return {
         schema = M.SCHEMA,
         version = M.VERSION,
-        projection = 'xy',
         nextColliderId = 1,
         colliders = {},
     }
@@ -120,7 +118,7 @@ function M.newCollider(rig, definition)
     if collider.id == nil then collider.id = nextColliderId(rig) end
     assert(type(collider.id) == 'string' and collider.id ~= '', 'rig_physics_invalid_collider_id')
     if collider.enabled == nil then collider.enabled = true end
-    if collider.projection == nil then collider.projection = rig.projection or 'xy' end
+    collider.projection = nil
     if collider.motion == nil then collider.motion = 'follow_pose' end
     if collider.sensor == nil then collider.sensor = true end
     if collider.offset == nil then collider.offset = {x = 0, y = 0, z = 0} end
@@ -140,8 +138,6 @@ function M.validateCollider(collider)
         validateTarget(collider.targetEnd, 'rig_physics_invalid')
         assert(collider.targetEnd.kind == collider.target.kind, 'rig_physics_mixed_target_kinds')
     end
-    assert(collider.projection == nil or PROJECTIONS[collider.projection],
-        'rig_physics_invalid_projection')
     assert(collider.motion == nil or MOTION_MODES[collider.motion], 'rig_physics_invalid_motion')
     if collider.enabled ~= nil then assert(type(collider.enabled) == 'boolean', 'rig_physics_invalid_enabled') end
     if collider.sensor ~= nil then assert(type(collider.sensor) == 'boolean', 'rig_physics_invalid_sensor') end
@@ -219,9 +215,9 @@ local function colliderLiteral(collider)
         dimensionsLiteral = '{points={' .. table.concat(points, ',') .. '}}'
     end
     return string.format(
-        '{id=%q,target=%s,targetEnd=%s,shape=%q,dimensions=%s,projection=%q,motion=%q,sensor=%s,enabled=%s,offset=%s,rotation={x=%.9g,y=%.9g,z=%.9g,w=%.9g},scale=%s}',
+        '{id=%q,target=%s,targetEnd=%s,shape=%q,dimensions=%s,motion=%q,sensor=%s,enabled=%s,offset=%s,rotation={x=%.9g,y=%.9g,z=%.9g,w=%.9g},scale=%s}',
         collider.id, targetLiteral(collider.target), collider.targetEnd and targetLiteral(collider.targetEnd) or 'nil',
-        collider.shape, dimensionsLiteral, collider.projection, collider.motion, tostring(collider.sensor),
+        collider.shape, dimensionsLiteral, collider.motion, tostring(collider.sensor),
         tostring(collider.enabled), vectorLiteral(collider.offset), collider.rotation.x, collider.rotation.y,
         collider.rotation.z, collider.rotation.w, vectorLiteral(collider.scale))
 end
@@ -232,7 +228,6 @@ function M.serialize(rig)
         'return {',
         string.format('    schema=%q,', M.SCHEMA),
         string.format('    version=%d,', M.VERSION),
-        string.format('    projection=%q,', rig.projection or 'xy'),
         string.format('    nextColliderId=%d,', rig.nextColliderId),
         '    colliders={',
     }
@@ -276,14 +271,10 @@ function M.validate(rig)
     assert(rig.schema == M.SCHEMA, 'rig_physics_invalid_schema')
     assert(rig.version == M.VERSION, 'rig_physics_unsupported_version')
     assert(type(rig.colliders) == 'table', 'rig_physics_invalid_colliders')
-    -- Rig Physics uses the direct XY mapping. Keep accepting the legacy field so old
-    -- sidecars remain readable, but normalize its semantic value at load time.
-    rig.projection = 'xy'
     assert(type(rig.nextColliderId) == 'number' and math.tointeger(rig.nextColliderId) and
         rig.nextColliderId > 0, 'rig_physics_invalid_next_id')
     local ids = {}
     for _, collider in ipairs(rig.colliders) do
-        if collider.projection ~= 'xy' then collider.projection = 'xy' end
         M.validateCollider(collider)
         assert(not ids[collider.id], 'rig_physics_duplicate_collider_id')
         ids[collider.id] = true

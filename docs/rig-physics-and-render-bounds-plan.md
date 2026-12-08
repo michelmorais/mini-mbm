@@ -5,8 +5,8 @@ Status: **bounds de renderização, editor de rig physics, runtime neutro e adap
 O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral e carrega/grava o sidecar `.rigphysics.lua`. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua). O [`physic_editor.lua`](../editor/physic_editor.lua) oferece uma prévia Box2D para meshes esqueléticas: carrega um clip e usa o mapeamento direto XY.
 
 No editor esquelético, Rig Physics usa diretamente o plano XY. Não há seleção de projeção por
-collider, por rig ou por simulação. O campo legado `projection` pode continuar no sidecar para
-compatibilidade de leitura, mas é normalizado para `xy` ao abrir e salvar o asset.
+collider, por rig ou por simulação. O novo formato do arquivo de física não persiste um campo de
+projeção; XZ e ZY ficam fora desta entrega.
 
 ## 1. Decisão principal
 
@@ -386,7 +386,7 @@ Decisões registradas:
 - a v1 suporta sensores, corpos cinemáticos e corpos dinâmicos; ragdoll permanece separado;
 - `dynamic` é solver-owned depois da pose inicial e não recebe `setTransform` contínuo da animação;
 - Rig Physics usa exclusivamente o mapeamento direto XY nesta entrega;
-- o campo legado `projection` é aceito apenas para compatibilidade e é normalizado para `xy`;
+- o formato atual não persiste uma escolha de projeção; Rig Physics é sempre XY;
 - um collider pode ter um alvo ou dois endpoints;
 - o culling por bounds de renderização foi validado manualmente;
 - o sidecar Lua continua sendo a persistência provisória do `PHYSICS_RIG` até que o contrato MSH seja congelado.
@@ -587,9 +587,9 @@ O chão procedural e os previews preenchidos continuam usando as primitivas 3D q
 geometria física nativa. Como o plano é sempre XY, o chão de largura 500 é centrado em X, de -250
 a +250, com Y constante; shapes e colliders usam a mesma orientação.
 
-`Configured` usa o mapeamento direto XY e não altera o arquivo durante a simulação. Sidecars
-antigos que contenham `xz` ou `zy` são aceitos para leitura, mas seus colliders são tratados como
-XY e o editor os normaliza para `xy` ao salvar.
+`Configured` usa o mapeamento direto XY e não altera o arquivo durante a simulação. O editor não
+promete migração de arquivos experimentais anteriores que continham projeções alternativas; eles
+devem ser recriados no formato atual durante esta fase de desenvolvimento.
 
 O WorkTree deve distinguir `sensor`, `kinematic` e `dynamic`. O caminho `dynamic` da v1 deve
 receber a pose inicial e transferir a autoridade ao solver; ele não pode continuar recebendo

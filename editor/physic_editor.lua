@@ -579,7 +579,7 @@ function rigSimulationProjectionSpec()
     local sx,sy,sz = math.abs(objectScale.x or 1),math.abs(objectScale.y or 1),math.abs(objectScale.z or 1)
     local uCenter,vCenter = center.x,center.y
     local uSize,vSize = math.abs(width or 300) * sx,math.abs(height or 300) * sy
-    return {projection='xy',uCenter=uCenter,uSize=uSize,vCenter=vCenter,vSize=vSize,
+    return {uCenter=uCenter,uSize=uSize,vCenter=vCenter,vSize=vSize,
         depth=rigSimulationPlaneDepth()}
 end
 
@@ -625,7 +625,6 @@ function rigSimulationDefinition()
     local effectiveProjection = nil
     for _,definition in ipairs(rig.colliders) do
         if definition.enabled ~= false then
-            definition.projection = 'xy'
             projectedCount = projectedCount + 1
             effectiveProjection = 'xy'
             if definition.motion == 'dynamic' then
@@ -686,8 +685,7 @@ function startRigPhysicsSimulation()
     tSimulate = {ground}
     tRigSimulation = {
         clipName=clipName,
-        projection=effectiveProjection,
-        projectionMode='xy',
+        mapping='XY',
         rig=rig,
         lastError=nil,
         errorShown=false,
@@ -812,6 +810,7 @@ function updatePhysics(tPhysic)
 end
 
 function ensureCam3dState()
+    if not camera3d then camera3d = mbm.getCamera('3d') end
     if type(tCam3d) ~= 'table' then
         tCam3d = {azimuth=0, elevation=0.4, distance=600, fx=0, fy=0, fz=0}
     else
@@ -833,6 +832,8 @@ function cam3dGetPos(c)
 end
 
 function applyCam3d(c)
+    if not camera3d then camera3d = mbm.getCamera('3d') end
+    if not camera3d then return false end
     local x,y,z = cam3dGetPos(c)
     camera3d:setPos(x,y,z)
     camera3d:setFocus(c.fx,c.fy,c.fz)
@@ -907,6 +908,7 @@ end
 function updateCam3dKeyboard(delta)
     if cameraMove.forward == 0 and cameraMove.right == 0 and cameraMove.vertical == 0 then return end
     if tImGui.GetWantCaptureKeyboard() then return end
+    if not camera3d then return end
     local speed = tCam3d.distance * 0.8 * math.max(delta or 0, 0)
     local dx, dz = 0, 0
     if cameraMove.forward ~= 0 or cameraMove.right ~= 0 then
@@ -926,6 +928,8 @@ end
 
 function showCamera3dWindow()
     if not bIs3d or not tMesh then return end
+    if not camera3d then camera3d = mbm.getCamera('3d') end
+    if not camera3d then return end
     local screenW = mbm.getRealSizeScreen()
     tImGui.SetNextWindowPos({x=math.max(0,screenW-315),y=25}, tImGui.Flags('ImGuiCond_Once'))
     tImGui.SetNextWindowSize({x=310,y=410}, tImGui.Flags('ImGuiCond_Once'))
@@ -4437,7 +4441,7 @@ function onLoop(delta)
 
     if tRigSimulation then
         local status = string.format(tLang.L('rig_simulation_status_fmt'),
-            tRigSimulation.clipName,tRigSimulation.projection)
+            tRigSimulation.clipName,tRigSimulation.mapping)
         if tRigSimulation.lastError then status = status .. '\n' .. tostring(tRigSimulation.lastError) end
         tUtil.showStatusMessage('Rig Physics',status)
     end
