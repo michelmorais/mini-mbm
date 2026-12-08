@@ -81,6 +81,24 @@ local function matrixVector(matrix, value)
     }
 end
 
+local function targetAxisAngleZ(target)
+    if not target or type(target.matrix) ~= 'table' then return 0 end
+    -- Bones are authored along their local +Y axis. A single-target collider has no
+    -- targetEnd from which to derive a segment angle, so use that animated bone axis.
+    -- This matches the skeletal editor's head-to-tail preview for the usual +Y tail.
+    local axis = matrixVector(target.matrix, {x=0, y=1, z=0})
+    if math.abs(axis.x) + math.abs(axis.y) <= 0.000001 then return 0 end
+    return math.atan(axis.y, axis.x)
+end
+
+local function shapeAngle(shape, axisAngle)
+    -- Rig authoring stores cube dimensions as x=transverse width and
+    -- y=bone-axis length. Box2D rectangles use x as their local long axis,
+    -- while capsules/cylinders are created with their length on local +X.
+    if shape == 'cube' then return axisAngle - math.pi * 0.5 end
+    return axisAngle
+end
+
 local function worldPoint(mesh, point)
     local position = vector(mesh:getPos())
     local objectScale = vector(mesh:getScale())
@@ -272,6 +290,7 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
         finish, err = targetTransform(runtime, definition.targetEnd, bones, parts, sockets)
         if not finish then return nil, err end
     end
+    local startTransform = start
     local offset = vector(definition.offset)
     start = add(start.position, matrixVector(start.matrix, offset))
     finish = add(finish.position, matrixVector(finish.matrix, offset))
@@ -301,7 +320,9 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
     local worldCenter = worldPoint(runtime.mesh, state.center)
     local dx = finishProjected.x - startProjected.x
     local dy = finishProjected.y - startProjected.y
-    state.angle = math.atan(dy, dx) + quaternionAngleZ(definition.rotation)
+    local axisAngle = math.abs(dx) + math.abs(dy) > 0.000001 and math.atan(dy, dx)
+        or targetAxisAngleZ(startTransform)
+    state.angle = shapeAngle(definition.shape, axisAngle) + quaternionAngleZ(definition.rotation)
     state.physicsPosition = {x=worldCenter.x, y=worldCenter.y}
     state.renderPosition = worldCenter
     state.renderRotation = renderRotation(state.angle)
