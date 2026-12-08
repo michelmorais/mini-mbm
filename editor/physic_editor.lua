@@ -207,8 +207,6 @@ function onInitScene()
     bShowEditPhysics     = false
     bIs3d                = false
     bSpriteBackedObject  = false
-    bSpriteEverWent3d    = false
-    tSpriteRef3d         = nil
     scale                = 1
     tSimulate            = {}
     tRigPhysics          = nil
@@ -515,12 +513,7 @@ function applyCam3d(c)
     camera3d:setFocus(c.fx,c.fy,c.fz)
 end
 
--- Frames tCam3d around the currently loaded tMesh's own size. Originally inline in onLoadMesh's
--- bIs3d branch (real .msh load); now also called whenever the live view switches to 3D for a
--- sprite-backed object -- either via the manual Camera 2D/3D toggle or automatically (physics
--- promoted to Complex/Sphere, or a Complex shape detected on load) -- since a sprite's own
--- tMesh:getSize() only ever returns w,h (no depth), the same nil/0 fallback that already handled
--- an unloaded mesh's degenerate 0-distance case covers this too.
+-- Frames tCam3d around the currently loaded 3D mesh.
 function initCam3dFraming()
     ensureCam3dState()
     local w,h,d = tMesh:getSize()
@@ -560,52 +553,27 @@ function initCam3dFraming()
         return m
     end
 
-    -- A sprite-backed object's own tMesh stays a flat '2dw' object (rendered via camera2d) even
-    -- while its physics is edited in 3D -- direct user feedback: "the physics are switching to 3d
-    -- mode but not the sprite itself". Same pattern mesh_debug.lua/scene_editor3d.lua already use
-    -- elsewhere (reload the same asset file a second time as a '3d'-coordType object) rather than
-    -- inventing a billboard/texture-copy mechanism -- this reuses the real .spt asset (animation
-    -- frames, atlas, everything), just placed in true 3D space at the same origin the physics
-    -- shapes are centered around, purely as a visual reference. Created once per load (not
-    -- recreated on every camera-mode switch); destroyed in onLoadMesh's own cleanup.
-    if bSpriteBackedObject and tSpriteRef3d == nil then
-        tSpriteRef3d = sprite:new('3d', 0, 0, 0)
-        tSpriteRef3d:load(sLastEditorFileName)
-        -- Keep the reference sprite at the physics shapes' origin.
-        tSpriteRef3d:setPos(0, 0, 0)
-
-        -- camera2d and camera3d composite into the same frame every tick -- there is no
-        -- viewport switch that hides '2dw' objects on its own, so the flat sprite (now
-        -- superseded by tSpriteRef3d above) and its '2dw' highlight/AABB-center markers would
-        -- otherwise keep showing forever once in 3D view -- direct user feedback: "I still see
-        -- ... the old sprite + the pivot of physics in 2d". This transition is one-way
-        -- (bSpriteEverWent3d locks the "2D" camera option back off once set), so it's safe to
-        -- retire the 2D visuals permanently here rather than build bidirectional show/hide.
-        tMesh.visible = false
-
-        -- tHighLightPoint/tAABBCenterMarker already branch on bIs3d to compute a proper 3D-space
-        -- position (see tInfoPhysics.highLightPoint above, and the AABB marker update in
-        -- onLoop) -- they just need to actually be '3d' objects for that to render against
-        -- camera3d instead of camera2d. Recreate them in place, matching the '.msh' branch's own
-        -- creation (onLoadMesh) exactly, then reapply the same color/visibility defaults.
-        tHighLightPoint:destroy()
-        tHighLightPoint = resizeMarker3d(hlSize, 18, 0,1,0, false, 'tHighLightPoint3d')
-        tAABBCenterMarker:destroy()
-        tAABBCenterMarker = resizeMarker3d(aabbSize, 12, 1,1,0, true, 'tAABBCenterMarker3d')
-    else
-        -- A real '.msh' load already has '3d' tHighLightPoint/tAABBCenterMarker (created in
-        -- onLoadMesh before tMesh:load() ran, so their size was still an unproportioned
-        -- placeholder) -- resize them now that tMesh:getSize() is valid.
-        tHighLightPoint:destroy()
-        tHighLightPoint = resizeMarker3d(hlSize, 18, 0,1,0, false, 'tHighLightPoint3d')
-        tAABBCenterMarker:destroy()
-        tAABBCenterMarker = resizeMarker3d(aabbSize, 12, 1,1,0, true, 'tAABBCenterMarker3d')
-    end
+    -- A real '.msh' load already has 3D marker instances; resize/recreate them after the mesh
+    -- dimensions are known.
+    tHighLightPoint:destroy()
+    tHighLightPoint = resizeMarker3d(hlSize, 18, 0,1,0, false, 'tHighLightPoint3d')
+    tAABBCenterMarker:destroy()
+    tAABBCenterMarker = resizeMarker3d(aabbSize, 12, 1,1,0, true, 'tAABBCenterMarker3d')
 end
 
 function onRender(tShape, vertex, uv, index_read_only)
     if tShape.vertex == nil then
         tShape.vertex = vertex
+    end
+    if tShape.pendingVertices then
+        local pending = tShape.pendingVertices
+        local total = math.min(#tShape.vertex, math.floor(#pending / 2))
+        for i=1,total do
+            local index = (i - 1) * 2 + 1
+            tShape.vertex[i].x = pending[index]
+            tShape.vertex[i].y = pending[index + 1]
+        end
+        tShape.pendingVertices = nil
     end
     vertex = tShape.vertex
     return vertex,uv
@@ -820,14 +788,21 @@ function setupPhysics2d(tInfoPhysic)
         else
             tShape              = tInfoPhysic.tShape
             local vertex        = tShape.vertex
-            vertex[1].x         = tPoints[1]
-            vertex[1].y         = tPoints[2]
-            vertex[2].x         = tPoints[3]
-            vertex[2].y         = tPoints[4]
-            vertex[3].x         = tPoints[7]
-            vertex[3].y         = tPoints[8]
-            vertex[4].x         = tPoints[5]
-            vertex[4].y         = tPoints[6]
+            if vertex then
+                vertex[1].x = tPoints[1]
+                vertex[1].y = tPoints[2]
+                vertex[2].x = tPoints[3]
+                vertex[2].y = tPoints[4]
+                vertex[3].x = tPoints[7]
+                vertex[3].y = tPoints[8]
+                vertex[4].x = tPoints[5]
+                vertex[4].y = tPoints[6]
+            else
+                tShape.pendingVertices = {
+                    tPoints[1],tPoints[2], tPoints[3],tPoints[4],
+                    tPoints[7],tPoints[8], tPoints[5],tPoints[6]
+                }
+            end
         end
 
         tLine:set(tPoints,1)
@@ -911,17 +886,23 @@ function setupPhysics2d(tInfoPhysic)
             end                    
         else
             local vertex        = tInfoPhysic.tShape.vertex
-            vertex[1].x         = tInfoPhysic.x
-            vertex[1].y         = tInfoPhysic.y
+            if not vertex then
+                tInfoPhysic.tShape.pendingVertices = tInfoPhysic:getCircleLine()
+            else
+                vertex[1].x = tInfoPhysic.x
+                vertex[1].y = tInfoPhysic.y
+            end
             local tPointsLine   = tInfoPhysic:getCircleLine()
 
-            local j = 1
-            for i=1, #vertex do
-                local x = tPointsLine[j]
-                local y = tPointsLine[j+1]
-                vertex[i].x = x
-                vertex[i].y = y
-                j = j + 2
+            if vertex then
+                local j = 1
+                for i=1, #vertex do
+                    local x = tPointsLine[j]
+                    local y = tPointsLine[j+1]
+                    vertex[i].x = x
+                    vertex[i].y = y
+                    j = j + 2
+                end
             end
         end
 
@@ -1027,12 +1008,19 @@ function setupPhysics2d(tInfoPhysic)
             end                    
         else
             local vertex        = tInfoPhysic.tShape.vertex
-            vertex[1].x         = tPoints[1]
-            vertex[1].y         = tPoints[2]
-            vertex[2].x         = tPoints[3]
-            vertex[2].y         = tPoints[4]
-            vertex[3].x         = tPoints[5]
-            vertex[3].y         = tPoints[6]
+            if vertex then
+                vertex[1].x = tPoints[1]
+                vertex[1].y = tPoints[2]
+                vertex[2].x = tPoints[3]
+                vertex[2].y = tPoints[4]
+                vertex[3].x = tPoints[5]
+                vertex[3].y = tPoints[6]
+            else
+                tInfoPhysic.tShape.pendingVertices = {
+                    tPoints[1],tPoints[2], tPoints[3],tPoints[4],
+                    tPoints[5],tPoints[6]
+                }
+            end
         end
 
         tLine:set(tPoints,1)
@@ -1114,10 +1102,19 @@ function setupPhysics2d(tInfoPhysic)
             end
         else
             local vertex = tInfoPhysic.tShape.vertex
-            vertex[1].x, vertex[1].y = tInfoPhysic.a.x * scale, tInfoPhysic.a.y * scale
-            vertex[2].x, vertex[2].y = tInfoPhysic.b.x * scale, tInfoPhysic.b.y * scale
-            vertex[3].x, vertex[3].y = tInfoPhysic.c.x * scale, tInfoPhysic.c.y * scale
-            vertex[4].x, vertex[4].y = tInfoPhysic.d.x * scale, tInfoPhysic.d.y * scale
+            if vertex then
+                vertex[1].x, vertex[1].y = tInfoPhysic.a.x * scale, tInfoPhysic.a.y * scale
+                vertex[2].x, vertex[2].y = tInfoPhysic.b.x * scale, tInfoPhysic.b.y * scale
+                vertex[3].x, vertex[3].y = tInfoPhysic.c.x * scale, tInfoPhysic.c.y * scale
+                vertex[4].x, vertex[4].y = tInfoPhysic.d.x * scale, tInfoPhysic.d.y * scale
+            else
+                tInfoPhysic.tShape.pendingVertices = {
+                    tInfoPhysic.a.x * scale,tInfoPhysic.a.y * scale,
+                    tInfoPhysic.b.x * scale,tInfoPhysic.b.y * scale,
+                    tInfoPhysic.c.x * scale,tInfoPhysic.c.y * scale,
+                    tInfoPhysic.d.x * scale,tInfoPhysic.d.y * scale
+                }
+            end
         end
 
         tLine:set(tPoints,1)
@@ -1734,16 +1731,8 @@ function setupPhysics3d(tInfoPhysic)
     syncPhysicsEditorVisibility(tInfoPhysic)
 end
 
--- Dispatches to setupPhysics2d/setupPhysics3d based on the LIVE bIs3d, every call -- previously
--- `setupPhysics` was a plain global variable assigned once, only at mesh/sprite load time
--- (`setupPhysics = setupPhysics2d`/`= setupPhysics3d` in onLoadMesh). Promoting a sprite's
--- physics to Cube/Complex/Sphere (or toggling the manual Camera 2D/3D view) flips `bIs3d` later,
--- mid-session, without ever touching that cached reference -- so every physics entry, including
--- the newly "promoted" one, kept being built by setupPhysics2d as a flat '2dw' preview. The
--- camera3d repositioning had nothing 3D in its render list to actually look at, matching exactly
--- what was reported: "the sprite keeps in 2d and also the physics" (direct user testing). Always
--- dispatching live here removes the whole class of cache-vs-bIs3d-drift bug instead of trying to
--- keep the two in sync at every place bIs3d changes.
+-- Dispatches the legacy physics preview using the presentation context selected by the asset type:
+-- sprites stay in 2dw and meshes stay in 3d.
 function setupPhysics(tInfoPhysic)
     if bIs3d then
         setupPhysics3d(tInfoPhysic)
@@ -1752,16 +1741,27 @@ function setupPhysics(tInfoPhysic)
     end
 end
 
+function discardUnsupportedSpritePhysics()
+    if bIs3d or not tInfoPhysics then return 0 end
+    local removed = 0
+    for i=#tInfoPhysics,1,-1 do
+        local physics = tInfoPhysics[i]
+        if physics.type == 'convex_polyhedron_8' or physics.type == 'complex'
+                or physics.type == 'convex_polyhedron' then
+            if physics.destroy then physics:destroy() end
+            table.remove(tInfoPhysics,i)
+            removed = removed + 1
+        end
+    end
+    return removed
+end
+
 function onLoadMesh()
     local file_name = mbm.openFile(sLastEditorFileName,'*.spt','*.msh')
     if file_name then
         stopPhysicsSimulation()
         tRigPhysics = nil
         tRigPhysicsLoadError = nil
-        if tPhysicsOptions then
-            tPhysicsOptions.bPromoteConfirmPending = false
-            tPhysicsOptions.iPendingPrimitive = nil
-        end
         if tMesh then
             tMesh:destroy()
             tMesh = nil
@@ -1786,10 +1786,6 @@ function onLoadMesh()
             tAABBCenterMarker:destroy()
             tAABBCenterMarker = nil
         end
-        if tSpriteRef3d then
-            tSpriteRef3d:destroy()
-            tSpriteRef3d = nil
-        end
         if file_name:lower():match('%.spt$') then
             tMesh = sprite:new('2dw')
             tHighLightPoint = shape:new('2dw')
@@ -1799,12 +1795,7 @@ function onLoadMesh()
             tAABBCenterMarker:create('circle',15,15,12,false,string.format('tAABBCenterMarker_%d',os.time()))
             tAABBCenterMarker.z = -100
             bIs3d = false
-            -- Distinct from the live bIs3d (which can flip to true for this same object once its
-            -- physics is "promoted" to Cube/Complex/Sphere, see showEditPhysics's Camera toggle
-            -- and the promote-confirm gate) -- this tracks what the file actually is, so the
-            -- toggle only ever shows for a sprite and 3D detection on load only runs for one.
             bSpriteBackedObject = true
-            bSpriteEverWent3d = false
         elseif file_name:lower():match('%.msh$') then
             tMesh = mesh:new('3d')
             tHighLightPoint = shape:new('3d')
@@ -1813,7 +1804,6 @@ function onLoadMesh()
             tAABBCenterMarker:create('circle',15,15,12,false,string.format('tAABBCenterMarker_%d',os.time()))
             bIs3d = true
             bSpriteBackedObject = false
-            bSpriteEverWent3d = false
         end
         tHighLightPoint:setColor(0,1,0)
         tHighLightPoint.visible = false
@@ -1835,24 +1825,12 @@ function onLoadMesh()
             bShowEditPhysics = true
             sLastEditorFileName = file_name
             tInfoPhysics = tMesh:getPhysics()
+            local discardedSpritePhysics = discardUnsupportedSpritePhysics()
+            if discardedSpritePhysics > 0 then
+                tUtil.showMessageWarn('Unsupported 3D physics entries were skipped for this 2D sprite.')
+            end
             loadRigPhysicsSidecar(file_name)
             camera2d:setPos(-150,0)
-
-            -- Auto-detect a promoted sprite on load: the eight-point convex type is an unambiguous signal (2D
-            -- never creates it any other way), unlike type='sphere' which is identical whether it
-            -- came from "Circle" or the promoted "Sphere" button -- a sphere-only promotion can't
-            -- be told apart from an ordinary 2D circle from saved data alone (shapes.h's CUBE/
-            -- SPHERE/CONVEX_POLYHEDRON_8 have no spare field to persist that distinction to disk). Known,
-            -- accepted gap -- the Camera 2D/3D toggle below is the manual fallback for that case.
-            if bSpriteBackedObject and not bIs3d then
-                for i=1, #tInfoPhysics do
-                    if tInfoPhysics[i].type == 'convex_polyhedron_8' or tInfoPhysics[i].type == 'complex' or tInfoPhysics[i].type == 'convex_polyhedron' then
-                        bIs3d = true
-                        bSpriteEverWent3d = true
-                        break
-                    end
-                end
-            end
 
             if bIs3d then
                 -- tMesh:getSize() only returns real dimensions once the mesh has actually loaded
@@ -2413,6 +2391,13 @@ function showEditPhysics()
              and tPhysicsOptions.iIndexPrimitiveType ~= 7 then
         tPhysicsOptions.iIndexPrimitiveType = 1
     end
+    if not bIs3d and tPhysicsOptions.iIndexPrimitiveType ~= 1
+             and tPhysicsOptions.iIndexPrimitiveType ~= 2
+             and tPhysicsOptions.iIndexPrimitiveType ~= 3
+             and tPhysicsOptions.iIndexPrimitiveType ~= 4
+             and tPhysicsOptions.iIndexPrimitiveType ~= 5 then
+        tPhysicsOptions.iIndexPrimitiveType = 1
+    end
 
     local width = 250
     local x_pos, y_pos = 0, 0
@@ -2424,60 +2409,9 @@ function showEditPhysics()
     if is_opened then
         showPhysicsEditorWorktreeShell(function()
 
-        -- Manual view-mode override for a sprite-backed object (direct user request): promoting
-        -- physics to Cube/Complex/Sphere needs the 3D drag tools to actually edit it, and the
-        -- auto-detect-on-load above only catches Complex reliably (Sphere-only promotions can't
-        -- be told apart from an ordinary 2D Circle once saved -- see the comment in onLoadMesh).
-        -- This toggle is the general fallback: force the view either way, same
-        -- camera_2d/camera_3d radio pattern mesh_debug.lua's own camera panel already uses.
-        if bSpriteBackedObject then
-            -- Once this object has EVER been viewed/edited in 3D (bSpriteEverWent3d -- either by
-            -- promoting, or by manually switching here), going back to "2D" and editing it (a GUI
-            -- field -> updatePhysics -> setupPhysics2d) is a real crash, not just a cosmetic gap:
-            -- setupPhysics2d's "reuse the existing tShape" branches assume a 2D quad-shaped
-            -- vertex buffer, but any entry rebuilt by setupPhysics3d (makeBoxShape3d's 36-vertex
-            -- box) has the wrong layout entirely -- confirmed via a headless test ("attempt to
-            -- index a nil value (local 'vertex')" in the 'complex' branch's reuse path). Once
-            -- promoted, there's nothing native-2D left anyway (mutual exclusivity, see the
-            -- promote-confirm gate); once manually viewed in 3D, every entry has already been
-            -- rebuilt via setupPhysics3d below, so going back would hit the exact same mismatch
-            -- even for otherwise-native shapes. Lock the toggle to 3D-only from that point on,
-            -- instead of trying to make setupPhysics2d cope with rebuilding a 3D-built shape.
-            tImGui.Text(tLang.L("camera_panel"))
-            local camMode = bIs3d and 1 or 0
-            tImGui.BeginDisabled(bSpriteEverWent3d)
-            local newCamMode = tImGui.RadioButton(tLang.L('camera_2d') .. '##physicCamMode', camMode, 0)
-            tImGui.EndDisabled()
-            tImGui.SameLine()
-            newCamMode = tImGui.RadioButton(tLang.L('camera_3d') .. '##physicCamMode', newCamMode, 1)
-            if newCamMode ~= camMode then
-                if newCamMode == 1 then
-                    bIs3d = true
-                    bSpriteEverWent3d = true
-                    initCam3dFraming()
-                    -- Existing entries (built by setupPhysics2d back when this sprite first
-                    -- loaded) are NOT touched just by flipping bIs3d -- setupPhysics only runs
-                    -- when something actually calls it. Rebuild every one of them now via the
-                    -- (correctly live-dispatching) setupPhysics, same "rebuild everything" loop
-                    -- onLoadMesh itself already uses right after a fresh load.
-                    for i=1, #tInfoPhysics do
-                        setupPhysics(tInfoPhysics[i])
-                    end
-                    tInfoPhysics:updateCircles()
-                elseif not bSpriteEverWent3d then
-                    bIs3d = false
-                end
-            end
-            tImGui.Separator()
-        end
-
         tImGui.Text(tLang.L("primitive_type"))
         local indexPrimitive = tPhysicsOptions.iIndexPrimitiveType
-        -- 3D objects only ever get Complex+Sphere as creatable primitives (Bullet3D has no usable
-        -- 'triangle' shape -- completeBody's else-if chain simply never builds a body for one --
-        -- and the box2d-only decomposed variants don't apply to a 3D body at all); 2D keeps every
-        -- native option, unchanged from before, plus its own Sphere/Complex pair grouped
-        -- separately at the end (see "promote_physic_to_3d" below).
+        -- The asset type fixes the edit target. The viewport never promotes a sprite into 3D.
         if not bIs3d then
             indexPrimitive       = tImGui.RadioButton(tLang.L("rectangle"), indexPrimitive, 1)
             indexPrimitive       = tImGui.RadioButton(tLang.L("rectangle_triangle"), indexPrimitive, 2)
@@ -2507,20 +2441,8 @@ function showEditPhysics()
                 tImGui.PopItemWidth()
             end
             indexPrimitive       = tImGui.RadioButton(tLang.L("triangle"), indexPrimitive, 5)
-
-            tImGui.Separator()
-            tImGui.TextDisabled(tLang.L("promote_physic_to_3d"))
-            -- A second, explicitly-labeled entry point to the identical type='sphere' data as
-            -- "Circle" above (editor-side only, see req from direct user feedback) -- grouped
-            -- with Complex(Cube) since both are the same pair 3D objects get.
-            indexPrimitive       = tImGui.RadioButton(tLang.L("sphere"), indexPrimitive, 8)
-            indexPrimitive       = tImGui.RadioButton(tLang.L("complex_cube"), indexPrimitive, 6)
         else
-            -- Three real Bullet3D-supported shapes (completeBody's else-if chain: lsCube first,
-            -- lsSphere, then lsCubeComplex -- confirmed all three actually build a body). "Cube"
-            -- (simple axis-aligned box, width/height/depth, type='cube' -- shapes.h's CUBE struct)
-            -- is distinct from the 8-point convex polyhedron (free 8-point hull) -- moving
-            -- one corner of the latter makes it no longer a cube; "Cube" always stays a rigid box.
+            -- 3D legacy physics supports cube, sphere and convex polyhedron.
             indexPrimitive       = tImGui.RadioButton(tLang.L("cube"), indexPrimitive, 1)
             indexPrimitive       = tImGui.RadioButton(tLang.L("complex_cube"), indexPrimitive, 6)
             indexPrimitive       = tImGui.RadioButton(tLang.L("convex_polyhedron"), indexPrimitive, 7)
@@ -2560,16 +2482,10 @@ function showEditPhysics()
                 tImGui.AddRect(p_min, p_max, color, rounding, rounding_corners, thickness)
                 tImGui.AddLine(p_min,p_max,color,thickness)
             end
-        elseif indexPrimitive == 3 or indexPrimitive == 8 then
+        elseif indexPrimitive == 3 then
             local center        = {x=winPos.x + 100,y=winPos.y + 25 + 7.5}
             local radius        = 25
             tImGui.AddCircle(center, radius, color, 18, thickness)
-            if indexPrimitive == 8 then
-                -- distinguish the 2D "Sphere" entry point from plain "Circle" with a latitude line
-                local p1 = {x = center.x - radius, y = center.y}
-                local p2 = {x = center.x + radius, y = center.y}
-                tImGui.AddLine(p1, p2, color, thickness * 0.5)
-            end
         elseif indexPrimitive == 4 then
             local center        = {x=winPos.x + 100,y=winPos.y + 25 + 7.5}
             local radius        = 25
@@ -2605,71 +2521,7 @@ function showEditPhysics()
         tImGui.SetCursorScreenPos(winPos)
         
         if tImGui.Button(tLang.L("add_physic_btn"), tSizeBtn) then
-            -- Complex(6)/2D-Sphere(8) are the "promote physics to 3D" pair (see
-            -- promote_physic_to_3d above); every other 2D primitive is native-2D (Box2D-only).
-            -- Circle(3) and 2D-Sphere(8) produce the exact same type='sphere' data with no field
-            -- to tell them apart later, so mixing native-2D and promoted-3D shapes on one object
-            -- would make that data genuinely ambiguous -- gate it with a confirm instead of
-            -- allowing it silently (direct user request).
-            local bWantsPromoted = (indexPrimitive == 6 or indexPrimitive == 7 or indexPrimitive == 8)
-            local bConflict = false
-            if not bIs3d then
-                for i=1, #tInfoPhysics do
-                    if (tInfoPhysics[i].promoted3d == true) ~= bWantsPromoted then
-                        bConflict = true
-                        break
-                    end
-                end
-            end
-            if bConflict then
-                tPhysicsOptions.bPromoteConfirmPending = true
-                tPhysicsOptions.iPendingPrimitive = indexPrimitive
-            else
-                -- Flip the view BEFORE creating the shape, not after -- setupPhysics (the live
-                -- bIs3d-dispatch wrapper) is what createPhysicsPrimitive's addPhysics/updatePhysics
-                -- call ends up invoking; doing this the other way around built the "promoted"
-                -- entry as a flat 2D preview anyway, since bIs3d was still false at creation time.
-                if bWantsPromoted and bSpriteBackedObject and not bIs3d then
-                    bIs3d = true
-                    bSpriteEverWent3d = true
-                    initCam3dFraming()
-                end
-                createPhysicsPrimitive(indexPrimitive)
-            end
-        end
-
-        if tPhysicsOptions.bPromoteConfirmPending then
-            local bWantsPromoted = (tPhysicsOptions.iPendingPrimitive == 6 or tPhysicsOptions.iPendingPrimitive == 7 or tPhysicsOptions.iPendingPrimitive == 8)
-            tImGui.PushStyleColor('ImGuiCol_Text', {r = 1, g = 0.6, b = 0.2, a = 1})
-            tImGui.TextWrapped(tLang.L(bWantsPromoted and "physics_promote_confirm" or "physics_demote_confirm"))
-            tImGui.PopStyleColor()
-            if tImGui.Button(tLang.L("ok") .. "##physicsPromoteConfirmOk") then
-                for i = #tInfoPhysics, 1, -1 do
-                    local isPromoted = tInfoPhysics[i].promoted3d == true
-                    if isPromoted ~= bWantsPromoted then
-                        if tInfoPhysics[i].destroy then tInfoPhysics[i]:destroy() end
-                        table.remove(tInfoPhysics, i)
-                    end
-                end
-                tInfoPhysics.iIndexSelected = 0
-                tInfoPhysics:updateCircles()
-                -- Flip the view BEFORE creating the shape -- see the matching comment in the
-                -- direct-add path above; setupPhysics dispatches on the LIVE bIs3d at creation
-                -- time, so flipping afterward built the entry as a flat 2D preview regardless.
-                if bWantsPromoted and bSpriteBackedObject and not bIs3d then
-                    bIs3d = true
-                    bSpriteEverWent3d = true
-                    initCam3dFraming()
-                end
-                createPhysicsPrimitive(tPhysicsOptions.iPendingPrimitive)
-                tPhysicsOptions.bPromoteConfirmPending = false
-                tPhysicsOptions.iPendingPrimitive = nil
-            end
-            tImGui.SameLine()
-            if tImGui.Button(tLang.L("cancel") .. "##physicsPromoteConfirmCancel") then
-                tPhysicsOptions.bPromoteConfirmPending = false
-                tPhysicsOptions.iPendingPrimitive = nil
-            end
+            createPhysicsPrimitive(indexPrimitive)
         end
 
         tImGui.Separator()
@@ -3537,7 +3389,7 @@ function createPhysicsPrimitive(indexPrimitive)
     -- (nothing to compute a center from) or one that's genuinely centered on its own pivot already.
     local cx, cy, cz = tMesh:getAABBCenter(true)
     local tInfoPhysicsInner = {x = cx or 0, y = cy or 0, z = cz or 0}
-    if indexPrimitive == 1 then --cube (2D "Rectangle" entry point, or 3D "Cube")
+    if indexPrimitive == 1 then --rectangle in 2D, cube in 3D
         tInfoPhysicsInner.type = 'cube'
         tInfoPhysicsInner.width  = width
         tInfoPhysicsInner.height = height
@@ -3566,12 +3418,9 @@ function createPhysicsPrimitive(indexPrimitive)
         end
         tInfoPhysicsInner = nil
 
-    elseif indexPrimitive == 3 or indexPrimitive == 8 then --sphere (3 = 2D "Circle" entry point, 8 = 2D "Sphere" entry point, identical data)
+    elseif indexPrimitive == 3 then --circle in 2D, sphere in 3D
         tInfoPhysicsInner.type = 'sphere'
         tInfoPhysicsInner.ray  = width * 0.5
-        if indexPrimitive == 8 then
-            tInfoPhysicsInner.promoted3d = true
-        end
     elseif indexPrimitive == 4 then --Triangle/Circle
         local index      = 1
         local degree     = math.rad(360) / tPhysicsOptions.iPrimitivesCircle;
@@ -3603,14 +3452,12 @@ function createPhysicsPrimitive(indexPrimitive)
     elseif indexPrimitive == 6 then --complex (single 8-point box)
         local corners = boxCorners(width * 0.5, height * 0.5, depth * 0.5)
         tInfoPhysicsInner.type = 'convex_polyhedron_8'
-        tInfoPhysicsInner.promoted3d = true
         for i,l in ipairs(BOX_LETTERS) do
             tInfoPhysicsInner[l] = {x=corners[i].x, y=corners[i].y, z=corners[i].z}
         end
     elseif indexPrimitive == 7 then --variable-vertex convex polyhedron
         local corners = boxCorners(width * 0.5, height * 0.5, depth * 0.5)
         tInfoPhysicsInner.type = 'convex_polyhedron'
-        tInfoPhysicsInner.promoted3d = true
         tInfoPhysicsInner.points = {}
         local pointCount = math.max(4, math.min(100, tPhysicsOptions.iConvexPolyhedronPoints or 8))
         if pointCount == 4 then
