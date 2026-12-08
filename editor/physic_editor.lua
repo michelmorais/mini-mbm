@@ -887,7 +887,7 @@ function startRigPhysicsSimulation()
                 else proxy:setColor(0.2,0.8,1,0.35) end
             end,
         }))
-    tRigPhysicsRuntime:setFacing(initialFacing)
+    tRigPhysicsRuntime:setFacing(initialFacing, rigSimulationFacingVisualY(initialFacingMode))
     initRigCameraProjection(effectiveProjection)
     return true
 end
@@ -914,7 +914,7 @@ function setRigSimulationFacing(facingMode)
     tRigSimulation.facing = facing
     tRigSimulation.facingMode = facingMode
     if tRigPhysicsRuntime and tRigPhysicsRuntime.setFacing then
-        tRigPhysicsRuntime:setFacing(facing)
+        tRigPhysicsRuntime:setFacing(facing, rigSimulationFacingVisualY(facingMode))
     end
     local angle = tMesh:getAngle() or {}
     local visualY = rigSimulationFacingVisualY(facingMode)

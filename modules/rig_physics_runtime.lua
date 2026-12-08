@@ -104,8 +104,24 @@ local function shapeAngle(shape, axisAngle)
     return axisAngle
 end
 
-local function mirrorAngleX(angle)
-    return math.atan(math.sin(angle), -math.cos(angle))
+local function facingPoint(runtime, point)
+    local objectScale = type(runtime.mesh.getScale) == 'function'
+        and runtime.mesh:getScale() or nil
+    local scaled = {
+        x=point.x * (objectScale and objectScale.x or 1),
+        y=point.y * (objectScale and objectScale.y or 1),
+        z=point.z * (objectScale and objectScale.z or 1),
+    }
+    if runtime.facingAngleY ~= nil then
+        local sine, cosine = math.sin(runtime.facingAngleY), math.cos(runtime.facingAngleY)
+        return {
+            x=scaled.x*cosine + scaled.z*sine,
+            y=scaled.y,
+            z=-scaled.x*sine + scaled.z*cosine,
+        }
+    end
+    scaled.x = scaled.x * (runtime.facing or 1)
+    return scaled
 end
 
 local function worldPoint(runtime, point)
@@ -117,15 +133,12 @@ local function worldPoint(runtime, point)
         y=currentPosition.y - initialPosition.y,
         z=currentPosition.z - initialPosition.z,
     }
-    local objectScale = vector(runtime.mesh:getScale())
     local angle = vector(runtime.mesh:getAngle())
-    local scaled = {x=point.x*objectScale.x, y=point.y*objectScale.y, z=point.z*objectScale.z}
-    scaled.x = scaled.x * (runtime.facing or 1)
     local sine, cosine = math.sin(angle.z), math.cos(angle.z)
     return {
-        x=initialPosition.x + deltaPosition.x + scaled.x*cosine - scaled.y*sine,
-        y=initialPosition.y + deltaPosition.y + scaled.x*sine + scaled.y*cosine,
-        z=initialPosition.z + deltaPosition.z + scaled.z,
+        x=initialPosition.x + deltaPosition.x + point.x*cosine - point.y*sine,
+        y=initialPosition.y + deltaPosition.y + point.x*sine + point.y*cosine,
+        z=initialPosition.z + deltaPosition.z + point.z,
     }
 end
 
@@ -360,8 +373,8 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
     local offset = vector(definition.offset)
     start = add(start.position, matrixVector(start.matrix, offset))
     finish = add(finish.position, matrixVector(finish.matrix, offset))
-    local startProjected = vector(start)
-    local finishProjected = vector(finish)
+    local startProjected = facingPoint(runtime, start)
+    local finishProjected = facingPoint(runtime, finish)
     local dimensions = definition.dimensions or {}
     local state = {
         id=definition.id,
@@ -390,7 +403,6 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
         or targetAxisAngleZ({matrix=startTransform.matrix,
             tailOffset=definition.target and definition.target.tailOffset})
     state.angle = shapeAngle(definition.shape, axisAngle) + quaternionAngleZ(definition.rotation)
-    if (runtime.facing or 1) < 0 then state.angle = mirrorAngleX(state.angle) end
     local meshAngle = type(runtime.mesh.getAngle) == 'function'
         and vector(runtime.mesh:getAngle()) or vector(nil)
     state.angle = state.angle + meshAngle.z
@@ -451,6 +463,7 @@ function M.new(mesh, rig, backend)
         backend=backend,
         initialMeshPosition=initialMeshPosition,
         facing=1,
+        facingAngleY=nil,
         handles={},
         states={},
         definitions={},
@@ -541,8 +554,9 @@ function M.new(mesh, rig, backend)
         self.dirty = true
     end
 
-    function runtime:setFacing(value)
+    function runtime:setFacing(value, angleY)
         self.facing = tonumber(value) and tonumber(value) < 0 and -1 or 1
+        self.facingAngleY = tonumber(angleY)
         self.dirty = true
     end
 

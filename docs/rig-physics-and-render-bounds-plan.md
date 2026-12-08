@@ -625,12 +625,13 @@ fixture Box2D. A transformação física suportada é composta por:
   relativa dos bones não é uma condição de rejeição.
 
 A rotação visual `Y` usada pelo personagem do Titan para olhar para a esquerda ou para a direita
-não é convertida em uma nova largura ou profundidade da fixture Box2D. Os estados `left`, `right`,
-`front` e `back` controlam a apresentação e o espelhamento 2D, mas não alteram o contrato de
-projeção. Portanto, `globalMatrix[15]`, `tailOffset.z`, `offset.z` e `dimensions.z` podem conter
-valores arbitrários sem tornar o rig incompatível. `dimensions.z` continua disponível para uma
-simulação 3D, mas é ignorada pela fixture Box2D; a largura e a altura 2D usam `dimensions.x` e
-`dimensions.y`.
+é aplicada aos endpoints 3D resolvidos antes da projeção. Assim, a posição do collider acompanha a
+mesh quando ela muda de `front` para `left`, `right` ou `back`, mas o Box2D continua restrito ao
+plano XY e descarta o Z depois dessa transformação. A rotação Y não cria uma nova profundidade nem
+altera silenciosamente as dimensões da fixture Box2D. Portanto, `globalMatrix[15]`,
+`tailOffset.z` e `offset.z` podem conter valores arbitrários sem tornar o rig incompatível.
+`dimensions.z` continua disponível para uma simulação 3D, mas é ignorada pela fixture Box2D; a
+largura e a altura 2D usam `dimensions.x` e `dimensions.y`.
 
 O editor deve rejeitar somente dados que não possam ser materializados no contrato direto XY,
 como shapes não suportados, targets inexistentes ou rotações locais incompatíveis. A validação não
@@ -765,7 +766,7 @@ uma capacidade que o usuário espera encontrar.
 - [x] selecionar e arrastar shapes temporários com mouse joint no plano projetado;
 - [x] selecionar e arrastar a personagem na view 3D, aplicando sua posição diferencial ao runtime;
 - [x] restaurar a posição inicial temporária da mesh ao parar, resetar ou sair da simulação;
-- [x] definir a política de rotação: `Z` físico, `left/right` como espelhamento X e `X/Y` fora do Box2D;
+- [x] definir a política de rotação: `Z` físico, `Y` transforma endpoints antes da projeção XY e `X`/`Y` do Box2D permanecem no plano direto;
 - [x] validar a projeção direta XY sem rejeitar profundidade Z ou `dimensions.z`;
 - [x] distinguir explicitamente os modos `front`, `left`, `right` e `back` no editor;
 - [x] validar novamente toda troca de orientação durante a simulação antes de aplicá-la;

@@ -261,6 +261,39 @@ assert(singleBoneState and math.abs(singleBoneState.physicsPosition.x - 120) < 0
     math.abs(singleBoneState.physicsPosition.y + 42) < 0.00001)
 singleBoneRuntime:destroy()
 
+local facingMeshAngle = {x=0, y=0, z=0}
+local facingMesh = {
+    getSkeletalAnimationPose=function() return {
+        {boneId=1, globalMatrix=matrix(10, 20, 2)},
+        {boneId=2, globalMatrix=matrix(14, 20, 2)},
+    } end,
+    getSkeletalAnimationTime=function() return 0 end,
+    getSkeletalAnimationAbsoluteLayerTime=function() return 0 end,
+    getTotalArticulatedParts=function() return 0 end,
+    getSkeletalSocketReport=function() return {} end,
+    getPos=function() return {x=0, y=0, z=0} end,
+    getScale=function() return {x=1, y=1, z=1} end,
+    getAngle=function() return facingMeshAngle end,
+}
+local facingRig = {colliders={{id='facing-arm', target={kind='bone', id=1},
+    targetEnd={kind='bone', id=2}, shape='cube', dimensions={x=4, y=2, z=1},
+    offset={x=0, y=0, z=0}, rotation={x=0, y=0, z=0, w=1}, scale={x=1, y=1, z=1}}}}
+local facingRuntime = runtimeModule.new(facingMesh, facingRig)
+assert(facingRuntime:update())
+local facingState = facingRuntime:getState('facing-arm')
+assert(facingState and math.abs(facingState.center.x - 12) < 0.00001)
+facingMeshAngle.y = -math.pi * 0.5
+facingRuntime:setFacing(-1, facingMeshAngle.y)
+assert(facingRuntime:update())
+facingState = facingRuntime:getState('facing-arm')
+assert(facingState and math.abs(facingState.center.x + 2) < 0.00001)
+facingMeshAngle.y = math.pi * 0.5
+facingRuntime:setFacing(1, facingMeshAngle.y)
+assert(facingRuntime:update())
+facingState = facingRuntime:getState('facing-arm')
+assert(facingState and math.abs(facingState.center.x - 2) < 0.00001)
+facingRuntime:destroy()
+
 local function benchmarkRigPhysicsRuntime()
     local characterCount = 16
     local boneCount = 32
