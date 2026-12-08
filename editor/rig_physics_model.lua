@@ -106,6 +106,7 @@ function M.new()
     return {
         schema = M.SCHEMA,
         version = M.VERSION,
+        projection = 'xy',
         nextColliderId = 1,
         colliders = {},
     }
@@ -119,7 +120,7 @@ function M.newCollider(rig, definition)
     if collider.id == nil then collider.id = nextColliderId(rig) end
     assert(type(collider.id) == 'string' and collider.id ~= '', 'rig_physics_invalid_collider_id')
     if collider.enabled == nil then collider.enabled = true end
-    if collider.projection == nil then collider.projection = 'none' end
+    if collider.projection == nil then collider.projection = rig.projection or 'xy' end
     if collider.motion == nil then collider.motion = 'follow_pose' end
     if collider.sensor == nil then collider.sensor = true end
     if collider.offset == nil then collider.offset = {x = 0, y = 0, z = 0} end
@@ -231,6 +232,7 @@ function M.serialize(rig)
         'return {',
         string.format('    schema=%q,', M.SCHEMA),
         string.format('    version=%d,', M.VERSION),
+        string.format('    projection=%q,', rig.projection or 'xy'),
         string.format('    nextColliderId=%d,', rig.nextColliderId),
         '    colliders={',
     }
@@ -273,9 +275,23 @@ function M.validate(rig)
     assert(type(rig) == 'table', 'rig_physics_invalid_rig')
     assert(rig.schema == M.SCHEMA, 'rig_physics_invalid_schema')
     assert(rig.version == M.VERSION, 'rig_physics_unsupported_version')
+    assert(type(rig.colliders) == 'table', 'rig_physics_invalid_colliders')
+    if rig.projection == nil then
+        local inferred
+        local mixed = false
+        for _, collider in ipairs(rig.colliders or {}) do
+            local candidate = collider.projection
+            if candidate == 'xy' or candidate == 'xz' or candidate == 'zy' then
+                if inferred and inferred ~= candidate then mixed = true end
+                if not inferred then inferred = candidate end
+            end
+        end
+        rig.projection = not mixed and (inferred or 'xy') or 'xy'
+    end
+    assert(rig.projection == 'xy' or rig.projection == 'xz' or rig.projection == 'zy',
+        'rig_physics_invalid_projection')
     assert(type(rig.nextColliderId) == 'number' and math.tointeger(rig.nextColliderId) and
         rig.nextColliderId > 0, 'rig_physics_invalid_next_id')
-    assert(type(rig.colliders) == 'table', 'rig_physics_invalid_colliders')
     local ids = {}
     for _, collider in ipairs(rig.colliders) do
         M.validateCollider(collider)

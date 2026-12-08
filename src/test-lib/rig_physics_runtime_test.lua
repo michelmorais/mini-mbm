@@ -160,8 +160,13 @@ local zyRig = {colliders={{id='zy-runtime', target={kind='bone', id=1}, targetEn
 local zyRuntime = runtimeModule.new(zyMesh, zyRig)
 assert(zyRuntime:update())
 local resolvedZy = zyRuntime:getState('zy-runtime')
-assert(resolvedZy and math.abs(resolvedZy.position.x - 7) < 0.00001 and
-    math.abs(resolvedZy.position.y - 6) < 0.00001 and math.abs(resolvedZy.position.z) < 0.00001 and
+assert(resolvedZy and math.abs(resolvedZy.position.x) < 0.00001 and
+    math.abs(resolvedZy.position.y - 6) < 0.00001 and math.abs(resolvedZy.position.z - 7) < 0.00001 and
+    math.abs(resolvedZy.physicsPosition.x - 7) < 0.00001 and
+    math.abs(resolvedZy.physicsPosition.y - 6) < 0.00001 and
+    math.abs(resolvedZy.renderRotation.x) < 0.00001 and
+    math.abs(resolvedZy.renderRotation.y + math.pi * 0.5) < 0.00001 and
+    math.abs(resolvedZy.renderRotation.z - math.pi * 0.25) < 0.00001 and
     math.abs(resolvedZy.angle - math.pi * 0.25) < 0.00001)
 zyRuntime:destroy()
 

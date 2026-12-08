@@ -4,6 +4,8 @@ Status: **bounds de renderização, editor de rig physics, runtime neutro e adap
 
 O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral e carrega/grava o sidecar `.rigphysics.lua`. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua). O [`physic_editor.lua`](../editor/physic_editor.lua) oferece uma prévia Box2D para meshes esqueléticas: carrega um clip, usa as projeções autorais do sidecar ou aplica XY/XZ/ZY apenas à simulação.
 
+No editor esquelético, a projeção 2D de Rig Physics é uma propriedade global do rig, persistida no campo raiz `projection` do sidecar. Todos os colliders autorados recebem essa mesma projeção; a duplicação do campo em cada collider é mantida apenas para compatibilidade do runtime e de sidecars existentes. Ao abrir um sidecar antigo sem projeção raiz, o editor infere uma projeção única quando possível e normaliza colliders mistos para XY, deixando o documento sujo para que a correção possa ser salva explicitamente.
+
 ## 1. Decisão principal
 
 Separar três conceitos que hoje compartilham `INFO_PHYSICS`:
@@ -382,6 +384,8 @@ Decisões registradas:
 - a v1 suporta sensores, corpos cinemáticos e corpos dinâmicos; ragdoll permanece separado;
 - `dynamic` é solver-owned depois da pose inicial e não recebe `setTransform` contínuo da animação;
 - a projeção 2D é configurável entre XY, XZ e ZY;
+- a projeção 2D de um rig é única durante a autoria; todos os colliders do sidecar usam a mesma escolha;
+- sidecars antigos sem projeção raiz são normalizados no editor sem exigir conversão do MSH;
 - um collider pode ter um alvo ou dois endpoints;
 - o culling por bounds de renderização foi validado manualmente;
 - o sidecar Lua continua sendo a persistência provisória do `PHYSICS_RIG` até que o contrato MSH seja congelado.
@@ -578,9 +582,15 @@ objetos `3d`. O Box2D continua sendo um solver 2D e recebe apenas as coordenadas
 O mapeamento é `XY -> (x,y)`, `XZ -> (x,z)` e `ZY -> (z,y)`. A coordenada normal ao plano é
 mantida somente para a apresentação 3D, no plano que passa pelo transform da mesh.
 
-`Configured` usa a projeção persistida no sidecar e não altera o arquivo. Se os colliders ativos
-usarem planos diferentes, a simulação configurada deve ser recusada e o usuário deve escolher uma
-projeção global. O padrão de autoria e fallback é `XY`.
+O chão procedural e os previews preenchidos são faces 3D de dupla face, orientadas para o plano
+selecionado. A rotação 2D ocorre em torno da normal desse plano; ela não pode ser somada à rotação
+usada para inclinar a face de XY para XZ ou ZY, pois isso faria o collider sair do plano durante a
+simulação.
+
+`Configured` usa a projeção global persistida no sidecar e não altera o arquivo. Se um sidecar
+externo ainda contiver colliders ativos em planos diferentes, a simulação configurada deve ser
+recusada; a correção deve ser feita no editor esquelético, escolhendo uma única projeção global. O
+padrão de autoria e fallback é `XY`.
 
 O WorkTree deve distinguir `sensor`, `kinematic` e `dynamic`. O caminho `dynamic` da v1 deve
 receber a pose inicial e transferir a autoridade ao solver; ele não pode continuar recebendo
@@ -693,6 +703,9 @@ uma capacidade que o usuário espera encontrar.
 - [x] alinhar a câmera 3D automaticamente ao plano XY, XZ ou ZY;
 - [x] derivar o chão procedural dos bounds projetados, sem carregar mesh externa;
 - [x] rejeitar `Configured` quando colliders ativos usam planos diferentes na mesma simulação;
+- [x] mover `2D Projection` para a área global de Rig Physics e aplicar a escolha a todos os colliders;
+- [x] normalizar sidecars antigos para uma projeção global sem descartar a leitura de arquivos existentes;
+- [x] desenhar chão e colliders como faces preenchidas, dupla face e orientadas em XY, XZ ou ZY;
 - [x] oferecer retângulo, círculo e triângulo temporários com dimensões editáveis;
 - [x] permitir adicionar no centro por botão e no plano projetado por clique direito;
 - [x] confirmar a criação no `onTouchUp` e cancelar quando o gesto moveu a câmera;

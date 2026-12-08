@@ -57,9 +57,14 @@ end
 local function renderRotation(projection, angle)
     angle = angle or 0
     if projection == 'xz' then
-        return {x=math.pi * 0.5 + angle, y=0, z=0}
+        -- The plane is first turned from XY into XZ around X. The collider angle
+        -- then remains an in-plane Z rotation; adding it to X would tilt the
+        -- plane away from XZ as the body rotates.
+        return {x=math.pi * 0.5, y=0, z=angle}
     elseif projection == 'zy' then
-        return {x=-angle, y=-math.pi * 0.5, z=0}
+        -- The same convention for ZY: Y aligns the local XY face with ZY and Z
+        -- carries the 2D angle without changing the selected plane.
+        return {x=0, y=-math.pi * 0.5, z=angle}
     end
     return {x=0, y=0, z=angle}
 end
