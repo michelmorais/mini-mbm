@@ -648,10 +648,10 @@ uma capacidade que o usuário espera encontrar.
 
 #### Fase 6C - WorkTree `Render Bounds`
 
-- [ ] extrair o editor de AABB para o WorkTree próprio;
-- [ ] mostrar min/max, centro, extensão, origem e validade;
-- [ ] conectar reset, invalidação e preview ao contrato existente de bounds;
-- [ ] manter `Recalculate render bounds on save` explícito e sempre verdadeiro neste WorkTree;
+- [x] extrair o editor de AABB para o WorkTree próprio;
+- [x] mostrar min/max, centro, extensão, origem e validade;
+- [x] conectar reset/derivação da geometria e preview ao contrato existente de bounds;
+- [x] manter `Recalculate render bounds on save` explícito e sempre verdadeiro neste WorkTree;
 - [ ] executar regressão de frustum com mesh pivotada fora do centro, incluindo o caso de `y=0`.
 
 #### Fase 6D - WorkTree `Box2D Simulation`

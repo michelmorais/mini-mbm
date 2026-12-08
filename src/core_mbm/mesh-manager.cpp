@@ -2211,6 +2211,36 @@ namespace mbm
         return impl->infoPhysics;
     }
 
+    bool MESH_MBM_DEBUG::getRenderBounds(VEC3 &localMin, VEC3 &localMax) const noexcept
+    {
+        if (!impl->hasRenderBounds)
+            return false;
+        localMin = impl->renderBoundsMin;
+        localMax = impl->renderBoundsMax;
+        return true;
+    }
+
+    bool MESH_MBM_DEBUG::setRenderBounds(const VEC3 &localMin, const VEC3 &localMax) noexcept
+    {
+        if (!std::isfinite(localMin.x) || !std::isfinite(localMin.y) || !std::isfinite(localMin.z) ||
+            !std::isfinite(localMax.x) || !std::isfinite(localMax.y) || !std::isfinite(localMax.z) ||
+            localMin.x > localMax.x || localMin.y > localMax.y || localMin.z > localMax.z)
+            return false;
+        impl->renderBoundsMin = localMin;
+        impl->renderBoundsMax = localMax;
+        impl->hasRenderBounds = true;
+        impl->renderBoundsExplicit = true;
+        return true;
+    }
+
+    void MESH_MBM_DEBUG::clearRenderBounds() noexcept
+    {
+        impl->renderBoundsMin = VEC3(0, 0, 0);
+        impl->renderBoundsMax = VEC3(0, 0, 0);
+        impl->hasRenderBounds = false;
+        impl->renderBoundsExplicit = false;
+    }
+
     int MESH_MBM_DEBUG::getFileVersion() const noexcept
     {
         return impl->formatVersion;
@@ -4694,9 +4724,11 @@ namespace mbm
         VEC3 renderBoundsMin = impl->renderBoundsMin;
         VEC3 renderBoundsMax = impl->renderBoundsMax;
         bool hasRenderBounds = preserveRenderBounds && impl->hasRenderBounds;
+        const bool preserveExplicitRenderBounds = hasRenderBounds && impl->renderBoundsExplicit;
         const bool hasAnimatedCanonicalAsset = impl->canonicalSkeleton.skeletonId != 0 &&
             impl->canonicalWeights.skeletonId != 0 && !impl->canonicalAnimations.clips.empty();
-        if (calculateRenderBounds || (!hasRenderBounds && !hasAnimatedCanonicalAsset))
+        if ((calculateRenderBounds && !preserveExplicitRenderBounds) ||
+            (!hasRenderBounds && !hasAnimatedCanonicalAsset))
         {
             if (calculateRenderBounds && impl->canonicalSkeleton.skeletonId != 0 &&
                 impl->canonicalWeights.skeletonId != 0 &&
@@ -11288,6 +11320,7 @@ namespace mbm
         impl->renderBoundsMin = VEC3(0, 0, 0);
         impl->renderBoundsMax = VEC3(0, 0, 0);
         impl->hasRenderBounds = false;
+        impl->renderBoundsExplicit = false;
         this->impl->infoAnimation.release();
         impl->autoplayAnimation = util::AUTOPLAY_ANIMATION_V11();
         impl->articulatedParts.clear();

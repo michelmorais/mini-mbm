@@ -100,7 +100,7 @@ end
 function physicsEditorWorktreeDefinitions()
     return {
         {key='legacy_physics', label='Physics Edit', capability='legacy_physics', ready=true},
-        {key='render_bounds', label='Render Bounds', capability='render_bounds', ready=false},
+        {key='render_bounds', label='Render Bounds', capability='render_bounds', ready=true},
         {key='box2d_simulation', label='Box2D Simulation', capability='box2d_simulation', ready=false},
         {key='box2d_rig_2_5d', label='Box2D Rig 2.5D', capability='box2d_rig_2_5d', ready=false},
         {key='bullet3d_simulation', label='Bullet3D Simulation', capability='bullet3d_simulation', ready=false},
@@ -138,15 +138,19 @@ function setPhysicsEditorWorktree(key)
         end
     end
     if not selected or not physicsEditorWorktreeEnabled(selected) then return false end
+    if key == 'render_bounds' and not loadRenderBoundsEditor() then return false end
     if state.activeWorktree == key then return true end
 
     if tPhysicSimulate or tRigPhysicsRuntime then
         stopPhysicsSimulation()
     end
     setPhysicsEditorVisualVisibility(false)
+    if tRenderBoundsVisual then tRenderBoundsVisual.visible = false end
     state.activeWorktree = key
     if key == 'legacy_physics' then
         setPhysicsEditorVisualVisibility(true)
+    elseif key == 'render_bounds' then
+        updateRenderBoundsVisual()
     end
     return true
 end
@@ -169,6 +173,8 @@ function showPhysicsEditorWorktreeShell(content)
             if selected then
                 if definition.key == 'legacy_physics' and content then
                     content()
+                elseif definition.key == 'render_bounds' then
+                    showRenderBoundsWorktree()
                 else
                     tImGui.TextDisabled('This Worktree is not implemented in the current milestone.')
                 end
@@ -206,6 +212,13 @@ function onInitScene()
     bUseSolidColorBackGround = true
     tMesh                = nil
     tInfoPhysics         = nil
+    tRenderBoundsDebug   = nil
+    tRenderBounds        = nil
+    tRenderBoundsPath    = nil
+    tRenderBoundsDirty   = false
+    tRenderBoundsGeometry = nil
+    tRenderBoundsSource  = nil
+    tRenderBoundsVisual  = nil
     bShowEditPhysics     = false
     bIs3d                = false
     bSpriteBackedObject  = false
@@ -462,6 +475,10 @@ end
 
 
 function onSaveMesh()
+    if ensurePhysicsEditorState().activeWorktree == 'render_bounds' then
+        saveRenderBoundsMesh()
+        return
+    end
     if tInfoPhysics then
         if #tInfoPhysics > 0 then
             local tMeshDebug = meshDebug:new()
@@ -655,6 +672,192 @@ function onRender(tShape, vertex, uv, index_read_only)
     end
     vertex = tShape.vertex
     return vertex,uv
+end
+
+function computeRenderBoundsFromGeometry(meshD)
+    local minX, minY, minZ = math.huge, math.huge, math.huge
+    local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
+    local total = 0
+    local totalFrames = tonumber(meshD:getTotalFrame()) or 0
+    for frame=1,totalFrames do
+        local totalSubsets = tonumber(meshD:getTotalSubset(frame)) or 0
+        for subset=1,totalSubsets do
+            local totalVertices = tonumber(meshD:getTotalVertex(frame,subset)) or 0
+            for vertex=1,totalVertices do
+                local point = meshD:getVertex(frame,subset,vertex)
+                if point then
+                    local z = point.z or 0
+                    minX, minY, minZ = math.min(minX,point.x), math.min(minY,point.y), math.min(minZ,z)
+                    maxX, maxY, maxZ = math.max(maxX,point.x), math.max(maxY,point.y), math.max(maxZ,z)
+                    total = total + 1
+                end
+            end
+        end
+    end
+    if total == 0 then return nil end
+    return {minX=minX,minY=minY,minZ=minZ,maxX=maxX,maxY=maxY,maxZ=maxZ}
+end
+
+function destroyRenderBoundsVisual()
+    if tRenderBoundsVisual then
+        tRenderBoundsVisual:destroy()
+        tRenderBoundsVisual = nil
+    end
+end
+
+function renderBoundsPoints(bounds)
+    if bIs3d then
+        local p = {
+            {bounds.minX,bounds.minY,bounds.minZ}, {bounds.maxX,bounds.minY,bounds.minZ},
+            {bounds.maxX,bounds.maxY,bounds.minZ}, {bounds.minX,bounds.maxY,bounds.minZ},
+            {bounds.minX,bounds.minY,bounds.maxZ}, {bounds.maxX,bounds.minY,bounds.maxZ},
+            {bounds.maxX,bounds.maxY,bounds.maxZ}, {bounds.minX,bounds.maxY,bounds.maxZ},
+        }
+        local edges = {1,2,2,3,3,4,4,1,5,6,6,7,7,8,8,5,1,5,2,6,3,7,4,8}
+        local points = {}
+        for _,index in ipairs(edges) do
+            points[#points+1] = p[index][1]
+            points[#points+1] = p[index][2]
+            points[#points+1] = p[index][3]
+        end
+        return points
+    end
+    return {bounds.minX,bounds.minY,bounds.maxX,bounds.minY,
+            bounds.maxX,bounds.maxY,bounds.minX,bounds.maxY,bounds.minX,bounds.minY}
+end
+
+function updateRenderBoundsVisual()
+    if not tRenderBounds then
+        destroyRenderBoundsVisual()
+        return
+    end
+    local mode = bIs3d and '3d' or '2dw'
+    if tRenderBoundsVisual and tRenderBoundsVisualMode ~= mode then
+        destroyRenderBoundsVisual()
+    end
+    if not tRenderBoundsVisual then
+        tRenderBoundsVisual = line:new(mode,0,0,0)
+        tRenderBoundsVisual:add(renderBoundsPoints(tRenderBounds))
+        tRenderBoundsVisual:setColor(1,0.75,0.1,0.9)
+        tRenderBoundsVisual.alwaysOnTop = true
+        tRenderBoundsVisualMode = mode
+    else
+        tRenderBoundsVisual:set(renderBoundsPoints(tRenderBounds),1)
+    end
+    tRenderBoundsVisual.visible = ensurePhysicsEditorState().activeWorktree == 'render_bounds'
+end
+
+function loadRenderBoundsEditor()
+    if not tMesh or not sLastEditorFileName or sLastEditorFileName == '' then return false end
+    if tRenderBoundsDebug and tRenderBoundsPath == sLastEditorFileName and tRenderBounds then
+        if not tRenderBoundsVisual then updateRenderBoundsVisual() end
+        tRenderBoundsVisual.visible = ensurePhysicsEditorState().activeWorktree == 'render_bounds'
+        return true
+    end
+    destroyRenderBoundsVisual()
+    tRenderBoundsDebug = meshDebug:new()
+    if not tRenderBoundsDebug:load(sLastEditorFileName) then
+        tRenderBoundsDebug = nil
+        tRenderBoundsPath = nil
+        tRenderBounds = nil
+        tUtil.showMessageWarn('Could not load the mesh for Render Bounds editing.')
+        return false
+    end
+    local persisted = tRenderBoundsDebug:getRenderBounds()
+    local geometryBounds = computeRenderBoundsFromGeometry(tRenderBoundsDebug)
+    if persisted then
+        tRenderBounds = {
+            minX=persisted.min.x,minY=persisted.min.y,minZ=persisted.min.z,
+            maxX=persisted.max.x,maxY=persisted.max.y,maxZ=persisted.max.z,
+        }
+        tRenderBoundsSource = 'explicit'
+    else
+        tRenderBounds = geometryBounds
+        tRenderBoundsSource = 'geometry'
+    end
+    if not tRenderBounds then
+        tRenderBoundsDebug = nil
+        tRenderBoundsPath = nil
+        tUtil.showMessageWarn('Could not calculate Render Bounds for this asset.')
+        return false
+    end
+    tRenderBoundsGeometry = geometryBounds
+    tRenderBoundsPath = sLastEditorFileName
+    tRenderBoundsDirty = false
+    updateRenderBoundsVisual()
+    return true
+end
+
+function saveRenderBoundsMesh()
+    if not tRenderBoundsDebug or not tRenderBounds then
+        tUtil.showMessageWarn('Load an asset in Render Bounds first.')
+        return
+    end
+    if not tRenderBoundsDebug:setRenderBounds(
+            {x=tRenderBounds.minX,y=tRenderBounds.minY,z=tRenderBounds.minZ},
+            {x=tRenderBounds.maxX,y=tRenderBounds.maxY,z=tRenderBounds.maxZ}) then
+        tUtil.showMessageWarn('Render Bounds are invalid.')
+        return
+    end
+    if tRenderBoundsDebug:save(sLastEditorFileName,false,false,false,false,true,true) then
+        tRenderBoundsDirty = false
+        tRenderBoundsSource = 'explicit'
+        tUtil.showMessage('Render Bounds saved.')
+    else
+        tUtil.showMessageWarn('Could not save Render Bounds.')
+    end
+end
+
+function showRenderBoundsWorktree()
+    if not loadRenderBoundsEditor() then return end
+    local bounds = tRenderBounds
+    local extentX = math.max(bounds.maxX - bounds.minX,0.001)
+    local extentY = math.max(bounds.maxY - bounds.minY,0.001)
+    local extentZ = math.max(bounds.maxZ - bounds.minZ,0.001)
+    local step = math.max(math.max(extentX,math.max(extentY,extentZ)) * 0.01,0.001)
+    tImGui.Text('Render bounds envelope')
+    tImGui.TextDisabled('Source: ' .. tostring(tRenderBoundsSource or 'unknown'))
+    tImGui.BeginDisabled(true)
+    tImGui.Checkbox(tLang.L('recalculate_render_bounds_on_save'), true)
+    tImGui.EndDisabled()
+    tImGui.TextDisabled('Validity: ordered and finite')
+    local changed = false
+    local minChanged,newMinX = tImGui.DragFloat('Min X##renderBoundsMinX',bounds.minX,step,0,0,'%.3f')
+    local maxChanged,newMaxX = tImGui.DragFloat('Max X##renderBoundsMaxX',bounds.maxX,step,0,0,'%.3f')
+    if minChanged then bounds.minX = math.min(newMinX,bounds.maxX); changed = true end
+    if maxChanged then bounds.maxX = math.max(newMaxX,bounds.minX); changed = true end
+    local minYChanged,newMinY = tImGui.DragFloat('Min Y##renderBoundsMinY',bounds.minY,step,0,0,'%.3f')
+    local maxYChanged,newMaxY = tImGui.DragFloat('Max Y##renderBoundsMaxY',bounds.maxY,step,0,0,'%.3f')
+    if minYChanged then bounds.minY = math.min(newMinY,bounds.maxY); changed = true end
+    if maxYChanged then bounds.maxY = math.max(newMaxY,bounds.minY); changed = true end
+    local minZChanged,newMinZ = tImGui.DragFloat('Min Z##renderBoundsMinZ',bounds.minZ,step,0,0,'%.3f')
+    local maxZChanged,newMaxZ = tImGui.DragFloat('Max Z##renderBoundsMaxZ',bounds.maxZ,step,0,0,'%.3f')
+    if minZChanged then bounds.minZ = math.min(newMinZ,bounds.maxZ); changed = true end
+    if maxZChanged then bounds.maxZ = math.max(newMaxZ,bounds.minZ); changed = true end
+    if changed then
+        tRenderBoundsDirty = true
+        tRenderBoundsSource = 'explicit'
+        updateRenderBoundsVisual()
+    end
+    local cx = (bounds.minX + bounds.maxX) * 0.5
+    local cy = (bounds.minY + bounds.maxY) * 0.5
+    local cz = (bounds.minZ + bounds.maxZ) * 0.5
+    tImGui.Text(string.format('Center: (%.3f, %.3f, %.3f)',cx,cy,cz))
+    tImGui.Text(string.format('Size: (%.3f, %.3f, %.3f)',
+        bounds.maxX-bounds.minX,bounds.maxY-bounds.minY,bounds.maxZ-bounds.minZ))
+    if tRenderBoundsGeometry and tImGui.Button('Reset / Derive from geometry##renderBoundsReset') then
+        for key,value in pairs(tRenderBoundsGeometry) do bounds[key] = value end
+        tRenderBoundsDirty = true
+        tRenderBoundsSource = 'geometry'
+        updateRenderBoundsVisual()
+    end
+    if tImGui.Button(tLang.L('save_mesh') .. '##renderBoundsSave') then saveRenderBoundsMesh() end
+    tImGui.SameLine()
+    if tImGui.Button('Reload##renderBoundsReload') then
+        tRenderBoundsPath = nil
+        loadRenderBoundsEditor()
+    end
+    tImGui.TextDisabled('Changes affect only SECTION_RENDER_BOUNDS.')
 end
 
 function isPhysicsEditorVisible(tInfoPhysic)
@@ -1844,6 +2047,13 @@ function onLoadMesh()
             tMesh:destroy()
             tMesh = nil
         end
+        destroyRenderBoundsVisual()
+        tRenderBoundsDebug = nil
+        tRenderBounds = nil
+        tRenderBoundsPath = nil
+        tRenderBoundsGeometry = nil
+        tRenderBoundsSource = nil
+        tRenderBoundsDirty = false
         if tInfoPhysics then
             -- Previously just dropped the reference (tInfoPhysics = nil) without destroying each
             -- entry's own tShape/tLine -- those visual objects were never removed from the scene,

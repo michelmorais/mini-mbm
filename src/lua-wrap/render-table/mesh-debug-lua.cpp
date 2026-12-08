@@ -627,6 +627,63 @@ namespace mbm
         return onSetPhysicsFromTableLuaToLineMesh(lua,&meshDebug->mesh.getPhysicsInfo(),nullptr);
     }
 
+    static bool readRenderBoundsVector(lua_State *lua, const int index, VEC3 &out)
+    {
+        luaL_checktype(lua, index, LUA_TTABLE);
+        lua_getfield(lua, index, "x");
+        lua_getfield(lua, index, "y");
+        lua_getfield(lua, index, "z");
+        const bool valid = lua_isnumber(lua, -3) && lua_isnumber(lua, -2) && lua_isnumber(lua, -1);
+        if (valid)
+        {
+            out.x = static_cast<float>(lua_tonumber(lua, -3));
+            out.y = static_cast<float>(lua_tonumber(lua, -2));
+            out.z = static_cast<float>(lua_tonumber(lua, -1));
+        }
+        lua_pop(lua, 3);
+        return valid;
+    }
+
+    int onGetRenderBoundsMeshDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        VEC3 localMin, localMax;
+        if (!meshDebug->mesh.getRenderBounds(localMin, localMax))
+        {
+            lua_pushnil(lua);
+            return 1;
+        }
+        lua_createtable(lua, 0, 2);
+        lua_createtable(lua, 0, 3);
+        lua_pushnumber(lua, localMin.x); lua_setfield(lua, -2, "x");
+        lua_pushnumber(lua, localMin.y); lua_setfield(lua, -2, "y");
+        lua_pushnumber(lua, localMin.z); lua_setfield(lua, -2, "z");
+        lua_setfield(lua, -2, "min");
+        lua_createtable(lua, 0, 3);
+        lua_pushnumber(lua, localMax.x); lua_setfield(lua, -2, "x");
+        lua_pushnumber(lua, localMax.y); lua_setfield(lua, -2, "y");
+        lua_pushnumber(lua, localMax.z); lua_setfield(lua, -2, "z");
+        lua_setfield(lua, -2, "max");
+        return 1;
+    }
+
+    int onSetRenderBoundsMeshDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        VEC3 localMin, localMax;
+        if (!readRenderBoundsVector(lua, 2, localMin) || !readRenderBoundsVector(lua, 3, localMax))
+            return lua_error_debug(lua, "Render bounds require finite vector tables with x, y and z");
+        lua_pushboolean(lua, meshDebug->mesh.setRenderBounds(localMin, localMax) ? 1 : 0);
+        return 1;
+    }
+
+    int onClearRenderBoundsMeshDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        meshDebug->mesh.clearRenderBounds();
+        return 0;
+    }
+
     int onGetPhysicsMeshDebugLua(lua_State *lua)
     {
         MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
@@ -4370,6 +4427,9 @@ namespace mbm
                                           {"setMaterial", onSetMaterialMeshDebugLua},
                                           {"setPhysics", onSetPhysicsMeshDebugLua},
                                           {"getPhysics", onGetPhysicsMeshDebugLua},
+                                          {"getRenderBounds", onGetRenderBoundsMeshDebugLua},
+                                          {"setRenderBounds", onSetRenderBoundsMeshDebugLua},
+                                          {"clearRenderBounds", onClearRenderBoundsMeshDebugLua},
                                           {"getTotalFrame", onGetTotalFrameMeshDebugLua},
                                           {"getTotalSubset", onGetTotalSubsetMeshDebugLua},
                                           {"getTotalVertex", onGetTotalVertexMeshDebugLua},

@@ -330,6 +330,9 @@ namespace mbm
         API_IMPL util::TYPE_MESH getType(const char *fileNamePath);
         API_IMPL INFO_PHYSICS &getPhysicsInfo() noexcept;
         API_IMPL const INFO_PHYSICS &getPhysicsInfo() const noexcept;
+        API_IMPL bool getRenderBounds(VEC3 &localMin, VEC3 &localMax) const noexcept;
+        API_IMPL bool setRenderBounds(const VEC3 &localMin, const VEC3 &localMax) noexcept;
+        API_IMPL void clearRenderBounds() noexcept;
         API_IMPL int getFileVersion() const noexcept;
         // Constant-time presence query; retained bases may need regeneration after geometry edits.
         API_IMPL bool hasNormalMapTangents() const noexcept;

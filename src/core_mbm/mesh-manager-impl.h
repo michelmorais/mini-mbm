@@ -156,6 +156,7 @@ namespace mbm
         VEC3 renderBoundsMin = VEC3(0, 0, 0);
         VEC3 renderBoundsMax = VEC3(0, 0, 0);
         bool hasRenderBounds = false;
+        bool renderBoundsExplicit = false;
         VEC2 zoomEditorSprite;
         util::TYPE_MESH typeMe;
         int sizeCoordTexFrame_0;

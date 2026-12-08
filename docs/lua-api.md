@@ -2399,6 +2399,7 @@ operations below document their stronger validation contracts in detail.
 | File/type state | `fakeRelease(path)`, `setType(type)`, `getType()`, `getVersion()`, `check()` |
 | Draw state | `setModeDraw(mode)`, `getModeDraw()`, `setModeCullFace(mode)`, `getModeCullFace()`, `setModeFrontFace(mode)`, `getModeFrontFace()` |
 | Material/physics | `getMaterial()`, `setMaterial(table)`, `setPhysics(table)`, `getPhysics()` |
+| Render bounds | `getRenderBounds()`, `setRenderBounds(min, max)`, `clearRenderBounds()` |
 | Geometry counts and data | `getTotalFrame()`, `getTotalSubset(frame)`, `getTotalVertex(frame, subset)`, `getTotalIndex(frame, subset)`, `isIndexBuffer()`, `getVertex([frame, subset, index, count])`, `setVertex(frame, subset, index, vertex)`, `getIndex(frame, subset)`, `addIndex(frame, subset, indices)`, `addVertex(frame, subset, vertices)` |
 | Texture state | `getTexture(frame, subset)`, `setTexture(frame, subset, name)`, `getMaterialTexture(frame, subset, slot)`, `setMaterialTexture(frame, subset, slot, name)`, `getFxTexture(animation)`, `setFxTexture(animation, name)` |
 | Frame/subset editing | `addFrame()`, `removeFrame(frame)`, `addSubSet(frame)`, `removeSubset(frame, subset)`, `copyFrameFrom(target, source, frame)`, `copySubsetFrom(targetFrame, source, sourceFrame, sourceSubset)`, `copySubsetFromRigid(targetFrame, source, sourceFrame, sourceSubset, targetBone)`, `copySubsetFromUnskinned(targetFrame, source, sourceFrame, sourceSubset)`, `moveSubsetUp(frame, subset)`, `mergeSubsets(frame, subsets)` |
@@ -4062,6 +4063,13 @@ sampling during an ordinary save and continues to use the legacy `INFO_PHYSICS` 
 runtime. Set `calculateRenderBounds` to true for an explicit editor save that samples the skeletal
 clips and writes `SECTION_RENDER_BOUNDS`. A modified editor asset can set `preserveRenderBounds`
 to false to discard an obsolete envelope without paying the sampling cost.
+
+`meshDebug:getRenderBounds()` returns `nil` when the asset has no persisted render envelope;
+otherwise it returns `{min={x=...,y=...,z=...},max={x=...,y=...,z=...}}` in local mesh space.
+`meshDebug:setRenderBounds(min, max)` validates finite, ordered vector tables and returns a
+boolean. Bounds set explicitly in the current authoring session are preserved when saving with
+`calculateRenderBounds=true`; `meshDebug:clearRenderBounds()` removes the explicit envelope from
+the next save.
 
 `meshDebug:copySubsetFrom(targetFrame, source, sourceFrame, sourceSubset)` may
 copy the first subset into an empty target frame; the target adopts the source
