@@ -44,6 +44,146 @@ function dpCall(fn,...)
     return table.unpack(result,1,result.n)
 end
 
+function ensurePhysicsEditorState()
+    if type(tPhysicsEditorState) ~= 'table' then
+        tPhysicsEditorState = {
+            assetKind = 'unknown',
+            activeWorktree = 'legacy_physics',
+            editTarget = nil,
+            presentationContext = 'editor_2d',
+            capabilities = {},
+        }
+    end
+    if type(tPhysicsEditorState.capabilities) ~= 'table' then
+        tPhysicsEditorState.capabilities = {}
+    end
+    return tPhysicsEditorState
+end
+
+function physicsEditorSafeCount(methodName)
+    if not tMesh or type(tMesh[methodName]) ~= 'function' then return 0 end
+    local ok, count = dpCall(function() return tMesh[methodName](tMesh) end)
+    if not ok then return 0 end
+    return tonumber(count) or 0
+end
+
+function physicsEditorRefreshCapabilities()
+    local state = ensurePhysicsEditorState()
+    local path = tostring(sLastEditorFileName or '')
+    local lowerPath = path:lower()
+    local isSprite = bSpriteBackedObject == true or lowerPath:match('%.spt$') ~= nil
+    local hasAsset = tMesh ~= nil and path ~= ''
+    local skeletalCount = isSprite and 0 or physicsEditorSafeCount('getTotalSkeletalAnimations')
+    local articulatedCount = physicsEditorSafeCount('getTotalArticulatedParts')
+
+    state.assetKind = 'unknown'
+    if hasAsset and isSprite then
+        state.assetKind = articulatedCount > 0 and 'articulated_sprite' or 'sprite'
+    elseif hasAsset then
+        state.assetKind = skeletalCount > 0 and 'skeletal_mesh' or
+            (articulatedCount > 0 and 'articulated_mesh' or 'mesh')
+    end
+
+    state.editTarget = isSprite and 'legacy_2d' or (hasAsset and 'legacy_3d' or nil)
+    state.presentationContext = isSprite and 'editor_2d' or 'editor_3d'
+    state.capabilities = {
+        legacy_physics = hasAsset,
+        render_bounds = hasAsset and (lowerPath:match('%.spt$') ~= nil or lowerPath:match('%.msh$') ~= nil),
+        box2d_simulation = hasAsset and isSprite,
+        box2d_rig_2_5d = hasAsset and not isSprite and tRigPhysics ~= nil and
+            (skeletalCount > 0 or articulatedCount > 0),
+        bullet3d_simulation = false,
+    }
+    return state
+end
+
+function physicsEditorWorktreeDefinitions()
+    return {
+        {key='legacy_physics', label='Physics Edit', capability='legacy_physics', ready=true},
+        {key='render_bounds', label='Render Bounds', capability='render_bounds', ready=false},
+        {key='box2d_simulation', label='Box2D Simulation', capability='box2d_simulation', ready=false},
+        {key='box2d_rig_2_5d', label='Box2D Rig 2.5D', capability='box2d_rig_2_5d', ready=false},
+        {key='bullet3d_simulation', label='Bullet3D Simulation', capability='bullet3d_simulation', ready=false},
+    }
+end
+
+function physicsEditorWorktreeEnabled(definition)
+    local state = ensurePhysicsEditorState()
+    return definition.ready == true and state.capabilities[definition.capability] == true
+end
+
+function setPhysicsEditorVisualVisibility(visible)
+    if not visible and tHighLightPoint then tHighLightPoint.visible = false end
+    if not tInfoPhysics then return end
+    if not visible and tInfoPhysics.highLightPoint then
+        tInfoPhysics:highLightPoint(nil)
+    end
+    for i=1,#tInfoPhysics do
+        local physics = tInfoPhysics[i]
+        physics.bEditorVisible = visible == true
+        syncPhysicsEditorVisibility(physics)
+    end
+    if visible and tInfoPhysics.updateCircles then
+        tInfoPhysics:updateCircles()
+    end
+end
+
+function setPhysicsEditorWorktree(key)
+    local state = ensurePhysicsEditorState()
+    local selected = nil
+    for _,definition in ipairs(physicsEditorWorktreeDefinitions()) do
+        if definition.key == key then
+            selected = definition
+            break
+        end
+    end
+    if not selected or not physicsEditorWorktreeEnabled(selected) then return false end
+    if state.activeWorktree == key then return true end
+
+    if tPhysicSimulate or tRigPhysicsRuntime then
+        stopPhysicsSimulation()
+    end
+    setPhysicsEditorVisualVisibility(false)
+    state.activeWorktree = key
+    if key == 'legacy_physics' then
+        setPhysicsEditorVisualVisibility(true)
+    end
+    return true
+end
+
+function showPhysicsEditorWorktreeShell(content)
+    local state = ensurePhysicsEditorState()
+    tImGui.Separator()
+    for _,definition in ipairs(physicsEditorWorktreeDefinitions()) do
+        local enabled = physicsEditorWorktreeEnabled(definition)
+        local selected = state.activeWorktree == definition.key
+        tImGui.SetNextItemOpen(selected, tImGui.Flags('ImGuiCond_Always'))
+        tImGui.BeginDisabled(not enabled)
+        local isOpen = tImGui.TreeNodeEx(definition.label, 0,
+            '##physicsWorktree_' .. definition.key)
+        tImGui.EndDisabled()
+        if enabled and tImGui.IsItemClicked() and not selected then
+            setPhysicsEditorWorktree(definition.key)
+        end
+        if isOpen then
+            if selected then
+                if definition.key == 'legacy_physics' and content then
+                    content()
+                else
+                    tImGui.TextDisabled('This Worktree is not implemented in the current milestone.')
+                end
+            else
+                tImGui.TextDisabled('Select this Worktree to edit it')
+            end
+            tImGui.TreePop()
+        end
+        if not enabled then
+            tImGui.TextDisabled(definition.ready and 'Unavailable' or 'Pending milestone')
+        end
+    end
+    tImGui.Separator()
+end
+
 function onInitScene()
     -- The launcher registers the editor directory, while the rig runtime modules live beside the
     -- engine's other Lua modules. Add that directory before requiring them so direct editor launch
@@ -121,6 +261,14 @@ function onInitScene()
         iPrimitivesCircle  = 5,
         iConvexPolyhedronPoints = 8
         }
+    tPhysicsEditorState = {
+        assetKind = 'unknown',
+        activeWorktree = 'legacy_physics',
+        editTarget = nil,
+        presentationContext = 'editor_2d',
+        capabilities = {},
+    }
+    physicsEditorRefreshCapabilities()
 end
 
 function rigProjectionOptions()
@@ -1996,6 +2144,9 @@ function onLoadMesh()
                     setupPhysics(tInfoPhysics[i])
                 end
             end
+            physicsEditorRefreshCapabilities()
+            setPhysicsEditorWorktree('legacy_physics')
+            setPhysicsEditorVisualVisibility(true)
             tUtil.showMessage(tLang.L("mesh_loaded_ok"))
         else
             bShowEditPhysics = false
@@ -2271,6 +2422,7 @@ function showEditPhysics()
     local is_opened, closed_clicked = tImGui.Begin(tLang.L(tWindowsTitle.title_edit_physics), true, 0)
     
     if is_opened then
+        showPhysicsEditorWorktreeShell(function()
 
         -- Manual view-mode override for a sprite-backed object (direct user request): promoting
         -- physics to Cube/Complex/Sphere needs the 3D drag tools to actually edit it, and the
@@ -2876,6 +3028,7 @@ function showEditPhysics()
             tImGui.TreePop()
         end
         tImGui.PopItemWidth()
+        end)
     end
     if closed_clicked then
         bShowEditPhysics = false
