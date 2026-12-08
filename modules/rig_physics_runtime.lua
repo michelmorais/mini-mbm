@@ -134,7 +134,8 @@ local function worldPoint(runtime, point)
         z=currentPosition.z - initialPosition.z,
     }
     local angle = vector(runtime.mesh:getAngle())
-    local sine, cosine = math.sin(angle.z), math.cos(angle.z)
+    local rotationZ = runtime.worldRotationZ ~= nil and runtime.worldRotationZ or angle.z
+    local sine, cosine = math.sin(rotationZ), math.cos(rotationZ)
     return {
         x=initialPosition.x + deltaPosition.x + point.x*cosine - point.y*sine,
         y=initialPosition.y + deltaPosition.y + point.x*sine + point.y*cosine,
@@ -405,7 +406,7 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
     state.angle = shapeAngle(definition.shape, axisAngle) + quaternionAngleZ(definition.rotation)
     local meshAngle = type(runtime.mesh.getAngle) == 'function'
         and vector(runtime.mesh:getAngle()) or vector(nil)
-    state.angle = state.angle + meshAngle.z
+    state.angle = state.angle + (runtime.worldRotationZ ~= nil and runtime.worldRotationZ or meshAngle.z)
     state.physicsPosition = {x=worldCenter.x, y=worldCenter.y}
     state.renderPosition = worldCenter
     state.renderRotation = renderRotation(state.angle)
@@ -464,6 +465,7 @@ function M.new(mesh, rig, backend)
         initialMeshPosition=initialMeshPosition,
         facing=1,
         facingAngleY=nil,
+        worldRotationZ=nil,
         handles={},
         states={},
         definitions={},
@@ -557,6 +559,11 @@ function M.new(mesh, rig, backend)
     function runtime:setFacing(value, angleY)
         self.facing = tonumber(value) and tonumber(value) < 0 and -1 or 1
         self.facingAngleY = tonumber(angleY)
+        self.dirty = true
+    end
+
+    function runtime:setWorldRotationZ(value)
+        self.worldRotationZ = tonumber(value)
         self.dirty = true
     end
 

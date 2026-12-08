@@ -779,6 +779,26 @@ function rigSimulationFacingVisualY(mode)
     return 0
 end
 
+function rigSimulationMeshEuler(facingMode, rotationZ)
+    local visualY = rigSimulationFacingVisualY(facingMode)
+    local sineZ, cosineZ = math.sin(rotationZ or 0), math.cos(rotationZ or 0)
+    local sineY, cosineY = math.sin(visualY), math.cos(visualY)
+    local cosineX = math.sqrt((cosineZ * cosineY) * (cosineZ * cosineY) + sineZ * sineZ)
+    local x = math.atan(sineZ * sineY, cosineY)
+    local y = math.asin(math.max(-1,math.min(1,cosineZ * sineY)))
+    local z = math.atan(sineZ, cosineZ * cosineY)
+    if cosineX < 0.000001 and math.abs(rotationZ or 0) < 0.000001 then
+        x,y,z = 0,visualY,0
+    end
+    return x,y,z
+end
+
+function applyRigSimulationMeshOrientation(facingMode, rotationZ)
+    if not tMesh then return end
+    local x,y,z = rigSimulationMeshEuler(facingMode, rotationZ)
+    tMesh:setAngle(x,y,z)
+end
+
 function rigSimulationProjectionIssueText(issue)
     local messages = {
         unsupported_shape='rig_simulation_projection_issue_unsupported_shape',
@@ -838,13 +858,12 @@ function startRigPhysicsSimulation()
     local initialFacingMode = pendingTransform.facingMode or
         rigSimulationFacingModeFromAngle(initialMeshAngle.y)
     local initialFacing = rigSimulationFacingSign(initialFacingMode)
+    local initialRotationZ = pendingTransform.rotationZ ~= nil and pendingTransform.rotationZ
+        or initialMeshAngle.z or 0
     tMesh:setPos(pendingTransform.x or initialMeshPosition.x or 0,
         pendingTransform.y or initialMeshPosition.y or 0,
         pendingTransform.z or initialMeshPosition.z or 0)
-    tMesh:setAngle(initialMeshAngle.x or 0,
-        pendingTransform.visualY ~= nil and pendingTransform.visualY
-            or rigSimulationFacingVisualY(initialFacingMode),
-        pendingTransform.rotationZ ~= nil and pendingTransform.rotationZ or initialMeshAngle.z or 0)
+    applyRigSimulationMeshOrientation(initialFacingMode, initialRotationZ)
     if not tMesh:playSkeletalAnimation(clipName) then
         tMesh:setPos(initialMeshPosition.x or 0,initialMeshPosition.y or 0,initialMeshPosition.z or 0)
         tMesh:setAngle(initialMeshAngle.x or 0,initialMeshAngle.y or 0,initialMeshAngle.z or 0)
@@ -875,6 +894,7 @@ function startRigPhysicsSimulation()
             z=initialMeshAngle.z or 0},
         facing=initialFacing,
         facingMode=initialFacingMode,
+        rotationZ=initialRotationZ,
         lastError=nil,
         errorShown=false,
     }
@@ -888,6 +908,9 @@ function startRigPhysicsSimulation()
             end,
         }))
     tRigPhysicsRuntime:setFacing(initialFacing, rigSimulationFacingVisualY(initialFacingMode))
+    if tRigPhysicsRuntime.setWorldRotationZ then
+        tRigPhysicsRuntime:setWorldRotationZ(initialRotationZ)
+    end
     initRigCameraProjection(effectiveProjection)
     return true
 end
@@ -916,9 +939,7 @@ function setRigSimulationFacing(facingMode)
     if tRigPhysicsRuntime and tRigPhysicsRuntime.setFacing then
         tRigPhysicsRuntime:setFacing(facing, rigSimulationFacingVisualY(facingMode))
     end
-    local angle = tMesh:getAngle() or {}
-    local visualY = rigSimulationFacingVisualY(facingMode)
-    tMesh:setAngle(angle.x or 0,visualY,angle.z or 0)
+    applyRigSimulationMeshOrientation(facingMode, tRigSimulation.rotationZ or 0)
 end
 
 function syncRigSimulationTransformOptionsFromMesh()
@@ -942,7 +963,7 @@ function showRigSimulationTransformControls()
     end
     local isRunning = tRigSimulation ~= nil
     local position = isRunning and (tMesh:getPos() or {}) or (tRigSimulationOptions.transform or {})
-    local rotationZ = isRunning and ((tMesh:getAngle() or {}).z or 0)
+    local rotationZ = isRunning and (tRigSimulation.rotationZ or 0)
         or (position.rotationZ or 0)
     local changedX,newX = tImGui.DragFloat(tLang.L('position_x') .. '##rigSimulationPositionX',
         position.x or 0,1,-100000,100000,'%.2f')
@@ -965,8 +986,11 @@ function showRigSimulationTransformControls()
         rotationZ,0.01,-math.pi * 8,math.pi * 8,'%.3f')
     if isRunning then
         if changedRotation then
-            local angle = tMesh:getAngle() or {}
-            tMesh:setAngle(angle.x or 0,angle.y or 0,newRotation)
+            tRigSimulation.rotationZ = newRotation
+            if tRigPhysicsRuntime and tRigPhysicsRuntime.setWorldRotationZ then
+                tRigPhysicsRuntime:setWorldRotationZ(newRotation)
+            end
+            applyRigSimulationMeshOrientation(tRigSimulation.facingMode or 'front',newRotation)
         end
     elseif changedRotation then
         position.rotationZ = newRotation
