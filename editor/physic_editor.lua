@@ -196,6 +196,8 @@ function onInitScene()
     camera3d             = mbm.getCamera("3d")
     tCam3d               = {azimuth=0, elevation=0.4, distance=600, fx=0, fy=0, fz=0}
     lastMouse3d          = {x=0, y=0}
+    cameraMousePan       = {active=false, x=0, y=0}
+    cameraMove           = {forward=0, right=0, vertical=0}
     tLineCenterX         = line:new("2dw",0,0,50)
     tLineCenterY         = line:new("2dw",0,0,50)
     bEnableMoveWorld     = true
@@ -559,6 +561,82 @@ function initCam3dFraming()
     tHighLightPoint = resizeMarker3d(hlSize, 18, 0,1,0, false, 'tHighLightPoint3d')
     tAABBCenterMarker:destroy()
     tAABBCenterMarker = resizeMarker3d(aabbSize, 12, 1,1,0, true, 'tAABBCenterMarker3d')
+end
+
+function cam3dGetPosition(c)
+    return c.fx + c.distance * math.cos(c.elevation) * math.sin(c.azimuth),
+           c.fy + c.distance * math.sin(c.elevation),
+           c.fz + c.distance * math.cos(c.elevation) * math.cos(c.azimuth)
+end
+
+function updateCam3dKeyboard(delta)
+    if cameraMove.forward == 0 and cameraMove.right == 0 and cameraMove.vertical == 0 then return end
+    if tImGui.GetWantCaptureKeyboard() then return end
+    local speed = tCam3d.distance * 0.8 * math.max(delta or 0, 0)
+    local dx, dz = 0, 0
+    if cameraMove.forward ~= 0 or cameraMove.right ~= 0 then
+        local fw, rg = camera3d:getNormal('F'), camera3d:getNormal('R')
+        local fwLen = math.sqrt(fw.x * fw.x + fw.z * fw.z)
+        local rgLen = math.sqrt(rg.x * rg.x + rg.z * rg.z)
+        if fwLen > 1e-6 and rgLen > 1e-6 then
+            dx = (fw.x / fwLen * cameraMove.forward + rg.x / rgLen * cameraMove.right) * speed
+            dz = (fw.z / fwLen * cameraMove.forward + rg.z / rgLen * cameraMove.right) * speed
+        end
+    end
+    tCam3d.fx = tCam3d.fx + dx
+    tCam3d.fy = tCam3d.fy + cameraMove.vertical * speed
+    tCam3d.fz = tCam3d.fz + dz
+    applyCam3d(tCam3d)
+end
+
+function showCamera3dWindow()
+    if not bIs3d or not tMesh then return end
+    local screenW = mbm.getRealSizeScreen()
+    tImGui.SetNextWindowPos({x=math.max(0,screenW-315),y=25}, tImGui.Flags('ImGuiCond_Once'))
+    tImGui.SetNextWindowSize({x=310,y=410}, tImGui.Flags('ImGuiCond_Once'))
+    tImGui.SetNextWindowSizeConstraints({x=270,y=260}, {x=600,y=800})
+    local opened = tImGui.Begin(tLang.L('camera_panel') .. ' 3D##physicsCamera', false,
+        tImGui.Flags('ImGuiWindowFlags_NoCollapse'))
+    if opened then
+        if tUtil.drawOrbitGizmo(tCam3d, {size=120}) then applyCam3d(tCam3d) end
+        tImGui.Separator()
+        local px, py, pz = cam3dGetPosition(tCam3d)
+        tImGui.PushItemWidth(105)
+        tImGui.Text(tLang.L('cam_position'))
+        local xChanged, nx = tImGui.InputFloat('X##physicsCamPX', px, 0, 0, '%.3f', 0)
+        tImGui.SameLine()
+        local yChanged, ny = tImGui.InputFloat('Y##physicsCamPY', py, 0, 0, '%.3f', 0)
+        local zChanged, nz = tImGui.InputFloat('Z##physicsCamPZ', pz, 0, 0, '%.3f', 0)
+        if xChanged or yChanged or zChanged then
+            nx, ny, nz = xChanged and nx or px, yChanged and ny or py, zChanged and nz or pz
+            local dx, dy, dz = nx - tCam3d.fx, ny - tCam3d.fy, nz - tCam3d.fz
+            local distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+            if distance > 1e-6 then
+                tCam3d.distance = distance
+                tCam3d.elevation = math.asin(math.max(-1, math.min(1, dy / distance)))
+                tCam3d.azimuth = math.atan(dx, dz)
+                applyCam3d(tCam3d)
+            end
+        end
+        tImGui.Text(tLang.L('cam_focus'))
+        local step = math.max(tCam3d.distance * 0.0025, 0.0001)
+        local fxChanged, nfx = tImGui.DragFloat('X##physicsCamFX', tCam3d.fx, step, 0, 0, '%.3f')
+        tImGui.SameLine()
+        local fyChanged, nfy = tImGui.DragFloat('Y##physicsCamFY', tCam3d.fy, step, 0, 0, '%.3f')
+        local fzChanged, nfz = tImGui.DragFloat('Z##physicsCamFZ', tCam3d.fz, step, 0, 0, '%.3f')
+        tImGui.PopItemWidth()
+        if fxChanged then tCam3d.fx = nfx end
+        if fyChanged then tCam3d.fy = nfy end
+        if fzChanged then tCam3d.fz = nfz end
+        if fxChanged or fyChanged or fzChanged then applyCam3d(tCam3d) end
+        if tImGui.Button(tLang.L('reset_camera') .. '##physicsCamReset') then
+            initCam3dFraming()
+        end
+        tImGui.TextDisabled(tLang.L('cam_hint_3d'))
+        tImGui.TextDisabled(tLang.L('cam_hint_keyboard'))
+        tImGui.TextDisabled('Scroll: zoom')
+    end
+    tImGui.End()
 end
 
 function onRender(tShape, vertex, uv, index_read_only)
@@ -2910,12 +2988,30 @@ function onKeyDown(key)
         elseif key == mbm.getKeyCode('P') then -- Ctrl+P
             bShowEditPhysics = true
         end
+    elseif bIs3d and not keyControlPressed and key == mbm.getKeyCode('W') then
+        cameraMove.forward = 1
+    elseif bIs3d and not keyControlPressed and key == mbm.getKeyCode('S') then
+        cameraMove.forward = -1
+    elseif bIs3d and not keyControlPressed and key == mbm.getKeyCode('A') then
+        cameraMove.right = -1
+    elseif bIs3d and not keyControlPressed and key == mbm.getKeyCode('D') then
+        cameraMove.right = 1
+    elseif bIs3d and key == mbm.getKeyCode('pageup') then
+        cameraMove.vertical = 1
+    elseif bIs3d and key == mbm.getKeyCode('pagedown') then
+        cameraMove.vertical = -1
     end
 end
 
 function onKeyUp(key)
     if key == mbm.getKeyCode('control') then
         keyControlPressed = false
+    elseif key == mbm.getKeyCode('W') or key == mbm.getKeyCode('S') then
+        cameraMove.forward = 0
+    elseif key == mbm.getKeyCode('A') or key == mbm.getKeyCode('D') then
+        cameraMove.right = 0
+    elseif key == mbm.getKeyCode('pageup') or key == mbm.getKeyCode('pagedown') then
+        cameraMove.vertical = 0
     end
 end
 
@@ -2931,6 +3027,11 @@ end
 function onTouchDown(key,x,y)
     local IsAnyWindowHovered = tImGui.IsAnyWindowHovered()
     isClickedMouseLeft = key == 0
+    if bIs3d and key == 1 and not IsAnyWindowHovered then
+        cameraMousePan.active = true
+        cameraMousePan.x, cameraMousePan.y = x, y
+        return
+    end
     camera2d.mx = x
     camera2d.my = y
     lastMouse3d.x = x
@@ -3036,6 +3137,22 @@ function onTouchMove(key,x,y)
 
     if bIs3d then
         ensureCam3dState()
+        if cameraMousePan.active and not IsAnyWindowHovered then
+            local px, py, pz = cam3dGetPosition(tCam3d)
+            local vx, vy, vz = tCam3d.fx - px, tCam3d.fy - py, tCam3d.fz - pz
+            local viewLength = math.sqrt(vx * vx + vy * vy + vz * vz)
+            if viewLength > 1e-6 then vx, vy, vz = vx / viewLength, vy / viewLength, vz / viewLength end
+            local rx, rz = vz, -vx
+            local rightLength = math.sqrt(rx * rx + rz * rz)
+            if rightLength > 1e-6 then rx, rz = rx / rightLength, rz / rightLength end
+            local panScale = tCam3d.distance * 0.001
+            tCam3d.fx = tCam3d.fx + rx * (cameraMousePan.x - x) * panScale
+            tCam3d.fy = tCam3d.fy + (y - cameraMousePan.y) * panScale
+            tCam3d.fz = tCam3d.fz + rz * (cameraMousePan.x - x) * panScale
+            cameraMousePan.x, cameraMousePan.y = x, y
+            applyCam3d(tCam3d)
+            return
+        end
         local tSelected = (tInfoPhysics and tInfoPhysics.iIndexSelected ~= 0)
             and tInfoPhysics[tInfoPhysics.iIndexSelected] or nil
 
@@ -3162,6 +3279,11 @@ function onTouchMove(key,x,y)
 end
 
 function onTouchUp(key,x,y)
+    if key == 1 and bIs3d then
+        cameraMousePan.active = false
+        cameraMousePan.x, cameraMousePan.y = x, y
+        return
+    end
     isClickedMouseLeft = false
     bMovingAnyPoint = false
     bEnableMoveWorld = true
@@ -3518,12 +3640,9 @@ function onLoop(delta)
 
     if bIs3d and tMesh then
         ensureCam3dState()
+        updateCam3dKeyboard(delta)
         applyCam3d(tCam3d)
-        tUtil.setInitialWindowPositionRight(tLang.L('mesh_preview_orbit'), 0, 0, 160, 160, 160)
-        tImGui.Begin(tLang.L('mesh_preview_orbit'), true,
-            tImGui.Flags({'ImGuiWindowFlags_NoTitleBar', 'ImGuiWindowFlags_NoResize'}))
-        tUtil.drawOrbitGizmo(tCam3d, {size = 110})
-        tImGui.End()
+        showCamera3dWindow()
     end
 
     if tMesh and tInfoPhysics then
