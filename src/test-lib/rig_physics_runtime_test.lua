@@ -165,8 +165,8 @@ assert(resolvedZy and math.abs(resolvedZy.position.x) < 0.00001 and
     math.abs(resolvedZy.physicsPosition.x - 7) < 0.00001 and
     math.abs(resolvedZy.physicsPosition.y - 6) < 0.00001 and
     math.abs(resolvedZy.renderRotation.x) < 0.00001 and
-    math.abs(resolvedZy.renderRotation.y + math.pi * 0.5) < 0.00001 and
-    math.abs(resolvedZy.renderRotation.z - math.pi * 0.25) < 0.00001 and
+    math.abs(resolvedZy.renderRotation.y - math.pi * 0.5) < 0.00001 and
+    math.abs(resolvedZy.renderRotation.z + math.pi * 0.25) < 0.00001 and
     math.abs(resolvedZy.angle - math.pi * 0.25) < 0.00001)
 zyRuntime:destroy()
 

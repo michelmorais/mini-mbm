@@ -582,10 +582,10 @@ objetos `3d`. O Box2D continua sendo um solver 2D e recebe apenas as coordenadas
 O mapeamento é `XY -> (x,y)`, `XZ -> (x,z)` e `ZY -> (z,y)`. A coordenada normal ao plano é
 mantida somente para a apresentação 3D, no plano que passa pelo transform da mesh.
 
-O chão procedural e os previews preenchidos são faces 3D de dupla face, orientadas para o plano
-selecionado. A rotação 2D ocorre em torno da normal desse plano; ela não pode ser somada à rotação
-usada para inclinar a face de XY para XZ ou ZY, pois isso faria o collider sair do plano durante a
-simulação.
+O chão procedural e os previews preenchidos continuam usando as primitivas 3D que já carregam sua
+geometria física nativa. A rotação visual deve manter a face voltada para a câmera do plano
+selecionado, e a rotação 2D deve ocorrer dentro desse plano; somá-la à rotação de inclinação faria o
+collider sair do plano durante a simulação.
 
 `Configured` usa a projeção global persistida no sidecar e não altera o arquivo. Se um sidecar
 externo ainda contiver colliders ativos em planos diferentes, a simulação configurada deve ser
@@ -705,7 +705,7 @@ uma capacidade que o usuário espera encontrar.
 - [x] rejeitar `Configured` quando colliders ativos usam planos diferentes na mesma simulação;
 - [x] mover `2D Projection` para a área global de Rig Physics e aplicar a escolha a todos os colliders;
 - [x] normalizar sidecars antigos para uma projeção global sem descartar a leitura de arquivos existentes;
-- [x] desenhar chão e colliders como faces preenchidas, dupla face e orientadas em XY, XZ ou ZY;
+- [x] desenhar chão e colliders como faces preenchidas, orientadas para a câmera em XY, XZ ou ZY;
 - [x] oferecer retângulo, círculo e triângulo temporários com dimensões editáveis;
 - [x] permitir adicionar no centro por botão e no plano projetado por clique direito;
 - [x] confirmar a criação no `onTouchUp` e cancelar quando o gesto moveu a câmera;

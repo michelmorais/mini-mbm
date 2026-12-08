@@ -594,8 +594,8 @@ end
 
 function rigSimulationVisualRotation(projection,angle)
     angle = angle or 0
-    if projection == 'xz' then return {x=math.pi * 0.5,y=0,z=angle} end
-    if projection == 'zy' then return {x=0,y=-math.pi * 0.5,z=angle} end
+    if projection == 'xz' then return {x=-math.pi * 0.5,y=0,z=-angle} end
+    if projection == 'zy' then return {x=0,y=math.pi * 0.5,z=-angle} end
     return {x=0,y=0,z=angle}
 end
 
@@ -628,10 +628,7 @@ function rigSimulationCreateGround(projection)
     local groundV = spec.vCenter - spec.vSize * 0.5 - groundMargin - groundHeight * 0.5
     local renderPosition = rigSimulationRenderPosition(projection,groundU,groundV,spec.depth)
     local ground = shape:new('3d',renderPosition.x,renderPosition.y,renderPosition.z)
-    tRigPhysicsBox2d.createFaceGeometry(ground,'rectangle',groundWidth,groundHeight,
-        'rig_physics_simulation_ground')
-    ground:setPhysics({{type='cube',center={x=0,y=0,z=0},
-        half={x=groundWidth * 0.5,y=groundHeight * 0.5,z=0}}})
+    ground:create('rectangle',groundWidth,groundHeight)
     ground:setColor(0.35,0.35,0.35,0.35)
     ground.alwaysOnTop = true
     ground:setPos(groundU,groundV,0)
@@ -655,11 +652,6 @@ function rigSimulationShapeFactory(state,id)
     object.alwaysRender = true
     object.alwaysOnTop = true
     return object
-end
-
-function rigSimulationGeometryFactory(object,spec)
-    return tRigPhysicsBox2d.createFaceGeometry(object,spec.kind,spec.width,spec.height,
-        'rig_physics_simulation_' .. tostring(object.name or 'collider'))
 end
 
 function rigSimulationDefinition(projection)
@@ -754,7 +746,6 @@ function startRigPhysicsSimulation()
         tRigPhysicsBox2d.new(tPhysicSimulate,{
             rigId=sLastEditorFileName,
             shapeFactory=rigSimulationShapeFactory,
-            geometryFactory=rigSimulationGeometryFactory,
             onCreate=function(proxy,definition)
                 if definition.sensor == false then proxy:setColor(1,0.35,0.1,0.45)
                 else proxy:setColor(0.2,0.8,1,0.35) end
@@ -831,21 +822,13 @@ function addRigSimulationPrimitive(kind,worldX,worldY)
     local width = options.width or 100
     local height = options.height or 100
     if kind == 'circle' then
-        tRigPhysicsBox2d.createFaceGeometry(object,'circle',width,height,
-            'rig_physics_simulation_temp_circle')
-        object:setPhysics({{type='sphere',center={x=0,y=0,z=0},ray=math.max(width,height) * 0.5}})
+        object:create('circle',width,height)
         object:setColor(1,1,0,0.4)
     elseif kind == 'triangle' then
-        tRigPhysicsBox2d.createFaceGeometry(object,'triangle',width,height,
-            'rig_physics_simulation_temp_triangle')
-        object:setPhysics({{type='triangle',a={x=-width * 0.5,y=-height * 0.5,z=0},
-            b={x=width * 0.5,y=-height * 0.5,z=0},c={x=0,y=height * 0.5,z=0}}})
+        object:create('triangle',width,height)
         object:setColor(0,1,1,0.4)
     else
-        tRigPhysicsBox2d.createFaceGeometry(object,'rectangle',width,height,
-            'rig_physics_simulation_temp_rectangle')
-        object:setPhysics({{type='cube',center={x=0,y=0,z=0},
-            half={x=width * 0.5,y=height * 0.5,z=0}}})
+        object:create('rectangle',width,height)
         object:setColor(1,1,1,0.4)
     end
     object:setPos(x,y,0)

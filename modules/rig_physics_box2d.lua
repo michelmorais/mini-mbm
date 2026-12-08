@@ -21,7 +21,6 @@
 local M = {}
 
 M.VERSION = 2
-local visualSerial = 0
 
 local function copy(value)
     if type(value) ~= 'table' then return value end
@@ -103,57 +102,6 @@ local function defaultShapeFactory(state, id)
     object.visible = false
     object.alwaysRender = true
     return object
-end
-
-local function appendVertex(vertices, x, y, z)
-    vertices[#vertices + 1] = x
-    vertices[#vertices + 1] = y
-    vertices[#vertices + 1] = z
-end
-
--- The standard rectangle/circle helpers are convenient for 2D, but their default
--- winding is not sufficient for an editor preview that can be viewed from either
--- side of an XZ or ZY projection. Build the filled face explicitly and request
--- FRONT_AND_BACK so the visual remains visible after the plane is rotated.
-function M.createFaceGeometry(object, kind, width, height, name)
-    assert(object and type(object.create) == 'function',
-        'rig_physics_box2d_visual_object_required')
-    width = positive(width, 1)
-    height = positive(height, 1)
-    visualSerial = visualSerial + 1
-    name = name or ('rig_physics_face_' .. tostring(visualSerial))
-    local halfWidth, halfHeight = width * 0.5, height * 0.5
-    local vertices = {}
-    local function point(x, y)
-        return {x=x, y=y, z=0}
-    end
-    local function triangle(a, b, c)
-        appendVertex(vertices, a.x, a.y, a.z)
-        appendVertex(vertices, b.x, b.y, b.z)
-        appendVertex(vertices, c.x, c.y, c.z)
-    end
-    if kind == 'circle' then
-        local segments = 32
-        local center = point(0, 0)
-        for index = 0, segments - 1 do
-            local a = index / segments * math.pi * 2
-            local b = (index + 1) / segments * math.pi * 2
-            triangle(center, point(math.cos(a) * halfWidth, math.sin(a) * halfHeight),
-                point(math.cos(b) * halfWidth, math.sin(b) * halfHeight))
-        end
-    elseif kind == 'triangle' then
-        triangle(point(-halfWidth, -halfHeight), point(halfWidth, -halfHeight),
-            point(0, halfHeight))
-    else
-        local a = point(-halfWidth, -halfHeight)
-        local b = point(halfWidth, -halfHeight)
-        local c = point(halfWidth, halfHeight)
-        local d = point(-halfWidth, halfHeight)
-        triangle(a, b, c)
-        triangle(a, c, d)
-    end
-    object:create(vertices, nil, name, nil, 'FRONT_AND_BACK')
-    return true
 end
 
 local function colliderIdentity(definition, state, rigId)
