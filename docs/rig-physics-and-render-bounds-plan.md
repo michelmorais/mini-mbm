@@ -618,14 +618,20 @@ transformação física suportada é composta por:
 
 - translação diferencial `X/Y` da mesh;
 - rotação global `Z`, aplicada à posição e à orientação 2D dos colliders;
-- orientação discreta `left/right`, representada fisicamente por espelhamento no eixo X;
+- orientação discreta `left/right`, representada por espelhamento no eixo X somente quando o
+  collider é compatível com essa projeção;
 - pose esquelética projetada diretamente de `globalMatrix` para `X/Y`.
 
 A rotação visual `Y` usada pelo personagem do Titan para olhar para a esquerda ou para a direita
-não deve ser aplicada como rotação geométrica da fixture Box2D. Rotacionar uma mesh plana em `Y`
-altera a largura projetada por causa da profundidade `Z` e pode colapsar a largura quando chega a
-90 graus. O runtime deve receber uma orientação semântica `facing` e refletir os pontos e ângulos
-2D no eixo X. A mesh pode continuar usando `Y=-90` ou `Y=+90` apenas para a apresentação visual.
+não deve ser convertida automaticamente em uma nova largura ou profundidade da fixture Box2D.
+Rotacionar uma mesh plana em `Y` altera a largura projetada por causa da profundidade `Z` e pode
+colapsar a largura quando chega a 90 graus. O editor deve validar essa conversão antes de iniciar
+a simulação: se a geometria 3D não for compatível com a projeção direta XY, a simulação é recusada
+com diagnóstico por collider. O mesmo `PHYSICS_RIG` continua válido para Bullet3D.
+
+Por exemplo, um cubo com `width=10` e `depth=1` pode ser usado no modo frontal, mas deve ser
+recusado no modo lateral. O Box2D não deve trocar esses valores silenciosamente nem fabricar uma
+aproximação diferente do collider autoral.
 
 As rotações produzidas pela animação esquelética são uma fonte diferente da transformação global
 da mesh. O runtime deve usar as matrizes globais da pose para resolver head/tail, centro e ângulo
@@ -633,8 +639,10 @@ de cada collider. Rotações dos ossos dentro do plano XY são suportadas; incli
 para fora desse plano devem gerar aviso ou ser rejeitadas pelo WorkTree, não ser convertidas por
 uma aproximação silenciosa.
 
-Não haverá suporte a rotações físicas arbitrárias `X/Y` nesse WorkTree. Quando a simulação exigir
-profundidade, inclinação real ou contato 3D, o asset deve usar o WorkTree `Bullet3D Simulation`.
+Não haverá suporte a rotações físicas arbitrárias `X/Y` nesse WorkTree. O modo lateral é uma
+variante discreta, aceita apenas após o validador confirmar que os colliders são invariantes ou
+compatíveis com a projeção. Quando a simulação exigir profundidade, inclinação real ou contato 3D,
+o asset deve usar o WorkTree `Bullet3D Simulation`.
 
 Permanece pendente expor no editor a transformação inicial temporária, com posição visual `X/Y/Z`,
 rotação física `Z` e orientação `left/right`. A posição `Z` continua sendo apenas visual e não é
@@ -746,7 +754,8 @@ uma capacidade que o usuário espera encontrar.
 - [x] selecionar e arrastar shapes temporários com mouse joint no plano projetado;
 - [x] selecionar e arrastar a personagem na view 3D, aplicando sua posição diferencial ao runtime;
 - [x] restaurar a posição inicial temporária da mesh ao parar, resetar ou sair da simulação;
-- [x] definir a política de rotação: `Z` físico, `left/right` como espelhamento X e `X/Y` fora do Box2D;
+- [x] definir a política de rotação: `Z` físico, `left/right` validado como espelhamento X e `X/Y` fora do Box2D;
+- [x] recusar projeções laterais incompatíveis, com diagnóstico por collider, sem alterar a definição 3D;
 - [ ] executar o teste real com `/home/michel/TitanWork` usando o mapeamento direto XY;
 - [x] adicionar controles temporários de posição visual, rotação Z e orientação `left/right`;
 - [ ] validar poses esqueléticas com rotação no plano XY e rejeitar/avisar sobre rotação fora do plano;

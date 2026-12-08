@@ -245,6 +245,7 @@ function onInitScene()
     if modulesDirectory then mbm.addPath(modulesDirectory) end
     tRigPhysicsRuntimeModule = nil
     tRigPhysicsBox2d = nil
+    tRigPhysicsProjectionModule = nil
     tRigPhysicsModuleLoadError = nil
     local okRuntime, runtimeModule = dpCall(function() return require "rig_physics_runtime" end)
     if okRuntime then
@@ -257,6 +258,12 @@ function onInitScene()
         tRigPhysicsBox2d = box2dModule
     elseif not tRigPhysicsModuleLoadError then
         tRigPhysicsModuleLoadError = box2dModule
+    end
+    local okProjection, projectionModule = dpCall(function() return require "rig_physics_projection" end)
+    if okProjection then
+        tRigPhysicsProjectionModule = projectionModule
+    elseif not tRigPhysicsModuleLoadError then
+        tRigPhysicsModuleLoadError = projectionModule
     end
     camera2d		     = mbm.getCamera("2d")
     camera2d:setPos(-150,0)
@@ -291,6 +298,7 @@ function onInitScene()
     tRigPhysicsLoadError = nil
     tRigPhysicsBoneMetadata = {}
     tRigPhysicsRuntime   = nil
+    tRigSimulationValidationIssues = {}
     tRigSimulation       = nil
     tBox2dSimulation     = nil
     tBox2dSimulationOptions = {
@@ -709,7 +717,11 @@ function rigSimulationShapeFactory(state,id)
 end
 
 function rigSimulationDefinition()
+    tRigSimulationValidationIssues = {}
     if not tRigPhysics then return nil,nil,'rig_simulation_no_sidecar' end
+    if type(tRigPhysicsProjectionModule) ~= 'table' then
+        return nil,nil,'rig_simulation_projection_validator_unavailable'
+    end
     local rig = tRigPhysicsModel.copy(tRigPhysics)
     local projectedCount = 0
     local effectiveProjection = nil
@@ -730,7 +742,43 @@ function rigSimulationDefinition()
         end
     end
     if projectedCount == 0 then return nil,nil,'rig_simulation_no_projected_colliders' end
+    local transform = tRigSimulationOptions and tRigSimulationOptions.transform or {}
+    local angleY = transform.visualY
+    if angleY == nil and tMesh and type(tMesh.getAngle) == 'function' then
+        angleY = (tMesh:getAngle() or {}).y or 0
+    end
+    local boneDepths = {}
+    if tMesh and type(tMesh.getSkeletalAnimationPose) == 'function' then
+        local okPose, pose = dpCall(function() return tMesh:getSkeletalAnimationPose() end)
+        if okPose and type(pose) == 'table' then
+            for _,bone in ipairs(pose) do
+                if type(bone) == 'table' and bone.boneId ~= nil then
+                    local matrix = bone.globalMatrix or {}
+                    boneDepths[tostring(bone.boneId)] = matrix[15] or 0
+                end
+            end
+        end
+    end
+    local valid, issues = tRigPhysicsProjectionModule.validate(rig,
+        {angleY=angleY,boneDepths=boneDepths})
+    if not valid then
+        tRigSimulationValidationIssues = issues
+        return nil,nil,'rig_simulation_projection_incompatible'
+    end
     return rig,effectiveProjection
+end
+
+function rigSimulationProjectionIssueText(issue)
+    local messages = {
+        unsupported_shape='rig_simulation_projection_issue_unsupported_shape',
+        non_planar_rotation='rig_simulation_projection_issue_non_planar_rotation',
+        cube_width_depth_mismatch='rig_simulation_projection_issue_cube_width_depth_mismatch',
+        depth_dependent_target='rig_simulation_projection_issue_depth_dependent_target',
+        unsupported_y_rotation='rig_simulation_projection_issue_unsupported_y_rotation',
+    }
+    local key = messages[issue and issue.code] or 'rig_simulation_projection_issue_unknown'
+    return string.format(tLang.L('rig_simulation_projection_issue_fmt'),
+        tostring(issue and issue.colliderId or '?'),tLang.L(key))
 end
 
 function rigSimulationClipNames()
@@ -757,9 +805,19 @@ function startRigPhysicsSimulation()
     end
     local rig, effectiveProjection, rigError = rigSimulationDefinition()
     if not rig then
-        local message = rigError == 'rig_simulation_dynamic_not_supported'
-            and tLang.L('rig_simulation_dynamic_not_supported')
-            or tLang.L('rig_simulation_no_projected_colliders')
+        local message
+        if rigError == 'rig_simulation_dynamic_not_supported' then
+            message = tLang.L('rig_simulation_dynamic_not_supported')
+        elseif rigError == 'rig_simulation_projection_incompatible' then
+            message = tLang.L('rig_simulation_projection_incompatible')
+            for _,issue in ipairs(tRigSimulationValidationIssues or {}) do
+                print('[physic_editor] ' .. rigSimulationProjectionIssueText(issue))
+            end
+        elseif rigError == 'rig_simulation_projection_validator_unavailable' then
+            message = tLang.L('rig_simulation_projection_validator_unavailable')
+        else
+            message = tLang.L('rig_simulation_no_projected_colliders')
+        end
         tUtil.showMessageWarn(message)
         return false
     end
@@ -3087,6 +3145,9 @@ function showBox2dRig2d5Worktree()
         end
     end
     tImGui.TextDisabled(string.format(tLang.L('rig_simulation_configured_xy_fmt'),configuredCount))
+    for _,issue in ipairs(tRigSimulationValidationIssues or {}) do
+        tImGui.TextDisabled(rigSimulationProjectionIssueText(issue))
+    end
     for _,definition in ipairs(tRigPhysics.colliders or {}) do
         if definition.enabled ~= false then
             local target = definition.target or {}
