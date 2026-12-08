@@ -257,6 +257,11 @@ function onInitScene()
         sprite = {scale=1},
     }
     tRigSimulationOptions = {clipIndex=1, projectionIndex=1}
+    tRigSimulationOptions.addKindIndex = 1
+    tRigSimulationOptions.rectangle = {width=100,height=100}
+    tRigSimulationOptions.circle = {width=100,height=100}
+    tRigSimulationOptions.triangle = {width=100,height=100}
+    tRigSimulationPointer = {active=false,moved=false,x=0,y=0}
     tMouseJoint          = nil --point to mouse joint when created
     tMeshJoint           = nil --point to mesh that we have selected (clicked)
     tJoint =
@@ -371,6 +376,7 @@ function stopBox2dSimulation()
 end
 
 function stopPhysicsSimulation()
+    if tRigSimulationPointer then tRigSimulationPointer.active = false end
     if tRigPhysicsRuntime then
         local ok, errorMessage = dpCall(function()
             tRigPhysicsRuntime:destroy()
@@ -746,20 +752,78 @@ function startRigPhysicsSimulation()
     return true
 end
 
-function addRigSimulationPrimitive(kind)
+function getRigSimulationSelectedKind()
+    local kinds = {'rectangle','circle','triangle'}
+    return kinds[tRigSimulationOptions.addKindIndex] or kinds[1]
+end
+
+function rigSimulationPlaneHit(screenX,screenY)
+    if not tRigSimulation or not hasRigProjection(tRigSimulation.projection) then return nil end
+    local ok,ox,oy,oz,dx,dy,dz = dpCall(mbm.getPickRay,screenX,screenY)
+    if not ok then return nil end
+    local projection = tRigSimulation.projection
+    local depth = rigSimulationPlaneDepth(projection)
+    local denominator,planeOrigin
+    if projection == 'xz' then
+        denominator,planeOrigin = dy,depth
+    elseif projection == 'zy' then
+        denominator,planeOrigin = dx,depth
+    else
+        denominator,planeOrigin = dz,depth
+    end
+    if math.abs(denominator) < 0.000001 then return nil end
+    local distance
+    if projection == 'xz' then
+        distance = (planeOrigin - oy) / denominator
+    elseif projection == 'zy' then
+        distance = (planeOrigin - ox) / denominator
+    else
+        distance = (planeOrigin - oz) / denominator
+    end
+    if distance < 0 then return nil end
+    local worldX,worldY,worldZ = ox + dx * distance,oy + dy * distance,oz + dz * distance
+    if projection == 'xz' then return worldX,worldZ end
+    if projection == 'zy' then return worldZ,worldY end
+    return worldX,worldY
+end
+
+function syncRigSimulationPrimitives()
     if not tPhysicSimulate or not tRigSimulation then return end
-    local x,y = 120,260
+    local projection = tRigSimulation.projection
+    local depth = rigSimulationPlaneDepth(projection)
+    local physicsScale = tPhysicSimulate:getScale()
+    for index=2,#tSimulate do
+        local object = tSimulate[index]
+        local physicsX,physicsY = tPhysicSimulate:getPosition(object)
+        if physicsX and physicsY then
+            local worldX,worldY = physicsX * physicsScale,physicsY * physicsScale
+            local angle = (object:getAngle() or {}).z or 0
+            local position = rigSimulationRenderPosition(projection,worldX,worldY,depth)
+            local rotation = rigSimulationVisualRotation(projection,angle)
+            object:setPos(position.x,position.y,position.z)
+            object:setAngle(rotation.x,rotation.y,rotation.z)
+        end
+    end
+end
+
+function addRigSimulationPrimitive(kind,worldX,worldY)
+    if not tPhysicSimulate or not tRigSimulation then return end
+    local options = tRigSimulationOptions[kind] or {}
     local spec = rigSimulationProjectionSpec(tRigSimulation.projection)
+    local x,y = worldX,worldY
+    if x == nil or y == nil then
+        x,y = spec.uCenter,spec.vCenter
+    end
     local renderPosition = rigSimulationRenderPosition(tRigSimulation.projection,x,y,spec.depth)
     local object = shape:new('3d',renderPosition.x,renderPosition.y,renderPosition.z)
     if kind == 'circle' then
-        object:create('circle',80,80)
+        object:create('circle',options.width or 100,options.height or 100)
         object:setColor(1,1,0,0.4)
     elseif kind == 'triangle' then
-        object:create('triangle',100,100)
+        object:create('triangle',options.width or 100,options.height or 100)
         object:setColor(0,1,1,0.4)
     else
-        object:create('rectangle',100,100)
+        object:create('rectangle',options.width or 100,options.height or 100)
         object:setColor(1,1,1,0.4)
     end
     object:setPos(x,y,0)
@@ -2903,6 +2967,25 @@ function showBox2dRig2d5Worktree()
         end
     end
     tImGui.Separator()
+    tImGui.Text(tLang.L('rig_simulation_add_type'))
+    local addKindIndex = tRigSimulationOptions.addKindIndex
+    addKindIndex = tImGui.RadioButton(tLang.L('rectangle') .. '##rigSimulationRectangle',addKindIndex,1)
+    addKindIndex = tImGui.RadioButton(tLang.L('circle') .. '##rigSimulationCircle',addKindIndex,2)
+    addKindIndex = tImGui.RadioButton(tLang.L('triangle') .. '##rigSimulationTriangle',addKindIndex,3)
+    tRigSimulationOptions.addKindIndex = addKindIndex
+    local selectedKind = getRigSimulationSelectedKind()
+    local selectedOptions = tRigSimulationOptions[selectedKind]
+    local widthChanged,newWidth = tImGui.DragFloat(tLang.L('width') .. '##rigSimulationWidth',
+        selectedOptions.width,1,1,10000,'%.1f')
+    if widthChanged then selectedOptions.width = math.max(newWidth,1) end
+    local heightChanged,newHeight = tImGui.DragFloat(tLang.L('height') .. '##rigSimulationHeight',
+        selectedOptions.height,1,1,10000,'%.1f')
+    if heightChanged then selectedOptions.height = math.max(newHeight,1) end
+    if tImGui.Button(tLang.L('rig_simulation_add_selected') .. '##rigSimulationAdd') then
+        addRigSimulationPrimitive(selectedKind)
+    end
+    tImGui.TextDisabled(tLang.L('rig_simulation_right_click_hint'))
+    tImGui.Separator()
 
     if not tRigSimulation then
         if tImGui.Button(tLang.L('rig_simulation_start') .. '##box2dRigStart') then
@@ -2917,16 +3000,6 @@ function showBox2dRig2d5Worktree()
         if tImGui.Button(tLang.L('box2d_simulation_reset') .. '##box2dRigReset') then
             startRigPhysicsSimulation()
             return
-        end
-        tImGui.Separator()
-        if tImGui.Button(tLang.L('add_rectangle') .. '##box2dRigRectangle') then
-            addRigSimulationPrimitive('rectangle')
-        end
-        if tImGui.Button(tLang.L('add_circle') .. '##box2dRigCircle') then
-            addRigSimulationPrimitive('circle')
-        end
-        if tImGui.Button(tLang.L('add_triangle') .. '##box2dRigTriangle') then
-            addRigSimulationPrimitive('triangle')
         end
     end
 end
@@ -3668,6 +3741,10 @@ function onTouchDown(key,x,y)
     if bIs3d and key == 1 and not IsAnyWindowHovered then
         cameraMousePan.active = true
         cameraMousePan.x, cameraMousePan.y = x, y
+        tRigSimulationPointer.active =
+            ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d' and tRigSimulation ~= nil
+        tRigSimulationPointer.moved = false
+        tRigSimulationPointer.x, tRigSimulationPointer.y = x, y
         return
     end
     camera2d.mx = x
@@ -3782,6 +3859,10 @@ function onTouchMove(key,x,y)
     if bIs3d then
         ensureCam3dState()
         if cameraMousePan.active and not IsAnyWindowHovered then
+            if tRigSimulationPointer.active and
+                (math.abs(x - cameraMousePan.x) > 2 or math.abs(y - cameraMousePan.y) > 2) then
+                tRigSimulationPointer.moved = true
+            end
             local px, py, pz = cam3dGetPosition(tCam3d)
             local vx, vy, vz = tCam3d.fx - px, tCam3d.fy - py, tCam3d.fz - pz
             local viewLength = math.sqrt(vx * vx + vy * vy + vz * vz)
@@ -3956,8 +4037,19 @@ end
 
 function onTouchUp(key,x,y)
     if key == 1 and bIs3d then
+        local addPrimitive = tRigSimulationPointer.active and
+            not tRigSimulationPointer.moved and tRigSimulation ~= nil and
+            ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d' and
+            not tImGui.IsAnyWindowHovered()
         cameraMousePan.active = false
         cameraMousePan.x, cameraMousePan.y = x, y
+        tRigSimulationPointer.active = false
+        if addPrimitive then
+            local worldX,worldY = rigSimulationPlaneHit(x,y)
+            if worldX and worldY then
+                addRigSimulationPrimitive(getRigSimulationSelectedKind(),worldX,worldY)
+            end
+        end
         return
     end
     if ensurePhysicsEditorState().activeWorktree == 'box2d_simulation' then
@@ -4326,6 +4418,9 @@ function onLoop(delta)
                     tostring(runtimeError)))
             end
         end
+    end
+    if tRigSimulation then
+        syncRigSimulationPrimitives()
     end
     
     if tGlobalFont then

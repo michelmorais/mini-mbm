@@ -693,6 +693,9 @@ uma capacidade que o usuário espera encontrar.
 - [x] alinhar a câmera 3D automaticamente ao plano XY, XZ ou ZY;
 - [x] derivar o chão procedural dos bounds projetados, sem carregar mesh externa;
 - [x] rejeitar `Configured` quando colliders ativos usam planos diferentes na mesma simulação;
+- [x] oferecer retângulo, círculo e triângulo temporários com dimensões editáveis;
+- [x] permitir adicionar no centro por botão e no plano projetado por clique direito;
+- [x] confirmar a criação no `onTouchUp` e cancelar quando o gesto moveu a câmera;
 - [ ] executar o teste real com `/home/michel/TitanWork` para XY, XZ e ZY;
 - [ ] concluir o caminho `dynamic` com ownership do solver;
 - [ ] testar filtros, parâmetros físicos, contatos e destruição;
