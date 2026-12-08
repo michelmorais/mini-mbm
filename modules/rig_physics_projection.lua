@@ -65,6 +65,15 @@ local function targetHasDepth(target, boneDepths)
     return false
 end
 
+local function targetPoseHasDepth(target, boneDepths)
+    if type(target) ~= 'table' then return false end
+    if type(boneDepths) == 'table' and target.id ~= nil then
+        local depth = boneDepths[tostring(target.id)]
+        if depth ~= nil and absolute(depth) > M.DEPTH_TOLERANCE then return true end
+    end
+    return false
+end
+
 local function issue(collider, code)
     return {colliderId=tostring(collider.id), code=code}
 end
@@ -99,9 +108,17 @@ function M.validate(rig, options)
                     issues[#issues + 1] = issue(collider, 'cube_width_depth_mismatch')
                 end
             end
-            if absolute((collider.offset or {}).z) > M.DEPTH_TOLERANCE or
-                targetHasDepth(collider.target, options.boneDepths) or
-                targetHasDepth(collider.targetEnd, options.boneDepths) then
+            local targetDepth = false
+            if collider.targetEnd ~= nil then
+                -- Two-endpoint colliders resolve each endpoint from the bone head.
+                -- Persisted tailOffset metadata is not part of that runtime path.
+                targetDepth = targetPoseHasDepth(collider.target, options.boneDepths) or
+                    targetPoseHasDepth(collider.targetEnd, options.boneDepths)
+            else
+                -- A single bone target may use tailOffset to derive its finish point.
+                targetDepth = targetHasDepth(collider.target, options.boneDepths)
+            end
+            if absolute((collider.offset or {}).z) > M.DEPTH_TOLERANCE or targetDepth then
                 issues[#issues + 1] = issue(collider, 'depth_dependent_target')
             end
         end
