@@ -45,8 +45,12 @@ local function classifyY(angle, tolerance)
     angle = tonumber(angle) or 0
     tolerance = tolerance or M.ANGLE_TOLERANCE
     local halfPi = math.pi * 0.5
+    local pi = math.pi
+    if angle > pi then angle = angle - pi * 2 end
+    if angle < -pi then angle = angle + pi * 2 end
     if absolute(angle) <= tolerance then return 'front' end
     if absolute(absolute(angle) - halfPi) <= tolerance then return 'side' end
+    if absolute(absolute(angle) - pi) <= tolerance then return 'back' end
     return nil
 end
 
@@ -88,19 +92,17 @@ function M.validate(rig, options)
                 issues[#issues + 1] = issue(collider, 'non_planar_rotation')
             end
 
-            if mode == 'side' then
-                if shape == 'cube' then
-                    local dimensions = collider.dimensions or {}
-                    if not approximatelyEqual(dimensions.x, dimensions.z,
-                        M.DIMENSION_RELATIVE_TOLERANCE) then
-                        issues[#issues + 1] = issue(collider, 'cube_width_depth_mismatch')
-                    end
+            if shape == 'cube' then
+                local dimensions = collider.dimensions or {}
+                if not approximatelyEqual(dimensions.x, dimensions.z,
+                    M.DIMENSION_RELATIVE_TOLERANCE) then
+                    issues[#issues + 1] = issue(collider, 'cube_width_depth_mismatch')
                 end
-                if absolute((collider.offset or {}).z) > M.DEPTH_TOLERANCE or
-                    targetHasDepth(collider.target, options.boneDepths) or
-                    targetHasDepth(collider.targetEnd, options.boneDepths) then
-                    issues[#issues + 1] = issue(collider, 'depth_dependent_target')
-                end
+            end
+            if absolute((collider.offset or {}).z) > M.DEPTH_TOLERANCE or
+                targetHasDepth(collider.target, options.boneDepths) or
+                targetHasDepth(collider.targetEnd, options.boneDepths) then
+                issues[#issues + 1] = issue(collider, 'depth_dependent_target')
             end
         end
     end

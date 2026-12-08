@@ -310,7 +310,7 @@ function onInitScene()
     }
     tRigSimulationOptions = {
         clipIndex=1,
-        transform={x=0,y=0,z=0,rotationZ=0,visualY=0,facing=1},
+        transform={x=0,y=0,z=0,rotationZ=0,visualY=0,facing=1,facingMode='front'},
     }
     tRigSimulationOptions.addKindIndex = 1
     tRigSimulationOptions.rectangle = {width=100,height=100}
@@ -716,7 +716,7 @@ function rigSimulationShapeFactory(state,id)
     return object
 end
 
-function rigSimulationDefinition()
+function rigSimulationDefinition(requestedAngleY)
     tRigSimulationValidationIssues = {}
     if not tRigPhysics then return nil,nil,'rig_simulation_no_sidecar' end
     if type(tRigPhysicsProjectionModule) ~= 'table' then
@@ -743,7 +743,7 @@ function rigSimulationDefinition()
     end
     if projectedCount == 0 then return nil,nil,'rig_simulation_no_projected_colliders' end
     local transform = tRigSimulationOptions and tRigSimulationOptions.transform or {}
-    local angleY = transform.visualY
+    local angleY = requestedAngleY ~= nil and requestedAngleY or transform.visualY
     if angleY == nil and tMesh and type(tMesh.getAngle) == 'function' then
         angleY = (tMesh:getAngle() or {}).y or 0
     end
@@ -766,6 +766,29 @@ function rigSimulationDefinition()
         return nil,nil,'rig_simulation_projection_incompatible'
     end
     return rig,effectiveProjection
+end
+
+function rigSimulationFacingModeFromAngle(angleY)
+    angleY = tonumber(angleY) or 0
+    local tolerance = 0.0001
+    local halfPi = math.pi * 0.5
+    local pi = math.pi
+    if math.abs(angleY) <= tolerance then return 'front' end
+    if math.abs(angleY + halfPi) <= tolerance then return 'left' end
+    if math.abs(angleY - halfPi) <= tolerance then return 'right' end
+    if math.abs(math.abs(angleY) - pi) <= tolerance then return 'back' end
+    return 'custom'
+end
+
+function rigSimulationFacingSign(mode)
+    return (mode == 'left' or mode == 'back') and -1 or 1
+end
+
+function rigSimulationFacingVisualY(mode)
+    if mode == 'left' then return -math.pi * 0.5 end
+    if mode == 'right' then return math.pi * 0.5 end
+    if mode == 'back' then return math.pi end
+    return 0
 end
 
 function rigSimulationProjectionIssueText(issue)
@@ -826,14 +849,15 @@ function startRigPhysicsSimulation()
     local initialMeshPosition = tMesh:getPos() or {}
     local initialMeshAngle = tMesh:getAngle() or {}
     local pendingTransform = tRigSimulationOptions.transform or {}
-    local initialFacing = tonumber(pendingTransform.facing) and
-        (tonumber(pendingTransform.facing) < 0 and -1 or 1) or
-        ((initialMeshAngle.y or 0) < 0 and -1 or 1)
+    local initialFacingMode = pendingTransform.facingMode or
+        rigSimulationFacingModeFromAngle(initialMeshAngle.y)
+    local initialFacing = rigSimulationFacingSign(initialFacingMode)
     tMesh:setPos(pendingTransform.x or initialMeshPosition.x or 0,
         pendingTransform.y or initialMeshPosition.y or 0,
         pendingTransform.z or initialMeshPosition.z or 0)
     tMesh:setAngle(initialMeshAngle.x or 0,
-        pendingTransform.visualY ~= nil and pendingTransform.visualY or initialMeshAngle.y or 0,
+        pendingTransform.visualY ~= nil and pendingTransform.visualY
+            or rigSimulationFacingVisualY(initialFacingMode),
         pendingTransform.rotationZ ~= nil and pendingTransform.rotationZ or initialMeshAngle.z or 0)
     if not tMesh:playSkeletalAnimation(clipName) then
         tMesh:setPos(initialMeshPosition.x or 0,initialMeshPosition.y or 0,initialMeshPosition.z or 0)
@@ -864,6 +888,7 @@ function startRigPhysicsSimulation()
         meshInitialAngle={x=initialMeshAngle.x or 0,y=initialMeshAngle.y or 0,
             z=initialMeshAngle.z or 0},
         facing=initialFacing,
+        facingMode=initialFacingMode,
         lastError=nil,
         errorShown=false,
     }
@@ -881,15 +906,32 @@ function startRigPhysicsSimulation()
     return true
 end
 
-function setRigSimulationFacing(facing)
+function setRigSimulationFacing(facingMode)
     if not tRigSimulation or not tMesh then return end
-    facing = tonumber(facing) and tonumber(facing) < 0 and -1 or 1
+    if type(facingMode) ~= 'string' then
+        facingMode = tonumber(facingMode) and tonumber(facingMode) < 0 and 'left' or 'right'
+    end
+    if facingMode ~= 'front' and facingMode ~= 'left' and facingMode ~= 'right' and
+        facingMode ~= 'back' then return false end
+    local _,_,validationError = rigSimulationDefinition(rigSimulationFacingVisualY(facingMode))
+    if validationError then
+        local message = validationError == 'rig_simulation_projection_incompatible'
+            and tLang.L('rig_simulation_projection_incompatible')
+            or tLang.L('rig_simulation_no_projected_colliders')
+        tUtil.showMessageWarn(message)
+        for _,issue in ipairs(tRigSimulationValidationIssues or {}) do
+            print('[physic_editor] ' .. rigSimulationProjectionIssueText(issue))
+        end
+        return false
+    end
+    local facing = rigSimulationFacingSign(facingMode)
     tRigSimulation.facing = facing
+    tRigSimulation.facingMode = facingMode
     if tRigPhysicsRuntime and tRigPhysicsRuntime.setFacing then
         tRigPhysicsRuntime:setFacing(facing)
     end
     local angle = tMesh:getAngle() or {}
-    local visualY = facing < 0 and -math.pi * 0.5 or math.pi * 0.5
+    local visualY = rigSimulationFacingVisualY(facingMode)
     tMesh:setAngle(angle.x or 0,visualY,angle.z or 0)
 end
 
@@ -897,10 +939,11 @@ function syncRigSimulationTransformOptionsFromMesh()
     if not tMesh or not tRigSimulationOptions then return end
     local position = tMesh:getPos() or {}
     local angle = tMesh:getAngle() or {}
-    local facing = (angle.y or 0) < 0 and -1 or 1
+    local facingMode = rigSimulationFacingModeFromAngle(angle.y)
+    local facing = rigSimulationFacingSign(facingMode)
     tRigSimulationOptions.transform = {
         x=position.x or 0,y=position.y or 0,z=position.z or 0,
-        rotationZ=angle.z or 0,visualY=angle.y or 0,facing=facing,
+        rotationZ=angle.z or 0,visualY=angle.y or 0,facing=facing,facingMode=facingMode,
     }
 end
 
@@ -943,18 +986,27 @@ function showRigSimulationTransformControls()
         position.rotationZ = newRotation
     end
 
-    local facing = isRunning and (tRigSimulation.facing or 1) or (position.facing or 1)
-    local selectedFacing = facing < 0 and -1 or 1
-    selectedFacing = tImGui.RadioButton(tLang.L('facing_left') .. '##rigSimulationFacingLeft',
-        selectedFacing,-1)
-    selectedFacing = tImGui.RadioButton(tLang.L('facing_right') .. '##rigSimulationFacingRight',
+    local facingMode = isRunning and (tRigSimulation.facingMode or 'front')
+        or (position.facingMode or 'front')
+    local selectedFacing = facingMode == 'left' and 2 or facingMode == 'right' and 3
+        or facingMode == 'back' and 4 or 1
+    selectedFacing = tImGui.RadioButton(tLang.L('facing_front') .. '##rigSimulationFacingFront',
         selectedFacing,1)
-    if selectedFacing ~= facing then
+    selectedFacing = tImGui.RadioButton(tLang.L('facing_left') .. '##rigSimulationFacingLeft',
+        selectedFacing,2)
+    selectedFacing = tImGui.RadioButton(tLang.L('facing_right') .. '##rigSimulationFacingRight',
+        selectedFacing,3)
+    selectedFacing = tImGui.RadioButton(tLang.L('facing_back') .. '##rigSimulationFacingBack',
+        selectedFacing,4)
+    local selectedMode = selectedFacing == 2 and 'left' or selectedFacing == 3 and 'right'
+        or selectedFacing == 4 and 'back' or 'front'
+    if selectedMode ~= facingMode then
         if isRunning then
-            setRigSimulationFacing(selectedFacing)
+            setRigSimulationFacing(selectedMode)
         else
-            position.facing = selectedFacing
-            position.visualY = selectedFacing < 0 and -math.pi * 0.5 or math.pi * 0.5
+            position.facingMode = selectedMode
+            position.facing = rigSimulationFacingSign(selectedMode)
+            position.visualY = rigSimulationFacingVisualY(selectedMode)
         end
     end
     if not isRunning then tRigSimulationOptions.transform = position end

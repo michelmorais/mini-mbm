@@ -26,8 +26,12 @@ local runtimeModule = require 'rig_physics_runtime'
 local box2dBackend = require 'rig_physics_box2d'
 local projectionModule = require 'rig_physics_projection'
 
-local frontProjectionOk = projectionModule.validate({colliders={{id='front-cube', shape='cube',
+local asymmetricProjectionOk = projectionModule.validate({colliders={{id='front-cube', shape='cube',
     dimensions={x=10, y=14, z=1}, rotation={x=0, y=0, z=0, w=1}, enabled=true}}},
+    {angleY=0})
+assert(not asymmetricProjectionOk)
+local frontProjectionOk = projectionModule.validate({colliders={{id='front-cube', shape='cube',
+    dimensions={x=10, y=14, z=10}, rotation={x=0, y=0, z=0, w=1}, enabled=true}}},
     {angleY=0})
 assert(frontProjectionOk)
 local sideProjectionOk, sideProjectionIssues = projectionModule.validate({colliders={{id='side-cube',
@@ -39,6 +43,10 @@ local invariantSideOk = projectionModule.validate({colliders={{id='side-sphere',
     dimensions={radius=2}, rotation={x=0, y=0, z=0, w=1}, enabled=true}}},
     {angleY=-math.pi * 0.5})
 assert(invariantSideOk)
+local backProjectionOk = projectionModule.validate({colliders={{id='back-cube', shape='cube',
+    dimensions={x=10, y=14, z=10}, rotation={x=0, y=0, z=0, w=1}, enabled=true}}},
+    {angleY=math.pi})
+assert(backProjectionOk)
 
 local function matrix(x, y, z)
     return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1}

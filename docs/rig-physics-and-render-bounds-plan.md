@@ -629,9 +629,17 @@ colapsar a largura quando chega a 90 graus. O editor deve validar essa conversã
 a simulação: se a geometria 3D não for compatível com a projeção direta XY, a simulação é recusada
 com diagnóstico por collider. O mesmo `PHYSICS_RIG` continua válido para Bullet3D.
 
-Por exemplo, um cubo com `width=10` e `depth=1` pode ser usado no modo frontal, mas deve ser
-recusado no modo lateral. O Box2D não deve trocar esses valores silenciosamente nem fabricar uma
-aproximação diferente do collider autoral.
+Por exemplo, um cubo com `width=10` e `depth=1` deve ser recusado em qualquer modo, inclusive no
+modo frontal. Isso antecipa uma futura troca para `left/right` e evita que o desenvolvedor aceite
+um rig que só funciona por acidente enquanto está na orientação neutra. O Box2D não deve trocar
+esses valores silenciosamente nem fabricar uma aproximação diferente do collider autoral.
+
+O editor deve expor quatro estados distintos: `front` (`Y=0`), `left` (`Y=-90 deg`), `right`
+(`Y=+90 deg`) e `back` (`Y=180 deg`). O estado inicial é sempre `front` quando a mesh não possui
+rotação Y. `right` não é o nome do estado neutro; ele representa explicitamente uma orientação
+lateral e passa pelo mesmo validador de `left`. `back` é uma inversão no plano frontal e usa o
+mesmo perfil de compatibilidade de `front`. A compatibilidade é global: o rig precisa ser seguro
+para uma futura troca de orientação, mesmo quando a simulação atual estiver em `front`.
 
 As rotações produzidas pela animação esquelética são uma fonte diferente da transformação global
 da mesh. O runtime deve usar as matrizes globais da pose para resolver head/tail, centro e ângulo
@@ -756,6 +764,8 @@ uma capacidade que o usuário espera encontrar.
 - [x] restaurar a posição inicial temporária da mesh ao parar, resetar ou sair da simulação;
 - [x] definir a política de rotação: `Z` físico, `left/right` validado como espelhamento X e `X/Y` fora do Box2D;
 - [x] recusar projeções laterais incompatíveis, com diagnóstico por collider, sem alterar a definição 3D;
+- [x] distinguir explicitamente os modos `front`, `left`, `right` e `back` no editor;
+- [x] validar novamente toda troca de orientação durante a simulação antes de aplicá-la;
 - [ ] executar o teste real com `/home/michel/TitanWork` usando o mapeamento direto XY;
 - [x] adicionar controles temporários de posição visual, rotação Z e orientação `left/right`;
 - [ ] validar poses esqueléticas com rotação no plano XY e rejeitar/avisar sobre rotação fora do plano;
