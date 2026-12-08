@@ -605,13 +605,18 @@ Este será o WorkTree usado para o teste com o personagem do `/home/michel/Titan
 verificar o mapeamento XY direto, a criação das fixtures reais, contatos, identidade, destruição e
 o comportamento de um collider dinâmico liberado ao solver.
 
-O próximo milestone deve adicionar uma transformação inicial temporária da instância da mesh na
-simulação, com posição `X/Y/Z` e ângulos `X/Y/Z`, sem gravá-la no arquivo do rig. A posição `X/Y`
-participa diretamente do Box2D; `Z` controla apenas a profundidade visual. Com o mapeamento direto
-XY, a rotação `Z` altera a orientação física. Rotações `X/Y` exigem uma decisão explícita: aplicar
-a transformação 3D antes de projetar pode colapsar a largura em X quando Y chega a 90 graus. Até
-essa política ser definida, o editor deve advertir ou restringir rotações `X/Y` na simulação, em vez
-de produzir silenciosamente um collider 2D degenerado.
+O milestone atual normaliza cada collider internamente em `start` e `finish`. Um bone único usa
+head/tail (ou um fallback equivalente); dois alvos usam os dois endpoints selecionados. A instância
+da mesh também captura uma posição inicial temporária ao criar o runtime e calcula `deltaPosition`
+quando a mesh se move. Esse delta é aplicado aos proxies, usando `X/Y` no Box2D e `Z` somente na
+profundidade visual. Nada disso é gravado no arquivo do rig.
+
+Permanece pendente expor no editor uma transformação inicial temporária editável, com posição
+`X/Y/Z` e ângulos `X/Y/Z`. Com o mapeamento direto XY, a rotação `Z` altera a orientação física.
+Rotações `X/Y` exigem uma decisão explícita: aplicar a transformação 3D antes de projetar pode
+colapsar a largura em X quando Y chega a 90 graus. Até essa política ser definida, o editor deve
+advertir ou restringir rotações `X/Y` na simulação, em vez de produzir silenciosamente um collider
+2D degenerado.
 
 ### 12.7 WorkTree `Bullet3D Simulation`
 
@@ -711,12 +716,14 @@ uma capacidade que o usuário espera encontrar.
 - [x] derivar o chão procedural dos bounds XY, sem carregar mesh externa;
 - [x] normalizar sidecars antigos para `xy` sem descartar a leitura de arquivos existentes;
 - [x] desenhar chão e colliders preenchidos com a mesma orientação XY;
+- [x] normalizar colliders em endpoints internos, usando head/tail para um bone único;
+- [x] capturar a posição inicial temporária da mesh e aplicar o delta de translação aos proxies;
 - [x] oferecer retângulo, círculo e triângulo temporários com dimensões editáveis;
 - [x] permitir adicionar no centro por botão e no plano projetado por clique direito;
 - [x] confirmar a criação no `onTouchUp` e cancelar quando o gesto moveu a câmera;
 - [x] selecionar e arrastar shapes temporários com mouse joint no plano projetado;
 - [ ] executar o teste real com `/home/michel/TitanWork` usando o mapeamento direto XY;
-- [ ] adicionar posição e rotação iniciais temporárias da mesh e restaurar o transform ao sair;
+- [ ] adicionar controles de posição e rotação iniciais temporárias da mesh e restaurar o transform ao sair;
 - [ ] definir e testar a política para rotação X/Y antes da projeção direta XY;
 - [ ] concluir o caminho `dynamic` com ownership do solver;
 - [ ] testar filtros, parâmetros físicos, contatos e destruição;

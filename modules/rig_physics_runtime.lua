@@ -104,16 +104,23 @@ local function shapeAngle(shape, axisAngle)
     return axisAngle
 end
 
-local function worldPoint(mesh, point)
-    local position = vector(mesh:getPos())
-    local objectScale = vector(mesh:getScale())
-    local angle = vector(mesh:getAngle())
+local function worldPoint(runtime, point)
+    local currentPosition = type(runtime.mesh.getPos) == 'function'
+        and vector(runtime.mesh:getPos()) or vector(nil)
+    local initialPosition = runtime.initialMeshPosition or currentPosition
+    local deltaPosition = {
+        x=currentPosition.x - initialPosition.x,
+        y=currentPosition.y - initialPosition.y,
+        z=currentPosition.z - initialPosition.z,
+    }
+    local objectScale = vector(runtime.mesh:getScale())
+    local angle = vector(runtime.mesh:getAngle())
     local scaled = {x=point.x*objectScale.x, y=point.y*objectScale.y, z=point.z*objectScale.z}
     local sine, cosine = math.sin(angle.z), math.cos(angle.z)
     return {
-        x=position.x + scaled.x*cosine - scaled.y*sine,
-        y=position.y + scaled.x*sine + scaled.y*cosine,
-        z=position.z + scaled.z,
+        x=initialPosition.x + deltaPosition.x + scaled.x*cosine - scaled.y*sine,
+        y=initialPosition.y + deltaPosition.y + scaled.x*sine + scaled.y*cosine,
+        z=initialPosition.z + deltaPosition.z + scaled.z,
     }
 end
 
@@ -306,19 +313,20 @@ local function singleTargetLength(definition)
 end
 
 local function singleTargetFinish(definition, target, start, bones)
-    if not target or target.kind ~= 'bone' then return nil end
-    local tailOffset = target.tailOffset
-    if type(tailOffset) == 'table' and
-        math.abs(tailOffset.x or 0) + math.abs(tailOffset.y or 0) + math.abs(tailOffset.z or 0) > 0.000001 then
-        return {matrix=start.matrix,
-            position=add(start.position, matrixVector(start.matrix, tailOffset))}
-    end
+    if target and target.kind == 'bone' then
+        local tailOffset = target.tailOffset
+        if type(tailOffset) == 'table' and
+            math.abs(tailOffset.x or 0) + math.abs(tailOffset.y or 0) + math.abs(tailOffset.z or 0) > 0.000001 then
+            return {matrix=start.matrix,
+                position=add(start.position, matrixVector(start.matrix, tailOffset))}
+        end
 
-    if start.poseIndex ~= nil then
-        for _, candidate in pairs(bones) do
-            if candidate.parentIndex == start.poseIndex then
-                return {matrix=start.matrix,
-                    position=matrixPoint(candidate.globalMatrix, {x=0, y=0, z=0})}
+        if start.poseIndex ~= nil then
+            for _, candidate in pairs(bones) do
+                if candidate.parentIndex == start.poseIndex then
+                    return {matrix=start.matrix,
+                        position=matrixPoint(candidate.globalMatrix, {x=0, y=0, z=0})}
+                end
             end
         end
     end
@@ -328,7 +336,9 @@ local function singleTargetFinish(definition, target, start, bones)
         return {matrix=start.matrix,
             position=add(start.position, matrixVector(start.matrix, {x=0, y=length, z=0}))}
     end
-    return nil
+    -- Spheres have no meaningful axis, but still expose two coincident endpoints
+    -- so every resolved collider has the same state shape.
+    return {matrix=start.matrix, position=vector(start.position)}
 end
 
 local function resolveCollider(runtime, definition, bones, parts, sockets)
@@ -368,7 +378,7 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
             shape=definition.shape,
         },
     }
-    local worldCenter = worldPoint(runtime.mesh, state.center)
+    local worldCenter = worldPoint(runtime, state.center)
     local dx = finishProjected.x - startProjected.x
     local dy = finishProjected.y - startProjected.y
     local axisAngle = math.abs(dx) + math.abs(dy) > 0.000001 and math.atan(dy, dx)
@@ -425,10 +435,12 @@ function M.new(mesh, rig, backend)
     backend = backend or defaultBackend()
     assert(type(backend.create) == 'function' and type(backend.update) == 'function' and
         type(backend.destroy) == 'function', 'rig_physics_invalid_backend')
+    local initialMeshPosition = type(mesh.getPos) == 'function' and vector(mesh:getPos()) or vector(nil)
     local runtime = {
         mesh=mesh,
         rig=rig,
         backend=backend,
+        initialMeshPosition=initialMeshPosition,
         handles={},
         states={},
         definitions={},

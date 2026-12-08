@@ -169,6 +169,7 @@ assert(resolvedXy and math.abs(resolvedXy.position.x - 4) < 0.00001 and
     math.abs(resolvedXy.renderRotation.z - (0.9827937 - math.pi * 0.5)) < 0.00001)
 xyRuntime:destroy()
 
+local singleBonePosition = {x=120, y=-40, z=7}
 local singleBoneMesh = {
     getSkeletalAnimationPose=function() return {
         {boneId=1, globalMatrix=matrix(0, 0, 0)},
@@ -177,7 +178,7 @@ local singleBoneMesh = {
     getSkeletalAnimationAbsoluteLayerTime=function() return 0 end,
     getTotalArticulatedParts=function() return 0 end,
     getSkeletalSocketReport=function() return {} end,
-    getPos=function() return {x=0, y=0, z=0} end,
+    getPos=function() return singleBonePosition end,
     getScale=function() return {x=1, y=1, z=1} end,
     getAngle=function() return {x=0, y=0, z=0} end,
 }
@@ -200,6 +201,15 @@ singleBoneRuntime:invalidate()
 assert(singleBoneRuntime:update())
 singleBoneState = singleBoneRuntime:getState('single-bone')
 assert(singleBoneState and math.abs(singleBoneState.angle + math.pi * 0.5) < 0.00001)
+local initialPhysicsPosition = {
+    x=singleBoneState.physicsPosition.x, y=singleBoneState.physicsPosition.y}
+singleBonePosition.x = singleBonePosition.x + 13
+singleBonePosition.y = singleBonePosition.y - 9
+singleBoneRuntime:invalidate()
+assert(singleBoneRuntime:update())
+singleBoneState = singleBoneRuntime:getState('single-bone')
+assert(singleBoneState and math.abs(singleBoneState.physicsPosition.x - initialPhysicsPosition.x - 13) < 0.00001 and
+    math.abs(singleBoneState.physicsPosition.y - initialPhysicsPosition.y + 9) < 0.00001)
 singleBoneRuntime:destroy()
 
 local function benchmarkRigPhysicsRuntime()
