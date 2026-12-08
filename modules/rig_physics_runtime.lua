@@ -104,6 +104,10 @@ local function shapeAngle(shape, axisAngle)
     return axisAngle
 end
 
+local function mirrorAngleX(angle)
+    return math.atan(math.sin(angle), -math.cos(angle))
+end
+
 local function worldPoint(runtime, point)
     local currentPosition = type(runtime.mesh.getPos) == 'function'
         and vector(runtime.mesh:getPos()) or vector(nil)
@@ -116,6 +120,7 @@ local function worldPoint(runtime, point)
     local objectScale = vector(runtime.mesh:getScale())
     local angle = vector(runtime.mesh:getAngle())
     local scaled = {x=point.x*objectScale.x, y=point.y*objectScale.y, z=point.z*objectScale.z}
+    scaled.x = scaled.x * (runtime.facing or 1)
     local sine, cosine = math.sin(angle.z), math.cos(angle.z)
     return {
         x=initialPosition.x + deltaPosition.x + scaled.x*cosine - scaled.y*sine,
@@ -385,6 +390,10 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
         or targetAxisAngleZ({matrix=startTransform.matrix,
             tailOffset=definition.target and definition.target.tailOffset})
     state.angle = shapeAngle(definition.shape, axisAngle) + quaternionAngleZ(definition.rotation)
+    if (runtime.facing or 1) < 0 then state.angle = mirrorAngleX(state.angle) end
+    local meshAngle = type(runtime.mesh.getAngle) == 'function'
+        and vector(runtime.mesh:getAngle()) or vector(nil)
+    state.angle = state.angle + meshAngle.z
     state.physicsPosition = {x=worldCenter.x, y=worldCenter.y}
     state.renderPosition = worldCenter
     state.renderRotation = renderRotation(state.angle)
@@ -441,6 +450,7 @@ function M.new(mesh, rig, backend)
         rig=rig,
         backend=backend,
         initialMeshPosition=initialMeshPosition,
+        facing=1,
         handles={},
         states={},
         definitions={},
@@ -529,6 +539,15 @@ function M.new(mesh, rig, backend)
     function runtime:invalidate()
         assert(not self.destroyed, 'rig_physics_runtime_destroyed')
         self.dirty = true
+    end
+
+    function runtime:setFacing(value)
+        self.facing = tonumber(value) and tonumber(value) < 0 and -1 or 1
+        self.dirty = true
+    end
+
+    function runtime:getFacing()
+        return self.facing
     end
 
     function runtime:getState(id)

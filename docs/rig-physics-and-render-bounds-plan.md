@@ -748,7 +748,7 @@ uma capacidade que o usuário espera encontrar.
 - [x] restaurar a posição inicial temporária da mesh ao parar, resetar ou sair da simulação;
 - [x] definir a política de rotação: `Z` físico, `left/right` como espelhamento X e `X/Y` fora do Box2D;
 - [ ] executar o teste real com `/home/michel/TitanWork` usando o mapeamento direto XY;
-- [ ] adicionar controles temporários de posição visual, rotação Z e orientação `left/right`;
+- [x] adicionar controles temporários de posição visual, rotação Z e orientação `left/right`;
 - [ ] validar poses esqueléticas com rotação no plano XY e rejeitar/avisar sobre rotação fora do plano;
 - [ ] concluir o caminho `dynamic` com ownership do solver;
 - [ ] testar filtros, parâmetros físicos, contatos e destruição;

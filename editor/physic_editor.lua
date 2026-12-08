@@ -300,7 +300,10 @@ function onInitScene()
         triangle = {width=100,height=100},
         sprite = {scale=1},
     }
-    tRigSimulationOptions = {clipIndex=1}
+    tRigSimulationOptions = {
+        clipIndex=1,
+        transform={x=0,y=0,z=0,rotationZ=0,visualY=0,facing=1},
+    }
     tRigSimulationOptions.addKindIndex = 1
     tRigSimulationOptions.rectangle = {width=100,height=100}
     tRigSimulationOptions.circle = {width=100,height=100}
@@ -432,14 +435,19 @@ function stopBox2dSimulation()
 end
 
 function stopPhysicsSimulation()
+    local hadRigSimulation = tRigSimulation ~= nil
     if tRigSimulationPointer then
         tRigSimulationPointer.active = false
         tRigSimulationPointer.dragging = false
         tRigSimulationPointer.draggingMesh = false
     end
     local initialMeshPosition = tRigSimulation and tRigSimulation.meshInitialPosition
+    local initialMeshAngle = tRigSimulation and tRigSimulation.meshInitialAngle
     if initialMeshPosition and tMesh then
         tMesh:setPos(initialMeshPosition.x,initialMeshPosition.y,initialMeshPosition.z)
+    end
+    if initialMeshAngle and tMesh then
+        tMesh:setAngle(initialMeshAngle.x,initialMeshAngle.y,initialMeshAngle.z)
     end
     if tRigPhysicsRuntime then
         local ok, errorMessage = dpCall(function()
@@ -454,6 +462,7 @@ function stopPhysicsSimulation()
     if tMesh and tMesh.stopSkeletalAnimation then
         tMesh:stopSkeletalAnimation()
     end
+    if hadRigSimulation then syncRigSimulationTransformOptionsFromMesh() end
 end
 
 function getBox2dSimulationSelectedKind()
@@ -756,7 +765,21 @@ function startRigPhysicsSimulation()
     end
 
     stopPhysicsSimulation()
+    local initialMeshPosition = tMesh:getPos() or {}
+    local initialMeshAngle = tMesh:getAngle() or {}
+    local pendingTransform = tRigSimulationOptions.transform or {}
+    local initialFacing = tonumber(pendingTransform.facing) and
+        (tonumber(pendingTransform.facing) < 0 and -1 or 1) or
+        ((initialMeshAngle.y or 0) < 0 and -1 or 1)
+    tMesh:setPos(pendingTransform.x or initialMeshPosition.x or 0,
+        pendingTransform.y or initialMeshPosition.y or 0,
+        pendingTransform.z or initialMeshPosition.z or 0)
+    tMesh:setAngle(initialMeshAngle.x or 0,
+        pendingTransform.visualY ~= nil and pendingTransform.visualY or initialMeshAngle.y or 0,
+        pendingTransform.rotationZ ~= nil and pendingTransform.rotationZ or initialMeshAngle.z or 0)
     if not tMesh:playSkeletalAnimation(clipName) then
+        tMesh:setPos(initialMeshPosition.x or 0,initialMeshPosition.y or 0,initialMeshPosition.z or 0)
+        tMesh:setAngle(initialMeshAngle.x or 0,initialMeshAngle.y or 0,initialMeshAngle.z or 0)
         tUtil.showMessageWarn(tLang.L('rig_simulation_clip_failed'))
         return false
     end
@@ -766,6 +789,8 @@ function startRigPhysicsSimulation()
     if not tPhysicSimulate:addStaticBody(ground) then
         ground:destroy()
         tPhysicSimulate = nil
+        tMesh:setPos(initialMeshPosition.x or 0,initialMeshPosition.y or 0,initialMeshPosition.z or 0)
+        tMesh:setAngle(initialMeshAngle.x or 0,initialMeshAngle.y or 0,initialMeshAngle.z or 0)
         tMesh:stopSkeletalAnimation()
         tUtil.showMessageWarn(tLang.L('rig_simulation_world_failed'))
         return false
@@ -776,10 +801,11 @@ function startRigPhysicsSimulation()
         clipName=clipName,
         mapping='XY',
         rig=rig,
-        meshInitialPosition=(function()
-            local position = tMesh:getPos() or {}
-            return {x=position.x or 0,y=position.y or 0,z=position.z or 0}
-        end)(),
+        meshInitialPosition={x=initialMeshPosition.x or 0,y=initialMeshPosition.y or 0,
+            z=initialMeshPosition.z or 0},
+        meshInitialAngle={x=initialMeshAngle.x or 0,y=initialMeshAngle.y or 0,
+            z=initialMeshAngle.z or 0},
+        facing=initialFacing,
         lastError=nil,
         errorShown=false,
     }
@@ -792,8 +818,88 @@ function startRigPhysicsSimulation()
                 else proxy:setColor(0.2,0.8,1,0.35) end
             end,
         }))
+    tRigPhysicsRuntime:setFacing(initialFacing)
     initRigCameraProjection(effectiveProjection)
     return true
+end
+
+function setRigSimulationFacing(facing)
+    if not tRigSimulation or not tMesh then return end
+    facing = tonumber(facing) and tonumber(facing) < 0 and -1 or 1
+    tRigSimulation.facing = facing
+    if tRigPhysicsRuntime and tRigPhysicsRuntime.setFacing then
+        tRigPhysicsRuntime:setFacing(facing)
+    end
+    local angle = tMesh:getAngle() or {}
+    local visualY = facing < 0 and -math.pi * 0.5 or math.pi * 0.5
+    tMesh:setAngle(angle.x or 0,visualY,angle.z or 0)
+end
+
+function syncRigSimulationTransformOptionsFromMesh()
+    if not tMesh or not tRigSimulationOptions then return end
+    local position = tMesh:getPos() or {}
+    local angle = tMesh:getAngle() or {}
+    local facing = (angle.y or 0) < 0 and -1 or 1
+    tRigSimulationOptions.transform = {
+        x=position.x or 0,y=position.y or 0,z=position.z or 0,
+        rotationZ=angle.z or 0,visualY=angle.y or 0,facing=facing,
+    }
+end
+
+function showRigSimulationTransformControls()
+    tImGui.Separator()
+    tImGui.Text(tLang.L('rig_simulation_transform'))
+    if not tMesh then
+        tImGui.TextDisabled(tLang.L('rig_simulation_transform_requires_running'))
+        return
+    end
+    local isRunning = tRigSimulation ~= nil
+    local position = isRunning and (tMesh:getPos() or {}) or (tRigSimulationOptions.transform or {})
+    local rotationZ = isRunning and ((tMesh:getAngle() or {}).z or 0)
+        or (position.rotationZ or 0)
+    local changedX,newX = tImGui.DragFloat(tLang.L('position_x') .. '##rigSimulationPositionX',
+        position.x or 0,1,-100000,100000,'%.2f')
+    local changedY,newY = tImGui.DragFloat(tLang.L('position_y') .. '##rigSimulationPositionY',
+        position.y or 0,1,-100000,100000,'%.2f')
+    local changedZ,newZ = tImGui.DragFloat(tLang.L('position_z') .. '##rigSimulationPositionZ',
+        position.z or 0,1,-100000,100000,'%.2f')
+    if isRunning then
+        if changedX or changedY or changedZ then
+            tMesh:setPos(changedX and newX or position.x,changedY and newY or position.y,
+                changedZ and newZ or position.z)
+        end
+    else
+        if changedX then position.x = newX end
+        if changedY then position.y = newY end
+        if changedZ then position.z = newZ end
+    end
+
+    local changedRotation,newRotation = tImGui.DragFloat(tLang.L('rotation_z') .. '##rigSimulationRotationZ',
+        rotationZ,0.01,-math.pi * 8,math.pi * 8,'%.3f')
+    if isRunning then
+        if changedRotation then
+            local angle = tMesh:getAngle() or {}
+            tMesh:setAngle(angle.x or 0,angle.y or 0,newRotation)
+        end
+    elseif changedRotation then
+        position.rotationZ = newRotation
+    end
+
+    local facing = isRunning and (tRigSimulation.facing or 1) or (position.facing or 1)
+    local selectedFacing = facing < 0 and -1 or 1
+    selectedFacing = tImGui.RadioButton(tLang.L('facing_left') .. '##rigSimulationFacingLeft',
+        selectedFacing,-1)
+    selectedFacing = tImGui.RadioButton(tLang.L('facing_right') .. '##rigSimulationFacingRight',
+        selectedFacing,1)
+    if selectedFacing ~= facing then
+        if isRunning then
+            setRigSimulationFacing(selectedFacing)
+        else
+            position.facing = selectedFacing
+            position.visualY = selectedFacing < 0 and -math.pi * 0.5 or math.pi * 0.5
+        end
+    end
+    if not isRunning then tRigSimulationOptions.transform = position end
 end
 
 function getRigSimulationSelectedKind()
@@ -2638,6 +2744,7 @@ function onLoadMesh()
         if tMesh:load(file_name) then
             bShowEditPhysics = true
             sLastEditorFileName = file_name
+            syncRigSimulationTransformOptionsFromMesh()
             tInfoPhysics = tMesh:getPhysics()
             local discardedSpritePhysics = discardUnsupportedSpritePhysics()
             if discardedSpritePhysics > 0 then
@@ -2991,6 +3098,7 @@ function showBox2dRig2d5Worktree()
             tImGui.TextDisabled(tostring(definition.id) .. ' | ' .. targetText)
         end
     end
+    showRigSimulationTransformControls()
     tImGui.Separator()
     tImGui.Text(tLang.L('rig_simulation_add_type'))
     local addKindIndex = tRigSimulationOptions.addKindIndex
