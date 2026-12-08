@@ -112,16 +112,33 @@ local function facingPoint(runtime, point)
         y=point.y * (objectScale and objectScale.y or 1),
         z=point.z * (objectScale and objectScale.z or 1),
     }
-    if runtime.facingAngleY ~= nil then
-        local sine, cosine = math.sin(runtime.facingAngleY), math.cos(runtime.facingAngleY)
+    local rotationZ = runtime.worldRotationZ
+    if rotationZ == nil then
+        local angle = type(runtime.mesh.getAngle) == 'function'
+            and runtime.mesh:getAngle() or nil
+        rotationZ = angle and angle.z or 0
+    end
+    if runtime.facingAngleY == nil then
+        local sineZ, cosineZ = math.sin(rotationZ), math.cos(rotationZ)
+        scaled.x = scaled.x * (runtime.facing or 1)
         return {
-            x=scaled.x*cosine + scaled.z*sine,
-            y=scaled.y,
-            z=-scaled.x*sine + scaled.z*cosine,
+            x=scaled.x*cosineZ - scaled.y*sineZ,
+            y=scaled.x*sineZ + scaled.y*cosineZ,
+            z=scaled.z,
         }
     end
-    scaled.x = scaled.x * (runtime.facing or 1)
-    return scaled
+    local sineY, cosineY = math.sin(runtime.facingAngleY), math.cos(runtime.facingAngleY)
+    local rotated = {
+        x=scaled.x*cosineY + scaled.z*sineY,
+        y=scaled.y,
+        z=-scaled.x*sineY + scaled.z*cosineY,
+    }
+    local sineZ, cosineZ = math.sin(rotationZ), math.cos(rotationZ)
+    return {
+        x=rotated.x*cosineZ - rotated.y*sineZ,
+        y=rotated.x*sineZ + rotated.y*cosineZ,
+        z=rotated.z,
+    }
 end
 
 local function worldPoint(runtime, point)
@@ -133,12 +150,9 @@ local function worldPoint(runtime, point)
         y=currentPosition.y - initialPosition.y,
         z=currentPosition.z - initialPosition.z,
     }
-    local angle = vector(runtime.mesh:getAngle())
-    local rotationZ = runtime.worldRotationZ ~= nil and runtime.worldRotationZ or angle.z
-    local sine, cosine = math.sin(rotationZ), math.cos(rotationZ)
     return {
-        x=initialPosition.x + deltaPosition.x + point.x*cosine - point.y*sine,
-        y=initialPosition.y + deltaPosition.y + point.x*sine + point.y*cosine,
+        x=initialPosition.x + deltaPosition.x + point.x,
+        y=initialPosition.y + deltaPosition.y + point.y,
         z=initialPosition.z + deltaPosition.z + point.z,
     }
 end
@@ -398,15 +412,30 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
         },
     }
     local worldCenter = worldPoint(runtime, state.center)
-    local dx = finishProjected.x - startProjected.x
-    local dy = finishProjected.y - startProjected.y
-    local axisAngle = math.abs(dx) + math.abs(dy) > 0.000001 and math.atan(dy, dx)
-        or targetAxisAngleZ({matrix=startTransform.matrix,
-            tailOffset=definition.target and definition.target.tailOffset})
-    state.angle = shapeAngle(definition.shape, axisAngle) + quaternionAngleZ(definition.rotation)
     local meshAngle = type(runtime.mesh.getAngle) == 'function'
         and vector(runtime.mesh:getAngle()) or vector(nil)
-    state.angle = state.angle + (runtime.worldRotationZ ~= nil and runtime.worldRotationZ or meshAngle.z)
+    local rotationZ = runtime.worldRotationZ ~= nil and runtime.worldRotationZ or meshAngle.z
+    local axisAngle
+    if runtime.facingAngleY ~= nil then
+        -- The position follows the full 3D facing transform, but Box2D must not
+        -- infer a 2D angle from a segment whose Z component was discarded.
+        local dx = finish.x - start.x
+        local dy = finish.y - start.y
+        axisAngle = math.abs(dx) + math.abs(dy) > 0.000001 and math.atan(dy, dx)
+            or targetAxisAngleZ({matrix=startTransform.matrix,
+                tailOffset=definition.target and definition.target.tailOffset})
+        state.angle = shapeAngle(definition.shape, axisAngle) +
+            quaternionAngleZ(definition.rotation) + rotationZ
+    else
+        -- Preserve the legacy mirror-only path for callers that do not provide a
+        -- facing Y angle.
+        local dx = finishProjected.x - startProjected.x
+        local dy = finishProjected.y - startProjected.y
+        axisAngle = math.abs(dx) + math.abs(dy) > 0.000001 and math.atan(dy, dx)
+            or targetAxisAngleZ({matrix=startTransform.matrix,
+                tailOffset=definition.target and definition.target.tailOffset})
+        state.angle = shapeAngle(definition.shape, axisAngle) + quaternionAngleZ(definition.rotation)
+    end
     state.physicsPosition = {x=worldCenter.x, y=worldCenter.y}
     state.renderPosition = worldCenter
     state.renderRotation = renderRotation(state.angle)

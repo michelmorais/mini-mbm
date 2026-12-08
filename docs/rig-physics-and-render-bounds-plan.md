@@ -631,7 +631,13 @@ plano XY e descarta o Z depois dessa transformação. A rotação Y não cria um
 altera silenciosamente as dimensões da fixture Box2D. Portanto, `globalMatrix[15]`,
 `tailOffset.z` e `offset.z` podem conter valores arbitrários sem tornar o rig incompatível.
 `dimensions.z` continua disponível para uma simulação 3D, mas é ignorada pela fixture Box2D; a
-largura e a altura 2D usam `dimensions.x` e `dimensions.y`.
+largura e a altura 2D usam `dimensions.x` e `dimensions.y`. A composição visual da mesh respeita
+a composição usada para alinhar o runtime é primeiro a rotação Y do facing e depois a rotação Z
+lógica do mundo 2D. A mesh recebe a decomposição Euler dessa composição, pois a ordem nativa dos
+campos Euler do engine não representa diretamente essa sequência. A posição usa a transformação
+3D completa, mas o ângulo da fixture é calculado somente
+no plano XY e nunca recebe rotação X ou Y. A interface exibe esse último valor em graus, mas o
+runtime mantém radianos internamente.
 
 O editor deve rejeitar somente dados que não possam ser materializados no contrato direto XY,
 como shapes não suportados, targets inexistentes ou rotações locais incompatíveis. A validação não

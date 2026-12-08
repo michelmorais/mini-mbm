@@ -287,11 +287,19 @@ facingRuntime:setFacing(-1, facingMeshAngle.y)
 assert(facingRuntime:update())
 facingState = facingRuntime:getState('facing-arm')
 assert(facingState and math.abs(facingState.center.x + 2) < 0.00001)
+facingMeshAngle.z = math.pi
+facingRuntime:setWorldRotationZ(math.pi)
+assert(facingRuntime:update())
+facingState = facingRuntime:getState('facing-arm')
+assert(facingState and math.abs(facingState.center.x - 2) < 0.00001 and
+    math.abs(facingState.center.y + 20) < 0.00001 and
+    math.abs(facingState.angle - math.pi * 0.5) < 0.00001)
 facingMeshAngle.y = math.pi * 0.5
 facingRuntime:setFacing(1, facingMeshAngle.y)
 assert(facingRuntime:update())
 facingState = facingRuntime:getState('facing-arm')
-assert(facingState and math.abs(facingState.center.x - 2) < 0.00001)
+assert(facingState and math.abs(facingState.center.x + 2) < 0.00001 and
+    math.abs(facingState.center.y + 20) < 0.00001)
 facingRuntime:destroy()
 
 local function benchmarkRigPhysicsRuntime()

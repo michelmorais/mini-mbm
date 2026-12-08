@@ -780,14 +780,15 @@ function rigSimulationFacingVisualY(mode)
 end
 
 function rigSimulationMeshEuler(facingMode, rotationZ)
+    -- The desired point transform is Y(facing) followed by Z(world 2D
+    -- rotation). Decompose that matrix into the engine's Euler convention.
     local visualY = rigSimulationFacingVisualY(facingMode)
-    local sineZ, cosineZ = math.sin(rotationZ or 0), math.cos(rotationZ or 0)
     local sineY, cosineY = math.sin(visualY), math.cos(visualY)
-    local cosineX = math.sqrt((cosineZ * cosineY) * (cosineZ * cosineY) + sineZ * sineZ)
-    local x = math.atan(sineZ * sineY, cosineY)
-    local y = math.asin(math.max(-1,math.min(1,cosineZ * sineY)))
-    local z = math.atan(sineZ, cosineZ * cosineY)
-    if cosineX < 0.000001 and math.abs(rotationZ or 0) < 0.000001 then
+    local sineZ, cosineZ = math.sin(rotationZ or 0), math.cos(rotationZ or 0)
+    local x = math.atan(-sineY * sineZ, cosineY)
+    local y = math.asin(math.max(-1,math.min(1,sineY * cosineZ)))
+    local z = math.atan(sineZ, cosineY * cosineZ)
+    if math.abs(rotationZ or 0) < 0.000001 then
         x,y,z = 0,visualY,0
     end
     return x,y,z
@@ -982,10 +983,12 @@ function showRigSimulationTransformControls()
         if changedZ then position.z = newZ end
     end
 
-    local changedRotation,newRotation = tImGui.DragFloat(tLang.L('rotation_z') .. '##rigSimulationRotationZ',
-        rotationZ,0.01,-math.pi * 8,math.pi * 8,'%.3f')
+    local changedRotation,newRotationDegrees = tImGui.DragFloat(
+        tLang.L('rig_simulation_rotation_z_deg') .. '##rigSimulationRotationZ',
+        math.deg(rotationZ),1,-360 * 8,360 * 8,'%.1f')
     if isRunning then
         if changedRotation then
+            local newRotation = math.rad(newRotationDegrees)
             tRigSimulation.rotationZ = newRotation
             if tRigPhysicsRuntime and tRigPhysicsRuntime.setWorldRotationZ then
                 tRigPhysicsRuntime:setWorldRotationZ(newRotation)
@@ -993,7 +996,7 @@ function showRigSimulationTransformControls()
             applyRigSimulationMeshOrientation(tRigSimulation.facingMode or 'front',newRotation)
         end
     elseif changedRotation then
-        position.rotationZ = newRotation
+        position.rotationZ = math.rad(newRotationDegrees)
     end
 
     local facingMode = isRunning and (tRigSimulation.facingMode or 'front')
