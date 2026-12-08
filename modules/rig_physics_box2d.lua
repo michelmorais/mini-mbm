@@ -96,7 +96,8 @@ end
 local function defaultShapeFactory(state, id)
     assert(type(shape) == 'table' and type(shape.new) == 'function',
         'rig_physics_box2d_shape_factory_unavailable')
-    local object = shape:new('2dw', state.position.x, state.position.y, state.position.z or 0)
+    local position = state.renderPosition or state.position or {}
+    local object = shape:new('3d', position.x or 0, position.y or 0, position.z or 0)
     object.name = 'rig_physics_' .. tostring(id)
     object.visible = false
     object.alwaysRender = true
@@ -125,11 +126,13 @@ local function tagProxy(proxy, definition, state, rigId)
 end
 
 local function setProxyTransform(world, proxy, state)
-    local position = state.position
+    local position = state.renderPosition or state.position
+    local physicsPosition = state.physicsPosition or position
     local angle = state.angle or 0
+    local rotation = state.renderRotation or {x=0, y=0, z=angle}
     proxy:setPos(position.x, position.y, position.z or 0)
-    proxy:setAngle(0, 0, angle)
-    world:setTransform(proxy, position.x, position.y, angle)
+    proxy:setAngle(rotation.x or 0, rotation.y or 0, rotation.z or 0)
+    world:setTransform(proxy, physicsPosition.x, physicsPosition.y, angle)
 end
 
 local function configurationSignature(definition, spec)
@@ -161,18 +164,21 @@ function M.new(world, options)
         local proxy = makeShape(state, definition.id)
         tagProxy(proxy, definition, state, options.rigId)
         proxy:create(spec.kind, spec.width, spec.height)
-        -- Procedural `shape` objects install their matching physics geometry in
-        -- `create` (rectangle -> cube, circle -> sphere). Other factories may
+        -- Procedural shape objects install their matching physics geometry in
+        -- create (rectangle -> cube, circle -> sphere). Other factories may
         -- expose setPhysics instead, so keep that optional extension point.
         if type(proxy.setPhysics) == 'function' then proxy:setPhysics(spec.physics) end
+        local physicsPosition = state.physicsPosition or state.position or {}
+        proxy:setPos(physicsPosition.x or 0, physicsPosition.y or 0, 0)
+        proxy:setAngle(0, 0, state.angle or 0)
         if options.onCreate then options.onCreate(proxy, definition, state) end
-        setProxyTransform(world, proxy, state)
         local added = world:addKinematicBody(proxy, options.density or 1,
             options.friction or 0.3, options.restitution or 0, 1, 1, definition.sensor ~= false)
         if not added then
             if type(proxy.destroy) == 'function' then proxy:destroy() end
             error('rig_physics_box2d_body_creation_failed')
         end
+        setProxyTransform(world, proxy, state)
         return {id=definition.id, world=world, proxy=proxy,
             configuration=configurationSignature(definition, spec)}
     end

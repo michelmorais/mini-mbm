@@ -54,6 +54,16 @@ local function midpoint(left, right)
     return scale(add(left, right), 0.5)
 end
 
+local function renderRotation(projection, angle)
+    angle = angle or 0
+    if projection == 'xz' then
+        return {x=math.pi * 0.5 + angle, y=0, z=0}
+    elseif projection == 'zy' then
+        return {x=-angle, y=-math.pi * 0.5, z=0}
+    end
+    return {x=0, y=0, z=angle}
+end
+
 local function quaternionAngleZ(rotation)
     if type(rotation) ~= 'table' then return 0 end
     local x, y = rotation.x or 0, rotation.y or 0
@@ -315,14 +325,24 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
         local dy = verticalFinish-verticalStart
         state.angle = math.atan(dy, dx) + quaternionAngleZ(definition.rotation)
         if projection == 'xz' then
-            state.position = {x=worldCenter.x, y=worldCenter.z, z=worldCenter.y}
+            state.physicsPosition = {x=worldCenter.x, y=worldCenter.z}
+            state.renderPosition = {x=worldCenter.x, y=worldCenter.y, z=worldCenter.z}
         elseif projection == 'zy' then
-            state.position = {x=worldCenter.z, y=worldCenter.y, z=worldCenter.x}
+            state.physicsPosition = {x=worldCenter.z, y=worldCenter.y}
+            state.renderPosition = {x=worldCenter.x, y=worldCenter.y, z=worldCenter.z}
         else
-            state.position = worldCenter
+            state.physicsPosition = {x=worldCenter.x, y=worldCenter.y}
+            state.renderPosition = worldCenter
         end
+        state.renderRotation = renderRotation(projection, state.angle)
+        -- Keep position as a compatibility alias for consumers that only need the visual
+        -- position. New physics backends must use physicsPosition explicitly.
+        state.position = state.renderPosition
     else
-        state.position = worldCenter
+        state.physicsPosition = {x=worldCenter.x, y=worldCenter.y}
+        state.renderPosition = worldCenter
+        state.renderRotation = renderRotation('xy', state.angle)
+        state.position = state.renderPosition
     end
     state.rotation = definition.rotation
     state.scale = definition.scale
@@ -339,6 +359,11 @@ local function signature(states)
         values[#values+1] = state.sensor and '1' or '0'
         appendTarget(values, state.target)
         appendTarget(values, state.targetEnd)
+        local physicsPosition, renderPosition = state.physicsPosition or {}, state.renderPosition or {}
+        values[#values+1] = string.format('%.7g,%.7g,%.7g,%.7g,%.7g,%.7g',
+            physicsPosition.x or 0, physicsPosition.y or 0,
+            renderPosition.x or 0, renderPosition.y or 0, renderPosition.z or 0,
+            state.angle or 0)
         local dimensions, rotation, scaleValue = state.dimensions or {}, state.rotation or {}, state.scale or {}
         values[#values+1] = string.format('%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g',
             state.start.x, state.start.y, state.start.z,

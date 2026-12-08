@@ -558,8 +558,86 @@ function showBox2dSimulationWorktree()
     end
 end
 
+function rigSimulationMeshWorldCenter()
+    if not tMesh then return {x=0,y=0,z=0} end
+    local cx,cy,cz = tMesh:getAABBCenter(true)
+    local position = tMesh:getPos() or {}
+    return {
+        -- getAABBCenter(true) already returns the true world-space center.
+        x=cx or position.x or 0,
+        y=cy or position.y or 0,
+        z=cz or position.z or 0,
+    }
+end
+
+function rigSimulationPlaneDepth(projection)
+    local position = tMesh and tMesh:getPos() or {}
+    if projection == 'xz' then return position.y or 0 end
+    if projection == 'zy' then return position.x or 0 end
+    return position.z or 0
+end
+
+function rigSimulationRenderPosition(projection,x,y,depth)
+    if projection == 'xz' then return {x=x,y=depth,z=y} end
+    if projection == 'zy' then return {x=depth,y=y,z=x} end
+    return {x=x,y=y,z=depth}
+end
+
+function rigSimulationVisualRotation(projection,angle)
+    angle = angle or 0
+    if projection == 'xz' then return {x=math.pi * 0.5 + angle,y=0,z=0} end
+    if projection == 'zy' then return {x=-angle,y=-math.pi * 0.5,z=0} end
+    return {x=0,y=0,z=angle}
+end
+
+function rigSimulationProjectionSpec(projection)
+    local center = rigSimulationMeshWorldCenter()
+    local width,height,depth = tMesh:getSize()
+    local objectScale = tMesh:getScale() or {}
+    local sx,sy,sz = math.abs(objectScale.x or 1),math.abs(objectScale.y or 1),math.abs(objectScale.z or 1)
+    local uCenter,vCenter,uSize,vSize
+    if projection == 'xz' then
+        uCenter,vCenter = center.x,center.z
+        uSize,vSize = math.abs(width or 300) * sx,math.abs(depth or 300) * sz
+    elseif projection == 'zy' then
+        uCenter,vCenter = center.z,center.y
+        uSize,vSize = math.abs(depth or 300) * sz,math.abs(height or 300) * sy
+    else
+        uCenter,vCenter = center.x,center.y
+        uSize,vSize = math.abs(width or 300) * sx,math.abs(height or 300) * sy
+    end
+    return {projection=projection,uCenter=uCenter,uSize=uSize,vCenter=vCenter,vSize=vSize,
+        depth=rigSimulationPlaneDepth(projection)}
+end
+
+function rigSimulationCreateGround(projection)
+    local spec = rigSimulationProjectionSpec(projection)
+    local groundHeight = math.max(spec.vSize * 0.08,20)
+    local groundMargin = math.max(spec.vSize * 0.12,30)
+    local groundWidth = math.max(spec.uSize * 2,1000)
+    local groundU = spec.uCenter
+    local groundV = spec.vCenter - spec.vSize * 0.5 - groundMargin - groundHeight * 0.5
+    local renderPosition = rigSimulationRenderPosition(projection,groundU,groundV,spec.depth)
+    local ground = shape:new('3d',renderPosition.x,renderPosition.y,renderPosition.z)
+    ground:create('rectangle',groundWidth,groundHeight)
+    ground:setColor(0.35,0.35,0.35,0.35)
+    ground.alwaysOnTop = true
+    ground:setPos(groundU,groundV,0)
+    ground:setAngle(0,0,0)
+    return ground,{physicsPosition={x=groundU,y=groundV},renderPosition=renderPosition,
+        renderRotation=rigSimulationVisualRotation(projection,0)}
+end
+
+function rigSimulationApplyGroundTransform(ground,transform,world)
+    local renderPosition,rotation = transform.renderPosition,transform.renderRotation
+    ground:setPos(renderPosition.x,renderPosition.y,renderPosition.z)
+    ground:setAngle(rotation.x,rotation.y,rotation.z)
+    world:setTransform(ground,transform.physicsPosition.x,transform.physicsPosition.y,0)
+end
+
 function rigSimulationShapeFactory(state,id)
-    local object = shape:new('2dw',state.position.x,state.position.y,state.position.z or 0)
+    local position = state.renderPosition or state.position or {}
+    local object = shape:new('3d',position.x or 0,position.y or 0,position.z or 0)
     object.name = 'rig_physics_simulation_' .. tostring(id)
     object.visible = true
     object.alwaysRender = true
@@ -568,24 +646,33 @@ function rigSimulationShapeFactory(state,id)
 end
 
 function rigSimulationDefinition(projection)
-    if not tRigPhysics then return nil,'rig_simulation_no_sidecar' end
+    if not tRigPhysics then return nil,nil,'rig_simulation_no_sidecar' end
     local rig = tRigPhysicsModel.copy(tRigPhysics)
     local projectedCount = 0
+    local effectiveProjection = nil
     for _,definition in ipairs(rig.colliders) do
         if definition.enabled ~= false then
-            if projection ~= 'configured' then definition.projection = projection end
+            if projection ~= 'configured' then
+                definition.projection = projection
+            elseif not hasRigProjection(definition.projection) then
+                definition.projection = 'xy'
+            end
             if not hasRigProjection(definition.projection) then
                 definition.enabled = false
             else
                 projectedCount = projectedCount + 1
+                if effectiveProjection and effectiveProjection ~= definition.projection then
+                    return nil,nil,'rig_simulation_mixed_projections'
+                end
+                effectiveProjection = definition.projection
             end
             if definition.motion == 'dynamic' then
-                return nil,'rig_simulation_dynamic_not_supported'
+                return nil,nil,'rig_simulation_dynamic_not_supported'
             end
         end
     end
-    if projectedCount == 0 then return nil,'rig_simulation_no_projected_colliders' end
-    return rig
+    if projectedCount == 0 then return nil,nil,'rig_simulation_no_projected_colliders' end
+    return rig,effectiveProjection
 end
 
 function rigSimulationClipNames()
@@ -610,10 +697,12 @@ function startRigPhysicsSimulation()
         return false
     end
     local projection = rigProjectionValue(tRigSimulationOptions.projectionIndex)
-    local rig, rigError = rigSimulationDefinition(projection)
+    local rig, effectiveProjection, rigError = rigSimulationDefinition(projection)
     if not rig then
         local message = rigError == 'rig_simulation_dynamic_not_supported'
             and tLang.L('rig_simulation_dynamic_not_supported')
+            or rigError == 'rig_simulation_mixed_projections'
+            and tLang.L('rig_simulation_mixed_projections')
             or tLang.L('rig_simulation_no_projected_colliders')
         tUtil.showMessageWarn(message)
         return false
@@ -625,12 +714,8 @@ function startRigPhysicsSimulation()
         return false
     end
 
-    local iW,iH = mbm.getSizeScreen()
     tPhysicSimulate = box2d:new(0,-90.8,10,10,3,1)
-    local ground = shape:new('2dw',0,-300)
-    ground:create('rectangle',math.max(iW * 4,2000),40)
-    ground:setColor(0.35,0.35,0.35,0.35)
-    ground.alwaysOnTop = true
+    local ground,groundTransform = rigSimulationCreateGround(effectiveProjection)
     if not tPhysicSimulate:addStaticBody(ground) then
         ground:destroy()
         tPhysicSimulate = nil
@@ -638,10 +723,12 @@ function startRigPhysicsSimulation()
         tUtil.showMessageWarn(tLang.L('rig_simulation_world_failed'))
         return false
     end
+    rigSimulationApplyGroundTransform(ground,groundTransform,tPhysicSimulate)
     tSimulate = {ground}
     tRigSimulation = {
         clipName=clipName,
-        projection=projection,
+        projection=effectiveProjection,
+        projectionMode=projection,
         rig=rig,
         lastError=nil,
         errorShown=false,
@@ -655,14 +742,16 @@ function startRigPhysicsSimulation()
                 else proxy:setColor(0.2,0.8,1,0.35) end
             end,
         }))
-    camera2d:setPos(0,0)
+    initRigCameraProjection(effectiveProjection)
     return true
 end
 
 function addRigSimulationPrimitive(kind)
     if not tPhysicSimulate or not tRigSimulation then return end
     local x,y = 120,260
-    local object = shape:new('2dw',x,y)
+    local spec = rigSimulationProjectionSpec(tRigSimulation.projection)
+    local renderPosition = rigSimulationRenderPosition(tRigSimulation.projection,x,y,spec.depth)
+    local object = shape:new('3d',renderPosition.x,renderPosition.y,renderPosition.z)
     if kind == 'circle' then
         object:create('circle',80,80)
         object:setColor(1,1,0,0.4)
@@ -673,8 +762,20 @@ function addRigSimulationPrimitive(kind)
         object:create('rectangle',100,100)
         object:setColor(1,1,1,0.4)
     end
+    object:setPos(x,y,0)
+    object:setAngle(0,0,0)
+    object.alwaysOnTop = true
+    local added = tPhysicSimulate:addDynamicBody(object)
+    object:setPos(renderPosition.x,renderPosition.y,renderPosition.z)
+    object:setAngle(rigSimulationVisualRotation(tRigSimulation.projection,0).x,
+        rigSimulationVisualRotation(tRigSimulation.projection,0).y,
+        rigSimulationVisualRotation(tRigSimulation.projection,0).z)
+    tPhysicSimulate:setTransform(object,x,y,0)
+    if not added then
+        object:destroy()
+        return
+    end
     table.insert(tSimulate,object)
-    tPhysicSimulate:addDynamicBody(object)
 end
 
 
@@ -783,6 +884,24 @@ function initCam3dFraming()
     tHighLightPoint = resizeMarker3d(hlSize, 18, 0,1,0, false, 'tHighLightPoint3d')
     tAABBCenterMarker:destroy()
     tAABBCenterMarker = resizeMarker3d(aabbSize, 12, 1,1,0, true, 'tAABBCenterMarker3d')
+end
+
+function initRigCameraProjection(projection)
+    if not tMesh then return end
+    ensureCam3dState()
+    local center = rigSimulationMeshWorldCenter()
+    local width,height,depth = tMesh:getSize()
+    local distance = math.max(math.abs(width or 300),math.abs(height or 300),math.abs(depth or 300),100) * 2.5
+    tCam3d.fx,tCam3d.fy,tCam3d.fz = center.x,center.y,center.z
+    tCam3d.distance = distance
+    if projection == 'xz' then
+        tCam3d.azimuth,tCam3d.elevation = 0,math.pi * 0.5
+    elseif projection == 'zy' then
+        tCam3d.azimuth,tCam3d.elevation = math.pi * 0.5,0
+    else
+        tCam3d.azimuth,tCam3d.elevation = 0,0
+    end
+    applyCam3d(tCam3d)
 end
 
 function cam3dGetPosition(c)

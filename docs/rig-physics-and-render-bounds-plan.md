@@ -573,6 +573,15 @@ Ao entrar, deve:
 5. mostrar a identidade de cada collider e o estado de suporte do seu tipo de corpo;
 6. destruir toda a simulação ao sair, sem alterar a mesh ou o sidecar.
 
+O cenário de prévia é 3D: a mesh, o chão procedural e os proxies dos colliders são renderizados como
+objetos `3d`. O Box2D continua sendo um solver 2D e recebe apenas as coordenadas do plano efetivo.
+O mapeamento é `XY -> (x,y)`, `XZ -> (x,z)` e `ZY -> (z,y)`. A coordenada normal ao plano é
+mantida somente para a apresentação 3D, no plano que passa pelo transform da mesh.
+
+`Configured` usa a projeção persistida no sidecar e não altera o arquivo. Se os colliders ativos
+usarem planos diferentes, a simulação configurada deve ser recusada e o usuário deve escolher uma
+projeção global. O padrão de autoria e fallback é `XY`.
+
 O WorkTree deve distinguir `sensor`, `kinematic` e `dynamic`. O caminho `dynamic` da v1 deve
 receber a pose inicial e transferir a autoridade ao solver; ele não pode continuar recebendo
 `setTransform` a cada atualização da animação. Enquanto esse caminho ainda estiver pendente, o
@@ -679,6 +688,11 @@ uma capacidade que o usuário espera encontrar.
 
 - [x] separar a prévia atual de rig do menu de simulação comum;
 - [x] validar sidecar, clip, projeção e identidade dos colliders antes de criar o mundo;
+- [x] manter a mesh, o chão e os proxies em uma cena 3D, com Box2D restrito ao plano projetado;
+- [x] separar coordenadas `physicsPosition` e `renderPosition` no runtime;
+- [x] alinhar a câmera 3D automaticamente ao plano XY, XZ ou ZY;
+- [x] derivar o chão procedural dos bounds projetados, sem carregar mesh externa;
+- [x] rejeitar `Configured` quando colliders ativos usam planos diferentes na mesma simulação;
 - [ ] executar o teste real com `/home/michel/TitanWork` para XY, XZ e ZY;
 - [ ] concluir o caminho `dynamic` com ownership do solver;
 - [ ] testar filtros, parâmetros físicos, contatos e destruição;
