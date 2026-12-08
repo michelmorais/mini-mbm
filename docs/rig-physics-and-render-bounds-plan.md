@@ -669,6 +669,8 @@ uma capacidade que o usuário espera encontrar.
 - [x] iniciar automaticamente ao entrar e oferecer `Start/Stop/Reset`;
 - [x] garantir cleanup ao trocar de WorkTree, carregar outro asset ou fechar o painel;
 - [x] manter o estado da simulação temporário, sem salvar corpos ou fixtures no asset;
+- [x] oferecer seleção de retângulo, círculo, triângulo ou sprite atual, com inserção no centro
+      da viewport e inserção contextual pelo botão direito;
 - [ ] validar sprites e formas legadas com fixtures reais Box2D;
 - [ ] manter o sidecar de rig fora desse caminho.
 
