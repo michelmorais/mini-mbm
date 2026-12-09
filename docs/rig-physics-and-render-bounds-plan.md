@@ -1,6 +1,6 @@
 # Plano de física vinculada a rig e limites de renderização
 
-Status: **bounds de renderização, editor de rig physics, persistência binária de `PHYSICS_RIG` no MSH, migração do editor, base nativa `attachRigPhysics`/solver Box2D e preview externo C++ validados; identidade detalhada de callbacks, fixtures adicionais e writeback da mesh dinâmica ainda são pendências da v1**.
+Status: **bounds de renderização, editor de rig physics, persistência binária de `PHYSICS_RIG` no MSH, migração do editor, base nativa `attachRigPhysics`/solver Box2D, sockets e preview externo C++ validados; troca de animação articulada, callbacks de contato, fixtures adicionais e writeback da mesh dinâmica ainda são pendências da v1**.
 
 O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral e persiste o rig exclusivamente na seção `PHYSICS_RIG` do MSH. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua). O [`physic_editor.lua`](../editor/physic_editor.lua) oferece uma prévia Box2D para meshes esqueléticas: carrega um clip e usa o mapeamento direto XY.
 
@@ -340,7 +340,7 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 - [x] editar dimensões com `DragFloat` e atualizar o collider selecionado em tempo real, consolidando o undo ao terminar o arraste;
 - [x] permitir visualizar a última pose autoral disponível e aplicar o offset local ao referencial do bone;
 - [x] concluir a autoria para partes articuladas e sockets, usando o subset/pivô da parte e a transformação de bind do socket;
-- [ ] validar a autoria de sockets com uma mesh real e confirmar o round-trip do `socketId` no MSH;
+- [x] validar a autoria de sockets com `demon-1.msh` e confirmar o round-trip do `socketId` no MSH;
 - [x] testar conversão direta de segmentos 3D para formas 2D no plano XY;
 - persistir a autoria no `PHYSICS_RIG` do MSH; não criar, ler ou migrar sidecars.
 
@@ -446,7 +446,10 @@ real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de inte
 - [x] validar no preview externo o caminho C++ de `attachRigPhysics`, incluindo as orientações
       `front/left/right/back` e a rotação Z explícita sem aplicação duplicada;
 - [x] validar a criação de objetos temporários e o arraste por mouse joint no mesmo mundo Box2D;
-- [ ] validar `bone`, `part` e `socket` com fixtures locais pelo preview externo, sem alterar o TitanWork; o resolvedor nativo de `socket` já está implementado, mas ainda falta a fixture real e a verificação de contato;
+- [x] validar `bone`, `part` e `socket` com fixtures locais pelo simulador nativo, sem alterar o TitanWork; o socket foi confirmado visualmente nos editores e no caminho `world:attachRigPhysics`;
+- [ ] migrar o botão `Start rig simulation` do Physics Editor para `world:attachRigPhysics`, mantendo o desenho dos colliders em uma camada exclusiva do editor;
+- [ ] validar troca de clips esqueléticos com bones e sockets durante `attachRigPhysics`, preservando a identidade e a transformação de cada collider;
+- [ ] validar animação articulada com alvos `part` durante `attachRigPhysics`, antes de considerar concluída a cobertura de troca de animações;
 - [ ] executar a cena de integração Box2D real, cobrindo criação, atualização, contato, identidade e destruição;
 - futura: validar o mapeamento direto XY no personagem de teste do TitanWork quando essa integração entrar na roadmap;
 - [ ] validar `PHYSICS_RIG` no MSH após salvar/reabrir e após o fluxo FBX/Blender;

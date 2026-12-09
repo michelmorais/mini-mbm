@@ -121,7 +121,7 @@ function physicsEditorRefreshCapabilities()
         box2d_simulation = hasAsset and isSprite and type(tInfoPhysics) == 'table'
             and #tInfoPhysics > 0,
         box2d_rig_2_5d = hasAsset and not isSprite and tRigPhysics ~= nil and skeletalCount > 0
-            and type(tRigPhysicsRuntimeModule) == 'table' and type(tRigPhysicsBox2d) == 'table',
+            and type(box2d) == 'table' and type(tRigPhysicsRuntimeModule) == 'table',
         bullet3d_simulation = false,
     }
     return state
@@ -244,7 +244,6 @@ function onInitScene()
     local modulesDirectory = ensureRigPhysicsModulePath()
     if modulesDirectory then mbm.addPath(modulesDirectory) end
     tRigPhysicsRuntimeModule = nil
-    tRigPhysicsBox2d = nil
     tRigPhysicsProjectionModule = nil
     tRigPhysicsModuleLoadError = nil
     local okRuntime, runtimeModule = dpCall(function() return require "rig_physics_runtime" end)
@@ -252,12 +251,6 @@ function onInitScene()
         tRigPhysicsRuntimeModule = runtimeModule
     else
         tRigPhysicsModuleLoadError = runtimeModule
-    end
-    local okBox2d, box2dModule = dpCall(function() return require "rig_physics_box2d" end)
-    if okBox2d then
-        tRigPhysicsBox2d = box2dModule
-    elseif not tRigPhysicsModuleLoadError then
-        tRigPhysicsModuleLoadError = box2dModule
     end
     local okProjection, projectionModule = dpCall(function() return require "rig_physics_projection" end)
     if okProjection then
@@ -494,6 +487,16 @@ function stopPhysicsSimulation()
         end)
         if not ok then print('[physic_editor] failed to destroy rig runtime: ' .. tostring(errorMessage)) end
         tRigPhysicsRuntime = nil
+    end
+
+    if tRigSimulation and tRigSimulation.nativeAttached and tPhysicSimulate and tMesh then
+        local ok, detached = dpCall(function()
+            return tPhysicSimulate:detachRigPhysics(tMesh)
+        end)
+        if not ok or detached == false then
+            print('[physic_editor] failed to detach native rig physics')
+        end
+        tRigSimulation.nativeAttached = nil
     end
 
     stopBox2dSimulation()
@@ -747,6 +750,97 @@ function rigSimulationShapeFactory(state,id)
     return object
 end
 
+function rigSimulationVisualSpec(definition, state)
+    local dimensions = definition.dimensions or {}
+    local scale = definition.scale or {x=1,y=1,z=1}
+    local scaleX = math.abs(tonumber(scale.x) or 1)
+    local scaleY = math.abs(tonumber(scale.y) or 1)
+    if definition.shape == 'sphere' then
+        local diameter = math.max((tonumber(dimensions.radius) or 0.5) * 2 * math.max(scaleX,scaleY),0.001)
+        return {kind='circle',width=diameter,height=diameter}
+    end
+    if definition.shape == 'cube' then
+        return {kind='rectangle',width=math.max((tonumber(dimensions.x) or 1) * scaleX,0.001),
+            height=math.max((tonumber(dimensions.y) or 1) * scaleY,0.001)}
+    end
+    local start,stateFinish = state.start or {},state.finish or {}
+    local dx=(stateFinish.x or 0)-(start.x or 0)
+    local dy=(stateFinish.y or 0)-(start.y or 0)
+    local length=math.sqrt(dx*dx+dy*dy)
+    if length <= 0.00001 then length=tonumber(dimensions.length) or 1 end
+    if definition.shape == 'capsule' then
+        length=length+(tonumber(dimensions.radius) or 0.5)*2
+    end
+    local radius=math.max((tonumber(dimensions.radius) or 0.5)*2*math.max(scaleX,scaleY),0.001)
+    return {kind='rectangle',width=math.max(length*math.max(scaleX,scaleY),0.001),height=radius}
+end
+
+function rigSimulationVisualSignature(spec)
+    return string.format('%s|%.9g|%.9g',spec.kind,spec.width,spec.height)
+end
+
+function rigSimulationVisualTransform(object,state)
+    local position=state.renderPosition or state.position or {}
+    local rotation=state.renderRotation or {x=0,y=0,z=state.angle or 0}
+    object:setPos(position.x or 0,position.y or 0,position.z or 0)
+    object:setAngle(rotation.x or 0,rotation.y or 0,rotation.z or 0)
+end
+
+function rigSimulationVisualBackend()
+    local backend={}
+    function backend.create(definition,state)
+        local spec=rigSimulationVisualSpec(definition,state)
+        local object=rigSimulationShapeFactory(state,definition.id)
+        if not object:create(spec.kind,spec.width,spec.height) then
+            object:destroy()
+            error('rig_physics_visual_shape_creation_failed')
+        end
+        object:setColor(definition.sensor == false and 1 or 0.2,
+            definition.sensor == false and 0.35 or 0.8,
+            definition.sensor == false and 0.1 or 1,0.35)
+        object.alwaysOnTop=true
+        rigSimulationVisualTransform(object,state)
+        return {object=object,signature=rigSimulationVisualSignature(spec)}
+    end
+    function backend.update(handle, state, definition)
+        local spec=rigSimulationVisualSpec(definition,state)
+        local signature=rigSimulationVisualSignature(spec)
+        if signature ~= handle.signature then
+            if handle.object then handle.object:destroy() end
+            return backend.create(definition,state)
+        end
+        rigSimulationVisualTransform(handle.object,state)
+        return handle
+    end
+    function backend.destroy(handle)
+        if handle and handle.object then handle.object:destroy() end
+    end
+    return backend
+end
+
+function attachRigSimulationNative()
+    if not tRigSimulation or not tPhysicSimulate or not tMesh then return false end
+    local facingMode=tRigSimulation.facingMode or 'front'
+    local options={
+        density=1.0,
+        friction=0.3,
+        restitution=0.0,
+        facing=tRigSimulation.facing or 1,
+        facingAngleY=rigSimulationFacingVisualY(facingMode),
+        rotationZ=tRigSimulation.rotationZ or 0,
+        replaceExisting=true,
+    }
+    local ok,attached=dpCall(function()
+        return tPhysicSimulate:attachRigPhysics(tMesh,options)
+    end)
+    if not ok or type(attached) ~= 'table' or tonumber(attached.colliderCount) == nil then
+        tRigSimulation.nativeAttached=nil
+        return false
+    end
+    tRigSimulation.nativeAttached=attached
+    return true
+end
+
 function rigSimulationDefinition(requestedAngleY)
     tRigSimulationValidationIssues = {}
     if not tRigPhysics then return nil,nil,'rig_simulation_no_rig' end
@@ -854,7 +948,7 @@ end
 
 function startRigPhysicsSimulation()
     if not tMesh or not bIs3d or not tRigPhysics or
-        type(tRigPhysicsRuntimeModule) ~= 'table' or type(tRigPhysicsBox2d) ~= 'table' then
+        type(tRigPhysicsRuntimeModule) ~= 'table' then
         tUtil.showMessageWarn(tLang.L('rig_simulation_requires_rig'))
         return false
     end
@@ -931,15 +1025,12 @@ function startRigPhysicsSimulation()
         lastError=nil,
         errorShown=false,
     }
-    tRigPhysicsRuntime = tRigPhysicsRuntimeModule.new(tMesh,rig,
-        tRigPhysicsBox2d.new(tPhysicSimulate,{
-            rigId=sLastEditorFileName,
-            shapeFactory=rigSimulationShapeFactory,
-            onCreate=function(proxy,definition)
-                if definition.sensor == false then proxy:setColor(1,0.35,0.1,0.45)
-                else proxy:setColor(0.2,0.8,1,0.35) end
-            end,
-        }))
+    if not attachRigSimulationNative() then
+        stopPhysicsSimulation()
+        tUtil.showMessageWarn(tLang.L('rig_simulation_world_failed'))
+        return false
+    end
+    tRigPhysicsRuntime = tRigPhysicsRuntimeModule.new(tMesh,rig,rigSimulationVisualBackend())
     tRigPhysicsRuntime:setFacing(initialFacing, rigSimulationFacingVisualY(initialFacingMode))
     if tRigPhysicsRuntime.setWorldRotationZ then
         tRigPhysicsRuntime:setWorldRotationZ(initialRotationZ)
@@ -1065,6 +1156,11 @@ function setRigSimulationFacing(facingMode)
         tRigPhysicsRuntime:setFacing(facing, rigSimulationFacingVisualY(facingMode))
     end
     applyRigSimulationMeshOrientation(facingMode, tRigSimulation.rotationZ or 0)
+    if not attachRigSimulationNative() then
+        tUtil.showMessageWarn(tLang.L('rig_simulation_world_failed'))
+        return false
+    end
+    return true
 end
 
 function syncRigSimulationTransformOptionsFromMesh()
@@ -1118,6 +1214,9 @@ function showRigSimulationTransformControls()
                 tRigPhysicsRuntime:setWorldRotationZ(newRotation)
             end
             applyRigSimulationMeshOrientation(tRigSimulation.facingMode or 'front',newRotation)
+            if not attachRigSimulationNative() then
+                tUtil.showMessageWarn(tLang.L('rig_simulation_world_failed'))
+            end
         end
     elseif changedRotation then
         position.rotationZ = math.rad(newRotationDegrees)
