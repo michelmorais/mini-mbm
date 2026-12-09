@@ -913,7 +913,30 @@ namespace mbm
                 luaL_checktype(lua, dimensionsIndex, LUA_TTABLE);
                 if (collider.shape == util::PHYSICS_RIG_SHAPE_CUBE ||
                     collider.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE)
+                {
                     readPhysicsRigVector(lua, dimensionsIndex, collider.dimensions, "physics rig dimensions");
+                    if (collider.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE)
+                    {
+                        lua_getfield(lua, dimensionsIndex, "points");
+                        if (!lua_isnil(lua, -1))
+                        {
+                            luaL_checktype(lua, -1, LUA_TTABLE);
+                            const size_t pointCount = lua_rawlen(lua, -1);
+                            if (pointCount != 3) luaL_error(lua, "triangle physics rig needs exactly 3 points");
+                            const int pointsIndex = lua_absindex(lua, -1);
+                            collider.points.reserve(pointCount);
+                            for (size_t point = 0; point < pointCount; ++point)
+                            {
+                                lua_rawgeti(lua, pointsIndex, static_cast<lua_Integer>(point + 1));
+                                VEC3 value;
+                                readPhysicsRigVector(lua, -1, value, "physics rig triangle point");
+                                collider.points.push_back(value);
+                                lua_pop(lua, 1);
+                            }
+                        }
+                        lua_pop(lua, 1);
+                    }
+                }
                 else if (collider.shape == util::PHYSICS_RIG_SHAPE_SPHERE)
                     readPhysicsRigNumber(lua, dimensionsIndex, "radius", collider.radius, 0.0f);
                 else if (collider.shape == util::PHYSICS_RIG_SHAPE_CAPSULE || collider.shape == util::PHYSICS_RIG_SHAPE_CYLINDER)
@@ -1011,6 +1034,16 @@ namespace mbm
                     lua_pushnumber(lua, collider.dimensions.x); lua_setfield(lua, -2, "x");
                     lua_pushnumber(lua, collider.dimensions.y); lua_setfield(lua, -2, "y");
                     lua_pushnumber(lua, collider.dimensions.z); lua_setfield(lua, -2, "z");
+                    if (collider.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE && !collider.points.empty())
+                    {
+                        lua_createtable(lua, static_cast<int>(collider.points.size()), 0);
+                        for (size_t point = 0; point < collider.points.size(); ++point)
+                        {
+                            pushPhysicsRigVector(lua, collider.points[point]);
+                            lua_rawseti(lua, -2, static_cast<lua_Integer>(point + 1));
+                        }
+                        lua_setfield(lua, -2, "points");
+                    }
                 }
                 else if (collider.shape == util::PHYSICS_RIG_SHAPE_SPHERE) { lua_pushnumber(lua, collider.radius); lua_setfield(lua, -2, "radius"); }
                 else if (collider.shape == util::PHYSICS_RIG_SHAPE_CAPSULE || collider.shape == util::PHYSICS_RIG_SHAPE_CYLINDER)

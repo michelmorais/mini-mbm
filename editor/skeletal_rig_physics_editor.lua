@@ -849,12 +849,23 @@ local function visualPoints(collider,targets)
     elseif collider.shape=='triangle' then
         local center={x=(startPoint.x+finishPoint.x)*0.5,y=(startPoint.y+finishPoint.y)*0.5,
             z=(startPoint.z+finishPoint.z)*0.5}
-        local halfWidth=math.max((dimensions.x or 1)*math.abs(scale.x or 1)*0.5,0.001)
-        local halfHeight=math.max((dimensions.y or 1)*math.abs(scale.y or 1)*0.5,0.001)
-        local a=offsetPoint(center,right,axis,forward,-halfWidth,-halfHeight,0)
-        local b=offsetPoint(center,right,axis,forward,halfWidth,-halfHeight,0)
-        local c=offsetPoint(center,right,axis,forward,0,halfHeight,0)
-        addTriangle(points,a,b,c)
+        if type(dimensions.points) == 'table' and #dimensions.points == 3 then
+            local triangle = {}
+            for _, point in ipairs(dimensions.points) do
+                triangle[#triangle + 1] = offsetPoint(center,right,axis,forward,
+                    (point.x or 0) * math.abs(scale.x or 1),
+                    (point.y or 0) * math.abs(scale.y or 1),
+                    (point.z or 0) * math.abs(scale.z or 1))
+            end
+            addTriangle(points,triangle[1],triangle[2],triangle[3])
+        else
+            local halfWidth=math.max((dimensions.x or 1)*math.abs(scale.x or 1)*0.5,0.001)
+            local halfHeight=math.max((dimensions.y or 1)*math.abs(scale.y or 1)*0.5,0.001)
+            local a=offsetPoint(center,right,axis,forward,-halfWidth,-halfHeight,0)
+            local b=offsetPoint(center,right,axis,forward,halfWidth,-halfHeight,0)
+            local c=offsetPoint(center,right,axis,forward,0,halfHeight,0)
+            addTriangle(points,a,b,c)
+        end
     else
         local lengthValue=math.max((dimensions.length or 1)*math.abs(scale.y or 1),0.001)
         local center={x=(startPoint.x+finishPoint.x)*0.5,y=(startPoint.y+finishPoint.y)*0.5,
@@ -869,6 +880,62 @@ local function visualPoints(collider,targets)
         end
     end
     return points
+end
+
+function M.getViewportGeometry(authoring, targets)
+    if not authoring or not authoring.data or not authoring.selectedId then return nil end
+    local collider
+    for _, candidate in ipairs(authoring.data.colliders) do
+        if candidate.id == authoring.selectedId then collider = candidate; break end
+    end
+    if not collider or collider.enabled == false then return nil end
+    local startPoint,finishPoint,axis=colliderAxis(collider,targets or {bones={},parts={},sockets={}})
+    if not startPoint then return nil end
+    local right,forward=basis(axis)
+    if not right or not forward then return nil end
+    local offset=collider.offset or {x=0,y=0,z=0}
+    local offsetPointWorld=offsetPoint({x=0,y=0,z=0},right,axis,forward,
+        offset.x or 0,offset.y or 0,offset.z or 0)
+    startPoint={x=startPoint.x+offsetPointWorld.x,y=startPoint.y+offsetPointWorld.y,
+        z=startPoint.z+offsetPointWorld.z}
+    finishPoint={x=finishPoint.x+offsetPointWorld.x,y=finishPoint.y+offsetPointWorld.y,
+        z=finishPoint.z+offsetPointWorld.z}
+    local dimensions=collider.dimensions or {}
+    local scale=collider.scale or {x=1,y=1,z=1}
+    local center={x=(startPoint.x+finishPoint.x)*0.5,y=(startPoint.y+finishPoint.y)*0.5,
+        z=(startPoint.z+finishPoint.z)*0.5}
+    local geometry={collider=collider,center=center,right=right,axis=axis,points={}}
+    if collider.shape == 'sphere' then
+        geometry.kind='circle'
+        geometry.radius=math.max((dimensions.radius or 0.1)*math.abs(scale.x or 1),0.001)
+        geometry.radiusPoint=offsetPoint(center,right,axis,forward,geometry.radius,0,0)
+    elseif collider.shape == 'triangle' then
+        geometry.kind='triangle'
+        local authored=dimensions.points
+        if type(authored) ~= 'table' or #authored ~= 3 then
+            local halfWidth=math.max((dimensions.x or 1)*math.abs(scale.x or 1)*0.5,0.001)
+            local halfHeight=math.max((dimensions.y or 1)*math.abs(scale.y or 1)*0.5,0.001)
+            authored={{x=-halfWidth,y=-halfHeight,z=0},{x=halfWidth,y=-halfHeight,z=0},
+                {x=0,y=halfHeight,z=0}}
+        end
+        for _, point in ipairs(authored) do
+            local x=(point.x or 0) * (type(dimensions.points) == 'table' and math.abs(scale.x or 1) or 1)
+            local y=(point.y or 0) * (type(dimensions.points) == 'table' and math.abs(scale.y or 1) or 1)
+            local z=(point.z or 0) * (type(dimensions.points) == 'table' and math.abs(scale.z or 1) or 1)
+            geometry.points[#geometry.points + 1]=offsetPoint(center,right,axis,forward,x,y,z)
+        end
+    else
+        geometry.kind='rectangle'
+        local halfWidth=math.max((dimensions.x or 1)*math.abs(scale.x or 1)*0.5,0.001)
+        local halfHeight=math.max((dimensions.y or 1)*math.abs(scale.y or 1)*0.5,0.001)
+        geometry.points={
+            offsetPoint(center,right,axis,forward,-halfWidth,-halfHeight,0),
+            offsetPoint(center,right,axis,forward,halfWidth,-halfHeight,0),
+            offsetPoint(center,right,axis,forward,halfWidth,halfHeight,0),
+            offsetPoint(center,right,axis,forward,-halfWidth,halfHeight,0),
+        }
+    end
+    return geometry
 end
 
 local visualGeneration=0
@@ -907,6 +974,7 @@ function M.rebuildVisuals(authoring, targets, options)
     if not authoring or not authoring.data then return end
     options = options or {}
     authoring.visualCoordinateSystem = options.coordinateSystem or authoring.visualCoordinateSystem or '3d'
+    authoring.visualScale = nil
     M.destroyVisuals(authoring)
     authoring.visuals={}
     for _, collider in ipairs(authoring.data.colliders) do
@@ -914,6 +982,29 @@ function M.rebuildVisuals(authoring, targets, options)
             local object=createVisual(collider,targets or {bones={},parts={},sockets={}},
                 authoring.visualCoordinateSystem)
             if object then authoring.visuals[collider.id]={object=object,collider=collider} end
+        end
+    end
+    if options.objectScale then M.setVisualScale(authoring,options.objectScale) end
+end
+
+function M.setVisualScale(authoring, scale)
+    if not authoring or not authoring.visuals then return end
+    scale = scale or {}
+    local scaleX = tonumber(scale.x) or 1
+    local scaleY = tonumber(scale.y) or 1
+    local scaleZ = tonumber(scale.z) or 1
+    local previous = authoring.visualScale
+    if previous and previous.x == scaleX and previous.y == scaleY and previous.z == scaleZ then
+        return
+    end
+    authoring.visualScale = {x=scaleX,y=scaleY,z=scaleZ}
+    for _, visual in pairs(authoring.visuals) do
+        if visual.object then
+            if authoring.visualCoordinateSystem == '2dw' then
+                visual.object:setScale(scaleX,scaleY,1)
+            else
+                visual.object:setScale(scaleX,scaleY,scaleZ)
+            end
         end
     end
 end

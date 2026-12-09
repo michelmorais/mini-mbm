@@ -228,7 +228,31 @@ namespace mbm
                 luaL_checktype(lua, dimensions, LUA_TTABLE);
                 if (collider.shape == util::PHYSICS_RIG_SHAPE_CUBE ||
                     collider.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE)
+                {
                     readRigOverrideVector(lua, dimensions, collider.dimensions, "physics rig dimensions");
+                    if (collider.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE)
+                    {
+                        lua_getfield(lua, dimensions, "points");
+                        if (!lua_isnil(lua, -1))
+                        {
+                            luaL_checktype(lua, -1, LUA_TTABLE);
+                            const size_t pointCount = lua_rawlen(lua, -1);
+                            if (pointCount != 3)
+                                luaL_error(lua, "triangle physics rig needs exactly 3 points");
+                            const int points = lua_absindex(lua, -1);
+                            collider.points.reserve(pointCount);
+                            for (size_t point = 0; point < pointCount; ++point)
+                            {
+                                lua_rawgeti(lua, points, static_cast<lua_Integer>(point + 1));
+                                VEC3 value;
+                                readRigOverrideVector(lua, -1, value, "physics rig triangle point");
+                                collider.points.push_back(value);
+                                lua_pop(lua, 1);
+                            }
+                        }
+                        lua_pop(lua, 1);
+                    }
+                }
                 else if (collider.shape == util::PHYSICS_RIG_SHAPE_SPHERE)
                     readRigOverrideNumber(lua, dimensions, "radius", collider.radius, 0.0f);
                 else if (collider.shape == util::PHYSICS_RIG_SHAPE_CAPSULE ||

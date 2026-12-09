@@ -148,11 +148,19 @@ namespace mbm
                     VEC3 animationPosition;
                     VEC3 angle;
                     VEC3 scale;
-                    const bool hasTransform = mesh ? mesh->getArticulatedPartTransformById(
+                    bool hasTransform = mesh ? mesh->getArticulatedPartTransformById(
                         target.id, false, &partId, &out.matrix, &animationPosition, &pivot, rotation,
                         &angle, &scale) : sprite && sprite->getArticulatedPartTransformById(
                             target.id, false, &partId, &out.matrix, &animationPosition, &pivot,
                             rotation, &angle, &scale);
+                    if (!hasTransform && name && name[0] != '\0')
+                    {
+                        hasTransform = mesh ? mesh->getArticulatedPartTransform(
+                            name, false, &partId, &out.matrix, &animationPosition, &pivot, rotation,
+                            &angle, &scale) : sprite && sprite->getArticulatedPartTransform(
+                                name, false, &partId, &out.matrix, &animationPosition, &pivot,
+                                rotation, &angle, &scale);
+                    }
                     if (!hasTransform)
                         return false;
                     // `animationPosition` is only the animated translation. The
@@ -669,11 +677,22 @@ namespace mbm
                 float halfHeight = height * 0.5f;
                 if (definition.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE)
                 {
-                    const b2Vec2 vertices[3] = {
-                        b2Vec2(-halfWidth, -halfHeight),
-                        b2Vec2(halfWidth, -halfHeight),
-                        b2Vec2(0.0f, halfHeight),
-                    };
+                    b2Vec2 vertices[3];
+                    if (definition.points.size() == 3)
+                    {
+                        for (size_t point = 0; point < definition.points.size(); ++point)
+                        {
+                            vertices[point].Set(definition.points[point].x * scaleX *
+                                    this->scalePercentage,
+                                definition.points[point].y * scaleY * this->scalePercentage);
+                        }
+                    }
+                    else
+                    {
+                        vertices[0].Set(-halfWidth, -halfHeight);
+                        vertices[1].Set(halfWidth, -halfHeight);
+                        vertices[2].Set(0.0f, halfHeight);
+                    }
                     polygon.Set(vertices, 3);
                 }
                 else if (definition.shape == util::PHYSICS_RIG_SHAPE_CAPSULE ||

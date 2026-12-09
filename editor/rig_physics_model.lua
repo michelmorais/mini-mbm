@@ -90,8 +90,16 @@ local function validateShape(collider)
         validatePositive(dimensions.radius, 'rig_physics_invalid_radius')
         validatePositive(dimensions.length, 'rig_physics_invalid_length')
     elseif collider.shape == 'triangle' then
-        validatePositive(dimensions.x, 'rig_physics_invalid_width')
-        validatePositive(dimensions.y, 'rig_physics_invalid_height')
+        if dimensions.points ~= nil then
+            assert(type(dimensions.points) == 'table' and #dimensions.points == 3,
+                'rig_physics_invalid_triangle_points')
+            for _, point in ipairs(dimensions.points) do
+                validateVector(point, 'rig_physics_invalid_triangle_point')
+            end
+        else
+            validatePositive(dimensions.x, 'rig_physics_invalid_width')
+            validatePositive(dimensions.y, 'rig_physics_invalid_height')
+        end
     else
         assert(type(dimensions.points) == 'table' and #dimensions.points >= 4,
             'rig_physics_invalid_points')

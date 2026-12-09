@@ -56,6 +56,167 @@ local function destroyArticulatedMeshPartHighlight()
     tRigPhysicsArticulatedPartHighlightId = nil
 end
 
+function destroyRigPhysicsViewportHandles()
+    for _, handle in ipairs(tRigPhysicsViewportHandles or {}) do
+        pcall(function() handle:destroy() end)
+    end
+    tRigPhysicsViewportHandles = {}
+    tRigPhysicsViewportGeometry = nil
+    tRigPhysicsViewportEdit = nil
+end
+
+local function rigPhysicsViewportWorldPoint(point)
+    local position = tMesh and tMesh:getPos() or {}
+    local angle = tMesh and tMesh:getAngle() or {}
+    local scaleValue = tMesh and tMesh:getScale() or {}
+    local sx,sy = tonumber(scaleValue.x) or 1,tonumber(scaleValue.y) or 1
+    local x,y = (point.x or 0) * sx,(point.y or 0) * sy
+    local cosine,sine = math.cos(angle.z or 0),math.sin(angle.z or 0)
+    return (position.x or 0) + x*cosine - y*sine,
+        (position.y or 0) + x*sine + y*cosine
+end
+
+function updateRigPhysicsViewportHandles()
+    if not bSpriteBackedObject or ensurePhysicsEditorState().activeWorktree ~=
+        'rig_physics_articulated_sprite' or not tMesh or not tRigPhysicsAuthoring then
+        destroyRigPhysicsViewportHandles()
+        return nil
+    end
+    local geometry = tRigPhysicsEditor.getViewportGeometry and
+        tRigPhysicsEditor.getViewportGeometry(tRigPhysicsAuthoring,
+            tRigPhysicsTargetCatalog or {bones={},parts={},sockets={}}) or nil
+    if not geometry then
+        destroyRigPhysicsViewportHandles()
+        return nil
+    end
+    local points = geometry.kind == 'circle' and {geometry.radiusPoint} or geometry.points
+    if #tRigPhysicsViewportHandles ~= #points then
+        destroyRigPhysicsViewportHandles()
+        for index=1,#points do
+            local handle = shape:new('2dw')
+            handle:create('circle',16,16,16,false,
+                'rigPhysicsViewportHandle_' .. tostring(index) .. '_' .. tostring(os.time()))
+            handle:setColor(1,0.1,0.9,0.95)
+            handle.alwaysRender = true
+            handle.alwaysOnTop = true
+            handle.alwaysOnTopPriority = 4
+            tRigPhysicsViewportHandles[index] = handle
+        end
+    end
+    for index, point in ipairs(points) do
+        local x,y = rigPhysicsViewportWorldPoint(point)
+        local handle = tRigPhysicsViewportHandles[index]
+        handle:setPos(x,y,0)
+        handle.visible = true
+    end
+    tRigPhysicsViewportGeometry = geometry
+    return geometry
+end
+
+function beginRigPhysicsViewportEdit(x,y)
+    local geometry = updateRigPhysicsViewportHandles()
+    if not geometry then return false end
+    for index, handle in ipairs(tRigPhysicsViewportHandles) do
+        if handle.visible and handle:isOver(x,y) then
+            tRigPhysicsViewportEdit = {
+                geometry=geometry,
+                handleIndex=index,
+                before=tRigPhysicsModel.copy(tRigPhysicsAuthoring.data),
+                moved=false,
+            }
+            bEnableMoveWorld = false
+            return true
+        end
+    end
+    return false
+end
+
+local function rigPhysicsViewportLocalPoint(x,y)
+    local worldX,worldY = mbm.to2dw(x,y)
+    local position = tMesh and tMesh:getPos() or {}
+    local angle = tMesh and tMesh:getAngle() or {}
+    local scaleValue = tMesh and tMesh:getScale() or {}
+    local dx,dy = worldX-(position.x or 0),worldY-(position.y or 0)
+    local cosine,sine = math.cos(angle.z or 0),math.sin(angle.z or 0)
+    local sx,sy = math.max(math.abs(tonumber(scaleValue.x) or 1),0.0001),
+        math.max(math.abs(tonumber(scaleValue.y) or 1),0.0001)
+    return {
+        x=(dx*cosine + dy*sine)/sx,
+        y=(-dx*sine + dy*cosine)/sy,
+    }
+end
+
+function applyRigPhysicsViewportEdit(x,y)
+    local edit = tRigPhysicsViewportEdit
+    local geometry = edit and edit.geometry
+    if not edit or not geometry or not tRigPhysicsAuthoring then return false end
+    local collider = geometry.collider
+    local definition = tRigPhysicsModel.copy(collider)
+    local point = rigPhysicsViewportLocalPoint(x,y)
+    local center = geometry.center
+    local deltaX,deltaY = point.x-center.x,point.y-center.y
+    local right,axis = geometry.right,geometry.axis
+    local projectedRight = deltaX*(right.x or 0)+deltaY*(right.y or 0)
+    local projectedAxis = deltaX*(axis.x or 0)+deltaY*(axis.y or 0)
+    local dimensions = definition.dimensions or {}
+    local shapeScale = definition.scale or {x=1,y=1,z=1}
+    local scaleX = math.max(math.abs(tonumber(shapeScale.x) or 1),0.0001)
+    local scaleY = math.max(math.abs(tonumber(shapeScale.y) or 1),0.0001)
+    if geometry.kind == 'circle' then
+        local radius = math.sqrt(deltaX*deltaX + deltaY*deltaY) / scaleX
+        dimensions.radius = math.max(radius,0.001)
+    elseif geometry.kind == 'rectangle' then
+        dimensions.x = math.max(math.abs(projectedRight) * 2 / scaleX,0.001)
+        dimensions.y = math.max(math.abs(projectedAxis) * 2 / scaleY,0.001)
+    elseif geometry.kind == 'triangle' then
+        local points = dimensions.points
+        if type(points) ~= 'table' or #points ~= 3 then
+            local halfWidth = math.max((dimensions.x or 1) * 0.5,0.001)
+            local halfHeight = math.max((dimensions.y or 1) * 0.5,0.001)
+            points={{x=-halfWidth,y=-halfHeight,z=0},{x=halfWidth,y=-halfHeight,z=0},
+                {x=0,y=halfHeight,z=0}}
+        end
+        local edited = edit.handleIndex
+        points[edited] = {
+            x=projectedRight/scaleX,y=projectedAxis/scaleY,z=0,
+        }
+        local minX,maxX,minY,maxY = math.huge,-math.huge,math.huge,-math.huge
+        for _, item in ipairs(points) do
+            minX,maxX = math.min(minX,item.x),math.max(maxX,item.x)
+            minY,maxY = math.min(minY,item.y),math.max(maxY,item.y)
+        end
+        dimensions.points=points
+        dimensions.x=math.max(maxX-minX,0.001)
+        dimensions.y=math.max(maxY-minY,0.001)
+    else
+        return false
+    end
+    definition.dimensions=dimensions
+    local ok = pcall(function()
+        tRigPhysicsModel.updateCollider(tRigPhysicsAuthoring.data,definition.id,definition)
+    end)
+    if not ok then return false end
+    tRigPhysics = tRigPhysicsAuthoring.data
+    tRigPhysicsAuthoring.draftSignature=nil
+    tRigPhysicsAuthoring.dirty=true
+    tRigPhysicsAuthoring.visualsDirty=true
+    edit.moved=true
+    return true
+end
+
+function finishRigPhysicsViewportEdit()
+    local edit=tRigPhysicsViewportEdit
+    if not edit then return end
+    if edit.moved and tRigPhysicsAuthoring then
+        tRigPhysicsAuthoring.undo[#tRigPhysicsAuthoring.undo+1]={
+            data=edit.before,descriptionKey='swl_history_rig_physics_update'}
+        tRigPhysicsAuthoring.redo={}
+    end
+    tRigPhysicsViewportEdit=nil
+    bEnableMoveWorld=true
+    updateRigPhysicsViewportHandles()
+end
+
 local function rotateArticulatedHighlightPoint(point, rotation)
     local x,y,z = point.x,point.y,point.z
     local qx,qy,qz,qw = rotation.x or 0,rotation.y or 0,rotation.z or 0,rotation.w or 1
@@ -142,6 +303,16 @@ local function articulatedPartHighlightVertices(target, targets)
     return vertices
 end
 
+local function syncArticulatedMeshPartHighlightTransform()
+    if not bSpriteBackedObject or not tMesh or not tRigPhysicsArticulatedPartHighlight then return end
+    local position = tMesh:getPos() or {}
+    local angle = tMesh:getAngle() or {}
+    local scaleValue = tMesh:getScale() or {}
+    tRigPhysicsArticulatedPartHighlight:setPos(position.x or 0,position.y or 0,position.z or 0)
+    tRigPhysicsArticulatedPartHighlight:setAngle(0,0,angle.z or 0)
+    tRigPhysicsArticulatedPartHighlight:setScale(scaleValue.x or 1,scaleValue.y or 1,1)
+end
+
 local function updateArticulatedMeshPartHighlight(targets)
     local authoring = tRigPhysicsAuthoring
     local draft = authoring and authoring.draft
@@ -156,6 +327,7 @@ local function updateArticulatedMeshPartHighlight(targets)
         return
     end
     if tRigPhysicsArticulatedPartHighlightId == target.id and tRigPhysicsArticulatedPartHighlight then
+        syncArticulatedMeshPartHighlightTransform()
         tRigPhysicsArticulatedPartHighlight.visible = true
         return
     end
@@ -173,16 +345,9 @@ local function updateArticulatedMeshPartHighlight(targets)
     object.alwaysOnTop = true
     object.alwaysOnTopPriority = 3
     object.visible = true
-    if bSpriteBackedObject and tMesh then
-        local position = tMesh:getPos() or {}
-        local angle = tMesh:getAngle() or {}
-        local scaleValue = tMesh:getScale() or {}
-        object:setPos(position.x or 0,position.y or 0,position.z or 0)
-        object:setAngle(0,0,angle.z or 0)
-        object:setScale(scaleValue.x or 1,scaleValue.y or 1,1)
-    end
     tRigPhysicsArticulatedPartHighlight = object
     tRigPhysicsArticulatedPartHighlightId = target.id
+    syncArticulatedMeshPartHighlightTransform()
 end
 
 function ensureRigPhysicsModulePath()
@@ -342,6 +507,9 @@ function setPhysicsEditorWorktree(key)
     if key ~= 'rig_physics_articulated_mesh' and key ~= 'rig_physics_articulated_sprite' then
         destroyArticulatedMeshPartHighlight()
     end
+    if key ~= 'rig_physics_articulated_sprite' then
+        destroyRigPhysicsViewportHandles()
+    end
     setPhysicsEditorReferenceMarkersVisible(false)
     if tRenderBoundsVisual then tRenderBoundsVisual.visible = false end
     for _,handle in ipairs(tRenderBoundsHandles or {}) do handle.visible = false end
@@ -464,6 +632,9 @@ function onInitScene()
     tRigPhysicsAuthoring = tRigPhysicsEditor.newState()
     tRigPhysicsArticulatedPartHighlight = nil
     tRigPhysicsArticulatedPartHighlightId = nil
+    tRigPhysicsViewportHandles = {}
+    tRigPhysicsViewportGeometry = nil
+    tRigPhysicsViewportEdit = nil
     tRigPhysicsTargetMeshDebug = nil
     tRigPhysicsTargetCatalog = nil
     tRigPhysicsRuntime   = nil
@@ -921,9 +1092,11 @@ end
 
 function rigSimulationCreateGround(projection)
     local spec = rigSimulationProjectionSpec(projection)
-    local groundHeight = math.max(spec.vSize * 0.08,20)
+    local groundHeight = bSpriteBackedObject and math.max(spec.vSize * 0.12,30) or
+        math.max(spec.vSize * 0.08,20)
     local groundMargin = math.max(spec.vSize * 0.12,30)
-    local groundWidth = math.max(spec.uSize * 2,1000)
+    local groundWidth = bSpriteBackedObject and math.max(spec.uSize * 3,1500) or
+        math.max(spec.uSize * 2,1000)
     local groundU = spec.uCenter
     local groundV = spec.vCenter - spec.vSize * 0.5 - groundMargin - groundHeight * 0.5
     local renderPosition = rigSimulationRenderPosition(projection,groundU,groundV,spec.depth)
@@ -971,6 +1144,25 @@ function rigSimulationVisualSpec(definition, state)
             height=math.max((tonumber(dimensions.y) or 1) * scaleY,0.001)}
     end
     if definition.shape == 'triangle' then
+        local authoredPoints = definition.dimensions and definition.dimensions.points
+        if type(authoredPoints) == 'table' and #authoredPoints == 3 then
+            local meshScale = tMesh and tMesh:getScale() or {}
+            local sx = math.abs(tonumber(meshScale.x) or 1) * scaleX
+            local sy = math.abs(tonumber(meshScale.y) or 1) * scaleY
+            local points = {}
+            for _, point in ipairs(authoredPoints) do
+                if bSpriteBackedObject then
+                    points[#points + 1] = (point.x or 0) * sx
+                    points[#points + 1] = (point.y or 0) * sy
+                else
+                    points[#points + 1] = (point.x or 0) * sx
+                    points[#points + 1] = (point.y or 0) * sy
+                    points[#points + 1] = (point.z or 0) * (math.abs(tonumber(meshScale.z) or 1) *
+                        (math.abs(tonumber(scale.z) or 1)))
+                end
+            end
+            return {kind='points',points=points}
+        end
         return {kind='triangle',width=math.max((tonumber(dimensions.x) or 1) * scaleX,0.001),
             height=math.max((tonumber(dimensions.y) or 1) * scaleY,0.001)}
     end
@@ -987,6 +1179,7 @@ function rigSimulationVisualSpec(definition, state)
 end
 
 function rigSimulationVisualSignature(spec)
+    if spec.kind == 'points' then return spec.kind .. '|' .. table.concat(spec.points,'|') end
     return string.format('%s|%.9g|%.9g',spec.kind,spec.width,spec.height)
 end
 
@@ -1007,7 +1200,10 @@ function rigSimulationVisualBackend()
         local visualState=state
         local spec=rigSimulationVisualSpec(definition,visualState)
         local object=rigSimulationShapeFactory(state,definition.id)
-        if not object:create(spec.kind,spec.width,spec.height) then
+        local created = spec.kind == 'points' and object:create(spec.points,nil,
+            'rig_physics_simulation_' .. tostring(definition.id)) or
+            object:create(spec.kind,spec.width,spec.height)
+        if not created then
             object:destroy()
             error('rig_physics_visual_shape_creation_failed')
         end
@@ -1856,8 +2052,10 @@ function onInitScene()
     assert(world, 'Could not create Box2D preview world')
     local width,height,depth = meshObject:getSize()
     local centerX,centerY,centerZ = meshObject:getAABBCenter(true)
-    local groundHeight = math.max((height or 300) * 0.08,20)
-    local groundWidth = math.max((width or 300) * 2,1000)
+    local groundHeight = assetType == 'sprite' and math.max((height or 300) * 0.12,30) or
+        math.max((height or 300) * 0.08,20)
+    local groundWidth = assetType == 'sprite' and math.max((width or 300) * 3,1500) or
+        math.max((width or 300) * 2,1000)
     local groundY = centerY - (height or 300) * 0.5 - groundHeight * 0.5
     ground = shape:new(assetType == 'sprite' and '2dw' or '3d',centerX,groundY,centerZ)
     ground:create('rectangle',groundWidth,groundHeight)
@@ -4228,6 +4426,10 @@ function showArticulatedMeshRigPhysicsWorktree(isSprite)
         canRedo=#tRigPhysicsAuthoring.redo > 0,
     })
     tRigPhysicsEditor.setVisualVisibility(tRigPhysicsAuthoring,true)
+    if bSpriteBackedObject and tMesh and tRigPhysicsEditor.setVisualScale then
+        tRigPhysicsEditor.setVisualScale(tRigPhysicsAuthoring,tMesh:getScale() or {})
+    end
+    updateRigPhysicsViewportHandles()
     updateArticulatedMeshPartHighlight(targets)
     tImGui.Separator()
     if tImGui.Button(tLang.L('physics_rig_save') .. '##articulatedRigPhysicsSave') then
@@ -5178,6 +5380,11 @@ function onTouchDown(key,x,y)
         return
     end
 
+    if ensurePhysicsEditorState().activeWorktree == 'rig_physics_articulated_sprite' and
+        key == 0 and not IsAnyWindowHovered then
+        if beginRigPhysicsViewportEdit(x,y) then return end
+    end
+
     if ensurePhysicsEditorState().activeWorktree == 'box2d_simulation' then
         if key == 0 then
             beginBox2dSimulationPointer(x,y)
@@ -5428,6 +5635,11 @@ function onTouchMove(key,x,y)
         return
     end
 
+    if tRigPhysicsViewportEdit and isClickedMouseLeft then
+        applyRigPhysicsViewportEdit(x,y)
+        return
+    end
+
     if ensurePhysicsEditorState().activeWorktree == 'box2d_simulation' then
         if tMouseJoint and isClickedMouseLeft then
             local worldX,worldY = mbm.to2dw(x,y)
@@ -5513,6 +5725,11 @@ function onTouchUp(key,x,y)
                 addRigSimulationPrimitive(getRigSimulationSelectedKind(),worldX,worldY)
             end
         end
+        return
+    end
+    if key == 0 and tRigPhysicsViewportEdit then
+        finishRigPhysicsViewportEdit()
+        isClickedMouseLeft=false
         return
     end
     if ensurePhysicsEditorState().activeWorktree == 'box2d_simulation' then

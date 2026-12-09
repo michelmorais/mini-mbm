@@ -208,10 +208,11 @@ pointCount * { float32 x, float32 y, float32 z }
 `TARGET` is serialized as `uint8 kind`, `uint64 id`, `uint8 hasTailOffset`, followed by three
 `float32` tail-offset components when present. `kind` is 1=bone, 2=part, 3=socket. Target IDs
 are the stable numeric IDs already used by the canonical skeleton, articulated parts and sockets.
-The point list is required to contain at least four points only for shape 5; it is empty for the
-other shapes. Cube and triangle dimensions, radius, length and scale are strictly positive. A
-triangle uses `dimensions.x` as width and `dimensions.y` as height; it is intended for direct XY
-Box2D projection. `pose` requires a
+The point list is required to contain at least four points for shape 5. A triangle may optionally
+contain exactly three local points; when absent, the runtime derives the legacy isosceles triangle
+from `dimensions.x` (width) and `dimensions.y` (height). For all other non-convex shapes the point
+list is empty. Cube and triangle dimensions, radius, length and scale are strictly positive. A
+triangle with explicit points is intended for direct XY Box2D projection. `pose` requires a
 kinematic body and `solver` requires a dynamic body. An empty collider list is valid and explicitly
 represents an authored rig with no colliders.
 

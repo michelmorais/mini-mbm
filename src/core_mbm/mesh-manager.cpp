@@ -521,9 +521,14 @@ namespace
                 (collider.dimensions.x <= 0.0f || collider.dimensions.y <= 0.0f ||
                  collider.dimensions.z <= 0.0f))
                 return fail("invalid PHYSICS_RIG cube dimensions");
-            if (collider.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE &&
-                (collider.dimensions.x <= 0.0f || collider.dimensions.y <= 0.0f))
-                return fail("invalid PHYSICS_RIG triangle dimensions");
+            if (collider.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE)
+            {
+                if (collider.points.empty() &&
+                    (collider.dimensions.x <= 0.0f || collider.dimensions.y <= 0.0f))
+                    return fail("invalid PHYSICS_RIG triangle dimensions");
+                if (!collider.points.empty() && collider.points.size() != 3)
+                    return fail("invalid PHYSICS_RIG triangle points");
+            }
             if ((collider.shape == util::PHYSICS_RIG_SHAPE_SPHERE ||
                  collider.shape == util::PHYSICS_RIG_SHAPE_CAPSULE ||
                  collider.shape == util::PHYSICS_RIG_SHAPE_CYLINDER) && collider.radius <= 0.0f)
@@ -534,7 +539,8 @@ namespace
             if (collider.shape == util::PHYSICS_RIG_SHAPE_CONVEX_POLYHEDRON &&
                 (collider.points.size() < 4 || collider.points.size() > MAX_PHYSICS_RIG_POINTS_V11))
                 return fail("invalid PHYSICS_RIG convex points");
-            if (collider.shape != util::PHYSICS_RIG_SHAPE_CONVEX_POLYHEDRON && !collider.points.empty())
+            if (collider.shape != util::PHYSICS_RIG_SHAPE_CONVEX_POLYHEDRON &&
+                collider.shape != util::PHYSICS_RIG_SHAPE_TRIANGLE && !collider.points.empty())
                 return fail("unexpected PHYSICS_RIG points");
             if (collider.points.size() > MAX_PHYSICS_RIG_POINTS_V11)
                 return fail("too many PHYSICS_RIG points");

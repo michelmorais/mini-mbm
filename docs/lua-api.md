@@ -1381,7 +1381,9 @@ omitted, the plugin falls back to the mesh transform. Convex `PHYSICS_RIG` colli
 accepted by this first native adapter yet; use the supported cube/rectangle, sphere/circle,
 triangle, capsule or cylinder forms. For articulated sprites, the Physics Editor exposes only
 rectangle, circle, triangle and capsule; the serialized rectangle and circle use the native
-Box2D equivalents. The attachment is runtime state only and is never written back to the asset.
+Box2D equivalents. Triangle colliders may contain three explicit local `dimensions.points` in
+addition to the legacy width/height dimensions. The attachment is runtime state only and is never
+written back to the asset.
 
 For an articulated `.spt`, the native adapter accepts `part` targets and uses the sprite's
 evaluated articulated-part pose with direct XY mapping. Skeletal `bone` and `socket` targets

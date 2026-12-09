@@ -769,6 +769,11 @@ campos Euler do engine não representa diretamente essa sequência. A posição 
 no plano XY e nunca recebe rotação X ou Y. A interface exibe esse último valor em graus, mas o
 runtime mantém radianos internamente.
 
+Para sprites articulados, o Physics Editor também oferece edição direta na viewport do collider
+selecionado: o círculo pode alterar o raio, o retângulo pode alterar largura e altura pelos cantos
+e o triângulo pode alterar seus três pontos. Triângulos antigos sem pontos explícitos continuam
+usando a geometria derivada de largura e altura.
+
 O editor deve rejeitar somente dados que não possam ser materializados no contrato direto XY,
 como shapes não suportados, targets inexistentes ou rotações locais incompatíveis. A validação não
 deve exigir que um bone esteja em `Z=0`, nem comparar largura e profundidade do cubo para decidir
