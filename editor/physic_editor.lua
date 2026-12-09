@@ -253,8 +253,12 @@ function physicsEditorRefreshCapabilities()
         box2d_simulation = hasAsset and isSprite and type(tInfoPhysics) == 'table'
             and #tInfoPhysics > 0,
         rig_physics_articulated_mesh = hasAsset and not isSprite and tRigPhysics ~= nil and articulatedCount > 0,
+        rig_physics_articulated_sprite = hasAsset and isSprite and tRigPhysics ~= nil and articulatedCount > 0,
         box2d_rig_2_5d = hasAsset and not isSprite and tRigPhysics ~= nil and
             #(tRigPhysics.colliders or {}) > 0 and (skeletalCount > 0 or articulatedCount > 0)
+            and type(box2d) == 'table' and type(tRigPhysicsRuntimeModule) == 'table',
+        box2d_rig_sprite = hasAsset and isSprite and tRigPhysics ~= nil and
+            #(tRigPhysics.colliders or {}) > 0 and articulatedCount > 0
             and type(box2d) == 'table' and type(tRigPhysicsRuntimeModule) == 'table',
         bullet3d_simulation = false,
     }
@@ -267,7 +271,9 @@ function physicsEditorWorktreeDefinitions()
         {key='render_bounds', label=tLang.L('physics_worktree_render_bounds'), capability='render_bounds', ready=true},
         {key='box2d_simulation', label=tLang.L('physics_worktree_box2d_simulation'), capability='box2d_simulation', ready=true},
         {key='rig_physics_articulated_mesh', label=tLang.L('physics_worktree_rig_physics_articulated_mesh'), capability='rig_physics_articulated_mesh', ready=true},
+        {key='rig_physics_articulated_sprite', label=tLang.L('physics_worktree_rig_physics_articulated_sprite'), capability='rig_physics_articulated_sprite', ready=true},
         {key='box2d_rig_2_5d', label=tLang.L('physics_worktree_box2d_rig_2_5d'), capability='box2d_rig_2_5d', ready=true},
+        {key='box2d_rig_sprite', label=tLang.L('physics_worktree_box2d_rig_sprite'), capability='box2d_rig_sprite', ready=true},
         {key='bullet3d_simulation', label=tLang.L('physics_worktree_bullet3d_simulation'), capability='bullet3d_simulation', ready=false},
     }
 end
@@ -275,6 +281,11 @@ end
 function physicsEditorWorktreeEnabled(definition)
     local state = ensurePhysicsEditorState()
     return definition.ready == true and state.capabilities[definition.capability] == true
+end
+
+function physicsEditorRigSimulationActive()
+    local key = ensurePhysicsEditorState().activeWorktree
+    return key == 'box2d_rig_2_5d' or key == 'box2d_rig_sprite'
 end
 
 function setPhysicsEditorVisualVisibility(visible)
@@ -319,7 +330,7 @@ function setPhysicsEditorWorktree(key)
     if tRigPhysicsAuthoring then
         tRigPhysicsEditor.setVisualVisibility(tRigPhysicsAuthoring,false)
     end
-    if key ~= 'rig_physics_articulated_mesh' then
+    if key ~= 'rig_physics_articulated_mesh' and key ~= 'rig_physics_articulated_sprite' then
         destroyArticulatedMeshPartHighlight()
     end
     setPhysicsEditorReferenceMarkersVisible(false)
@@ -335,7 +346,11 @@ function setPhysicsEditorWorktree(key)
         startBox2dSimulation()
     elseif key == 'rig_physics_articulated_mesh' then
         tRigPhysicsEditor.setVisualVisibility(tRigPhysicsAuthoring,true)
+    elseif key == 'rig_physics_articulated_sprite' then
+        tRigPhysicsEditor.setVisualVisibility(tRigPhysicsAuthoring,true)
     elseif key == 'box2d_rig_2_5d' then
+        startRigPhysicsSimulation()
+    elseif key == 'box2d_rig_sprite' then
         startRigPhysicsSimulation()
     end
     return true
@@ -364,8 +379,10 @@ function showPhysicsEditorWorktreeShell(content)
                 elseif definition.key == 'box2d_simulation' then
                     showBox2dSimulationWorktree()
                 elseif definition.key == 'rig_physics_articulated_mesh' then
-                    showArticulatedMeshRigPhysicsWorktree()
-                elseif definition.key == 'box2d_rig_2_5d' then
+                    showArticulatedMeshRigPhysicsWorktree(false)
+                elseif definition.key == 'rig_physics_articulated_sprite' then
+                    showArticulatedMeshRigPhysicsWorktree(true)
+                elseif definition.key == 'box2d_rig_2_5d' or definition.key == 'box2d_rig_sprite' then
                     showBox2dRig2d5Worktree()
                 else
                     tImGui.TextDisabled(tLang.L('physics_worktree_pending'))
@@ -539,7 +556,8 @@ end
 function loadRigPhysicsDefinition(path)
     tRigPhysics = nil
     tRigPhysicsLoadError = nil
-    if not path or path == '' or not path:lower():match('%.msh$') then return end
+    if not path or path == '' or not path:lower():match('%.msh$') and
+        not path:lower():match('%.spt$') then return end
     if not meshDebug or type(meshDebug.new) ~= 'function' then
         tRigPhysicsLoadError = 'meshDebug is unavailable to read PHYSICS_RIG'
         return
@@ -573,7 +591,8 @@ end
 function loadRigPhysicsTargetCatalog(path)
     tRigPhysicsTargetMeshDebug = nil
     tRigPhysicsTargetCatalog = nil
-    if not bIs3d or not path or path == '' or not path:lower():match('%.msh$') or
+    if not path or path == '' or (not path:lower():match('%.msh$') and
+        not path:lower():match('%.spt$')) or
         not meshDebug or type(meshDebug.new) ~= 'function' then
         return
     end
@@ -899,7 +918,8 @@ function rigSimulationCreateGround(projection)
     local groundU = spec.uCenter
     local groundV = spec.vCenter - spec.vSize * 0.5 - groundMargin - groundHeight * 0.5
     local renderPosition = rigSimulationRenderPosition(projection,groundU,groundV,spec.depth)
-    local ground = shape:new('3d',renderPosition.x,renderPosition.y,renderPosition.z)
+    local ground = shape:new(bSpriteBackedObject and '2dw' or '3d',
+        renderPosition.x,renderPosition.y,renderPosition.z)
     ground:create('rectangle',groundWidth,groundHeight)
     ground:setColor(0.35,0.35,0.35,0.35)
     ground.alwaysOnTop = true
@@ -918,7 +938,8 @@ end
 
 function rigSimulationShapeFactory(state,id)
     local position = state.renderPosition or state.position or {}
-    local object = shape:new('3d',position.x or 0,position.y or 0,position.z or 0)
+    local object = shape:new(bSpriteBackedObject and '2dw' or '3d',
+        position.x or 0,position.y or 0,position.z or 0)
     object.name = 'rig_physics_simulation_' .. tostring(id)
     object.visible = true
     object.alwaysRender = true
@@ -1169,7 +1190,7 @@ function rigSimulationClipNames()
 end
 
 function startRigPhysicsSimulation()
-    if not tMesh or not bIs3d or not tRigPhysics or
+    if not tMesh or not tRigPhysics or
         type(tRigPhysicsRuntimeModule) ~= 'table' then
         tUtil.showMessageWarn(tLang.L('rig_simulation_requires_rig'))
         return false
@@ -1212,7 +1233,9 @@ function startRigPhysicsSimulation()
     tMesh:setPos(pendingTransform.x or initialMeshPosition.x or 0,
         pendingTransform.y or initialMeshPosition.y or 0,
         pendingTransform.z or initialMeshPosition.z or 0)
-    applyRigSimulationMeshOrientation(initialFacingMode, initialRotationZ)
+    if not bSpriteBackedObject then
+        applyRigSimulationMeshOrientation(initialFacingMode, initialRotationZ)
+    end
     local animationStarted = animationKind == 'none'
     if animationKind == 'skeletal' then
         animationStarted = tMesh:playSkeletalAnimation(clipName)
@@ -1269,7 +1292,11 @@ function startRigPhysicsSimulation()
     if tRigPhysicsRuntime.setWorldRotationZ then
         tRigPhysicsRuntime:setWorldRotationZ(initialRotationZ)
     end
-    initRigCameraProjection(effectiveProjection)
+    if bSpriteBackedObject then
+        camera2d:setPos(0,0)
+    else
+        initRigCameraProjection(effectiveProjection)
+    end
     return true
 end
 
@@ -1406,6 +1433,7 @@ function showRigSimulationAnimationControls()
 end
 
 function setRigSimulationFacing(facingMode)
+    if bSpriteBackedObject then return true end
     if not tRigSimulation or not tMesh then return end
     if type(facingMode) ~= 'string' then
         facingMode = tonumber(facingMode) and tonumber(facingMode) < 0 and 'left' or 'right'
@@ -1496,6 +1524,10 @@ function showRigSimulationTransformControls()
         position.rotationZ = math.rad(newRotationDegrees)
     end
 
+    if bSpriteBackedObject then
+        if not isRunning then tRigSimulationOptions.transform = position end
+        return
+    end
     local facingMode = isRunning and (tRigSimulation.facingMode or 'front')
         or (position.facingMode or 'front')
     local selectedFacing = facingMode == 'left' and 2 or facingMode == 'right' and 3
@@ -1549,6 +1581,9 @@ end
 
 function rigSimulationPlaneHit(screenX,screenY)
     if not tRigSimulation then return nil end
+    if bSpriteBackedObject then
+        return mbm.to2dw(screenX,screenY)
+    end
     local ok,ox,oy,oz,dx,dy,dz = dpCall(mbm.getPickRay,screenX,screenY)
     if not ok then return nil end
     local depth = rigSimulationPlaneDepth()
@@ -1588,7 +1623,8 @@ function addRigSimulationPrimitive(kind,worldX,worldY)
         x,y = spec.uCenter,spec.vCenter
     end
     local renderPosition = rigSimulationRenderPosition('xy',x,y,spec.depth)
-    local object = shape:new('3d',renderPosition.x,renderPosition.y,renderPosition.z)
+    local object = shape:new(bSpriteBackedObject and '2dw' or '3d',
+        renderPosition.x,renderPosition.y,renderPosition.z)
     local width = options.width or 100
     local height = options.height or 100
     if kind == 'circle' then
@@ -1619,12 +1655,13 @@ function rigPhysicsPreviewDefaultPath()
     if not sLastEditorFileName or sLastEditorFileName == '' then
         return 'rig-physics-box2d-preview.lua'
     end
-    local base = sLastEditorFileName:gsub('%.msh$', '')
+    local base = sLastEditorFileName:gsub('%.msh$', ''):gsub('%.spt$', '')
     return base .. '-box2d-preview.lua'
 end
 
 function rigPhysicsPreviewConfig()
-    if not tMesh or not bIs3d or not tRigPhysics then return nil end
+    if not tMesh or not tRigPhysics then return nil end
+    local isSprite = bSpriteBackedObject == true
     local animationKind = rigSimulationAnimationKind()
     local clipNames = rigSimulationClipNames()
     local transform = tRigSimulationOptions and tRigSimulationOptions.transform or {}
@@ -1645,11 +1682,15 @@ function rigPhysicsPreviewConfig()
     end
     local clipName = clipNames[tRigSimulationOptions.clipIndex]
     if animationKind ~= 'none' and not clipName then return nil end
-    local eulerX,eulerY,eulerZ = rigSimulationMeshEuler(facingMode,rotationZ)
+    local eulerX,eulerY,eulerZ = 0,0,isSprite and rotationZ or 0
+    if not isSprite then
+        eulerX,eulerY,eulerZ = rigSimulationMeshEuler(facingMode,rotationZ)
+    end
     local addKind = getRigSimulationSelectedKind()
     local addOptions = tRigSimulationOptions[addKind] or {}
     return {
         meshPath=sLastEditorFileName,
+        assetType=isSprite and 'sprite' or 'mesh',
         animationKind=animationKind,
         clipName=clipName or '',
         position=position,
@@ -1677,6 +1718,7 @@ require 'box2d'
 local meshPath = %s
 local clipName = %s
 local animationKind = %s
+local assetType = %q
 local addKind = %q
 local addWidth = %0.9g
 local addHeight = %0.9g
@@ -1710,6 +1752,9 @@ local function loadFolder(path)
 end
 
 local function hitPlane(screenX,screenY)
+    if assetType == 'sprite' then
+        return mbm.to2dw(screenX,screenY)
+    end
     local ox,oy,oz,dx,dy,dz = mbm.getPickRay(screenX,screenY)
     if not ox or math.abs(dz) < 0.000001 then return nil end
     local distance = ((ground and ground.z) or 0) - oz
@@ -1728,7 +1773,8 @@ local function setJointTarget(screenX,screenY)
 end
 
 local function addPreviewObject(worldX,worldY)
-    local object = shape:new('3d',worldX,worldY,(ground and ground.z) or 0)
+    local object = shape:new(assetType == 'sprite' and '2dw' or '3d',
+        worldX,worldY,(ground and ground.z) or 0)
     if addKind == 'circle' then
         object:create('circle',addWidth,addHeight)
         object:setColor(1,1,0,0.4)
@@ -1770,7 +1816,7 @@ end
 
 function onInitScene()
     loadFolder(meshPath)
-    meshObject = mesh:new('3d')
+    meshObject = assetType == 'sprite' and sprite:new('2dw') or mesh:new('3d')
     assert(meshObject:load(meshPath), 'Could not load rig physics preview mesh: ' .. meshPath)
     meshObject:setPos(%0.9g,%0.9g,%0.9g)
     meshObject:setAngle(%0.9g,%0.9g,%0.9g)
@@ -1788,7 +1834,7 @@ function onInitScene()
     local groundHeight = math.max((height or 300) * 0.08,20)
     local groundWidth = math.max((width or 300) * 2,1000)
     local groundY = centerY - (height or 300) * 0.5 - groundHeight * 0.5
-    ground = shape:new('3d',centerX,groundY,centerZ)
+    ground = shape:new(assetType == 'sprite' and '2dw' or '3d',centerX,groundY,centerZ)
     ground:create('rectangle',groundWidth,groundHeight)
     ground:setColor(0.35,0.35,0.35,0.45)
     ground.alwaysOnTop = true
@@ -1805,20 +1851,25 @@ function onInitScene()
     })
     assert(attached and attached.colliderCount > 0, 'Could not attach native PHYSICS_RIG')
 
-    camera = mbm.getCamera('3d')
-    local distance = math.max(width or 300,height or 300,depth or 300) * 3.0
-    cameraPosition = {x=centerX,y=centerY + (height or 300) * 0.1,z=centerZ + distance}
-    cameraFocus = {x=centerX,y=centerY,z=centerZ}
-    cameraSpeed = math.max(distance * 0.8,100)
-    camera:setPos(cameraPosition.x,cameraPosition.y,cameraPosition.z)
-    camera:setFocus(cameraFocus.x,cameraFocus.y,cameraFocus.z)
+    if assetType == 'sprite' then
+        camera = mbm.getCamera('2d')
+        camera:setPos(centerX,centerY)
+    else
+        camera = mbm.getCamera('3d')
+        local distance = math.max(width or 300,height or 300,depth or 300) * 3.0
+        cameraPosition = {x=centerX,y=centerY + (height or 300) * 0.1,z=centerZ + distance}
+        cameraFocus = {x=centerX,y=centerY,z=centerZ}
+        cameraSpeed = math.max(distance * 0.8,100)
+        camera:setPos(cameraPosition.x,cameraPosition.y,cameraPosition.z)
+        camera:setFocus(cameraFocus.x,cameraFocus.y,cameraFocus.z)
+    end
     startTime = mbm.getTimeRun()
 end
 
 function onLoop(delta)
     local moveX = (cameraKeys.d and 1 or 0) - (cameraKeys.a and 1 or 0)
     local moveZ = (cameraKeys.w and 1 or 0) - (cameraKeys.s and 1 or 0)
-    if camera and (moveX ~= 0 or moveZ ~= 0) then
+    if assetType ~= 'sprite' and camera and (moveX ~= 0 or moveZ ~= 0) then
         local distance = cameraSpeed * math.max(delta or 0,0)
         cameraPosition.x = cameraPosition.x + moveX * distance
         cameraPosition.z = cameraPosition.z + moveZ * distance
@@ -1893,7 +1944,7 @@ function onKeyUp(key)
         cameraKeys.s = false
     end
 end
-]], meshPath,clipName,animationKind,config.addKind,config.addWidth,config.addHeight,config.addDepth,
+]], meshPath,clipName,animationKind,config.assetType,config.addKind,config.addWidth,config.addHeight,config.addDepth,
         position.x,position.y,position.z,config.eulerX,config.eulerY,config.eulerZ,
         config.facing,config.facingAngleY,config.rotationZ)
 end
@@ -1937,7 +1988,7 @@ function saveRigPhysicsPreviewAs()
 end
 
 function saveRigPhysicsDefinition()
-    if not bIs3d or not tRigPhysics or not sLastEditorFileName or sLastEditorFileName == '' then
+    if not tRigPhysics or not sLastEditorFileName or sLastEditorFileName == '' then
         return false
     end
     local debugMesh = meshDebug:new()
@@ -1966,7 +2017,8 @@ end
 
 function onSaveMesh()
     local activeWorktree = ensurePhysicsEditorState().activeWorktree
-    if activeWorktree == 'rig_physics_articulated_mesh' then
+    if activeWorktree == 'rig_physics_articulated_mesh' or
+        activeWorktree == 'rig_physics_articulated_sprite' then
         saveRigPhysicsDefinition()
         return
     end
@@ -4116,7 +4168,7 @@ function redoArticulatedRigPhysics()
     return true
 end
 
-function showArticulatedMeshRigPhysicsWorktree()
+function showArticulatedMeshRigPhysicsWorktree(isSprite)
     if not tRigPhysics then
         if tRigPhysicsLoadError then
             tImGui.TextDisabled(string.format(tLang.L('rig_simulation_rig_failed_fmt'),
@@ -4128,7 +4180,8 @@ function showArticulatedMeshRigPhysicsWorktree()
     end
     local targets = tRigPhysicsTargetCatalog or {bones={},parts={},sockets={}}
     if tRigPhysicsAuthoring.visualsDirty then
-        tRigPhysicsEditor.rebuildVisuals(tRigPhysicsAuthoring,targets)
+        tRigPhysicsEditor.rebuildVisuals(tRigPhysicsAuthoring,targets,
+            {coordinateSystem=isSprite and '2dw' or '3d'})
         tRigPhysicsAuthoring.visualsDirty = false
     end
     tRigPhysicsEditor.draw(tRigPhysicsAuthoring,targets,tImGui,tLang,{
@@ -4298,8 +4351,8 @@ function main_menu_physic_editor()
 
             local bSimulateOpen = tImGui.BeginMenu(tLang.L("simulate"), true)
             if bSimulateOpen then
-                if bIs3d then
-                    local state = ensurePhysicsEditorState()
+                local state = ensurePhysicsEditorState()
+    if bIs3d then
                     if state.capabilities.box2d_rig_2_5d then
                         local pressed = tImGui.MenuItem(tLang.L('rig_simulation_open_worktree'),nil,false)
                         if pressed then
@@ -4310,6 +4363,12 @@ function main_menu_physic_editor()
                         tImGui.TextDisabled(tLang.L('rig_simulation_requires_rig'))
                     else
                         tImGui.TextDisabled(tLang.L('rig_simulation_requires_target'))
+                    end
+                elseif state.capabilities.box2d_rig_sprite then
+                    local pressed = tImGui.MenuItem(tLang.L('rig_simulation_open_worktree'),nil,false)
+                    if pressed then
+                        bShowEditPhysics = true
+                        setPhysicsEditorWorktree('box2d_rig_sprite')
                     end
                 else
                     if tInfoPhysics and #tInfoPhysics > 0 then
@@ -4328,7 +4387,7 @@ function main_menu_physic_editor()
         end
 
         if tImGui.BeginMenu(tLang.L("menu_run")) then
-            local canPreview = ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d'
+            local canPreview = physicsEditorRigSimulationActive()
                 and tRigPhysics ~= nil
             if canPreview then
                 if tImGui.MenuItem(tLang.L('rig_simulation_run_preview'), 'F5', false) then
@@ -4911,7 +4970,8 @@ function showEditPhysics()
         tImGui.PopItemWidth()
     end
     if closed_clicked then
-        if ensurePhysicsEditorState().activeWorktree == 'box2d_simulation' then
+        if ensurePhysicsEditorState().activeWorktree == 'box2d_simulation' or
+            physicsEditorRigSimulationActive() then
             stopPhysicsSimulation()
         end
         bShowEditPhysics = false
@@ -4923,7 +4983,7 @@ function onKeyDown(key)
     if key == mbm.getKeyCode('control') then
         keyControlPressed = true
     elseif key == mbm.getKeyCode('F5') then
-        if ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d' then
+        if physicsEditorRigSimulationActive() then
             runRigPhysicsPreview()
         end
     elseif key == mbm.getKeyCode('esc') then
@@ -5060,12 +5120,12 @@ function onTouchDown(key,x,y)
         isClickedMouseLeft = false
         return
     end
-    if bIs3d and key == 1 and not IsAnyWindowHovered then
+    if (bIs3d or physicsEditorRigSimulationActive()) and key == 1 and not IsAnyWindowHovered then
         if not cameraMousePan then return end
         cameraMousePan.active = true
         cameraMousePan.x, cameraMousePan.y = x, y
         tRigSimulationPointer.active =
-            ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d' and tRigSimulation ~= nil
+            physicsEditorRigSimulationActive() and tRigSimulation ~= nil
         tRigSimulationPointer.moved = false
         tRigSimulationPointer.x, tRigSimulationPointer.y = x, y
         return
@@ -5096,7 +5156,14 @@ function onTouchDown(key,x,y)
         return
     end
 
-    if ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d' and key == 0 then
+    if physicsEditorRigSimulationActive() and not bIs3d and key == 1 and not IsAnyWindowHovered then
+        tRigSimulationPointer.active = true
+        tRigSimulationPointer.moved = false
+        tRigSimulationPointer.x,tRigSimulationPointer.y = x,y
+        return
+    end
+
+    if physicsEditorRigSimulationActive() and key == 0 then
         if beginRigSimulationPointer(x,y) then return end
         if beginRigSimulationMeshPointer(x,y) then
             tRigSimulationPointer.x,tRigSimulationPointer.y = x,y
@@ -5209,13 +5276,13 @@ function onTouchMove(key,x,y)
             applyCam3d(tCam3d)
             return
         end
-        if ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d' and
+        if physicsEditorRigSimulationActive() and
             tRigSimulationPointer.draggingMesh and isClickedMouseLeft then
             moveRigSimulationMeshPointer(x,y)
             lastMouse3d.x,lastMouse3d.y = x,y
             return
         end
-        if ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d' and
+        if physicsEditorRigSimulationActive() and
             tRigSimulationPointer.dragging and tMouseJoint and isClickedMouseLeft then
             local worldX,worldY = rigSimulationPlaneHit(x,y)
             if worldX and worldY then setTarget(worldX,worldY) end
@@ -5343,6 +5410,21 @@ function onTouchMove(key,x,y)
         return
     end
 
+    if physicsEditorRigSimulationActive() and not bIs3d then
+        if tRigSimulationPointer.active and key == 1 then
+            if math.abs(x - tRigSimulationPointer.x) > 2 or
+                math.abs(y - tRigSimulationPointer.y) > 2 then
+                tRigSimulationPointer.moved = true
+            end
+            return
+        end
+        if tRigSimulationPointer.dragging and tMouseJoint and isClickedMouseLeft then
+            local worldX,worldY = rigSimulationPlaneHit(x,y)
+            if worldX and worldY then setTarget(worldX,worldY) end
+            return
+        end
+    end
+
     if bEnableMoveWorld and isClickedMouseLeft and not bMovingAnyPoint and not IsAnyWindowHovered then
         local px = (camera2d.mx - x) * camera2d.sx
         local py = (camera2d.my - y) * camera2d.sy
@@ -5380,11 +5462,11 @@ function onTouchMove(key,x,y)
 end
 
 function onTouchUp(key,x,y)
-    if key == 1 and bIs3d then
+    if key == 1 and (bIs3d or physicsEditorRigSimulationActive()) then
         if not cameraMousePan then return end
         local addPrimitive = tRigSimulationPointer.active and
             not tRigSimulationPointer.moved and tRigSimulation ~= nil and
-            ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d' and
+            physicsEditorRigSimulationActive() and
             not tImGui.IsAnyWindowHovered()
         cameraMousePan.active = false
         cameraMousePan.x, cameraMousePan.y = x, y
@@ -5408,14 +5490,14 @@ function onTouchUp(key,x,y)
         camera2d.mx, camera2d.my = x, y
         return
     end
-    if key == 0 and ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d' and
+    if key == 0 and physicsEditorRigSimulationActive() and
         tRigSimulationPointer.draggingMesh then
         isClickedMouseLeft = false
         bEnableMoveWorld = true
         tRigSimulationPointer.draggingMesh = false
         return
     end
-    if key == 0 and ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d' and
+    if key == 0 and physicsEditorRigSimulationActive() and
         tRigSimulationPointer.dragging then
         isClickedMouseLeft = false
         bEnableMoveWorld = true

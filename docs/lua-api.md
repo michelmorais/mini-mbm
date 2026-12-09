@@ -1362,10 +1362,10 @@ syntax. Omit trailing arguments to use defaults; most numeric options do not acc
 | `world:getVelocityIterations()` / `world:getPositionIterations()` | Integer solver iteration counts |
 | `world:pause()` / `world:start()` | none |
 
-| `world:attachRigPhysics(mesh, options?)` | `{rigId=..., colliderCount=...}`; reads `PHYSICS_RIG` from the loaded mesh and creates one native Box2D body per enabled supported collider |
-| `world:detachRigPhysics(mesh)` | boolean; destroys the native rig bodies attached to the mesh |
-| `world:setRigColliderTransform(mesh, colliderId, x, y, angle)` | none; moves an externally controlled kinematic rig collider using render coordinates and radians |
-| `world:setRigColliderLinearVelocity(mesh, colliderId, vx, vy)` | none; sets an externally controlled kinematic rig collider velocity in physics units per second |
+| `world:attachRigPhysics(meshOrSprite, options?)` | `{rigId=..., colliderCount=...}`; reads `PHYSICS_RIG` from the loaded `.msh` or `.spt` and creates one native Box2D body per enabled supported collider |
+| `world:detachRigPhysics(meshOrSprite)` | boolean; destroys the native rig bodies attached to the renderable |
+| `world:setRigColliderTransform(meshOrSprite, colliderId, x, y, angle)` | none; moves an externally controlled kinematic rig collider using render coordinates and radians |
+| `world:setRigColliderLinearVelocity(meshOrSprite, colliderId, vx, vy)` | none; sets an externally controlled kinematic rig collider velocity in physics units per second |
 
 `attachRigPhysics` resolves bone, articulated-part and socket targets in the plugin's native
 update loop. It uses direct XY mapping, applies the mesh position/scale and supported Y-facing/Z
@@ -1378,7 +1378,12 @@ when omitted, the plugin reads `PHYSICS_RIG` from the loaded mesh. When `facingA
 `rotationZ` is supplied, those values are explicit projection angles and are applied once; if
 omitted, the plugin falls back to the mesh transform. Convex `PHYSICS_RIG` colliders are not
 accepted by this first native adapter yet; use the supported cube, sphere, capsule or cylinder
-forms. The attachment is runtime state only and is never written back to the MSH.
+forms. The attachment is runtime state only and is never written back to the asset.
+
+For an articulated `.spt`, the native adapter accepts `part` targets and uses the sprite's
+evaluated articulated-part pose with direct XY mapping. Skeletal `bone` and `socket` targets
+remain mesh capabilities. The attachment is runtime state only and is never written back to the
+asset.
 
 `setRigColliderTransform` and `setRigColliderLinearVelocity` locate the attached collider by
 the stable `colliderId` stored in `PHYSICS_RIG`. They are intended for colliders with
@@ -3231,7 +3236,7 @@ transform and keeps its own local transform; self-parenting, missing parents, an
 Part names may repeat in the authoring API, but an attachment source must use a unique part name;
 the runtime returns `nil` for an ambiguous articulated-part name.
 
-Loaded `mesh` objects also expose evaluated articulated-part inspection:
+Loaded `mesh` and `sprite` objects also expose evaluated articulated-part inspection:
 
 ```lua
 local partCount = character:getTotalArticulatedParts()

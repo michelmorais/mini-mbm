@@ -53,6 +53,14 @@ class SPRITE : public RENDERIZABLE, public ANIMATION_MANAGER
     API_IMPL bool disableArticulatedAnimation(const char *name) noexcept;
     API_IMPL bool seekArticulatedAnimation(const char *name, const float time) noexcept;
     API_IMPL bool getArticulatedAnimationTime(const char *name, float *time) const noexcept;
+    API_IMPL uint32_t getTotalArticulatedParts() const noexcept;
+    API_IMPL bool getArticulatedPartInfo(uint32_t index, uint64_t *partId,
+                                         uint32_t *frameIndex, uint32_t *subsetIndex,
+                                         const char **name, uint64_t *parentPartId) const noexcept;
+    API_IMPL bool getArticulatedPartTransform(const char *partName, bool worldSpace,
+                                              uint64_t *partId, MATRIX *matrix,
+                                              VEC3 *position, VEC3 *pivotPosition, float rotation[4],
+                                              VEC3 *angle, VEC3 *scale) const noexcept;
 	API_IMPL FX*  getFx() const override;
 	API_IMPL ANIMATION_MANAGER*  getAnimationManager() override;
 	FVF_PROVIDE_BY_ENGINE getFvfFromBuffer() const noexcept override;

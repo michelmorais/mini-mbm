@@ -23,6 +23,7 @@
 #include <core_mbm/renderizable.h>
 #include <core_mbm/mesh-manager.h>
 #include <render/mesh.h>
+#include <render/sprite.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -91,7 +92,6 @@ namespace mbm
     struct RIG_PHYSICS_INSTANCE
     {
         RENDERIZABLE *owner = nullptr;
-        MESH *mesh = nullptr;
         RIG_PHYSICS_OPTIONS options;
         uint64_t id = 0;
         std::vector<RIG_PHYSICS_COLLIDER *> colliders;
@@ -99,13 +99,17 @@ namespace mbm
 
     namespace
     {
-        bool resolveRigTarget(MESH *mesh, const util::PHYSICS_RIG_TARGET_V11 &target,
+        bool resolveRigTarget(RENDERIZABLE *owner, const util::PHYSICS_RIG_TARGET_V11 &target,
                               RIG_POINT &out) noexcept
         {
-            if (!mesh || target.id == 0)
+            if (!owner || target.id == 0)
                 return false;
+            MESH *mesh = dynamic_cast<MESH *>(owner);
+            SPRITE *sprite = dynamic_cast<SPRITE *>(owner);
             if (target.kind == util::PHYSICS_RIG_TARGET_BONE)
             {
+                if (!mesh)
+                    return false;
                 const uint32_t count = mesh->getSkeletalAnimationPoseBoneCount();
                 for (uint32_t index = 0; index < count; ++index)
                 {
@@ -124,7 +128,8 @@ namespace mbm
             }
             if (target.kind == util::PHYSICS_RIG_TARGET_PART)
             {
-                const uint32_t count = mesh->getTotalArticulatedParts();
+                const uint32_t count = mesh ? mesh->getTotalArticulatedParts() :
+                    (sprite ? sprite->getTotalArticulatedParts() : 0);
                 for (uint32_t index = 0; index < count; ++index)
                 {
                     uint64_t partId = 0;
@@ -132,18 +137,23 @@ namespace mbm
                     uint32_t subsetIndex = 0;
                     const char *name = nullptr;
                     uint64_t parentPartId = 0;
-                    if (!mesh->getArticulatedPartInfo(index, &partId, &frameIndex, &subsetIndex,
-                                                      &name, &parentPartId) || partId != target.id ||
-                        !name)
+                    const bool hasPartInfo = mesh ? mesh->getArticulatedPartInfo(
+                        index, &partId, &frameIndex, &subsetIndex, &name, &parentPartId) :
+                        sprite && sprite->getArticulatedPartInfo(
+                            index, &partId, &frameIndex, &subsetIndex, &name, &parentPartId);
+                    if (!hasPartInfo || partId != target.id || !name)
                         continue;
                     float rotation[4] = {0.0f, 0.0f, 0.0f, 1.0f};
                     VEC3 pivot;
                     VEC3 animationPosition;
                     VEC3 angle;
                     VEC3 scale;
-                    if (!mesh->getArticulatedPartTransform(name, false, &partId, &out.matrix,
-                                                           &animationPosition, &pivot, rotation, &angle,
-                                                           &scale))
+                    const bool hasTransform = mesh ? mesh->getArticulatedPartTransform(
+                        name, false, &partId, &out.matrix, &animationPosition, &pivot, rotation,
+                        &angle, &scale) : sprite && sprite->getArticulatedPartTransform(
+                            name, false, &partId, &out.matrix, &animationPosition, &pivot,
+                            rotation, &angle, &scale);
+                    if (!hasTransform)
                         return false;
                     // `animationPosition` is only the animated translation. The
                     // collider must follow the transformed authored pivot, which
@@ -155,6 +165,8 @@ namespace mbm
             }
             if (target.kind == util::PHYSICS_RIG_TARGET_SOCKET)
             {
+                if (!mesh)
+                    return false;
                 const uint32_t count = mesh->getSkeletalSocketCount();
                 for (uint32_t index = 0; index < count; ++index)
                 {
@@ -234,14 +246,14 @@ namespace mbm
                                  VEC3 *unprojectedFinish = nullptr) noexcept
         {
             RIG_POINT startTarget;
-            if (!resolveRigTarget(instance.mesh, definition.target, startTarget))
+            if (!resolveRigTarget(instance.owner, definition.target, startTarget))
                 return false;
             VEC3 localStart = startTarget.position;
             VEC3 localFinish = localStart;
             if (definition.hasTargetEnd)
             {
                 RIG_POINT endTarget;
-                if (!resolveRigTarget(instance.mesh, definition.targetEnd, endTarget))
+                if (!resolveRigTarget(instance.owner, definition.targetEnd, endTarget))
                     return false;
                 localFinish = endTarget.position;
             }
@@ -570,12 +582,12 @@ namespace mbm
             !std::isfinite(options.restitution) ||
             !std::isfinite(options.facingAngleY) || !std::isfinite(options.rotationZ))
             return rigError(errorOut, errorOutLen, "invalid Box2D rig options");
-        MESH *mesh = dynamic_cast<MESH *>(owner);
         const MESH_MBM *meshData = owner->getMesh();
         const util::PHYSICS_RIG_V11 *rig = options.rigOverride ? options.rigOverride :
             (meshData ? meshData->getPhysicsRig() : nullptr);
-        if (!mesh || !rig)
-            return rigError(errorOut, errorOutLen, "rig owner must be a mesh with PHYSICS_RIG");
+        if (!rig || (!dynamic_cast<MESH *>(owner) && !dynamic_cast<SPRITE *>(owner)))
+            return rigError(errorOut, errorOutLen,
+                            "rig owner must be a mesh or sprite with PHYSICS_RIG");
         if (!options.replaceExisting)
         {
             for (const RIG_PHYSICS_INSTANCE *instance : this->lsRigPhysics)
@@ -589,7 +601,6 @@ namespace mbm
 
         auto *instance = new RIG_PHYSICS_INSTANCE();
         instance->owner = owner;
-        instance->mesh = mesh;
         instance->options = options;
         // The override is only needed while reading the definitions above. Do
         // not retain the caller-owned pointer in the long-lived instance.

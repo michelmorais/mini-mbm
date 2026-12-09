@@ -170,8 +170,8 @@ cinemático ou dinâmico, mas não deve criar implicitamente um ragdoll.
 
 Por esse motivo, a API final não deve se chamar `setPhysicsFromBones`: ela precisa aceitar os três
 tipos de alvo. O nome recomendado continua sendo `attachRigPhysics` no objeto Box2D. A assinatura
-deve receber a mesh e opções de seleção/ownership; a definição não será recebida como tabela Lua,
-mas lida pelo plugin a partir da seção `PHYSICS_RIG` do MSH. O contrato deve devolver uma identidade
+deve receber uma mesh ou sprite e opções de seleção/ownership; a definição não será recebida como tabela Lua,
+mas lida pelo plugin a partir da seção `PHYSICS_RIG` do MSH ou SPT. O contrato deve devolver uma identidade
 de rig e handles/identidades de colliders para callbacks, sem expor `b2Body` persistido no asset.
 
 ### 5.5 Fronteira entre editor, runtime Lua e plugin Box2D
@@ -294,16 +294,21 @@ as partes continuam sendo os alvos de `PHYSICS_RIG` e `INFO_PHYSICS` permanece r
 física legada sem vínculo. A edição de partes, pivôs e animações continua no `Sprite Maker
 (Articulated)`; o Physics Editor apenas cria e modifica os colliders vinculados às partes.
 
-O runtime nativo de Box2D precisa aceitar tanto meshes quanto sprites articulados antes da
-validação final desse fluxo. O caminho atual de `world:attachRigPhysics` já resolve partes de
-meshes, mas ainda restringe o owner nativo a `MESH`; o adaptador para `SPRITE` é uma pendência
-específica e não deve ser simulada como física legada.
+O runtime nativo de Box2D aceita tanto meshes quanto sprites articulados. Para `SPRITE`, a
+resolução nativa usa somente alvos `part`, lendo o `PHYSICS_RIG` embutido no `.spt`; bones e
+sockets continuam sendo uma capacidade das meshes esqueléticas. Esse caminho não deve ser
+simulado como física legada.
 
 Para meshes, a simulação Box2D Rig 2.5D permanece um único worktree, renomeado na UI para
 `Simulação Box2D Rig 2.5D`. Ele seleciona o caminho de animação conforme os alvos do rig:
 clips esqueléticos para bones/sockets, clips articulados para parts e pose estática quando uma
 mesh articulada não possui clip. Não há um worktree separado para parts; a separação continua
 sendo de autoria, com parts no Physics Editor e bones/sockets no editor esquelético.
+
+Sprites articulados usam worktrees próprios no Physics Editor: `Rig Physics - Articulated Sprite`
+para autoria e `Simulação Box2D Rig - Sprite Articulado` para teste. A simulação usa mapeamento
+direto XY e não oferece convenções de facing 3D. A visualização dos colliders continua sendo
+criada exclusivamente pelo editor; o runtime nativo cria apenas fixtures e atualiza a física.
 
 ### 7.4 Política de recálculo no salvamento
 
@@ -356,7 +361,7 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 
 - [x] definir o modelo Lua de `PHYSICS_RIG` (protótipo inicial em `editor/rig_physics_model.lua`);
 - [x] usar IDs estáveis de bones no primeiro worktree;
-- [x] carregar o protótipo exclusivamente da seção `PHYSICS_RIG` embutida no MSH;
+- [x] carregar o protótipo exclusivamente da seção `PHYSICS_RIG` embutida no MSH ou SPT;
 - [x] criar, atualizar, remover e desfazer colliders simples ligados a um ou dois bones;
 - [x] selecionar o bone pelo viewport, destacá-lo e sincronizar `Start bone`/`End bone` (`Shift` + clique);
 - [x] visualizar faces translúcidas dos colliders no viewport, com `alwaysOnTop` habilitado por padrão;
@@ -366,7 +371,7 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 - [x] concluir a autoria para partes articuladas e sockets, usando o subset/pivô da parte e a transformação de bind do socket;
 - [x] validar a autoria de sockets com `demon-1.msh` e confirmar o round-trip do `socketId` no MSH;
 - [x] testar conversão direta de segmentos 3D para formas 2D no plano XY;
-- persistir a autoria no `PHYSICS_RIG` do MSH; não criar, ler ou migrar sidecars.
+- persistir a autoria no `PHYSICS_RIG` do MSH ou SPT; não criar, ler ou migrar sidecars.
 
 ### Fase 1 - limites de renderização
 
@@ -461,7 +466,7 @@ real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de inte
 ### Fase 5 - preparação para merge com `master`
 
 - [ ] concluir o suporte a `dynamic` da v1 sem sobrescrever a transformação pelo runtime de pose;
-- [x] implementar `attachRigPhysics` no plugin Box2D lendo `PHYSICS_RIG` do MSH;
+- [x] implementar `attachRigPhysics` no plugin Box2D lendo `PHYSICS_RIG` do MSH ou SPT;
 - [x] implementar o solver C++ nativo sem chamar módulos Lua durante o loop; o writeback de corpos dinâmicos para a mesh permanece fora deste milestone;
 - [x] adicionar ao Physics Editor um preview externo do caminho nativo Box2D, executado em uma nova
       instância do `mini-mbm` a partir de um arquivo Lua temporário;
@@ -473,12 +478,13 @@ real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de inte
 - [x] validar `bone`, `part` e `socket` com fixtures locais pelo simulador nativo, sem alterar o TitanWork; o socket foi confirmado visualmente nos editores e no caminho `world:attachRigPhysics`;
 - [x] remover `part` da autoria do Rig Physics no editor esquelético; assets com esse alvo devem ser recriados no Physics Editor durante o desenvolvimento;
 - [x] adicionar no Physics Editor a autoria de `PHYSICS_RIG` para partes de meshes articuladas;
-- [ ] adicionar no Physics Editor a autoria de `PHYSICS_RIG` para partes de sprites articulados;
-- [ ] estender `world:attachRigPhysics` para aceitar `SPRITE` articulado;
+- [x] adicionar no Physics Editor a autoria de `PHYSICS_RIG` para partes de sprites articulados;
+- [x] estender `world:attachRigPhysics` para aceitar `SPRITE` articulado;
+- [x] adicionar worktree de simulação Box2D para sprites articulados com mapeamento direto XY;
 - [x] migrar o botão `Start rig simulation` do Physics Editor para `world:attachRigPhysics`, mantendo o desenho dos colliders em uma camada exclusiva do editor;
 - [x] habilitar o mesmo worktree para parts estáticos e clips articulados, além dos clips esqueléticos;
 - [ ] validar troca de clips esqueléticos com bones e sockets durante `attachRigPhysics`, preservando a identidade e a transformação de cada collider;
-- [ ] validar animação articulada com alvos `part` durante `attachRigPhysics`, antes de considerar concluída a cobertura de troca de animações;
+- [ ] validar animação articulada com alvos `part` de mesh e sprite durante `attachRigPhysics`, antes de considerar concluída a cobertura de troca de animações;
 - [ ] executar a cena de integração Box2D real, cobrindo criação, atualização, contato, identidade e destruição;
 - futura: validar o mapeamento direto XY no personagem de teste do TitanWork quando essa integração entrar na roadmap;
 - [ ] validar `PHYSICS_RIG` no MSH após salvar/reabrir e após o fluxo FBX/Blender;
@@ -607,6 +613,7 @@ deve reaproveitar um renderizável criado com o tipo de coordenada anterior.
 | **Render Bounds** | Editar o envelope usado por seleção e frustum | `SECTION_RENDER_BOUNDS` | asset com bounds persistíveis |
 | **Box2D Simulation** | Testar física 2D convencional | somente estado temporário do mundo | plugin Box2D e asset compatível |
 | **Box2D Rig 2.5D** | Projetar rig 3D para fixtures Box2D | somente estado temporário; lê `PHYSICS_RIG` | mesh esquelética/articulada, seção `PHYSICS_RIG` e Box2D |
+| **Box2D Rig - Sprite Articulado** | Projetar partes 2D articuladas para fixtures Box2D | somente estado temporário; lê `PHYSICS_RIG` | sprite articulado, seção `PHYSICS_RIG` e Box2D |
 | **Bullet3D Simulation** | Testar dinâmica 3D | somente estado temporário do mundo | mesh 3D e plugin Bullet3D |
 
 As simulações não salvam corpos, fixtures ou transforms de solver no asset. O WorkTree de rig
@@ -910,7 +917,8 @@ uma capacidade que o usuário espera encontrar.
 - [ ] validar o preview externo com fixtures de bone, parte articulada e socket;
 - [x] adicionar controles temporários de posição visual, rotação Z e orientação `left/right`;
 - [ ] validar poses esqueléticas e rotações locais somente quando produzirem dados incompatíveis com o contrato direto XY;
-- [ ] concluir o caminho `dynamic` com ownership do solver;
+- [ ] decidir e implementar `dynamic` com ownership do solver em um PR separado; esta entrega não
+      habilita writeback para a animação nem comportamento ragdoll;
 - [ ] testar filtros, parâmetros físicos, contatos e destruição;
 - [ ] testar `PHYSICS_RIG` após salvar/reabrir e após importação/exportação FBX via Blender.
 

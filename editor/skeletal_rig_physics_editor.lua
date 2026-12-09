@@ -221,7 +221,7 @@ function M.newState()
     return {data=model.new(), selectedId=nil, draft=nil, draftSignature=nil,
         meshPath=nil, dirty=false, undo={}, redo={}, viewportBoneIndex=1,
         viewportEndpoint='start', visuals={}, visualsDirty=false, alwaysOnTop=true,
-        highlightTarget=true, useAuthoringPose=false}
+        highlightTarget=true, useAuthoringPose=false, visualCoordinateSystem='3d'}
 end
 
 function M.reset(authoring, data, meshPath)
@@ -242,6 +242,7 @@ function M.reset(authoring, data, meshPath)
     authoring.highlightTarget = true
     authoring.liveEdit = nil
     authoring.useAuthoringPose = false
+    authoring.visualCoordinateSystem = authoring.visualCoordinateSystem or '3d'
 end
 
 local function finishLiveEdit(authoring, callbacks)
@@ -830,11 +831,11 @@ end
 
 local visualGeneration=0
 
-local function createVisual(collider,targets)
+local function createVisual(collider,targets,coordinateSystem)
     local points=visualPoints(collider,targets)
     if not points or #points==0 then return nil end
     visualGeneration=visualGeneration+1
-    local object=shape:new('3d',0,0,0)
+    local object=shape:new(coordinateSystem == '2dw' and '2dw' or '3d',0,0,0)
     if not object:create(points,nil,'rig_physics_collider_'..visualGeneration) then
         pcall(function() object:destroy() end)
         return nil
@@ -852,13 +853,16 @@ function M.destroyVisuals(authoring)
     authoring.visuals={}
 end
 
-function M.rebuildVisuals(authoring, targets)
+function M.rebuildVisuals(authoring, targets, options)
     if not authoring or not authoring.data then return end
+    options = options or {}
+    authoring.visualCoordinateSystem = options.coordinateSystem or authoring.visualCoordinateSystem or '3d'
     M.destroyVisuals(authoring)
     authoring.visuals={}
     for _, collider in ipairs(authoring.data.colliders) do
         if collider.enabled ~= false then
-            local object=createVisual(collider,targets or {bones={},parts={},sockets={}})
+            local object=createVisual(collider,targets or {bones={},parts={},sockets={}},
+                authoring.visualCoordinateSystem)
             if object then authoring.visuals[collider.id]={object=object,collider=collider} end
         end
     end
