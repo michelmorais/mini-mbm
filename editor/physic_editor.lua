@@ -749,7 +749,7 @@ end
 
 function rigSimulationDefinition(requestedAngleY)
     tRigSimulationValidationIssues = {}
-    if not tRigPhysics then return nil,nil,'rig_simulation_no_sidecar' end
+    if not tRigPhysics then return nil,nil,'rig_simulation_no_rig' end
     if type(tRigPhysicsProjectionModule) ~= 'table' then
         return nil,nil,'rig_simulation_projection_validator_unavailable'
     end

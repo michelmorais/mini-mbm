@@ -302,7 +302,7 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         if callbacks and callbacks.poseChanged then callbacks.poseChanged() end
     end
     imgui.TextDisabled(lang.L('swl_rig_physics_mapping_xy'))
-    imgui.TextDisabled(string.format(lang.L('swl_rig_physics_sidecar'), authoring.meshPath or ''))
+    imgui.TextDisabled(lang.L('swl_rig_physics_storage'))
     if totalTargets == 0 then
         imgui.TextWrapped(lang.L('swl_rig_physics_requires_skeleton'))
         return

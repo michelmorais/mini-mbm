@@ -365,25 +365,13 @@ function swlLoadRigPhysics(path)
     elseif not embeddedOk then
         loadError = embedded
     end
-    local migratedFromSidecar = false
     if not data then
         data = tRigPhysics.new()
-        local sidecar = tRigPhysics.sidecarPath(path)
-        local file = io.open(sidecar, 'r')
-        if file then
-            file:close()
-            local loaded, err = tRigPhysics.loadFile(sidecar)
-            if loaded then
-                data = loaded
-                migratedFromSidecar = true
-                loadError = nil
-            else loadError = err end
-        end
     end
     tRigPhysicsEditor.reset(state.rigPhysics, data, path)
     state.rigPhysics.targetCatalog = nil
     state.rigPhysics.loadError = loadError
-    state.rigPhysics.dirty = migratedFromSidecar
+    state.rigPhysics.dirty = false
     state.rigPhysics.visualsDirty = true
 end
 

@@ -2,7 +2,7 @@
 
 Status: **bounds de renderização, editor de rig physics, persistência binária de `PHYSICS_RIG` no MSH, migração do editor, base nativa `attachRigPhysics`/solver Box2D e preview externo C++ validados; identidade detalhada de callbacks, fixtures adicionais e writeback da mesh dinâmica ainda são pendências da v1**.
 
-O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral e persiste o rig na seção `PHYSICS_RIG` do MSH; sidecars `.rigphysics.lua` antigos são lidos apenas como fallback de migração. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua). O [`physic_editor.lua`](../editor/physic_editor.lua) oferece uma prévia Box2D para meshes esqueléticas: carrega um clip e usa o mapeamento direto XY.
+O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral e persiste o rig exclusivamente na seção `PHYSICS_RIG` do MSH. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua). O [`physic_editor.lua`](../editor/physic_editor.lua) oferece uma prévia Box2D para meshes esqueléticas: carrega um clip e usa o mapeamento direto XY.
 
 O estado acima ainda é um protótipo editor-side. A integração real não deve começar pelo teste do
 TitanWork: primeiro é necessário congelar o contrato de alvos, autoridade da transformação,
@@ -313,10 +313,10 @@ Depois de validar o modelo no editor, a persistência final será uma seção de
 
 O formato deve guardar definições autorais e IDs estáveis, nunca identificadores de corpos do Box2D/Bullet.
 
-Durante o protótipo, o sidecar `.msh.rigphysics.lua` continua permitido somente como armazenamento
-transitório. A decisão para a v1 é embutir `PHYSICS_RIG` no próprio MSH, para que mesh, skeleton,
-partes, sockets e colliders sejam distribuídos como um único asset. Não haverá dependência final do
-sidecar nem obrigação de preservar assets experimentais baseados nele.
+`PHYSICS_RIG` fica embutido no próprio MSH, para que mesh, skeleton, partes, sockets e colliders
+sejam distribuídos como um único asset. O editor não cria, lê ou migra arquivos auxiliares
+`.msh.rigphysics.lua`; meshes sem a seção começam com um rig vazio e devem ser salvas novamente
+para receber a seção.
 
 O round-trip final precisa criar, salvar, fechar, reabrir e comparar a seção `PHYSICS_RIG`. O fluxo
 FBX/Blender não embute essa seção: o importador pode preservar nomes e hierarquia, mas IDs numéricos
@@ -332,16 +332,17 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 
 - [x] definir o modelo Lua de `PHYSICS_RIG` (protótipo inicial em `editor/rig_physics_model.lua`);
 - [x] usar IDs estáveis de bones no primeiro worktree;
-- [x] carregar o protótipo com fallback de leitura do sidecar legado junto com o editor esquelético;
+- [x] carregar o protótipo exclusivamente da seção `PHYSICS_RIG` embutida no MSH;
 - [x] criar, atualizar, remover e desfazer colliders simples ligados a um ou dois bones;
 - [x] selecionar o bone pelo viewport, destacá-lo e sincronizar `Start bone`/`End bone` (`Shift` + clique);
 - [x] visualizar faces translúcidas dos colliders no viewport, com `alwaysOnTop` habilitado por padrão;
 - [x] sugerir raio, comprimento e dimensões automaticamente ao trocar os bones, com opção de ajuste manual;
 - [x] editar dimensões com `DragFloat` e atualizar o collider selecionado em tempo real, consolidando o undo ao terminar o arraste;
 - [x] permitir visualizar a última pose autoral disponível e aplicar o offset local ao referencial do bone;
-- [ ] concluir e aceitar a autoria para partes articuladas e sockets, incluindo teste com mesh real, usando o subset/pivô da parte e a transformação de bind do socket;
+- [x] concluir a autoria para partes articuladas e sockets, usando o subset/pivô da parte e a transformação de bind do socket;
+- [ ] validar a autoria de sockets com uma mesh real e confirmar o round-trip do `socketId` no MSH;
 - [x] testar conversão direta de segmentos 3D para formas 2D no plano XY;
-- persistir a autoria no `PHYSICS_RIG` do MSH; não criar novos sidecars.
+- persistir a autoria no `PHYSICS_RIG` do MSH; não criar, ler ou migrar sidecars.
 
 ### Fase 1 - limites de renderização
 
@@ -424,7 +425,7 @@ real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de inte
 - [x] definir o payload da seção, incluindo versão, IDs estáveis, target kind, endpoints, motion authority e parâmetros físicos;
 - [x] atualizar os loaders e o writer;
 - [x] expor a definição imutável no runtime e operações de leitura/escrita no `MESH_MBM_DEBUG`;
-- [x] migrar o editor para salvar a seção, removendo a dependência final do sidecar; sidecars antigos são aceitos apenas como fallback de leitura durante a migração;
+- [x] migrar o editor para salvar e carregar somente a seção `PHYSICS_RIG`, removendo a dependência e o fallback de sidecar;
 - [x] preservar `INFO_PHYSICS` existente sem conversão destrutiva.
 
 ### Fase 4 - ragdoll, se necessário
@@ -445,7 +446,7 @@ real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de inte
 - [x] validar no preview externo o caminho C++ de `attachRigPhysics`, incluindo as orientações
       `front/left/right/back` e a rotação Z explícita sem aplicação duplicada;
 - [x] validar a criação de objetos temporários e o arraste por mouse joint no mesmo mundo Box2D;
-- [ ] validar `bone`, `part` e `socket` com fixtures locais pelo preview externo, sem alterar o TitanWork;
+- [ ] validar `bone`, `part` e `socket` com fixtures locais pelo preview externo, sem alterar o TitanWork; o resolvedor nativo de `socket` já está implementado, mas ainda falta a fixture real e a verificação de contato;
 - [ ] executar a cena de integração Box2D real, cobrindo criação, atualização, contato, identidade e destruição;
 - futura: validar o mapeamento direto XY no personagem de teste do TitanWork quando essa integração entrar na roadmap;
 - [ ] validar `PHYSICS_RIG` no MSH após salvar/reabrir e após o fluxo FBX/Blender;
@@ -476,7 +477,7 @@ Decisões registradas:
 - o formato atual não persiste uma escolha de projeção; Rig Physics é sempre XY;
 - um collider pode ter um alvo ou dois endpoints;
 - o culling por bounds de renderização foi validado manualmente;
-- o sidecar Lua é apenas uma persistência transitória de leitura; a v1 usa `PHYSICS_RIG` embutido no MSH;
+- sidecars `.msh.rigphysics.lua` não fazem parte da v1; `PHYSICS_RIG` embutido no MSH é a única persistência;
 - o próximo milestone é validar a API nativa com fixtures Box2D reais, callbacks de identidade e o cenário do TitanWork.
 
 Pendências que bloqueiam o merge:
