@@ -20,11 +20,23 @@
 
 local source = debug.getinfo(1, 'S').source
 local directory = source:sub(1, 1) == '@' and source:sub(2):match('^(.*[/\\])') or ''
-package.path = directory .. '../../modules/?.lua;' .. package.path
+package.path = directory .. '../../modules/?.lua;' .. directory .. '../../editor/?.lua;' .. package.path
 
 local runtimeModule = require 'rig_physics_runtime'
 local box2dBackend = require 'rig_physics_box2d'
 local projectionModule = require 'rig_physics_projection'
+local modelModule = require 'rig_physics_model'
+
+local contractRig = modelModule.new()
+local poseCollider = modelModule.newCollider(contractRig, {id='pose-collider',
+    target={kind='bone', id=1}, shape='sphere', dimensions={radius=1}, motion='follow_pose'})
+assert(poseCollider.authority == 'pose' and poseCollider.bodyType == 'kinematic')
+local externalCollider = modelModule.newCollider(contractRig, {id='external-collider',
+    target={kind='socket', id=1}, shape='sphere', dimensions={radius=1}, motion='kinematic'})
+assert(externalCollider.authority == 'external' and externalCollider.bodyType == 'kinematic')
+local solverCollider = modelModule.newCollider(contractRig, {id='solver-collider',
+    target={kind='part', id=1}, shape='sphere', dimensions={radius=1}, motion='dynamic'})
+assert(solverCollider.authority == 'solver' and solverCollider.bodyType == 'dynamic')
 
 local asymmetricProjectionOk = projectionModule.validate({colliders={{id='front-cube', shape='cube',
     dimensions={x=10, y=14, z=1}, rotation={x=0, y=0, z=0, w=1}, enabled=true}}},
@@ -108,9 +120,39 @@ rig.colliders = {}
 assert(runtime:update() and events.destroy == 2)
 runtime:destroy()
 
+local partTransform = {matrix=matrix(20, 30, 4), position={x=20, y=30, z=4}}
+local socketTransform = {matrix=matrix(50, 60, 8), position={x=50, y=60, z=8}}
+local articulatedMesh = {
+    getSkeletalAnimationPose=function() return {} end,
+    getTotalArticulatedParts=function() return 1 end,
+    getArticulatedPartInfo=function() return {partId=7, name='arm_part'} end,
+    getArticulatedPartTransform=function(_, name) assert(name == 'arm_part'); return partTransform end,
+    getSkeletalSocketReport=function() return {{socketId=9, name='head_socket'}} end,
+    getSkeletalSocketTransform=function(_, name) assert(name == 'head_socket'); return socketTransform end,
+    getPos=function() return {x=0, y=0, z=0} end,
+    getScale=function() return {x=1, y=1, z=1} end,
+    getAngle=function() return {x=0, y=0, z=0} end,
+}
+local articulatedRig = {colliders={
+    {id='articulated-part', target={kind='part', id=7}, shape='cube',
+        dimensions={x=2, y=4, z=2}, motion='follow_pose'},
+    {id='skeletal-socket', target={kind='socket', id=9}, shape='sphere',
+        dimensions={radius=2}, motion='follow_pose'},
+}}
+local articulatedRuntime = runtimeModule.new(articulatedMesh, articulatedRig)
+assert(articulatedRuntime:update())
+local partState = articulatedRuntime:getState('articulated-part')
+local socketState = articulatedRuntime:getState('skeletal-socket')
+assert(partState and partState.target.kind == 'part' and partState.target.id == 7)
+assert(math.abs(partState.center.x - 20) < 0.00001 and math.abs(partState.center.y - 32) < 0.00001)
+assert(socketState and socketState.target.kind == 'socket' and socketState.target.id == 9)
+assert(math.abs(socketState.center.x - 50) < 0.00001 and math.abs(socketState.center.y - 60) < 0.00001)
+articulatedRuntime:destroy()
+
 local proxyEvents = {create=0, setPhysics=0, destroy=0}
-local world = {added=0, transforms=0, destroyed=0}
+local world = {added=0, dynamicAdded=0, transforms=0, destroyed=0}
 function world:addKinematicBody() self.added=self.added+1; return true end
+function world:addDynamicBody() self.dynamicAdded=self.dynamicAdded+1; return true end
 function world:setTransform() self.transforms=self.transforms+1 end
 function world:destroyBody() self.destroyed=self.destroyed+1 end
 local backend = box2dBackend.new(world, {
@@ -128,9 +170,8 @@ local backend = box2dBackend.new(world, {
         return proxy
     end,
 })
-local definition = rig.colliders[1]
-definition = {id='arm', shape='cube', dimensions={x=4, y=2, z=2}, projection='xy',
-    motion='kinematic', sensor=true, scale={x=1, y=1, z=1}}
+local definition = {id='arm', shape='cube', dimensions={x=4, y=2, z=2}, projection='xy',
+    motion='follow_pose', sensor=true, scale={x=1, y=1, z=1}}
 local state = {projection='xy', start={x=0, y=0, z=0}, finish={x=4, y=0, z=0},
     center={x=2, y=0, z=0}, position={x=2, y=0, z=0}, angle=0, scale=definition.scale}
 local handle = backend.create(definition, state)
@@ -138,8 +179,28 @@ assert(world.added == 1 and proxyEvents.create == 1 and proxyEvents.setPhysics =
 backend.update(handle, state, definition)
 assert(world.transforms == 2)
 
-local shapeLikeWorld = {added=0, transforms=0, destroyed=0}
+local externalDefinition = {id='external-arm', shape='cube', dimensions={x=4, y=2, z=2},
+    motion='kinematic', sensor=true, scale={x=1, y=1, z=1}}
+local externalHandle = backend.create(externalDefinition, state)
+local transformsAfterExternalCreate = world.transforms
+backend.update(externalHandle, state, externalDefinition)
+assert(world.transforms == transformsAfterExternalCreate)
+backend.destroy(externalHandle)
+
+local dynamicDefinition = {id='dynamic-arm', shape='cube', dimensions={x=4, y=2, z=2},
+    motion='dynamic', sensor=false, scale={x=1, y=1, z=1}}
+local dynamicState = {projection='xy', start={x=0, y=0, z=0}, finish={x=4, y=0, z=0},
+    center={x=2, y=0, z=0}, position={x=2, y=0, z=0}, angle=0, scale=dynamicDefinition.scale,
+    motion='dynamic', authority='solver', bodyType='dynamic'}
+local dynamicHandle = backend.create(dynamicDefinition, dynamicState)
+local transformsBeforeDynamicUpdate = world.transforms
+backend.update(dynamicHandle, dynamicState, dynamicDefinition)
+assert(world.dynamicAdded == 1 and world.transforms == transformsBeforeDynamicUpdate)
+backend.destroy(dynamicHandle)
+
+local shapeLikeWorld = {added=0, dynamicAdded=0, transforms=0, destroyed=0}
 function shapeLikeWorld:addKinematicBody() self.added=self.added+1; return true end
+function shapeLikeWorld:addDynamicBody() self.dynamicAdded=self.dynamicAdded+1; return true end
 function shapeLikeWorld:setTransform() self.transforms=self.transforms+1 end
 function shapeLikeWorld:destroyBody() self.destroyed=self.destroyed+1 end
 local shapeLikeBackend = box2dBackend.new(shapeLikeWorld, {
@@ -161,9 +222,9 @@ shapeLikeBackend.destroy(shapeLikeHandle)
 assert(shapeLikeWorld.destroyed == 1)
 definition.dimensions.x = 6
 local replacement = backend.update(handle, state, definition)
-assert(replacement and world.destroyed == 1 and proxyEvents.destroy == 1)
+assert(replacement and world.destroyed == 3 and proxyEvents.destroy == 3)
 backend.destroy(replacement)
-assert(world.destroyed == 2 and proxyEvents.destroy == 2)
+assert(world.destroyed == 4 and proxyEvents.destroy == 4)
 
 local xyDefinition = {id='xy-arm', shape='cube', dimensions={x=4, y=2, z=6}, projection='xz',
     motion='kinematic', sensor=true, scale={x=1, y=1, z=1}}
@@ -171,9 +232,9 @@ local xyState = {projection='xz', start={x=2, y=3, z=4}, finish={x=6, y=9, z=10}
     center={x=4, y=6, z=7}, position={x=4, y=6, z=7}, angle=math.pi * 0.25,
     scale=xyDefinition.scale}
 local xyHandle = backend.create(xyDefinition, xyState)
-assert(proxyEvents.create == 4 and proxyEvents.width == 4 and proxyEvents.height == 2)
+assert(proxyEvents.create == 6 and proxyEvents.width == 4 and proxyEvents.height == 2)
 backend.destroy(xyHandle)
-assert(world.destroyed == 3 and proxyEvents.destroy == 3)
+assert(world.destroyed == 5 and proxyEvents.destroy == 5)
 
 local xyPose = {
     {boneId=1, globalMatrix=matrix(2, 3, 4)},

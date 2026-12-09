@@ -122,12 +122,22 @@ local function setProxyTransform(world, proxy, state)
     world:setTransform(proxy, physicsPosition.x, physicsPosition.y, angle)
 end
 
+local function motionProfile(definition, state)
+    local motion = (state and state.motion) or definition.motion or 'follow_pose'
+    local authority = (state and state.authority) or definition.authority or
+        (motion == 'follow_pose' and 'pose' or motion == 'kinematic' and 'external' or 'solver')
+    local bodyType = (state and state.bodyType) or definition.bodyType or (authority == 'solver' and 'dynamic' or 'kinematic')
+    return motion, authority, bodyType
+end
+
 local function configurationSignature(definition, spec)
     local dimensions = definition.dimensions or {}
     local scale = definition.scale or {}
-    return string.format('%s|%s|%.9g|%.9g|%.9g|%.9g|%.9g|%.9g|%s',
-        tostring(definition.shape), 'xy', spec.width, spec.height,
-        scale.x or 1, scale.y or 1, scale.z or 1, dimensions.radius or dimensions.length or 0,
+    local _, authority, bodyType = motionProfile(definition, nil)
+    return string.format('%s|%s|%s|%s|%.9g|%.9g|%.9g|%.9g|%.9g|%.9g|%s',
+        tostring(definition.shape), 'xy', authority, bodyType, spec.width, spec.height,
+        scale.x or 1, scale.y or 1, scale.z or 1,
+        dimensions.radius or dimensions.length or 0,
         definition.sensor ~= false and 'sensor' or 'solid')
 end
 
@@ -139,6 +149,7 @@ end
 
 function M.new(world, options)
     assert(world and type(world.addKinematicBody) == 'function' and
+        type(world.addDynamicBody) == 'function' and
         type(world.setTransform) == 'function' and type(world.destroyBody) == 'function',
         'rig_physics_box2d_invalid_world')
     options = options or {}
@@ -147,8 +158,12 @@ function M.new(world, options)
     local makeGeometry = options.geometryFactory
 
     function backend.create(definition, state)
-        assert(definition.motion ~= 'dynamic', 'rig_physics_box2d_dynamic_not_supported')
         local spec = geometry(definition, state)
+        local _, authority, bodyType = motionProfile(definition, state)
+        assert((authority == 'pose' and bodyType == 'kinematic') or
+            (authority == 'external' and bodyType == 'kinematic') or
+            (authority == 'solver' and bodyType == 'dynamic'),
+            'rig_physics_box2d_invalid_motion_profile')
         local proxy = makeShape(state, definition.id)
         tagProxy(proxy, definition, state, options.rigId)
         if makeGeometry then
@@ -164,15 +179,24 @@ function M.new(world, options)
         proxy:setPos(physicsPosition.x or 0, physicsPosition.y or 0, 0)
         proxy:setAngle(0, 0, state.angle or 0)
         if options.onCreate then options.onCreate(proxy, definition, state) end
-        local added = world:addKinematicBody(proxy, options.density or 1,
-            options.friction or 0.3, options.restitution or 0, 1, 1, definition.sensor ~= false)
+        local added
+        if bodyType == 'dynamic' then
+            added = world:addDynamicBody(proxy, options.density or 1,
+                options.friction or 0.3, options.restitution or 0, 1, 1,
+                definition.sensor ~= false)
+        else
+            added = world:addKinematicBody(proxy, options.density or 1,
+                options.friction or 0.3, options.restitution or 0, 1, 1,
+                definition.sensor ~= false)
+        end
         if not added then
             if type(proxy.destroy) == 'function' then proxy:destroy() end
             error('rig_physics_box2d_body_creation_failed')
         end
         setProxyTransform(world, proxy, state)
         return {id=definition.id, world=world, proxy=proxy,
-            configuration=configurationSignature(definition, spec)}
+            configuration=configurationSignature(definition, spec), authority=authority,
+            bodyType=bodyType}
     end
 
     function backend.update(handle, state, definition)
@@ -183,7 +207,10 @@ function M.new(world, options)
             return backend.create(definition, state)
         end
         tagProxy(handle.proxy, definition, state, options.rigId)
-        setProxyTransform(world, handle.proxy, state)
+        local _, authority, bodyType = motionProfile(definition, state)
+        if authority == 'pose' then setProxyTransform(world, handle.proxy, state) end
+        handle.authority = authority
+        handle.bodyType = bodyType
     end
 
     function backend.destroy(handle)

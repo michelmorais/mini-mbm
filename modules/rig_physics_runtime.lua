@@ -37,6 +37,14 @@ local function key(value)
     return type(value) == 'string' and value or tostring(value)
 end
 
+local function motionProfile(definition)
+    local motion = definition.motion or 'follow_pose'
+    local authority = definition.authority or
+        (motion == 'follow_pose' and 'pose' or motion == 'kinematic' and 'external' or 'solver')
+    local bodyType = definition.bodyType or (authority == 'solver' and 'dynamic' or 'kinematic')
+    return motion, authority, bodyType
+end
+
 local function vector(value)
     value = value or {}
     return {x=tonumber(value.x) or 0, y=tonumber(value.y) or 0, z=tonumber(value.z) or 0}
@@ -229,7 +237,10 @@ local function definitionSignature(rig)
         values[#values + 1] = key(definition.id or '')
         values[#values + 1] = definition.enabled == false and '0' or '1'
         values[#values + 1] = definition.shape or ''
-        values[#values + 1] = definition.motion or 'follow_pose'
+        local motion, authority, bodyType = motionProfile(definition)
+        values[#values + 1] = motion
+        values[#values + 1] = authority
+        values[#values + 1] = bodyType
         values[#values + 1] = definition.sensor == false and '0' or '1'
         appendTarget(values, definition.target)
         appendTarget(values, definition.targetEnd)
@@ -391,13 +402,16 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
     local startProjected = facingPoint(runtime, start)
     local finishProjected = facingPoint(runtime, finish)
     local dimensions = definition.dimensions or {}
+    local motion, authority, bodyType = motionProfile(definition)
     local state = {
         id=definition.id,
         colliderId=key(definition.id),
         target=definition.target,
         targetEnd=definition.targetEnd,
         shape=definition.shape,
-        motion=definition.motion or 'follow_pose',
+        motion=motion,
+        authority=authority,
+        bodyType=bodyType,
         sensor=definition.sensor ~= false,
         start=startProjected,
         finish=finishProjected,
@@ -453,6 +467,8 @@ local function signature(states)
         values[#values+1] = state.id
         values[#values+1] = state.shape or ''
         values[#values+1] = state.motion or ''
+        values[#values+1] = state.authority or ''
+        values[#values+1] = state.bodyType or ''
         values[#values+1] = state.sensor and '1' or '0'
         appendTarget(values, state.target)
         appendTarget(values, state.targetEnd)
@@ -607,6 +623,10 @@ function M.new(mesh, rig, backend)
     function runtime:getColliderIdentity(id)
         local state = self.states[id]
         return state and state.identity or nil
+    end
+
+    function runtime:getHandle(id)
+        return self.handles[id]
     end
 
     function runtime:destroy()

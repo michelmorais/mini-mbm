@@ -34,6 +34,8 @@ local TARGET_KINDS = {bone = true, part = true, socket = true}
 local SHAPES = {cube = true, sphere = true, capsule = true, cylinder = true,
     convex_polyhedron = true}
 local MOTION_MODES = {follow_pose = true, kinematic = true, dynamic = true}
+local AUTHORITIES = {pose = true, external = true, solver = true}
+local BODY_TYPES = {kinematic = true, dynamic = true}
 
 local function copy(value)
     if type(value) ~= 'table' then return value end
@@ -96,6 +98,27 @@ local function validateShape(collider)
     end
 end
 
+local function normalizeMotion(collider)
+    local motion = collider.motion or 'follow_pose'
+    if collider.authority == nil then
+        collider.authority = motion == 'follow_pose' and 'pose' or
+            motion == 'kinematic' and 'external' or 'solver'
+    end
+    if collider.bodyType == nil then
+        collider.bodyType = collider.authority == 'solver' and 'dynamic' or 'kinematic'
+    end
+    if collider.motion == nil then
+        collider.motion = collider.authority == 'pose' and 'follow_pose' or
+            collider.authority == 'external' and 'kinematic' or 'dynamic'
+    end
+end
+
+function M.normalizeMotion(collider)
+    assert(type(collider) == 'table', 'rig_physics_invalid_collider')
+    normalizeMotion(collider)
+    return collider.authority, collider.bodyType
+end
+
 local function nextColliderId(rig)
     local id = rig.nextColliderId or 1
     rig.nextColliderId = id + 1
@@ -120,7 +143,7 @@ function M.newCollider(rig, definition)
     assert(type(collider.id) == 'string' and collider.id ~= '', 'rig_physics_invalid_collider_id')
     if collider.enabled == nil then collider.enabled = true end
     collider.projection = nil
-    if collider.motion == nil then collider.motion = 'follow_pose' end
+    normalizeMotion(collider)
     if collider.sensor == nil then collider.sensor = true end
     if collider.offset == nil then collider.offset = {x = 0, y = 0, z = 0} end
     if collider.rotation == nil then collider.rotation = {x = 0, y = 0, z = 0, w = 1} end
@@ -139,7 +162,15 @@ function M.validateCollider(collider)
         validateTarget(collider.targetEnd, 'rig_physics_invalid')
         assert(collider.targetEnd.kind == collider.target.kind, 'rig_physics_mixed_target_kinds')
     end
-    assert(collider.motion == nil or MOTION_MODES[collider.motion], 'rig_physics_invalid_motion')
+    normalizeMotion(collider)
+    assert(MOTION_MODES[collider.motion], 'rig_physics_invalid_motion')
+    assert(AUTHORITIES[collider.authority], 'rig_physics_invalid_authority')
+    assert(BODY_TYPES[collider.bodyType], 'rig_physics_invalid_body_type')
+    if collider.authority == 'pose' then
+        assert(collider.bodyType == 'kinematic', 'rig_physics_pose_requires_kinematic')
+    elseif collider.authority == 'solver' then
+        assert(collider.bodyType == 'dynamic', 'rig_physics_solver_requires_dynamic')
+    end
     if collider.enabled ~= nil then assert(type(collider.enabled) == 'boolean', 'rig_physics_invalid_enabled') end
     if collider.sensor ~= nil then assert(type(collider.sensor) == 'boolean', 'rig_physics_invalid_sensor') end
     if collider.offset ~= nil then validateVector(collider.offset, 'rig_physics_invalid_offset') end
@@ -221,9 +252,9 @@ local function colliderLiteral(collider)
         dimensionsLiteral = '{points={' .. table.concat(points, ',') .. '}}'
     end
     return string.format(
-        '{id=%q,target=%s,targetEnd=%s,shape=%q,dimensions=%s,motion=%q,sensor=%s,enabled=%s,offset=%s,rotation={x=%.9g,y=%.9g,z=%.9g,w=%.9g},scale=%s}',
+        '{id=%q,target=%s,targetEnd=%s,shape=%q,dimensions=%s,motion=%q,authority=%q,bodyType=%q,sensor=%s,enabled=%s,offset=%s,rotation={x=%.9g,y=%.9g,z=%.9g,w=%.9g},scale=%s}',
         collider.id, targetLiteral(collider.target), collider.targetEnd and targetLiteral(collider.targetEnd) or 'nil',
-        collider.shape, dimensionsLiteral, collider.motion, tostring(collider.sensor),
+        collider.shape, dimensionsLiteral, collider.motion, collider.authority, collider.bodyType, tostring(collider.sensor),
         tostring(collider.enabled), vectorLiteral(collider.offset), collider.rotation.x, collider.rotation.y,
         collider.rotation.z, collider.rotation.w, vectorLiteral(collider.scale))
 end

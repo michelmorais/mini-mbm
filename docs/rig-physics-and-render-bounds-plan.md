@@ -1,6 +1,6 @@
 # Plano de física vinculada a rig e limites de renderização
 
-Status: **bounds de renderização, editor de rig physics, runtime neutro e adaptador Box2D cinemático implementados; o contrato final de alvos/movimento, a persistência MSH de `PHYSICS_RIG`, o backend Box2D do runtime, `dynamic`, integração Box2D real, round-trip FBX/Blender e a refatoração WorkTree do Physics Editor ainda são pendências da v1**.
+Status: **bounds de renderização, editor de rig physics, contrato de autoridade no protótipo Lua e adaptador Box2D com modos pose/kinematic/dynamic implementados; a API definitiva no plugin Box2D, persistência MSH de `PHYSICS_RIG`, integração Box2D real, writeback da mesh, round-trip FBX/Blender e a refatoração WorkTree do Physics Editor ainda são pendências da v1**.
 
 O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral e carrega/grava o sidecar `.rigphysics.lua`. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua). O [`physic_editor.lua`](../editor/physic_editor.lua) oferece uma prévia Box2D para meshes esqueléticas: carrega um clip e usa o mapeamento direto XY.
 
@@ -156,10 +156,11 @@ corpo:
 | `kinematic` | o corpo Box2D é cinemático e é movido por código externo, velocidade ou transform | requer binding explícito entre corpo e mesh/rig; não é apenas outro nome para seguir pose |
 | `dynamic` | o solver é a autoridade depois da pose inicial | não recebe `setTransform` contínuo; o retorno para a mesh exige binding de root |
 
-No protótipo atual, `follow_pose` e `kinematic` acabam materializados como
-`addKinematicBody`, e `dynamic` é rejeitado pelo adaptador Box2D. Essa é uma limitação conhecida,
-não uma implementação da semântica final. A UI deve deixar essa diferença explícita até que o
-backend seja corrigido.
+No protótipo atual, `follow_pose` é materializado como `addKinematicBody` e recebe atualização de
+transformação; `kinematic` também cria corpo cinemático, mas não recebe sobrescrita após a pose
+inicial; `dynamic` cria corpo dinâmico e também não recebe `setTransform` contínuo. Isso valida a
+separação no adaptador Lua, mas ainda não é a API definitiva do plugin nem inclui writeback para a
+mesh. A UI deve deixar essa limitação explícita.
 
 `mesh:setPos()` e a rotação global da mesh devem afetar os colliders quando a pose for a autoridade,
 porque são transformações externas do objeto. Quando o solver for a autoridade, a direção deve ser
@@ -376,6 +377,8 @@ melhoria opcional, não um bloqueador desta v1.
 - [x] garantir identificação do collider nos callbacks;
 - [x] medir custo com muitos bones e muitos personagens.
 - [x] oferecer prévia no Physics Editor com seleção de clip e mapeamento direto XY;
+- [x] separar `authority` e `bodyType` no modelo/runtime Lua, preservando `motion` como normalização transitória;
+- [x] exercitar `part` e `socket` com meshes mockadas no teste de runtime;
 - [ ] materializar colliders `dynamic` com pose inicial e ownership transferido ao solver;
 - [ ] validar o mapeamento direto XY em uma cena de integração, usando um personagem do `/home/michel/TitanWork`;
 - [ ] implementar e testar `categoryBits`, `maskBits` e `groupIndex`, além dos overrides físicos;
@@ -383,11 +386,11 @@ melhoria opcional, não um bloqueador desta v1.
 
 O módulo [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua) entrega a primeira ponte
 runtime-neutral. O adaptador [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua) cria um
-renderizável proxy oculto por collider, registra-o como corpo cinemático/sensor e sincroniza sua
-transformação com a pose. Ele suporta projeções `xy`, `xz` e `zy`, caixas e esferas diretamente, e
-aproxima cápsulas/cilindros por retângulos 2D. Colliders `dynamic` continuam rejeitados até que a
-implementação da v1 seja concluída com a autoridade do solver definida acima; o protótipo atual
-ainda os rejeita e o proxy não altera `INFO_PHYSICS` da mesh original.
+renderizável proxy oculto por collider, registra-o como corpo cinemático ou dinâmico conforme a
+autoridade e sincroniza somente os colliders `pose` com a pose. Ele suporta projeções `xy`, `xz` e
+`zy`, caixas e esferas diretamente, e aproxima cápsulas/cilindros por retângulos 2D. O adaptador
+Lua já materializa `dynamic` sem reposicionar o corpo após a criação, mas a fixture real, o
+writeback da mesh e a API definitiva do plugin ainda são pendências.
 O runtime usa os relógios de animação e a transformação da mesh para evitar copiar a pose em frames
 inalterados. `runtime:invalidate()` fica disponível para mudanças externas de pose que não avancem
 um relógio, como uma pose autoral ou uma alteração manual de camada.

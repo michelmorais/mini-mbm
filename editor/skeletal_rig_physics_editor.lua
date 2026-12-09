@@ -55,7 +55,7 @@ end
 local function defaultDraft()
     return {targetKind='bone', targetIndex=1, targetEndIndex=0, useEnd=false, shape='capsule',
         dimensions={radius=0.1, length=1, x=1, y=1, z=1},
-        motion='follow_pose', sensor=true, autoSize=true, suggestedRadius=0.1,
+        motion='follow_pose', authority='pose', bodyType='kinematic', sensor=true, autoSize=true, suggestedRadius=0.1,
         suggestedLength=1, offset={x=0,y=0,z=0}, base=nil, id=nil}
 end
 
@@ -82,6 +82,9 @@ local function draftFromCollider(collider, targets)
     draft.shape = collider.shape
     draft.dimensions = model.copy(collider.dimensions)
     draft.motion = collider.motion or 'follow_pose'
+    draft.authority = collider.authority
+    draft.bodyType = collider.bodyType
+    model.normalizeMotion(draft)
     draft.sensor = collider.sensor ~= false
     draft.autoSize = false
     draft.offset = model.copy(collider.offset or {x=0,y=0,z=0})
@@ -181,6 +184,8 @@ local function makeDefinition(draft, targets)
     definition.shape = draft.shape
     definition.dimensions = model.copy(draft.dimensions)
     definition.motion = draft.motion
+    definition.authority = draft.authority
+    definition.bodyType = draft.bodyType
     definition.sensor = draft.sensor
     definition.offset = model.copy(draft.offset or {x=0,y=0,z=0})
     definition.enabled = definition.enabled ~= false
@@ -463,6 +468,14 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         optionIndex(MOTION_MODES, draft.motion), motionNames, -1)
     imgui.PopItemWidth()
     if motionChanged and MOTION_MODES[motion] then draft.motion = MOTION_MODES[motion] end
+    if motionChanged then model.normalizeMotion(draft) end
+    if draft.authority == 'pose' then
+        imgui.TextDisabled(lang.L('swl_rig_physics_motion_help_follow'))
+    elseif draft.authority == 'external' then
+        imgui.TextDisabled(lang.L('swl_rig_physics_motion_help_kinematic'))
+    else
+        imgui.TextDisabled(lang.L('swl_rig_physics_motion_help_dynamic'))
+    end
     draft.sensor = imgui.Checkbox(lang.L('swl_rig_physics_sensor') .. '##rigPhysicsSensor', draft.sensor)
     authoring.alwaysOnTop = imgui.Checkbox(lang.L('swl_rig_physics_always_on_top') ..
         '##rigPhysicsAlwaysOnTop', authoring.alwaysOnTop)
