@@ -299,6 +299,12 @@ validação final desse fluxo. O caminho atual de `world:attachRigPhysics` já r
 meshes, mas ainda restringe o owner nativo a `MESH`; o adaptador para `SPRITE` é uma pendência
 específica e não deve ser simulada como física legada.
 
+Para meshes, a simulação Box2D Rig 2.5D permanece um único worktree, renomeado na UI para
+`Simulação Box2D Rig 2.5D`. Ele seleciona o caminho de animação conforme os alvos do rig:
+clips esqueléticos para bones/sockets, clips articulados para parts e pose estática quando uma
+mesh articulada não possui clip. Não há um worktree separado para parts; a separação continua
+sendo de autoria, com parts no Physics Editor e bones/sockets no editor esquelético.
+
 ### 7.4 Política de recálculo no salvamento
 
 A opção `Recalculate render bounds on save` deve aparecer somente em editores que geram ou
@@ -466,10 +472,11 @@ real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de inte
 - [x] validar a criação de objetos temporários e o arraste por mouse joint no mesmo mundo Box2D;
 - [x] validar `bone`, `part` e `socket` com fixtures locais pelo simulador nativo, sem alterar o TitanWork; o socket foi confirmado visualmente nos editores e no caminho `world:attachRigPhysics`;
 - [x] remover `part` da autoria do Rig Physics no editor esquelético; assets com esse alvo devem ser recriados no Physics Editor durante o desenvolvimento;
-- [ ] adicionar no Physics Editor a autoria de `PHYSICS_RIG` para partes de meshes articuladas;
+- [x] adicionar no Physics Editor a autoria de `PHYSICS_RIG` para partes de meshes articuladas;
 - [ ] adicionar no Physics Editor a autoria de `PHYSICS_RIG` para partes de sprites articulados;
 - [ ] estender `world:attachRigPhysics` para aceitar `SPRITE` articulado;
-- [ ] migrar o botão `Start rig simulation` do Physics Editor para `world:attachRigPhysics`, mantendo o desenho dos colliders em uma camada exclusiva do editor;
+- [x] migrar o botão `Start rig simulation` do Physics Editor para `world:attachRigPhysics`, mantendo o desenho dos colliders em uma camada exclusiva do editor;
+- [x] habilitar o mesmo worktree para parts estáticos e clips articulados, além dos clips esqueléticos;
 - [ ] validar troca de clips esqueléticos com bones e sockets durante `attachRigPhysics`, preservando a identidade e a transformação de cada collider;
 - [ ] validar animação articulada com alvos `part` durante `attachRigPhysics`, antes de considerar concluída a cobertura de troca de animações;
 - [ ] executar a cena de integração Box2D real, cobrindo criação, atualização, contato, identidade e destruição;

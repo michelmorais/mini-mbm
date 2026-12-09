@@ -254,7 +254,7 @@ function physicsEditorRefreshCapabilities()
             and #tInfoPhysics > 0,
         rig_physics_articulated_mesh = hasAsset and not isSprite and tRigPhysics ~= nil and articulatedCount > 0,
         box2d_rig_2_5d = hasAsset and not isSprite and tRigPhysics ~= nil and
-            #(tRigPhysics.colliders or {}) > 0 and skeletalCount > 0
+            #(tRigPhysics.colliders or {}) > 0 and (skeletalCount > 0 or articulatedCount > 0)
             and type(box2d) == 'table' and type(tRigPhysicsRuntimeModule) == 'table',
         bullet3d_simulation = false,
     }
@@ -639,6 +639,8 @@ end
 
 function stopPhysicsSimulation()
     local hadRigSimulation = tRigSimulation ~= nil
+    local articulatedClip = tRigSimulation and tRigSimulation.animationKind == 'articulated' and
+        tRigSimulation.clipName or nil
     if tRigSimulationPointer then
         tRigSimulationPointer.active = false
         tRigSimulationPointer.dragging = false
@@ -674,6 +676,9 @@ function stopPhysicsSimulation()
     tRigSimulation = nil
     if tMesh and tMesh.stopSkeletalAnimation then
         tMesh:stopSkeletalAnimation()
+    end
+    if tMesh and articulatedClip and tMesh.disableArticulatedAnimation then
+        tMesh:disableArticulatedAnimation(articulatedClip)
     end
     if hadRigSimulation then syncRigSimulationTransformOptionsFromMesh() end
 end
@@ -1107,8 +1112,39 @@ function rigSimulationProjectionIssueText(issue)
         tostring(issue and issue.colliderId or '?'),tLang.L(key))
 end
 
+function rigSimulationAnimationKind()
+    local hasPartTarget = false
+    for _, definition in ipairs(tRigPhysics and tRigPhysics.colliders or {}) do
+        local target = definition.target or {}
+        local targetEnd = definition.targetEnd or {}
+        if definition.enabled ~= false and (target.kind == 'part' or targetEnd.kind == 'part') then
+            hasPartTarget = true
+            break
+        end
+    end
+    if hasPartTarget and tMesh and tMesh.getTotalArticulatedAnimations then
+        if (tonumber(tMesh:getTotalArticulatedAnimations()) or 0) > 0 then return 'articulated' end
+        return 'none'
+    end
+    if tMesh and tMesh.getTotalSkeletalAnimations and
+            (tonumber(tMesh:getTotalSkeletalAnimations()) or 0) > 0 then
+        return 'skeletal'
+    end
+    return 'none'
+end
+
 function rigSimulationClipNames()
     local names = {}
+    local animationKind = rigSimulationAnimationKind()
+    if animationKind == 'none' then return names end
+    if animationKind == 'articulated' then
+        if not tMesh or not tMesh.getTotalArticulatedAnimations then return names end
+        local total = tonumber(tMesh:getTotalArticulatedAnimations()) or 0
+        for index=1,total do
+            names[index] = tMesh:getArticulatedAnimationName(index) or ('Clip ' .. tostring(index))
+        end
+        return names
+    end
     if not tMesh or not tMesh.getTotalSkeletalAnimations then return names end
     local total = tonumber(tMesh:getTotalSkeletalAnimations()) or 0
     for index=1,total do
@@ -1123,9 +1159,10 @@ function startRigPhysicsSimulation()
         tUtil.showMessageWarn(tLang.L('rig_simulation_requires_rig'))
         return false
     end
+    local animationKind = rigSimulationAnimationKind()
     local clipNames = rigSimulationClipNames()
     local clipName = clipNames[tRigSimulationOptions.clipIndex]
-    if not clipName then
+    if animationKind ~= 'none' and not clipName then
         tUtil.showMessageWarn(tLang.L('rig_simulation_requires_clip'))
         return false
     end
@@ -1161,7 +1198,13 @@ function startRigPhysicsSimulation()
         pendingTransform.y or initialMeshPosition.y or 0,
         pendingTransform.z or initialMeshPosition.z or 0)
     applyRigSimulationMeshOrientation(initialFacingMode, initialRotationZ)
-    if not tMesh:playSkeletalAnimation(clipName) then
+    local animationStarted = animationKind == 'none'
+    if animationKind == 'skeletal' then
+        animationStarted = tMesh:playSkeletalAnimation(clipName)
+    elseif animationKind == 'articulated' then
+        animationStarted = tMesh:playArticulatedAnimation(clipName)
+    end
+    if not animationStarted then
         tMesh:setPos(initialMeshPosition.x or 0,initialMeshPosition.y or 0,initialMeshPosition.z or 0)
         tMesh:setAngle(initialMeshAngle.x or 0,initialMeshAngle.y or 0,initialMeshAngle.z or 0)
         tUtil.showMessageWarn(tLang.L('rig_simulation_clip_failed'))
@@ -1175,13 +1218,18 @@ function startRigPhysicsSimulation()
         tPhysicSimulate = nil
         tMesh:setPos(initialMeshPosition.x or 0,initialMeshPosition.y or 0,initialMeshPosition.z or 0)
         tMesh:setAngle(initialMeshAngle.x or 0,initialMeshAngle.y or 0,initialMeshAngle.z or 0)
-        tMesh:stopSkeletalAnimation()
+        if animationKind == 'articulated' then
+            tMesh:disableArticulatedAnimation(clipName)
+        else
+            tMesh:stopSkeletalAnimation()
+        end
         tUtil.showMessageWarn(tLang.L('rig_simulation_world_failed'))
         return false
     end
     rigSimulationApplyGroundTransform(ground,groundTransform,tPhysicSimulate)
     tSimulate = {ground}
     tRigSimulation = {
+        animationKind=animationKind,
         clipName=clipName,
         mapping='XY',
         rig=rig,
@@ -1220,7 +1268,14 @@ function changeRigSimulationAnimation(clipIndex)
     local clipNames = rigSimulationClipNames()
     local clipName = clipNames[clipIndex]
     if not clipName then return false end
-    if not tMesh:playSkeletalAnimation(clipName) then
+    local animationKind = tRigSimulation.animationKind or rigSimulationAnimationKind()
+    local played
+    if animationKind == 'articulated' then
+        played = tMesh:playArticulatedAnimation(clipName)
+    else
+        played = tMesh:playSkeletalAnimation(clipName)
+    end
+    if not played then
         tUtil.showMessageWarn(tLang.L('rig_simulation_animation_failed'))
         return false
     end
@@ -1234,11 +1289,20 @@ function playRigSimulationAnimation()
     if not tRigSimulation or not tMesh then return false end
     local clipName = tRigSimulation.clipName or rigSimulationSelectedClipName()
     if not clipName then return false end
+    local animationKind = tRigSimulation.animationKind or rigSimulationAnimationKind()
     local played
     if tRigSimulation.animationPaused then
-        played = tMesh:resumeSkeletalAnimation()
+        if animationKind == 'articulated' then
+            played = tMesh:resumeArticulatedAnimation(clipName)
+        else
+            played = tMesh:resumeSkeletalAnimation()
+        end
     else
-        played = tMesh:playSkeletalAnimation(clipName)
+        if animationKind == 'articulated' then
+            played = tMesh:playArticulatedAnimation(clipName)
+        else
+            played = tMesh:playSkeletalAnimation(clipName)
+        end
     end
     if not played then
         tUtil.showMessageWarn(tLang.L('rig_simulation_animation_failed'))
@@ -1250,7 +1314,14 @@ end
 
 function pauseRigSimulationAnimation()
     if not tRigSimulation or not tMesh then return false end
-    if not tMesh:pauseSkeletalAnimation() then
+    local animationKind = tRigSimulation.animationKind or rigSimulationAnimationKind()
+    local paused
+    if animationKind == 'articulated' then
+        paused = tMesh:pauseArticulatedAnimation(tRigSimulation.clipName)
+    else
+        paused = tMesh:pauseSkeletalAnimation()
+    end
+    if not paused then
         tUtil.showMessageWarn(tLang.L('rig_simulation_animation_failed'))
         return false
     end
@@ -1261,11 +1332,26 @@ end
 function resetRigSimulationAnimation()
     if not tRigSimulation or not tMesh then return false end
     local clipName = tRigSimulation.clipName or rigSimulationSelectedClipName()
-    if not clipName or not tMesh:playSkeletalAnimation(clipName) then
+    local animationKind = tRigSimulation.animationKind or rigSimulationAnimationKind()
+    local played = false
+    if clipName then
+        if animationKind == 'articulated' then
+            played = tMesh:playArticulatedAnimation(clipName)
+        else
+            played = tMesh:playSkeletalAnimation(clipName)
+        end
+    end
+    if not clipName or not played then
         tUtil.showMessageWarn(tLang.L('rig_simulation_animation_failed'))
         return false
     end
-    if not tMesh:pauseSkeletalAnimation() then
+    local paused
+    if animationKind == 'articulated' then
+        paused = tMesh:pauseArticulatedAnimation(clipName)
+    else
+        paused = tMesh:pauseSkeletalAnimation()
+    end
+    if not paused then
         tUtil.showMessageWarn(tLang.L('rig_simulation_animation_failed'))
         return false
     end
@@ -1275,9 +1361,11 @@ end
 
 function showRigSimulationAnimationControls()
     if not tMesh then return end
+    local animationKind = rigSimulationAnimationKind()
+    local clipNames = rigSimulationClipNames()
+    if animationKind == 'none' or #clipNames == 0 then return end
     tImGui.Separator()
     tImGui.Text(tLang.L('rig_simulation_animation'))
-    local clipNames = rigSimulationClipNames()
     local selected = tRigSimulationOptions.clipIndex
     local changed,clipIndex = tImGui.Combo(tLang.L('rig_simulation_clip') .. '##rigSimulationAnimationClip',
         selected,clipNames,-1)
@@ -1522,6 +1610,7 @@ end
 
 function rigPhysicsPreviewConfig()
     if not tMesh or not bIs3d or not tRigPhysics then return nil end
+    local animationKind = rigSimulationAnimationKind()
     local clipNames = rigSimulationClipNames()
     local transform = tRigSimulationOptions and tRigSimulationOptions.transform or {}
     local facingMode = transform.facingMode or 'front'
@@ -1540,13 +1629,14 @@ function rigPhysicsPreviewConfig()
         rotationZ = tonumber(tRigSimulation.rotationZ) or rotationZ
     end
     local clipName = clipNames[tRigSimulationOptions.clipIndex]
-    if not clipName then return nil end
+    if animationKind ~= 'none' and not clipName then return nil end
     local eulerX,eulerY,eulerZ = rigSimulationMeshEuler(facingMode,rotationZ)
     local addKind = getRigSimulationSelectedKind()
     local addOptions = tRigSimulationOptions[addKind] or {}
     return {
         meshPath=sLastEditorFileName,
-        clipName=clipName,
+        animationKind=animationKind,
+        clipName=clipName or '',
         position=position,
         facing=rigSimulationFacingSign(facingMode),
         facingAngleY=rigSimulationFacingVisualY(facingMode),
@@ -1564,12 +1654,14 @@ end
 function rigPhysicsPreviewSource(config)
     local meshPath = string.format('%q',config.meshPath)
     local clipName = string.format('%q',config.clipName)
+    local animationKind = string.format('%q',config.animationKind or 'none')
     local position = config.position
     return string.format([[
 require 'box2d'
 
 local meshPath = %s
 local clipName = %s
+local animationKind = %s
 local addKind = %q
 local addWidth = %0.9g
 local addHeight = %0.9g
@@ -1668,7 +1760,11 @@ function onInitScene()
     meshObject:setPos(%0.9g,%0.9g,%0.9g)
     meshObject:setAngle(%0.9g,%0.9g,%0.9g)
     meshObject.alwaysRender = true
-    assert(meshObject:playSkeletalAnimation(clipName), 'Could not play preview clip: ' .. clipName)
+    if animationKind == 'skeletal' then
+        assert(meshObject:playSkeletalAnimation(clipName), 'Could not play preview clip: ' .. clipName)
+    elseif animationKind == 'articulated' then
+        assert(meshObject:playArticulatedAnimation(clipName), 'Could not play preview clip: ' .. clipName)
+    end
 
     world = box2d:new(0,-90.8,10,10,3,1)
     assert(world, 'Could not create Box2D preview world')
@@ -1782,7 +1878,7 @@ function onKeyUp(key)
         cameraKeys.s = false
     end
 end
-]], meshPath,clipName,config.addKind,config.addWidth,config.addHeight,config.addDepth,
+]], meshPath,clipName,animationKind,config.addKind,config.addWidth,config.addHeight,config.addDepth,
         position.x,position.y,position.z,config.eulerX,config.eulerY,config.eulerZ,
         config.facing,config.facingAngleY,config.rotationZ)
 end
@@ -4054,8 +4150,9 @@ function showBox2dRig2d5Worktree()
         return
     end
 
+    local animationKind = rigSimulationAnimationKind()
     local clipNames = rigSimulationClipNames()
-    if #clipNames == 0 then
+    if animationKind ~= 'none' and #clipNames == 0 then
         tImGui.TextDisabled(tLang.L('rig_simulation_requires_clip'))
         return
     end
@@ -4197,7 +4294,7 @@ function main_menu_physic_editor()
                     elseif not tRigPhysics then
                         tImGui.TextDisabled(tLang.L('rig_simulation_requires_rig'))
                     else
-                        tImGui.TextDisabled(tLang.L('rig_simulation_requires_clip'))
+                        tImGui.TextDisabled(tLang.L('rig_simulation_requires_target'))
                     end
                 else
                     if tInfoPhysics and #tInfoPhysics > 0 then
@@ -5719,7 +5816,7 @@ function onLoop(delta)
 
     if tRigSimulation then
         local status = string.format(tLang.L('rig_simulation_status_fmt'),
-            tRigSimulation.clipName,tRigSimulation.mapping)
+            tRigSimulation.clipName or tLang.L('rig_simulation_static'),tRigSimulation.mapping)
         if tRigSimulation.lastError then status = status .. '\n' .. tostring(tRigSimulation.lastError) end
         tUtil.showStatusMessage('Rig Physics',status)
     end
