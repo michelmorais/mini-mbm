@@ -2398,7 +2398,7 @@ operations below document their stronger validation contracts in detail.
 |---|---|
 | File/type state | `fakeRelease(path)`, `setType(type)`, `getType()`, `getVersion()`, `check()` |
 | Draw state | `setModeDraw(mode)`, `getModeDraw()`, `setModeCullFace(mode)`, `getModeCullFace()`, `setModeFrontFace(mode)`, `getModeFrontFace()` |
-| Material/physics | `getMaterial()`, `setMaterial(table)`, `setPhysics(table)`, `getPhysics()` |
+| Material/physics | `getMaterial()`, `setMaterial(table)`, `setPhysics(table)`, `getPhysics()`, `getPhysicsRig()`, `setPhysicsRig(table)`, `clearPhysicsRig()` |
 | Render bounds | `getRenderBounds()`, `setRenderBounds(min, max)`, `clearRenderBounds()` |
 | Geometry counts and data | `getTotalFrame()`, `getTotalSubset(frame)`, `getTotalVertex(frame, subset)`, `getTotalIndex(frame, subset)`, `isIndexBuffer()`, `getVertex([frame, subset, index, count])`, `setVertex(frame, subset, index, vertex)`, `getIndex(frame, subset)`, `addIndex(frame, subset, indices)`, `addVertex(frame, subset, vertices)` |
 | Texture state | `getTexture(frame, subset)`, `setTexture(frame, subset, name)`, `getMaterialTexture(frame, subset, slot)`, `setMaterialTexture(frame, subset, slot, name)`, `getFxTexture(animation)`, `setFxTexture(animation, name)` |
@@ -4070,6 +4070,12 @@ otherwise it returns `{min={x=...,y=...,z=...},max={x=...,y=...,z=...}}` in loca
 boolean. Bounds set explicitly in the current authoring session are preserved when saving with
 `calculateRenderBounds=true`; `meshDebug:clearRenderBounds()` removes the explicit envelope from
 the next save.
+
+`meshDebug:getPhysicsRig()` returns `nil` when the MSH has no `SECTION_PHYSICS_RIG`; otherwise it
+returns the embedded version-1 rig payload. `meshDebug:setPhysicsRig(rig)` validates and stages
+that payload for the next `save()`, while `meshDebug:clearPhysicsRig()` removes it from the next
+save. These authoring methods do not create runtime physics bodies. Rig Physics editor files may
+still be read as a one-time legacy migration fallback, but the editor no longer writes sidecars.
 
 `meshDebug:copySubsetFrom(targetFrame, source, sourceFrame, sourceSubset)` may
 copy the first subset into an empty target frame; the target adopts the source

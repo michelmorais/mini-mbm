@@ -338,20 +338,52 @@ local function fileDir(path)
 end
 
 -- These prefixed helpers are deliberately global: this editor is at Lua 5.4's 200-local
--- ceiling, and extracting sidecar I/O into named editor callbacks avoids adding top-level locals.
-function swlLoadRigPhysics(path)
-    local sidecar = tRigPhysics.sidecarPath(path)
+-- ceiling, and keeping these named callbacks avoids adding top-level locals.
+function swlRigPhysicsFromMesh(raw)
+    if type(raw) ~= 'table' then return nil, 'embedded physics rig is not a table' end
     local data = tRigPhysics.new()
+    data.colliders = tRigPhysics.copy(raw.colliders or {})
+    local nextId = 1
+    for _, collider in ipairs(data.colliders) do
+        local numericId = type(collider.id) == 'string' and collider.id:match('^collider_(%d+)$') or nil
+        numericId = tonumber(numericId)
+        if numericId and numericId >= nextId then nextId = numericId + 1 end
+    end
+    data.nextColliderId = nextId
+    local valid, errorMessage = safeCall(function() return tRigPhysics.validate(data) end)
+    if not valid then return nil, errorMessage end
+    return data
+end
+
+function swlLoadRigPhysics(path)
+    local data = nil
     local loadError = nil
-    local file = io.open(sidecar, 'r')
-    if file then
-        file:close()
-        local loaded, err = tRigPhysics.loadFile(sidecar)
-        if loaded then data = loaded else loadError = err end
+    local embeddedOk, embedded = safeCall(function() return state.meshD:getPhysicsRig() end)
+    if embeddedOk and embedded ~= nil then
+        local converted, conversionError = swlRigPhysicsFromMesh(embedded)
+        if converted then data = converted else loadError = conversionError end
+    elseif not embeddedOk then
+        loadError = embedded
+    end
+    local migratedFromSidecar = false
+    if not data then
+        data = tRigPhysics.new()
+        local sidecar = tRigPhysics.sidecarPath(path)
+        local file = io.open(sidecar, 'r')
+        if file then
+            file:close()
+            local loaded, err = tRigPhysics.loadFile(sidecar)
+            if loaded then
+                data = loaded
+                migratedFromSidecar = true
+                loadError = nil
+            else loadError = err end
+        end
     end
     tRigPhysicsEditor.reset(state.rigPhysics, data, path)
     state.rigPhysics.targetCatalog = nil
     state.rigPhysics.loadError = loadError
+    state.rigPhysics.dirty = migratedFromSidecar
     state.rigPhysics.visualsDirty = true
 end
 
@@ -370,19 +402,19 @@ end
 
 function swlSaveRigPhysics(path)
     if not state.rigPhysics or not state.rigPhysics.data then return true end
-    local sidecar = tRigPhysics.sidecarPath(path)
-    if not state.rigPhysics.dirty and state.rigPhysics.meshPath == path then return true end
     local ok, saved, errorMessage = safeCall(function()
-        return tRigPhysics.saveFile(sidecar, state.rigPhysics.data)
+        if #state.rigPhysics.data.colliders == 0 then
+            state.meshD:clearPhysicsRig()
+            return true
+        end
+        return state.meshD:setPhysicsRig(state.rigPhysics.data)
     end)
     if not ok or not saved then
         setStatus(string.format(tLang.L('swl_rig_physics_save_failed_fmt'),
-            tostring(errorMessage or sidecar)), true)
+            tostring(errorMessage or path)), true)
         return false
     end
     state.rigPhysics.meshPath = path
-    state.rigPhysics.dirty = false
-    state.rigPhysics.loadError = nil
     return true
 end
 
@@ -6796,10 +6828,12 @@ local function saveTo(path)
         setStatus(message or tLang.L('swl_check_failed'), true)
         return false
     end
+    if not swlSaveRigPhysics(path) then return false end
     if state.meshD:save(path, false, false, false, false, state.calculateRenderBoundsOnSave,
         not state.modified) then
         state.fileName = path
-        if not swlSaveRigPhysics(path) then return false end
+        state.rigPhysics.dirty = false
+        state.rigPhysics.loadError = nil
         state.modified = false
         rebuildPreview()
         -- Loading a preview mesh can honor the asset's autoplay flag. The skeletal
