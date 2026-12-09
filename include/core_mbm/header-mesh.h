@@ -582,6 +582,83 @@ namespace util
         SECTION_SKELETAL_SOCKETS   = 47, // optional named skeletal attachment points
         SECTION_SKELETAL_WEIGHT_PROFILES = 48, // optional alternate per-vertex weight profiles
         SECTION_RENDER_BOUNDS      = 49, // precomputed local-space render bounds
+        SECTION_PHYSICS_RIG        = 50, // colliders bound to bones, articulated parts or sockets
+    };
+
+    enum PHYSICS_RIG_TARGET_KIND_V11 : uint8_t
+    {
+        PHYSICS_RIG_TARGET_BONE   = 1,
+        PHYSICS_RIG_TARGET_PART   = 2,
+        PHYSICS_RIG_TARGET_SOCKET = 3,
+    };
+
+    enum PHYSICS_RIG_SHAPE_V11 : uint8_t
+    {
+        PHYSICS_RIG_SHAPE_CUBE              = 1,
+        PHYSICS_RIG_SHAPE_SPHERE            = 2,
+        PHYSICS_RIG_SHAPE_CAPSULE           = 3,
+        PHYSICS_RIG_SHAPE_CYLINDER          = 4,
+        PHYSICS_RIG_SHAPE_CONVEX_POLYHEDRON = 5,
+    };
+
+    enum PHYSICS_RIG_MOTION_V11 : uint8_t
+    {
+        PHYSICS_RIG_MOTION_FOLLOW_POSE = 1,
+        PHYSICS_RIG_MOTION_KINEMATIC   = 2,
+        PHYSICS_RIG_MOTION_DYNAMIC     = 3,
+    };
+
+    enum PHYSICS_RIG_AUTHORITY_V11 : uint8_t
+    {
+        PHYSICS_RIG_AUTHORITY_POSE   = 1,
+        PHYSICS_RIG_AUTHORITY_EXTERNAL = 2,
+        PHYSICS_RIG_AUTHORITY_SOLVER = 3,
+    };
+
+    enum PHYSICS_RIG_BODY_TYPE_V11 : uint8_t
+    {
+        PHYSICS_RIG_BODY_KINEMATIC = 1,
+        PHYSICS_RIG_BODY_DYNAMIC   = 2,
+    };
+
+    struct PHYSICS_RIG_TARGET_V11
+    {
+        uint8_t kind = 0;
+        uint64_t id = 0;
+        bool hasTailOffset = false;
+        mbm::VEC3 tailOffset;
+    };
+
+    // In-memory representation of SECTION_PHYSICS_RIG. The on-disk form is serialized
+    // field-by-field; these records are deliberately not used as a binary struct layout.
+    struct PHYSICS_RIG_COLLIDER_V11
+    {
+        std::string id;
+        PHYSICS_RIG_TARGET_V11 target;
+        PHYSICS_RIG_TARGET_V11 targetEnd;
+        bool hasTargetEnd = false;
+        uint8_t shape = 0;
+        uint8_t motion = PHYSICS_RIG_MOTION_FOLLOW_POSE;
+        uint8_t authority = PHYSICS_RIG_AUTHORITY_POSE;
+        uint8_t bodyType = PHYSICS_RIG_BODY_KINEMATIC;
+        bool sensor = true;
+        bool enabled = true;
+        mbm::VEC3 dimensions;
+        float radius = 0.0f;
+        float length = 0.0f;
+        mbm::VEC3 offset;
+        float rotationX = 0.0f;
+        float rotationY = 0.0f;
+        float rotationZ = 0.0f;
+        float rotationW = 1.0f;
+        mbm::VEC3 scale = mbm::VEC3(1.0f, 1.0f, 1.0f);
+        std::vector<mbm::VEC3> points;
+    };
+
+    struct PHYSICS_RIG_V11
+    {
+        uint32_t version = 1;
+        std::vector<PHYSICS_RIG_COLLIDER_V11> colliders;
     };
 
     enum AUTOPLAY_ANIMATION_KIND_V11 : uint8_t

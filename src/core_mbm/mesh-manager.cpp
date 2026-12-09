@@ -134,6 +134,8 @@ namespace mbm
         VEC3                     renderBoundsMin;
         VEC3                     renderBoundsMax;
         bool                     hasRenderBounds = false;
+        util::PHYSICS_RIG_V11    physicsRig;
+        bool                     hasPhysicsRig = false;
         util::INFO_ANIMATION     infoAnimation;
         util::AUTOPLAY_ANIMATION_V11 autoplayAnimation;
         std::vector<std::string> extraPaths;
@@ -185,6 +187,7 @@ namespace mbm
               angleDefault_deprecated(other.angleDefault_deprecated), info_mode(other.info_mode),
               renderBoundsMin(other.renderBoundsMin), renderBoundsMax(other.renderBoundsMax),
               hasRenderBounds(other.hasRenderBounds),
+              physicsRig(std::move(other.physicsRig)), hasPhysicsRig(other.hasPhysicsRig),
               autoplayAnimation(std::move(other.autoplayAnimation)),
               extraPaths(std::move(other.extraPaths)), frames(std::move(other.frames)),
               articulatedParts(std::move(other.articulatedParts)),
@@ -231,6 +234,8 @@ namespace mbm
             renderBoundsMin = other.renderBoundsMin;
             renderBoundsMax = other.renderBoundsMax;
             hasRenderBounds = other.hasRenderBounds;
+            physicsRig = std::move(other.physicsRig);
+            hasPhysicsRig = other.hasPhysicsRig;
             infoPhysics.lsCube        = std::move(other.infoPhysics.lsCube);
             infoPhysics.lsCubeComplex = std::move(other.infoPhysics.lsCubeComplex);
             infoPhysics.lsConvexPolyhedron = std::move(other.infoPhysics.lsConvexPolyhedron);
@@ -447,6 +452,237 @@ namespace
     util::MEM_CURSOR_V11 stage_payload_as_cursor(const std::vector<uint8_t> &payload)
     {
         return util::MEM_CURSOR_V11{payload.data(), payload.size(), 0};
+    }
+
+    constexpr uint32_t MAX_PHYSICS_RIG_COLLIDERS_V11 = 1000000u;
+    constexpr uint32_t MAX_PHYSICS_RIG_POINTS_V11 = 1000000u;
+
+    bool finitePhysicsRigVector(const mbm::VEC3 &value) noexcept
+    {
+        return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+    }
+
+    bool validPhysicsRigTarget(const util::PHYSICS_RIG_TARGET_V11 &target) noexcept
+    {
+        if ((target.kind != util::PHYSICS_RIG_TARGET_BONE &&
+             target.kind != util::PHYSICS_RIG_TARGET_PART &&
+             target.kind != util::PHYSICS_RIG_TARGET_SOCKET) || target.id == 0)
+            return false;
+        return !target.hasTailOffset || finitePhysicsRigVector(target.tailOffset);
+    }
+
+    bool validatePhysicsRigV11(const util::PHYSICS_RIG_V11 &rig, std::string *error = nullptr)
+    {
+        const auto fail = [error](const char *message)
+        {
+            if (error) *error = message;
+            return false;
+        };
+        if (rig.version != 1)
+            return fail("unsupported PHYSICS_RIG version");
+        if (rig.colliders.size() > MAX_PHYSICS_RIG_COLLIDERS_V11)
+            return fail("too many PHYSICS_RIG colliders");
+
+        std::unordered_set<std::string> ids;
+        ids.reserve(rig.colliders.size());
+        for (const auto &collider : rig.colliders)
+        {
+            if (collider.id.empty() || collider.id.size() > UINT16_MAX ||
+                !ids.insert(collider.id).second)
+                return fail("invalid or duplicate PHYSICS_RIG collider id");
+            if (!validPhysicsRigTarget(collider.target) ||
+                (collider.hasTargetEnd && (!validPhysicsRigTarget(collider.targetEnd) ||
+                 collider.targetEnd.kind != collider.target.kind)))
+                return fail("invalid PHYSICS_RIG target");
+            if (collider.shape < util::PHYSICS_RIG_SHAPE_CUBE ||
+                collider.shape > util::PHYSICS_RIG_SHAPE_CONVEX_POLYHEDRON)
+                return fail("invalid PHYSICS_RIG shape");
+            if (collider.motion < util::PHYSICS_RIG_MOTION_FOLLOW_POSE ||
+                collider.motion > util::PHYSICS_RIG_MOTION_DYNAMIC ||
+                collider.authority < util::PHYSICS_RIG_AUTHORITY_POSE ||
+                collider.authority > util::PHYSICS_RIG_AUTHORITY_SOLVER ||
+                collider.bodyType < util::PHYSICS_RIG_BODY_KINEMATIC ||
+                collider.bodyType > util::PHYSICS_RIG_BODY_DYNAMIC)
+                return fail("invalid PHYSICS_RIG motion or body type");
+            if ((collider.authority == util::PHYSICS_RIG_AUTHORITY_POSE &&
+                 collider.bodyType != util::PHYSICS_RIG_BODY_KINEMATIC) ||
+                (collider.authority == util::PHYSICS_RIG_AUTHORITY_SOLVER &&
+                 collider.bodyType != util::PHYSICS_RIG_BODY_DYNAMIC))
+                return fail("incompatible PHYSICS_RIG authority and body type");
+            if (!finitePhysicsRigVector(collider.dimensions) ||
+                !std::isfinite(collider.radius) || !std::isfinite(collider.length) ||
+                !finitePhysicsRigVector(collider.offset) ||
+                !std::isfinite(collider.rotationX) || !std::isfinite(collider.rotationY) ||
+                !std::isfinite(collider.rotationZ) || !std::isfinite(collider.rotationW) ||
+                !finitePhysicsRigVector(collider.scale) || collider.scale.x <= 0.0f ||
+                collider.scale.y <= 0.0f || collider.scale.z <= 0.0f)
+                return fail("non-finite PHYSICS_RIG transform");
+            if (collider.shape == util::PHYSICS_RIG_SHAPE_CUBE &&
+                (collider.dimensions.x <= 0.0f || collider.dimensions.y <= 0.0f ||
+                 collider.dimensions.z <= 0.0f))
+                return fail("invalid PHYSICS_RIG cube dimensions");
+            if ((collider.shape == util::PHYSICS_RIG_SHAPE_SPHERE ||
+                 collider.shape == util::PHYSICS_RIG_SHAPE_CAPSULE ||
+                 collider.shape == util::PHYSICS_RIG_SHAPE_CYLINDER) && collider.radius <= 0.0f)
+                return fail("invalid PHYSICS_RIG radius");
+            if ((collider.shape == util::PHYSICS_RIG_SHAPE_CAPSULE ||
+                 collider.shape == util::PHYSICS_RIG_SHAPE_CYLINDER) && collider.length <= 0.0f)
+                return fail("invalid PHYSICS_RIG length");
+            if (collider.shape == util::PHYSICS_RIG_SHAPE_CONVEX_POLYHEDRON &&
+                (collider.points.size() < 4 || collider.points.size() > MAX_PHYSICS_RIG_POINTS_V11))
+                return fail("invalid PHYSICS_RIG convex points");
+            if (collider.shape != util::PHYSICS_RIG_SHAPE_CONVEX_POLYHEDRON && !collider.points.empty())
+                return fail("unexpected PHYSICS_RIG points");
+            if (collider.points.size() > MAX_PHYSICS_RIG_POINTS_V11)
+                return fail("too many PHYSICS_RIG points");
+            for (const mbm::VEC3 &point : collider.points)
+                if (!finitePhysicsRigVector(point))
+                    return fail("non-finite PHYSICS_RIG convex point");
+        }
+        return true;
+    }
+
+    bool readPhysicsRigTargetV11(util::MEM_CURSOR_V11 &cursor, util::PHYSICS_RIG_TARGET_V11 &target)
+    {
+        uint8_t hasTailOffset = 0;
+        if (!util::le_io::readBytes(cursor, &target.kind, sizeof(target.kind)) ||
+            !util::le_io::readU64LE(cursor, target.id) ||
+            !util::le_io::readBytes(cursor, &hasTailOffset, sizeof(hasTailOffset)) ||
+            hasTailOffset > 1)
+            return false;
+        target.hasTailOffset = hasTailOffset != 0;
+        return !target.hasTailOffset ||
+               (util::le_io::readF32LE(cursor, target.tailOffset.x) &&
+                util::le_io::readF32LE(cursor, target.tailOffset.y) &&
+                util::le_io::readF32LE(cursor, target.tailOffset.z));
+    }
+
+    bool writePhysicsRigTargetV11(FILE *file, const util::PHYSICS_RIG_TARGET_V11 &target)
+    {
+        const uint8_t hasTailOffset = target.hasTailOffset ? 1 : 0;
+        return util::le_io::writeBytes(file, &target.kind, sizeof(target.kind)) &&
+               util::le_io::writeU64LE(file, target.id) &&
+               util::le_io::writeBytes(file, &hasTailOffset, sizeof(hasTailOffset)) &&
+               (!target.hasTailOffset || (util::le_io::writeF32LE(file, target.tailOffset.x) &&
+                                          util::le_io::writeF32LE(file, target.tailOffset.y) &&
+                                          util::le_io::writeF32LE(file, target.tailOffset.z)));
+    }
+
+    bool readPhysicsRigSectionV11(util::MEM_CURSOR_V11 &cursor, uint16_t sectionVersion,
+                                  util::PHYSICS_RIG_V11 &out)
+    {
+        if (sectionVersion != 1)
+            return false;
+        uint32_t version = 0, colliderCount = 0;
+        if (!util::le_io::readU32LE(cursor, version) || !util::le_io::readU32LE(cursor, colliderCount) ||
+            version != 1 || colliderCount > MAX_PHYSICS_RIG_COLLIDERS_V11)
+            return false;
+        util::PHYSICS_RIG_V11 candidate;
+        candidate.version = version;
+        candidate.colliders.reserve(colliderCount);
+        for (uint32_t index = 0; index < colliderCount; ++index)
+        {
+            util::PHYSICS_RIG_COLLIDER_V11 collider;
+            uint8_t hasTargetEnd = 0;
+            if (!util::readStringV11(cursor, collider.id) ||
+                !readPhysicsRigTargetV11(cursor, collider.target) ||
+                !util::le_io::readBytes(cursor, &hasTargetEnd, sizeof(hasTargetEnd)))
+                return false;
+            if (hasTargetEnd > 1)
+                return false;
+            collider.hasTargetEnd = hasTargetEnd != 0;
+            if (collider.hasTargetEnd && !readPhysicsRigTargetV11(cursor, collider.targetEnd))
+                return false;
+            if (!util::le_io::readBytes(cursor, &collider.shape, sizeof(collider.shape)) ||
+                !util::le_io::readBytes(cursor, &collider.motion, sizeof(collider.motion)) ||
+                !util::le_io::readBytes(cursor, &collider.authority, sizeof(collider.authority)) ||
+                !util::le_io::readBytes(cursor, &collider.bodyType, sizeof(collider.bodyType)))
+                return false;
+            uint8_t sensor = 0, enabled = 0;
+            if (!util::le_io::readBytes(cursor, &sensor, sizeof(sensor)) ||
+                !util::le_io::readBytes(cursor, &enabled, sizeof(enabled)) ||
+                sensor > 1 || enabled > 1 ||
+                !util::le_io::readF32LE(cursor, collider.dimensions.x) ||
+                !util::le_io::readF32LE(cursor, collider.dimensions.y) ||
+                !util::le_io::readF32LE(cursor, collider.dimensions.z) ||
+                !util::le_io::readF32LE(cursor, collider.radius) ||
+                !util::le_io::readF32LE(cursor, collider.length) ||
+                !util::le_io::readF32LE(cursor, collider.offset.x) ||
+                !util::le_io::readF32LE(cursor, collider.offset.y) ||
+                !util::le_io::readF32LE(cursor, collider.offset.z) ||
+                !util::le_io::readF32LE(cursor, collider.rotationX) ||
+                !util::le_io::readF32LE(cursor, collider.rotationY) ||
+                !util::le_io::readF32LE(cursor, collider.rotationZ) ||
+                !util::le_io::readF32LE(cursor, collider.rotationW) ||
+                !util::le_io::readF32LE(cursor, collider.scale.x) ||
+                !util::le_io::readF32LE(cursor, collider.scale.y) ||
+                !util::le_io::readF32LE(cursor, collider.scale.z))
+                return false;
+            collider.sensor = sensor != 0;
+            collider.enabled = enabled != 0;
+            uint32_t pointCount = 0;
+            if (!util::le_io::readU32LE(cursor, pointCount) || pointCount > MAX_PHYSICS_RIG_POINTS_V11)
+                return false;
+            collider.points.resize(pointCount);
+            for (mbm::VEC3 &point : collider.points)
+                if (!util::le_io::readF32LE(cursor, point.x) ||
+                    !util::le_io::readF32LE(cursor, point.y) ||
+                    !util::le_io::readF32LE(cursor, point.z))
+                    return false;
+            candidate.colliders.push_back(std::move(collider));
+        }
+        if (cursor.pos != cursor.size || !validatePhysicsRigV11(candidate))
+            return false;
+        out = std::move(candidate);
+        return true;
+    }
+
+    bool writePhysicsRigSectionV11(FILE *file, const util::PHYSICS_RIG_V11 &rig)
+    {
+        if (!validatePhysicsRigV11(rig))
+            return false;
+        if (!util::le_io::writeU32LE(file, rig.version) ||
+            !util::le_io::writeU32LE(file, static_cast<uint32_t>(rig.colliders.size())))
+            return false;
+        for (const auto &collider : rig.colliders)
+        {
+            const uint8_t hasTargetEnd = collider.hasTargetEnd ? 1 : 0;
+            const uint8_t sensor = collider.sensor ? 1 : 0;
+            const uint8_t enabled = collider.enabled ? 1 : 0;
+            if (!util::writeStringV11(file, collider.id) ||
+                !writePhysicsRigTargetV11(file, collider.target) ||
+                !util::le_io::writeBytes(file, &hasTargetEnd, sizeof(hasTargetEnd)) ||
+                (collider.hasTargetEnd && !writePhysicsRigTargetV11(file, collider.targetEnd)) ||
+                !util::le_io::writeBytes(file, &collider.shape, sizeof(collider.shape)) ||
+                !util::le_io::writeBytes(file, &collider.motion, sizeof(collider.motion)) ||
+                !util::le_io::writeBytes(file, &collider.authority, sizeof(collider.authority)) ||
+                !util::le_io::writeBytes(file, &collider.bodyType, sizeof(collider.bodyType)) ||
+                !util::le_io::writeBytes(file, &sensor, sizeof(sensor)) ||
+                !util::le_io::writeBytes(file, &enabled, sizeof(enabled)) ||
+                !util::le_io::writeF32LE(file, collider.dimensions.x) ||
+                !util::le_io::writeF32LE(file, collider.dimensions.y) ||
+                !util::le_io::writeF32LE(file, collider.dimensions.z) ||
+                !util::le_io::writeF32LE(file, collider.radius) ||
+                !util::le_io::writeF32LE(file, collider.length) ||
+                !util::le_io::writeF32LE(file, collider.offset.x) ||
+                !util::le_io::writeF32LE(file, collider.offset.y) ||
+                !util::le_io::writeF32LE(file, collider.offset.z) ||
+                !util::le_io::writeF32LE(file, collider.rotationX) ||
+                !util::le_io::writeF32LE(file, collider.rotationY) ||
+                !util::le_io::writeF32LE(file, collider.rotationZ) ||
+                !util::le_io::writeF32LE(file, collider.rotationW) ||
+                !util::le_io::writeF32LE(file, collider.scale.x) ||
+                !util::le_io::writeF32LE(file, collider.scale.y) ||
+                !util::le_io::writeF32LE(file, collider.scale.z) ||
+                !util::le_io::writeU32LE(file, static_cast<uint32_t>(collider.points.size())))
+                return false;
+            for (const mbm::VEC3 &point : collider.points)
+                if (!util::le_io::writeF32LE(file, point.x) ||
+                    !util::le_io::writeF32LE(file, point.y) ||
+                    !util::le_io::writeF32LE(file, point.z))
+                    return false;
+        }
+        return true;
     }
 
     // Parses one SECTION_ANIMATION payload (already staged as `tmp`, a cursor positioned at its
@@ -1432,6 +1668,16 @@ namespace
                 }
                 out.hasRenderBounds = true;
             }
+            else if (staged.header.type == util::SECTION_PHYSICS_RIG)
+            {
+                if (out.hasPhysicsRig || !readPhysicsRigSectionV11(
+                        tmp, staged.header.sectionVersion, out.physicsRig))
+                {
+                    errorOut = "failed to parse SECTION_PHYSICS_RIG";
+                    return false;
+                }
+                out.hasPhysicsRig = true;
+            }
             else if (staged.header.type == util::SECTION_ANIMATION)
             {
                 util::INFO_ANIMATION::INFO_HEADER_ANIM *infoHead = parse_animation_section_v11(tmp);
@@ -2209,6 +2455,37 @@ namespace mbm
     const INFO_PHYSICS & MESH_MBM_DEBUG::getPhysicsInfo() const noexcept
     {
         return impl->infoPhysics;
+    }
+
+    bool MESH_MBM_DEBUG::getPhysicsRig(util::PHYSICS_RIG_V11 &out) const
+    {
+        if (!impl->hasPhysicsRig)
+            return false;
+        out = impl->physicsRig;
+        return true;
+    }
+
+    bool MESH_MBM_DEBUG::setPhysicsRig(const util::PHYSICS_RIG_V11 &rig,
+                                       char *errorOut, const int errorOutLen)
+    {
+        std::string error;
+        if (!validatePhysicsRigV11(rig, &error))
+        {
+            if (errorOut && errorOutLen > 0)
+                snprintf(errorOut, static_cast<size_t>(errorOutLen), "%s", error.c_str());
+            return false;
+        }
+        impl->physicsRig = rig;
+        impl->hasPhysicsRig = true;
+        if (errorOut && errorOutLen > 0)
+            errorOut[0] = '\0';
+        return true;
+    }
+
+    void MESH_MBM_DEBUG::clearPhysicsRig() noexcept
+    {
+        impl->physicsRig = {};
+        impl->hasPhysicsRig = false;
     }
 
     bool MESH_MBM_DEBUG::getRenderBounds(VEC3 &localMin, VEC3 &localMax) const noexcept
@@ -4774,6 +5051,13 @@ namespace mbm
         impl->renderBoundsMin = renderBoundsMin;
         impl->renderBoundsMax = renderBoundsMax;
         impl->hasRenderBounds = hasRenderBounds;
+        if (impl->hasPhysicsRig)
+        {
+            std::string rigError;
+            if (!validatePhysicsRigV11(impl->physicsRig, &rigError))
+                return log_util::onFailed(nullptr, __FILE__, __LINE__,
+                                          "%s [%s]", rigError.c_str(), fileOut);
+        }
 
         // "wb+" (not "wb"): writeSectionV11Streamed seeks back and reads each section's just-written
         // payload bytes to compute crc32Value, which needs the stream open for reading too.
@@ -4805,7 +5089,8 @@ namespace mbm
                                      + this->getTotalAnimationHeaders()
                                      + ((impl->typeMe == util::TYPE_MESH_PARTICLE) ? 1u : 0u)
                                      + ((impl->typeMe == util::TYPE_MESH_FONT) ? 1u : 0u)
-                                     + ((impl->typeMe == util::TYPE_MESH_TILE_MAP) ? 1u : 0u);
+                                     + ((impl->typeMe == util::TYPE_MESH_TILE_MAP) ? 1u : 0u)
+                                     + (impl->hasPhysicsRig ? 1u : 0u);
         if (!util::writeFileHeaderV11(file, fileHeader))
             return log_util::onFailed(file,__FILE__, __LINE__, "failed to write v11 file header [%s]", fileOut);
 
@@ -4850,6 +5135,18 @@ namespace mbm
             if (!ok)
                 return log_util::onFailed(file, __FILE__, __LINE__,
                                           "failed to write SECTION_RENDER_BOUNDS [%s]", fileOut);
+        }
+
+        if (impl->hasPhysicsRig)
+        {
+            util::SECTION_HEADER_V11 sectionHeader;
+            sectionHeader.type = util::SECTION_PHYSICS_RIG;
+            sectionHeader.sectionVersion = 1;
+            const bool ok = util::writeSectionV11Streamed(file, sectionHeader,
+                [this](FILE *fp) { return writePhysicsRigSectionV11(fp, this->impl->physicsRig); });
+            if (!ok)
+                return log_util::onFailed(file, __FILE__, __LINE__,
+                                          "failed to write SECTION_PHYSICS_RIG [%s]", fileOut);
         }
 
         // SECTION_EXTRA_PATHS ------------------------------------------------------------------------------
@@ -5947,6 +6244,15 @@ namespace mbm
                     return log_util::onFailed(fp, __FILE__, __LINE__,
                                               "failed to parse SECTION_RENDER_BOUNDS [%s]", fileNamePath);
                 impl->hasRenderBounds = true;
+            }
+            else if (sectionHeader.type == util::SECTION_PHYSICS_RIG)
+            {
+                util::MEM_CURSOR_V11 tmp = stage_payload_as_cursor(payload);
+                if (impl->hasPhysicsRig || !readPhysicsRigSectionV11(
+                        tmp, sectionHeader.sectionVersion, impl->physicsRig))
+                    return log_util::onFailed(fp, __FILE__, __LINE__,
+                                              "failed to parse SECTION_PHYSICS_RIG [%s]", fileNamePath);
+                impl->hasPhysicsRig = true;
             }
             else if (sectionHeader.type == util::SECTION_ANIMATION)
             {
@@ -11321,6 +11627,8 @@ namespace mbm
         impl->renderBoundsMax = VEC3(0, 0, 0);
         impl->hasRenderBounds = false;
         impl->renderBoundsExplicit = false;
+        impl->physicsRig = {};
+        impl->hasPhysicsRig = false;
         this->impl->infoAnimation.release();
         impl->autoplayAnimation = util::AUTOPLAY_ANIMATION_V11();
         impl->articulatedParts.clear();
@@ -11515,6 +11823,11 @@ namespace mbm
         return this->impl->infoPhysics;
     }
 
+    const util::PHYSICS_RIG_V11 * MESH_MBM::getPhysicsRig() const noexcept
+    {
+        return this->impl->hasPhysicsRig ? &this->impl->physicsRig : nullptr;
+    }
+
     bool MESH_MBM::getRenderBounds(VEC3 &localMin, VEC3 &localMax) const noexcept
     {
         if (!this->impl->hasRenderBounds)
@@ -11672,6 +11985,8 @@ namespace mbm
         this->impl->renderBoundsMin = VEC3(0, 0, 0);
         this->impl->renderBoundsMax = VEC3(0, 0, 0);
         this->impl->hasRenderBounds = false;
+        this->impl->physicsRig = {};
+        this->impl->hasPhysicsRig = false;
         this->impl->infoAnimation.release();
         impl->autoplayAnimation = util::AUTOPLAY_ANIMATION_V11();
         impl->articulatedParts.clear();
@@ -15024,6 +15339,8 @@ namespace mbm
         impl->renderBoundsMin = in.renderBoundsMin;
         impl->renderBoundsMax = in.renderBoundsMax;
         impl->hasRenderBounds = in.hasRenderBounds;
+        impl->physicsRig = std::move(in.physicsRig);
+        impl->hasPhysicsRig = in.hasPhysicsRig;
         impl->fileName       = fileNamePath;
         impl->typeMe         = in.typeMe;
         impl->material       = in.material;

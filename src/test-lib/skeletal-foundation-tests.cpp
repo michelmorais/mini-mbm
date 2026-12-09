@@ -1257,6 +1257,71 @@ namespace
         std::remove(discarded);
     }
 
+    void testPhysicsRigPersistence()
+    {
+        const TEMPORARY_FIXTURE_PATH source("src/test-lib/Crate.msh");
+        const TEMPORARY_FIXTURE_PATH roundTrip("mini-mbm-physics-rig-round-trip.msh");
+        char error[255] = "";
+        MESH_MBM_DEBUG mesh;
+        expect(mesh.loadV11(source), "physics rig fixture source must load");
+
+        util::PHYSICS_RIG_V11 rig;
+        util::PHYSICS_RIG_COLLIDER_V11 cube;
+        cube.id = "head_collider";
+        cube.target.kind = util::PHYSICS_RIG_TARGET_BONE;
+        cube.target.id = 10;
+        cube.targetEnd.kind = util::PHYSICS_RIG_TARGET_BONE;
+        cube.targetEnd.id = 20;
+        cube.hasTargetEnd = true;
+        cube.shape = util::PHYSICS_RIG_SHAPE_CUBE;
+        cube.motion = util::PHYSICS_RIG_MOTION_FOLLOW_POSE;
+        cube.authority = util::PHYSICS_RIG_AUTHORITY_POSE;
+        cube.bodyType = util::PHYSICS_RIG_BODY_KINEMATIC;
+        cube.dimensions = VEC3(10.0f, 13.0f, 1.0f);
+        cube.offset = VEC3(0.0f, 0.25f, 0.5f);
+        cube.rotationZ = 0.5f;
+        cube.scale = VEC3(1.0f, 2.0f, 1.0f);
+
+        util::PHYSICS_RIG_COLLIDER_V11 sphere;
+        sphere.id = "socket_sensor";
+        sphere.target.kind = util::PHYSICS_RIG_TARGET_SOCKET;
+        sphere.target.id = 30;
+        sphere.shape = util::PHYSICS_RIG_SHAPE_SPHERE;
+        sphere.motion = util::PHYSICS_RIG_MOTION_KINEMATIC;
+        sphere.authority = util::PHYSICS_RIG_AUTHORITY_EXTERNAL;
+        sphere.bodyType = util::PHYSICS_RIG_BODY_KINEMATIC;
+        sphere.sensor = true;
+        sphere.radius = 0.75f;
+        sphere.target.hasTailOffset = true;
+        sphere.target.tailOffset = VEC3(0.0f, 1.0f, 0.0f);
+
+        rig.colliders.push_back(cube);
+        rig.colliders.push_back(sphere);
+        expect(mesh.setPhysicsRig(rig, error, sizeof(error)) && error[0] == '\0',
+               "physics rig authoring data must validate");
+        expect(mesh.saveV11(roundTrip, false, false, false, error, sizeof(error)),
+               "physics rig section must save");
+
+        MESH_MBM_DEBUG reloaded;
+        util::PHYSICS_RIG_V11 restored;
+        expect(reloaded.loadV11(roundTrip) && reloaded.getPhysicsRig(restored) &&
+                   restored.version == 1 && restored.colliders.size() == 2 &&
+                   restored.colliders[0].id == "head_collider" &&
+                   restored.colliders[0].hasTargetEnd && restored.colliders[0].targetEnd.id == 20 &&
+                   std::fabs(restored.colliders[0].dimensions.z - 1.0f) <= MATRIX_TOLERANCE &&
+                   restored.colliders[1].target.hasTailOffset &&
+                   std::fabs(restored.colliders[1].radius - 0.75f) <= MATRIX_TOLERANCE,
+               "physics rig section must round-trip all target and shape fields");
+        reloaded.clearPhysicsRig();
+        expect(!reloaded.getPhysicsRig(restored) &&
+                   reloaded.saveV11(roundTrip, false, false, false, error, sizeof(error)),
+               "clearing physics rig must remove the optional section");
+        MESH_MBM_DEBUG cleared;
+        expect(cleared.loadV11(roundTrip) && !cleared.getPhysicsRig(restored),
+               "cleared physics rig must stay absent after reload");
+        std::remove(roundTrip);
+    }
+
     void testCanonicalWeightReader()
     {
         const TEMPORARY_FIXTURE_PATH valid("mini-mbm-canonical-weights-valid.msh");
@@ -2260,6 +2325,7 @@ int runSkeletalFoundationTests()
     testCanonicalAnimationReader();
     testCanonicalAnimationValidation();
     testRenderBoundsPersistencePolicy();
+    testPhysicsRigPersistence();
     testV11EnvelopeValidation();
     testCanonicalWriterRoundTrip();
     testCpuLbsReference();

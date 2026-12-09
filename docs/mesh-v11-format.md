@@ -95,6 +95,7 @@ enum SECTION_TYPE : uint16_t
     SECTION_FACIAL_CLIPS       = 46, // sampled target weights
     SECTION_SKELETAL_WEIGHT_PROFILES = 48, // optional alternate per-instance weight profiles
     SECTION_RENDER_BOUNDS      = 49, // precomputed local-space render bounds
+    SECTION_PHYSICS_RIG        = 50, // colliders bound to bones, parts or sockets
 };
 ```
 
@@ -148,6 +149,7 @@ SECTION_SKELETAL_ANIMATION       = 43,
 SECTION_SKELETAL_SOCKETS         = 47,
 SECTION_SKELETAL_WEIGHT_PROFILES = 48,
 SECTION_RENDER_BOUNDS            = 49,
+SECTION_PHYSICS_RIG              = 50,
 ```
 
 The skeleton section currently writes version 3 (versions 1 and 2 remain explicitly readable);
@@ -169,6 +171,52 @@ min.x, min.y, min.z, max.x, max.y, max.z
 
 The runtime only reads these values; it must not calculate animated render bounds while loading a
 mesh. Files without this section retain the legacy `INFO_PHYSICS` fallback for frustum culling.
+
+### `SECTION_PHYSICS_RIG = 50`, version 1
+
+This optional section stores authoring-time rig colliders. It is independent of
+`SECTION_DETAIL_PHYSICS`: it never stores Box2D/Bullet body identifiers or solver state. The
+section payload starts with:
+
+```text
+uint32 rigVersion       // currently 1
+uint32 colliderCount
+```
+
+Each collider is serialized in this order:
+
+```text
+string id               // length-prefixed UTF-8 collider identity
+TARGET target
+uint8 hasTargetEnd
+TARGET targetEnd        // present only when hasTargetEnd != 0; same kind as target
+uint8 shape              // 1=cube, 2=sphere, 3=capsule, 4=cylinder, 5=convex polyhedron
+uint8 motion              // 1=follow pose, 2=kinematic, 3=dynamic; legacy/editor label
+uint8 authority           // 1=pose, 2=external, 3=solver
+uint8 bodyType            // 1=kinematic, 2=dynamic
+uint8 sensor
+uint8 enabled
+float32 dimensions.x, dimensions.y, dimensions.z
+float32 radius, length
+float32 offset.x, offset.y, offset.z
+float32 rotation.x, rotation.y, rotation.z, rotation.w
+float32 scale.x, scale.y, scale.z
+uint32 pointCount
+pointCount * { float32 x, float32 y, float32 z }
+```
+
+`TARGET` is serialized as `uint8 kind`, `uint64 id`, `uint8 hasTailOffset`, followed by three
+`float32` tail-offset components when present. `kind` is 1=bone, 2=part, 3=socket. Target IDs
+are the stable numeric IDs already used by the canonical skeleton, articulated parts and sockets.
+The point list is required to contain at least four points only for shape 5; it is empty for the
+other shapes. Cube dimensions, radius, length and scale are strictly positive. `pose` requires a
+kinematic body and `solver` requires a dynamic body. An empty collider list is valid and explicitly
+represents an authored rig with no colliders.
+
+The runtime loader exposes the immutable definition through `MESH_MBM::getPhysicsRig()`. The
+editor/debug path can round-trip it with `MESH_MBM_DEBUG::getPhysicsRig()` and
+`setPhysicsRig()`. Body creation and per-frame solving remain responsibilities of the physics
+plugin and are not part of this section's loader.
 
 ## 5. Variable-length strings — replacing fixed char buffers
 

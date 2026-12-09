@@ -1,6 +1,6 @@
 # Plano de física vinculada a rig e limites de renderização
 
-Status: **bounds de renderização, editor de rig physics, contrato de autoridade no protótipo Lua e adaptador Lua de referência implementados; persistência MSH de `PHYSICS_RIG`, API nativa `attachRigPhysics` no plugin Box2D, solver C++ e writeback da mesh ainda são pendências da v1**.
+Status: **bounds de renderização, editor de rig physics, contrato de autoridade no protótipo Lua, adaptador Lua de referência e round-trip binário de `PHYSICS_RIG` no MSH implementados; migração final do editor, API nativa `attachRigPhysics` no plugin Box2D, solver C++ e writeback da mesh ainda são pendências da v1**.
 
 O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral e carrega/grava o sidecar `.rigphysics.lua`. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua). O [`physic_editor.lua`](../editor/physic_editor.lua) oferece uma prévia Box2D para meshes esqueléticas: carrega um clip e usa o mapeamento direto XY.
 
@@ -421,10 +421,11 @@ real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de inte
 ### Fase 3 - persistência MSH
 
 - [x] decidir que `PHYSICS_RIG` será uma seção v11 versionada e distinta de `SECTION_DETAIL_PHYSICS`;
-- [ ] definir o payload da seção, incluindo versão, IDs estáveis, target kind, endpoints, motion authority e parâmetros físicos;
-- [ ] atualizar os loaders e o writer;
+- [x] definir o payload da seção, incluindo versão, IDs estáveis, target kind, endpoints, motion authority e parâmetros físicos;
+- [x] atualizar os loaders e o writer;
+- [x] expor a definição imutável no runtime e operações de leitura/escrita no `MESH_MBM_DEBUG`;
 - [ ] migrar o editor para salvar a seção, removendo a dependência final do sidecar;
-- [ ] preservar `INFO_PHYSICS` existente sem conversão destrutiva.
+- [x] preservar `INFO_PHYSICS` existente sem conversão destrutiva.
 
 ### Fase 4 - ragdoll, se necessário
 
@@ -469,7 +470,7 @@ Decisões registradas:
 - um collider pode ter um alvo ou dois endpoints;
 - o culling por bounds de renderização foi validado manualmente;
 - o sidecar Lua é apenas uma persistência transitória; a v1 final usará `PHYSICS_RIG` embutido no MSH;
-- o próximo milestone é fechar o contrato de targets, authority/body type, API Box2D e persistência MSH, antes da integração do TitanWork.
+- o próximo milestone é conectar o editor esquelético à API `MESH_MBM_DEBUG` e substituir o salvamento do sidecar pela seção `PHYSICS_RIG`, mantendo o sidecar apenas para leitura de migração.
 
 Pendências que bloqueiam o merge:
 
