@@ -1810,6 +1810,64 @@ namespace mbm
         return 1;
     }
 
+    int onAttachRigPhysicsBox2d(lua_State *lua)
+    {
+        PHYSICS_BOX2D *box2d = getBox2dFromRawTable(lua, 1, 1);
+        RENDERIZABLE *owner = getRenderizableFromRawTable(lua, 1, 2);
+        RIG_PHYSICS_OPTIONS options;
+        if (!lua_isnoneornil(lua, 3))
+        {
+            luaL_checktype(lua, 3, LUA_TTABLE);
+            lua_getfield(lua, 3, "density");
+            if (!lua_isnil(lua, -1)) options.density = static_cast<float>(luaL_checknumber(lua, -1));
+            lua_pop(lua, 1);
+            lua_getfield(lua, 3, "friction");
+            if (!lua_isnil(lua, -1)) options.friction = static_cast<float>(luaL_checknumber(lua, -1));
+            lua_pop(lua, 1);
+            lua_getfield(lua, 3, "restitution");
+            if (!lua_isnil(lua, -1)) options.restitution = static_cast<float>(luaL_checknumber(lua, -1));
+            lua_pop(lua, 1);
+            lua_getfield(lua, 3, "facing");
+            if (!lua_isnil(lua, -1)) options.facing = luaL_checkinteger(lua, -1) < 0 ? -1 : 1;
+            lua_pop(lua, 1);
+            lua_getfield(lua, 3, "facingAngleY");
+            if (!lua_isnil(lua, -1))
+            {
+                options.hasFacingAngleY = true;
+                options.facingAngleY = static_cast<float>(luaL_checknumber(lua, -1));
+            }
+            lua_pop(lua, 1);
+            lua_getfield(lua, 3, "rotationZ");
+            if (!lua_isnil(lua, -1)) options.rotationZ = static_cast<float>(luaL_checknumber(lua, -1));
+            lua_pop(lua, 1);
+            lua_getfield(lua, 3, "replaceExisting");
+            if (!lua_isnil(lua, -1))
+            {
+                luaL_checktype(lua, -1, LUA_TBOOLEAN);
+                options.replaceExisting = lua_toboolean(lua, -1) != 0;
+            }
+            lua_pop(lua, 1);
+        }
+        uint64_t rigId = 0;
+        uint32_t colliderCount = 0;
+        char errorOut[255] = "";
+        if (!box2d->attachRigPhysics(owner, options, &rigId, &colliderCount,
+                                     errorOut, static_cast<int>(sizeof(errorOut))))
+            return lua_error_debug(lua, errorOut);
+        lua_createtable(lua, 0, 2);
+        lua_pushinteger(lua, static_cast<lua_Integer>(rigId)); lua_setfield(lua, -2, "rigId");
+        lua_pushinteger(lua, static_cast<lua_Integer>(colliderCount)); lua_setfield(lua, -2, "colliderCount");
+        return 1;
+    }
+
+    int onDetachRigPhysicsBox2d(lua_State *lua)
+    {
+        PHYSICS_BOX2D *box2d = getBox2dFromRawTable(lua, 1, 1);
+        RENDERIZABLE *owner = getRenderizableFromRawTable(lua, 1, 2);
+        lua_pushboolean(lua, box2d->detachRigPhysics(owner));
+        return 1;
+    }
+
     static int newBox2dLua(lua_State *lua, bool legacyApi)
     {
         const int  top = lua_gettop(lua);
@@ -1826,6 +1884,8 @@ namespace mbm
                                         {"destroyFluid", onDestroyFluidBox2d},
 #endif
                                         {"supportsParticles", supportsParticlesBox2d},  {"addStaticBody", onAddStaticBodyBox2d },
+                                        {"attachRigPhysics", onAttachRigPhysicsBox2d},
+                                        {"detachRigPhysics", onDetachRigPhysicsBox2d},
                                         {"addDynamicBody", onAddDynamicBodyBox2d },
                                         {"addKinematicBody", onAddKinematicBodyBox2d },
                                         {"addBody", onAddBodyBox2d },

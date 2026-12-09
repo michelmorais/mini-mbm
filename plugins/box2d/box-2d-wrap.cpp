@@ -21,14 +21,261 @@
 #include <core_mbm/scene.h>
 #include <core_mbm/device.h>
 #include <core_mbm/renderizable.h>
+#include <core_mbm/mesh-manager.h>
+#include <render/mesh.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
 #if defined(MBM_BOX2D_PARTICLES) && MBM_BOX2D_PARTICLES
 #include <render/steered_particle.h>
 #include <limits>
-#include <algorithm>
 #endif
 
 namespace mbm
 {
+
+    namespace
+    {
+        struct RIG_POINT
+        {
+            VEC3 position;
+            MATRIX matrix{};
+        };
+
+        float rigQuaternionAngleZ(const float rotationX, const float rotationY,
+                                  const float rotationZ, const float rotationW) noexcept
+        {
+            return std::atan2(2.0f * (rotationW * rotationZ + rotationX * rotationY),
+                              1.0f - 2.0f * (rotationY * rotationY + rotationZ * rotationZ));
+        }
+
+        VEC3 rigMatrixPoint(const MATRIX &matrix, const VEC3 &point) noexcept
+        {
+            return VEC3(
+                point.x * matrix.p[0] + point.y * matrix.p[4] + point.z * matrix.p[8] + matrix.p[12],
+                point.x * matrix.p[1] + point.y * matrix.p[5] + point.z * matrix.p[9] + matrix.p[13],
+                point.x * matrix.p[2] + point.y * matrix.p[6] + point.z * matrix.p[10] + matrix.p[14]);
+        }
+
+        VEC3 rigMatrixVector(const MATRIX &matrix, const VEC3 &value) noexcept
+        {
+            return VEC3(
+                value.x * matrix.p[0] + value.y * matrix.p[4] + value.z * matrix.p[8],
+                value.x * matrix.p[1] + value.y * matrix.p[5] + value.z * matrix.p[9],
+                value.x * matrix.p[2] + value.y * matrix.p[6] + value.z * matrix.p[10]);
+        }
+
+        bool rigError(char *errorOut, const int errorOutLen, const char *message) noexcept
+        {
+            if (errorOut && errorOutLen > 0)
+                std::snprintf(errorOut, static_cast<size_t>(errorOutLen), "%s", message);
+            return false;
+        }
+    }
+
+    struct RIG_PHYSICS_COLLIDER
+    {
+        util::PHYSICS_RIG_COLLIDER_V11 definition;
+        SHAPE_INFO info;
+        b2Body *body = nullptr;
+
+        RIG_PHYSICS_COLLIDER(RENDERIZABLE *owner,
+                             const util::PHYSICS_RIG_COLLIDER_V11 &source,
+                             const b2BodyType bodyType) :
+            definition(source), info(owner, bodyType)
+        {
+        }
+    };
+
+    struct RIG_PHYSICS_INSTANCE
+    {
+        RENDERIZABLE *owner = nullptr;
+        MESH *mesh = nullptr;
+        RIG_PHYSICS_OPTIONS options;
+        uint64_t id = 0;
+        std::vector<RIG_PHYSICS_COLLIDER *> colliders;
+    };
+
+    namespace
+    {
+        bool resolveRigTarget(MESH *mesh, const util::PHYSICS_RIG_TARGET_V11 &target,
+                              RIG_POINT &out) noexcept
+        {
+            if (!mesh || target.id == 0)
+                return false;
+            if (target.kind == util::PHYSICS_RIG_TARGET_BONE)
+            {
+                const uint32_t count = mesh->getSkeletalAnimationPoseBoneCount();
+                for (uint32_t index = 0; index < count; ++index)
+                {
+                    uint64_t boneId = 0;
+                    int32_t parentIndex = -1;
+                    MATRIX matrix{};
+                    if (mesh->getSkeletalAnimationPoseBone(index, &boneId, &parentIndex, &matrix) &&
+                        boneId == target.id)
+                    {
+                        out.matrix = matrix;
+                        out.position = rigMatrixPoint(matrix, VEC3(0.0f, 0.0f, 0.0f));
+                        return true;
+                    }
+                }
+                return false;
+            }
+            if (target.kind == util::PHYSICS_RIG_TARGET_PART)
+            {
+                const uint32_t count = mesh->getTotalArticulatedParts();
+                for (uint32_t index = 1; index <= count; ++index)
+                {
+                    uint64_t partId = 0;
+                    uint32_t frameIndex = 0;
+                    uint32_t subsetIndex = 0;
+                    const char *name = nullptr;
+                    uint64_t parentPartId = 0;
+                    if (!mesh->getArticulatedPartInfo(index, &partId, &frameIndex, &subsetIndex,
+                                                      &name, &parentPartId) || partId != target.id ||
+                        !name)
+                        continue;
+                    float rotation[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+                    VEC3 pivot;
+                    VEC3 angle;
+                    VEC3 scale;
+                    if (!mesh->getArticulatedPartTransform(name, false, &partId, &out.matrix,
+                                                           &out.position, &pivot, rotation, &angle,
+                                                           &scale))
+                        return false;
+                    return true;
+                }
+                return false;
+            }
+            if (target.kind == util::PHYSICS_RIG_TARGET_SOCKET)
+            {
+                const uint32_t count = mesh->getSkeletalSocketCount();
+                for (uint32_t index = 1; index <= count; ++index)
+                {
+                    uint64_t socketId = 0;
+                    uint64_t boneId = 0;
+                    const char *name = nullptr;
+                    const char *boneName = nullptr;
+                    if (!mesh->getSkeletalSocketInfo(index, &socketId, &boneId, &name, &boneName) ||
+                        socketId != target.id || !name)
+                        continue;
+                    float rotation[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+                    VEC3 angle;
+                    VEC3 scale;
+                    if (!mesh->getSkeletalSocketTransform(name, false, &socketId, &boneId,
+                                                           &out.matrix, &out.position, rotation,
+                                                           &angle, &scale))
+                        return false;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        VEC3 transformRigPoint(const RIG_PHYSICS_INSTANCE &instance, const VEC3 &point) noexcept
+        {
+            const VEC3 &scale = instance.owner->getScale();
+            VEC3 transformed(point.x * scale.x, point.y * scale.y, point.z * scale.z);
+            const VEC3 &meshAngle = instance.owner->getAngle();
+            const bool useFacingAngle = instance.options.hasFacingAngleY ||
+                std::fabs(meshAngle.y) > 0.000001f;
+            const float facingAngleY = instance.options.hasFacingAngleY
+                ? instance.options.facingAngleY : meshAngle.y;
+            if (useFacingAngle)
+            {
+                const float sine = std::sin(facingAngleY);
+                const float cosine = std::cos(facingAngleY);
+                transformed = VEC3(transformed.x * cosine + transformed.z * sine,
+                                   transformed.y,
+                                   -transformed.x * sine + transformed.z * cosine);
+            }
+            else if (instance.options.facing < 0)
+            {
+                transformed.x = -transformed.x;
+            }
+            const float rotationZ = meshAngle.z + instance.options.rotationZ;
+            const float sine = std::sin(rotationZ);
+            const float cosine = std::cos(rotationZ);
+            const VEC3 position = instance.owner->getPosition();
+            return VEC3(position.x + transformed.x * cosine - transformed.y * sine,
+                        position.y + transformed.x * sine + transformed.y * cosine,
+                        position.z + transformed.z);
+        }
+
+        b2BodyType rigBodyType(const util::PHYSICS_RIG_COLLIDER_V11 &definition) noexcept
+        {
+            return definition.bodyType == util::PHYSICS_RIG_BODY_DYNAMIC ||
+                definition.authority == util::PHYSICS_RIG_AUTHORITY_SOLVER
+                ? b2_dynamicBody : b2_kinematicBody;
+        }
+
+        float rigProjectedLength(const VEC3 &start, const VEC3 &finish) noexcept
+        {
+            const float dx = finish.x - start.x;
+            const float dy = finish.y - start.y;
+            return std::sqrt(dx * dx + dy * dy);
+        }
+
+        bool resolveRigEndpoints(const RIG_PHYSICS_INSTANCE &instance,
+                                 const util::PHYSICS_RIG_COLLIDER_V11 &definition,
+                                 VEC3 &start, VEC3 &finish) noexcept
+        {
+            RIG_POINT startTarget;
+            if (!resolveRigTarget(instance.mesh, definition.target, startTarget))
+                return false;
+            VEC3 localStart = startTarget.position;
+            VEC3 localFinish = localStart;
+            if (definition.hasTargetEnd)
+            {
+                RIG_POINT endTarget;
+                if (!resolveRigTarget(instance.mesh, definition.targetEnd, endTarget))
+                    return false;
+                localFinish = endTarget.position;
+            }
+            else if (definition.target.hasTailOffset)
+            {
+                localFinish = rigMatrixPoint(startTarget.matrix, definition.target.tailOffset);
+            }
+            else
+            {
+                float length = 0.0f;
+                if (definition.shape == util::PHYSICS_RIG_SHAPE_CUBE)
+                    length = definition.dimensions.y;
+                else if (definition.shape == util::PHYSICS_RIG_SHAPE_CAPSULE ||
+                         definition.shape == util::PHYSICS_RIG_SHAPE_CYLINDER)
+                    length = definition.length;
+                localFinish = rigMatrixPoint(startTarget.matrix, VEC3(0.0f, length, 0.0f));
+            }
+            const VEC3 localOffset = rigMatrixVector(startTarget.matrix,
+                                                     VEC3(definition.offset.x, definition.offset.y,
+                                                          definition.offset.z));
+            localStart = VEC3(localStart.x + localOffset.x, localStart.y + localOffset.y,
+                              localStart.z + localOffset.z);
+            localFinish = VEC3(localFinish.x + localOffset.x, localFinish.y + localOffset.y,
+                               localFinish.z + localOffset.z);
+            start = transformRigPoint(instance, localStart);
+            finish = transformRigPoint(instance, localFinish);
+            return true;
+        }
+
+        float resolveRigAngle(const RIG_PHYSICS_INSTANCE &instance,
+                              const util::PHYSICS_RIG_COLLIDER_V11 &definition,
+                              const VEC3 &start, const VEC3 &finish) noexcept
+        {
+            const float segmentLength = rigProjectedLength(start, finish);
+            float angle = 0.0f;
+            if (segmentLength > 0.000001f)
+            {
+                angle = std::atan2(finish.y - start.y, finish.x - start.x);
+                if (definition.shape == util::PHYSICS_RIG_SHAPE_CUBE)
+                    angle -= 1.5707963267948966f;
+            }
+            angle += rigQuaternionAngleZ(definition.rotationX, definition.rotationY,
+                                         definition.rotationZ, definition.rotationW);
+            return angle;
+        }
+    }
     
     SHAPE_INFO::SHAPE_INFO(RENDERIZABLE* ptrMesh,const b2BodyType newType) noexcept:
         typePhysics(newType),
@@ -141,6 +388,10 @@ namespace mbm
                 delete info;
             }
             this->lsShape.clear();
+            const std::vector<RIG_PHYSICS_INSTANCE*>::size_type sr = this->lsRigPhysics.size();
+            for (std::vector<RIG_PHYSICS_INSTANCE*>::size_type i = 0; i < sr; ++i)
+                this->destroyRigPhysics(this->lsRigPhysics[i]);
+            this->lsRigPhysics.clear();
 #if defined(MBM_BOX2D_PARTICLES) && MBM_BOX2D_PARTICLES
 
             const std::vector<SHAPE_INFO*>::size_type sf = this->lsFluid.size();
@@ -176,6 +427,185 @@ namespace mbm
     float PHYSICS_BOX2D::getScale() const noexcept
     {
         return this->scale;
+    }
+
+    void PHYSICS_BOX2D::destroyRigPhysics(RIG_PHYSICS_INSTANCE *instance) noexcept
+    {
+        if (!instance)
+            return;
+        for (RIG_PHYSICS_COLLIDER *collider : instance->colliders)
+        {
+            if (collider->body && this->world)
+                this->world->DestroyBody(collider->body);
+            collider->body = nullptr;
+            collider->info.body = nullptr;
+            delete collider;
+        }
+        instance->colliders.clear();
+        delete instance;
+    }
+
+    bool PHYSICS_BOX2D::detachRigPhysics(RENDERIZABLE *owner) noexcept
+    {
+        for (std::vector<RIG_PHYSICS_INSTANCE *>::size_type index = 0;
+             index < this->lsRigPhysics.size(); ++index)
+        {
+            RIG_PHYSICS_INSTANCE *instance = this->lsRigPhysics[index];
+            if (instance->owner == owner)
+            {
+                this->destroyRigPhysics(instance);
+                this->lsRigPhysics.erase(this->lsRigPhysics.begin() + index);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool PHYSICS_BOX2D::attachRigPhysics(RENDERIZABLE *owner,
+                                         const RIG_PHYSICS_OPTIONS &options,
+                                         uint64_t *rigId, uint32_t *colliderCount,
+                                         char *errorOut, const int errorOutLen)
+    {
+        if (!this->world || !owner || !owner->isLoaded())
+            return rigError(errorOut, errorOutLen, "Box2D rig owner is not loaded");
+        if (!std::isfinite(options.density) || options.density < 0.0f ||
+            !std::isfinite(options.friction) || options.friction < 0.0f ||
+            !std::isfinite(options.restitution) ||
+            !std::isfinite(options.facingAngleY) || !std::isfinite(options.rotationZ))
+            return rigError(errorOut, errorOutLen, "invalid Box2D rig options");
+        MESH *mesh = dynamic_cast<MESH *>(owner);
+        const MESH_MBM *meshData = owner->getMesh();
+        const util::PHYSICS_RIG_V11 *rig = meshData ? meshData->getPhysicsRig() : nullptr;
+        if (!mesh || !rig)
+            return rigError(errorOut, errorOutLen, "rig owner must be a mesh with PHYSICS_RIG");
+        if (!options.replaceExisting)
+        {
+            for (const RIG_PHYSICS_INSTANCE *instance : this->lsRigPhysics)
+                if (instance->owner == owner)
+                    return rigError(errorOut, errorOutLen, "mesh already has attached rig physics");
+        }
+        else
+        {
+            this->detachRigPhysics(owner);
+        }
+
+        auto *instance = new RIG_PHYSICS_INSTANCE();
+        instance->owner = owner;
+        instance->mesh = mesh;
+        instance->options = options;
+        instance->id = this->nextRigPhysicsId++;
+        uint32_t created = 0;
+        for (const util::PHYSICS_RIG_COLLIDER_V11 &definition : rig->colliders)
+        {
+            if (!definition.enabled)
+                continue;
+            if (definition.shape == util::PHYSICS_RIG_SHAPE_CONVEX_POLYHEDRON)
+            {
+                this->destroyRigPhysics(instance);
+                return rigError(errorOut, errorOutLen,
+                                "native Box2D rig does not support convex PHYSICS_RIG colliders yet");
+            }
+            VEC3 start;
+            VEC3 finish;
+            if (!resolveRigEndpoints(*instance, definition, start, finish))
+            {
+                this->destroyRigPhysics(instance);
+                return rigError(errorOut, errorOutLen, "could not resolve a PHYSICS_RIG target");
+            }
+            const b2BodyType bodyType = rigBodyType(definition);
+            auto *collider = new RIG_PHYSICS_COLLIDER(owner, definition, bodyType);
+            const VEC3 &ownerScale = owner->getScale();
+            const float scaleX = std::fabs(ownerScale.x);
+            const float scaleY = std::fabs(ownerScale.y);
+            const float radius = definition.radius * std::max(scaleX, scaleY) * this->scalePercentage;
+            const float width = definition.dimensions.x * scaleX * this->scalePercentage;
+            const float height = definition.dimensions.y * scaleY * this->scalePercentage;
+            const float segmentLength = rigProjectedLength(start, finish) * this->scalePercentage;
+            const VEC3 center((start.x + finish.x) * 0.5f,
+                              (start.y + finish.y) * 0.5f,
+                              (start.z + finish.z) * 0.5f);
+            const float angle = resolveRigAngle(*instance, definition, start, finish);
+            b2BodyDef bodyDefinition;
+            bodyDefinition.type = bodyType;
+            bodyDefinition.position.Set(center.x * this->scalePercentage,
+                                        center.y * this->scalePercentage);
+            bodyDefinition.angle = angle;
+            bodyDefinition.bullet = false;
+            collider->body = this->world->CreateBody(&bodyDefinition);
+            b2FixtureDef fixture;
+            fixture.density = options.density;
+            fixture.friction = options.friction;
+            fixture.restitution = options.restitution;
+            fixture.isSensor = definition.sensor;
+            b2PolygonShape polygon;
+            b2CircleShape circle;
+            if (definition.shape == util::PHYSICS_RIG_SHAPE_SPHERE)
+            {
+                circle.m_radius = radius;
+                fixture.shape = &circle;
+            }
+            else
+            {
+                float halfWidth = width * 0.5f;
+                float halfHeight = height * 0.5f;
+                if (definition.shape == util::PHYSICS_RIG_SHAPE_CAPSULE ||
+                    definition.shape == util::PHYSICS_RIG_SHAPE_CYLINDER)
+                {
+                    const float capsuleLength = segmentLength +
+                        (definition.shape == util::PHYSICS_RIG_SHAPE_CAPSULE ? radius * 2.0f : 0.0f);
+                    halfWidth = capsuleLength * 0.5f;
+                    halfHeight = radius;
+                }
+                if (halfWidth <= 0.0f || halfHeight <= 0.0f)
+                {
+                    this->world->DestroyBody(collider->body);
+                    collider->body = nullptr;
+                    delete collider;
+                    this->destroyRigPhysics(instance);
+                    return rigError(errorOut, errorOutLen, "invalid PHYSICS_RIG Box2D dimensions");
+                }
+                polygon.SetAsBox(halfWidth, halfHeight);
+                fixture.shape = &polygon;
+            }
+            collider->body->CreateFixture(&fixture);
+            collider->info.body = collider->body;
+            collider->body->SetUserData(&collider->info);
+            instance->colliders.push_back(collider);
+            ++created;
+        }
+        if (created == 0)
+        {
+            this->destroyRigPhysics(instance);
+            return rigError(errorOut, errorOutLen, "PHYSICS_RIG contains no enabled supported collider");
+        }
+        this->lsRigPhysics.push_back(instance);
+        if (rigId) *rigId = instance->id;
+        if (colliderCount) *colliderCount = created;
+        if (errorOut && errorOutLen > 0) errorOut[0] = '\0';
+        return true;
+    }
+
+    void PHYSICS_BOX2D::updateRigPhysics()
+    {
+        for (RIG_PHYSICS_INSTANCE *instance : this->lsRigPhysics)
+        {
+            for (RIG_PHYSICS_COLLIDER *collider : instance->colliders)
+            {
+                if (!collider->body || collider->definition.authority != util::PHYSICS_RIG_AUTHORITY_POSE)
+                    continue;
+                VEC3 start;
+                VEC3 finish;
+                if (!resolveRigEndpoints(*instance, collider->definition, start, finish))
+                    continue;
+                const VEC3 center((start.x + finish.x) * 0.5f,
+                                  (start.y + finish.y) * 0.5f,
+                                  (start.z + finish.z) * 0.5f);
+                collider->body->SetTransform(
+                    b2Vec2(center.x * this->scalePercentage, center.y * this->scalePercentage),
+                    resolveRigAngle(*instance, collider->definition, start, finish));
+                collider->body->SetAwake(true);
+            }
+        }
     }
         
     bool PHYSICS_BOX2D::testPoint(SHAPE_INFO* info,const b2Vec2& point)
@@ -252,6 +682,7 @@ namespace mbm
     
     void PHYSICS_BOX2D::removeObject(RENDERIZABLE* ptr)
     {
+        this->detachRigPhysics(ptr);
         for(std::vector<INFO_JOINT*>::size_type i = 0; i < this->lsJoint.size(); ++i)//must be size()
         {
             INFO_JOINT* infoJoint = this->lsJoint[i];
@@ -279,6 +710,17 @@ namespace mbm
     
     void PHYSICS_BOX2D::removeObjectByIdSceneScene(const int _idScene)
     {
+        for (std::vector<RIG_PHYSICS_INSTANCE*>::size_type i = 0; i < this->lsRigPhysics.size();)
+        {
+            RIG_PHYSICS_INSTANCE *instance = this->lsRigPhysics[i];
+            if (instance->owner && instance->owner->getIdScene() == _idScene)
+            {
+                this->destroyRigPhysics(instance);
+                this->lsRigPhysics.erase(this->lsRigPhysics.begin() + i);
+            }
+            else
+                ++i;
+        }
         for(std::vector<INFO_JOINT*>::size_type i = 0; i < this->lsJoint.size(); ++i)//must be size()
         {
             INFO_JOINT* infoJoint = this->lsJoint[i];
@@ -748,6 +1190,7 @@ namespace mbm
     {
         if(!this->world || this->stopSimulate)
             return;
+        this->updateRigPhysics();
         const std::vector<SHAPE_INFO*>::size_type ss = this->lsShape.size();
         for(std::vector<SHAPE_INFO*>::size_type i = 0; i < ss; ++i)
         {

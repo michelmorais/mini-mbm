@@ -1362,6 +1362,18 @@ syntax. Omit trailing arguments to use defaults; most numeric options do not acc
 | `world:getVelocityIterations()` / `world:getPositionIterations()` | Integer solver iteration counts |
 | `world:pause()` / `world:start()` | none |
 
+| `world:attachRigPhysics(mesh, options?)` | `{rigId=..., colliderCount=...}`; reads `PHYSICS_RIG` from the loaded mesh and creates one native Box2D body per enabled supported collider |
+| `world:detachRigPhysics(mesh)` | boolean; destroys the native rig bodies attached to the mesh |
+
+`attachRigPhysics` resolves bone, articulated-part and socket targets in the plugin's native
+update loop. It uses direct XY mapping, applies the mesh position/scale and supported Y-facing/Z
+rotation before discarding Z, and updates only pose-authoritative bodies from the pose. A collider
+with solver/dynamic authority is left to Box2D after its initial transform. Optional `options`
+fields are `density`, `friction`, `restitution`, `facing` (`1` or `-1`), `facingAngleY` (radians),
+`rotationZ` (radians), and `replaceExisting` (default `true`). Convex `PHYSICS_RIG` colliders are
+not accepted by this first native adapter yet; use the supported cube, sphere, capsule or cylinder
+forms. The attachment is runtime state only and is never written back to the MSH.
+
 `scale` is render units per physics unit. Body creation and `setTransform`, `testPoint`,
 `queryAABB`, and `rayCast` convert render coordinates. Ray hit positions are converted
 back to render coordinates. Body position/center/point/vector getters, velocities,

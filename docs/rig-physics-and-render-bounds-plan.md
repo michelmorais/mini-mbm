@@ -1,6 +1,6 @@
 # Plano de física vinculada a rig e limites de renderização
 
-Status: **bounds de renderização, editor de rig physics, contrato de autoridade no protótipo Lua, persistência binária de `PHYSICS_RIG` no MSH e migração do editor para o MSH implementados; API nativa `attachRigPhysics` no plugin Box2D, solver C++ e writeback da mesh ainda são pendências da v1**.
+Status: **bounds de renderização, editor de rig physics, persistência binária de `PHYSICS_RIG` no MSH, migração do editor e base nativa `attachRigPhysics`/solver Box2D implementados; identidade detalhada de callbacks, validação com fixtures reais e writeback da mesh dinâmica ainda são pendências da v1**.
 
 O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral e persiste o rig na seção `PHYSICS_RIG` do MSH; sidecars `.rigphysics.lua` antigos são lidos apenas como fallback de migração. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua). O [`physic_editor.lua`](../editor/physic_editor.lua) oferece uma prévia Box2D para meshes esqueléticas: carrega um clip e usa o mapeamento direto XY.
 
@@ -436,8 +436,8 @@ real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de inte
 ### Fase 5 - preparação para merge com `master`
 
 - [ ] concluir o suporte a `dynamic` da v1 sem sobrescrever a transformação pelo runtime de pose;
-- [ ] implementar `attachRigPhysics` no plugin Box2D lendo `PHYSICS_RIG` do MSH;
-- [ ] implementar o solver C++ nativo sem chamar módulos Lua durante o loop;
+- [x] implementar `attachRigPhysics` no plugin Box2D lendo `PHYSICS_RIG` do MSH;
+- [x] implementar o solver C++ nativo sem chamar módulos Lua durante o loop; o writeback de corpos dinâmicos para a mesh permanece fora deste milestone;
 - [ ] validar `bone`, `part` e `socket` com fixtures reais antes do cenário do TitanWork;
 - [ ] executar a cena de integração Box2D real, cobrindo criação, atualização, contato, identidade e destruição;
 - [ ] validar o mapeamento direto XY no personagem de teste do TitanWork;
@@ -470,7 +470,7 @@ Decisões registradas:
 - um collider pode ter um alvo ou dois endpoints;
 - o culling por bounds de renderização foi validado manualmente;
 - o sidecar Lua é apenas uma persistência transitória de leitura; a v1 usa `PHYSICS_RIG` embutido no MSH;
-- o próximo milestone é implementar no plugin Box2D a API nativa `attachRigPhysics`, lendo `PHYSICS_RIG` do MSH e executando o solver em C++.
+- o próximo milestone é validar a API nativa com fixtures Box2D reais, callbacks de identidade e o cenário do TitanWork.
 
 Pendências que bloqueiam o merge:
 
