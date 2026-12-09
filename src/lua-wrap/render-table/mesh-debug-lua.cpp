@@ -711,15 +711,21 @@ namespace mbm
 
         uint64_t physicsRigId(lua_State *lua, const int index, const uint8_t kind)
         {
-            if (kind == util::PHYSICS_RIG_TARGET_BONE)
+            if (kind == util::PHYSICS_RIG_TARGET_BONE || kind == util::PHYSICS_RIG_TARGET_SOCKET)
             {
+                if (lua_isinteger(lua, index))
+                {
+                    const lua_Integer value = lua_tointeger(lua, index);
+                    if (value <= 0) luaL_error(lua, "physics rig target id must be positive");
+                    return static_cast<uint64_t>(value);
+                }
                 const char *text = luaL_checkstring(lua, index);
                 if (!text[0]) luaL_error(lua, "physics rig bone id must not be empty");
                 char *end = nullptr;
                 errno = 0;
                 const unsigned long long value = std::strtoull(text, &end, 16);
                 if (errno == ERANGE || end == text || *end != '\0' || value == 0)
-                    luaL_error(lua, "physics rig bone id must be a non-zero hexadecimal string");
+                    luaL_error(lua, "physics rig bone or socket id must be a non-zero hexadecimal string");
                 return static_cast<uint64_t>(value);
             }
             const lua_Integer value = luaL_checkinteger(lua, index);
@@ -961,7 +967,8 @@ namespace mbm
         {
             lua_newtable(lua);
             lua_pushstring(lua, physicsRigTargetKindName(target.kind)); lua_setfield(lua, -2, "kind");
-            if (target.kind == util::PHYSICS_RIG_TARGET_BONE)
+            if (target.kind == util::PHYSICS_RIG_TARGET_BONE ||
+                target.kind == util::PHYSICS_RIG_TARGET_SOCKET)
             {
                 char text[17] = "";
                 snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(target.id));

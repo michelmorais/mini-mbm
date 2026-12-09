@@ -772,7 +772,7 @@ silently switching to LBS.
 | `obj:clearSkeletalAnimationLayerMask` | `()` | bool | Atomically restore every active layer-mask multiplier to the all-ones compatibility default |
 | `obj:getSkeletalAnimationPose` | `()` | table or nil | Copy the active player's final evaluated global pose as ordered `{boneId, parentIndex, globalMatrix}` records; `parentIndex` is one-based with `0` for a root, and inactive/authoring-palette players return `nil`. If automatic root motion is enabled, this is the neutralized final pose, not the raw motion pose. |
 | `obj:getSkeletalBoneTransform` | `(boneName, space?)` | table or nil | Read one named bone from the final evaluated pose in `"model"` (default) or `"world"` space. Returns `{boneId, space, position={x,y,z}, angle={x,y,z}, rotation={x,y,z,w}, scale={x,y,z}, matrix={...16 values...}}`; `angle` is Euler XYZ in radians for `setAngle`, while `rotation` preserves the normalized quaternion. Unknown bones, inactive poses, singular transforms, and sheared transforms return `nil`. If automatic root motion is enabled, this reads the neutralized final pose. |
-| `obj:getSkeletalSocketReport` | `()` | table | Returns socket records `{socketId, boneId, name, boneName}`. An empty array means the mesh has no socket metadata. |
+| `obj:getSkeletalSocketReport` | `()` | table | Returns socket records `{socketId, boneId, name, boneName}`. `socketId` and `boneId` are opaque non-zero hexadecimal strings. An empty array means the mesh has no socket metadata. |
 | `obj:getSkeletalSocketTransform` | `(socketName, space?)` | table or nil | Reads a named socket from the final evaluated pose, or from the canonical bind pose when skeletal playback is inactive, and returns the same pose fields as `getSkeletalBoneTransform`, plus `socketId` and `boneId`. |
 | `obj:getSkeletalRootMotionDelta` | `(boneName, space?)` | table or nil | Copy the named bone's raw translation delta between the two latest continuous evaluated poses as `{boneId, space, translation={x,y,z}}`. Space is `"model"` by default or `"world"`, where the current mesh rotation/scale is applied. Returns `nil` before the first advancing update and after pause, seek, direct play/stop, authoring-pose installation, or a loop wrap. The query does not consume the delta and continues to report the raw selected-bone delta even when automatic root motion is enabled. |
 | `obj:getSkeletalSharingCompatibility` | `(otherMesh)` | table | Read-only preflight for evaluated-pose/palette sharing between two loaded meshes. Returns `{compatible:boolean, reason:string, boneCount:int}` plus mismatch fields such as `boneIndex`, `boneName`, `boneId`, `otherBoneId`, parent IDs/indices, `observedError`, and `tolerance` when applicable. Strict compatibility requires both meshes to have canonical skeletons, equal bone count, exact ordered stable bone IDs and names, equal parent indices and parent IDs, and equivalent local/global bind matrices within the engine's scale-aware skeletal matrix tolerance. Clips, weights, geometry, and `skeletonId` do not need to match. Reason codes are `compatible`, `missing_skeleton`, `bone_count_mismatch`, `bone_identity_mismatch`, `hierarchy_mismatch`, and `bind_transform_mismatch`. |
@@ -4088,8 +4088,9 @@ the next save.
 `meshDebug:getPhysicsRig()` returns `nil` when the MSH has no `SECTION_PHYSICS_RIG`; otherwise it
 returns the embedded version-1 rig payload. `meshDebug:setPhysicsRig(rig)` validates and stages
 that payload for the next `save()`, while `meshDebug:clearPhysicsRig()` removes it from the next
-save. These authoring methods do not create runtime physics bodies. Rig Physics editor files may
-still be read as a one-time legacy migration fallback, but the editor no longer writes sidecars.
+save. These authoring methods do not create runtime physics bodies. Bone and socket target IDs
+use opaque hexadecimal strings; numeric socket IDs are also accepted when authoring a rig for
+compatibility with older Lua callers.
 
 `meshDebug:copySubsetFrom(targetFrame, source, sourceFrame, sourceSubset)` may
 copy the first subset into an empty target frame; the target adopts the source
