@@ -866,6 +866,8 @@ uma capacidade que o usuário espera encontrar.
 - [x] permitir adicionar um cubo projetado a partir do botão direito, usando dimensões editáveis
       ou as dimensões do collider selecionado;
 - [x] permitir arrastar objetos temporários no editor e no preview externo com mouse joint;
+- [x] explicitar no preview os valores padrão da interface `attachRigPhysics` e adicionar
+      deslocamento simples da câmera por `A/D/W/S`;
 - [ ] validar o preview externo com fixtures de bone, parte articulada e socket;
 - [x] adicionar controles temporários de posição visual, rotação Z e orientação `left/right`;
 - [ ] validar poses esqueléticas e rotações locais somente quando produzirem dados incompatíveis com o contrato direto XY;

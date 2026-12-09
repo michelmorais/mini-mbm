@@ -1215,6 +1215,11 @@ local meshObject
 local world
 local ground
 local startTime
+local camera
+local cameraPosition
+local cameraFocus
+local cameraSpeed = 0
+local cameraKeys = {a=false, d=false, w=false, s=false}
 local objects = {}
 local pointer = {rightDown=false, rightMoved=false, x=0, y=0}
 local mouseJoint
@@ -1316,20 +1321,38 @@ function onInitScene()
     assert(world:addStaticBody(ground), 'Could not add Box2D preview ground')
 
     local attached = world:attachRigPhysics(meshObject, {
+        density=1.0,
+        friction=0.3,
+        restitution=0.0,
         facing=%d,
         facingAngleY=%0.9g,
         rotationZ=%0.9g,
+        replaceExisting=true,
     })
     assert(attached and attached.colliderCount > 0, 'Could not attach native PHYSICS_RIG')
 
-    local camera = mbm.getCamera('3d')
-    local distance = math.max(width or 300,height or 300,depth or 300) * 2.5
-    camera:setPos(centerX,centerY + (height or 300) * 0.1,centerZ + distance)
-    camera:setFocus(centerX,centerY,centerZ)
+    camera = mbm.getCamera('3d')
+    local distance = math.max(width or 300,height or 300,depth or 300) * 3.0
+    cameraPosition = {x=centerX,y=centerY + (height or 300) * 0.1,z=centerZ + distance}
+    cameraFocus = {x=centerX,y=centerY,z=centerZ}
+    cameraSpeed = math.max(distance * 0.8,100)
+    camera:setPos(cameraPosition.x,cameraPosition.y,cameraPosition.z)
+    camera:setFocus(cameraFocus.x,cameraFocus.y,cameraFocus.z)
     startTime = mbm.getTimeRun()
 end
 
-function onLoop()
+function onLoop(delta)
+    local moveX = (cameraKeys.d and 1 or 0) - (cameraKeys.a and 1 or 0)
+    local moveZ = (cameraKeys.w and 1 or 0) - (cameraKeys.s and 1 or 0)
+    if camera and (moveX ~= 0 or moveZ ~= 0) then
+        local distance = cameraSpeed * math.max(delta or 0,0)
+        cameraPosition.x = cameraPosition.x + moveX * distance
+        cameraPosition.z = cameraPosition.z + moveZ * distance
+        cameraFocus.x = cameraFocus.x + moveX * distance
+        cameraFocus.z = cameraFocus.z + moveZ * distance
+        camera:setPos(cameraPosition.x,cameraPosition.y,cameraPosition.z)
+        camera:setFocus(cameraFocus.x,cameraFocus.y,cameraFocus.z)
+    end
     if startTime and mbm.getTimeRun() - startTime > 86400 then mbm.quit() end
 end
 
@@ -1372,7 +1395,29 @@ function onTouchUp(key,x,y)
 end
 
 function onKeyDown(key)
-    if key == mbm.getKeyCode('ESC') then mbm.quit() end
+    if key == mbm.getKeyCode('ESC') then
+        mbm.quit()
+    elseif key == mbm.getKeyCode('A') then
+        cameraKeys.a = true
+    elseif key == mbm.getKeyCode('D') then
+        cameraKeys.d = true
+    elseif key == mbm.getKeyCode('W') then
+        cameraKeys.w = true
+    elseif key == mbm.getKeyCode('S') then
+        cameraKeys.s = true
+    end
+end
+
+function onKeyUp(key)
+    if key == mbm.getKeyCode('A') then
+        cameraKeys.a = false
+    elseif key == mbm.getKeyCode('D') then
+        cameraKeys.d = false
+    elseif key == mbm.getKeyCode('W') then
+        cameraKeys.w = false
+    elseif key == mbm.getKeyCode('S') then
+        cameraKeys.s = false
+    end
 end
 ]], meshPath,clipName,config.addKind,config.addWidth,config.addHeight,config.addDepth,
         position.x,position.y,position.z,config.eulerX,config.eulerY,config.eulerZ,
@@ -3581,13 +3626,6 @@ function showBox2dRig2d5Worktree()
     tImGui.TextDisabled(tLang.L('rig_simulation_right_click_hint'))
     tImGui.TextDisabled(tLang.L('rig_simulation_drag_mesh_hint'))
     tImGui.TextDisabled(tLang.L('rig_simulation_drag_object_hint'))
-    tImGui.Separator()
-    if tImGui.Button(tLang.L('rig_simulation_run_preview') .. '##rigSimulationRunPreview') then
-        runRigPhysicsPreview()
-    end
-    if tImGui.Button(tLang.L('rig_simulation_save_preview_as') .. '##rigSimulationSavePreview') then
-        saveRigPhysicsPreviewAs()
-    end
 
     if not tRigSimulation then
         if tImGui.Button(tLang.L('rig_simulation_start') .. '##box2dRigStart') then
@@ -3603,6 +3641,13 @@ function showBox2dRig2d5Worktree()
             startRigPhysicsSimulation()
             return
         end
+    end
+    tImGui.Separator()
+    if tImGui.Button(tLang.L('rig_simulation_run_preview') .. '##rigSimulationRunPreview') then
+        runRigPhysicsPreview()
+    end
+    if tImGui.Button(tLang.L('rig_simulation_save_preview_as') .. '##rigSimulationSavePreview') then
+        saveRigPhysicsPreviewAs()
     end
 end
 
