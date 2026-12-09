@@ -2,7 +2,7 @@
 
 Status: **bounds de renderização, editor de rig physics, persistência binária de `PHYSICS_RIG` no MSH, migração do editor, base nativa `attachRigPhysics`/solver Box2D, sockets e preview externo C++ validados; troca de animação articulada, callbacks de contato, fixtures adicionais e writeback da mesh dinâmica ainda são pendências da v1**.
 
-O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral e persiste o rig exclusivamente na seção `PHYSICS_RIG` do MSH. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua). O [`physic_editor.lua`](../editor/physic_editor.lua) oferece uma prévia Box2D para meshes esqueléticas: carrega um clip e usa o mapeamento direto XY.
+O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua). A autoria de bones e sockets fica integrada ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua), enquanto a autoria de partes articuladas e sprites articulados pertence ao [`physic_editor.lua`](../editor/physic_editor.lua). Todos usam o mesmo modelo backend-neutral e persistem o rig na seção `PHYSICS_RIG` do asset correspondente. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua).
 
 O estado acima ainda é um protótipo editor-side. A integração real não deve começar pelo teste do
 TitanWork: primeiro é necessário congelar o contrato de alvos, autoridade da transformação,
@@ -256,7 +256,9 @@ O editor pode normalizar temporariamente as formas para um documento interno com
 documento deve ter um adaptador de persistência explícito:
 
 - `legacy_2d` e `legacy_3d` leem e gravam `INFO_PHYSICS`;
-- `rig` lê e grava `PHYSICS_RIG` no editor esquelético ou no futuro editor articulado;
+- rig de bones e sockets lê e grava `PHYSICS_RIG` no editor esquelético;
+- rig de partes articuladas lê e grava `PHYSICS_RIG` no Physics Editor;
+- sprites articulados também gravam `PHYSICS_RIG` no próprio `.spt`, separado de `INFO_PHYSICS`;
 - a conversão entre os dois não ocorre automaticamente ao abrir um asset;
 - uma conversão futura, se necessária, deve ser uma ação explícita de importação, com confirmação e
   validação das perdas semânticas.
@@ -277,9 +279,25 @@ Deve ser o editor principal para colliders de bones, pois já possui skeleton, s
 - alternar entre visualização da mesh, bounds e colliders;
 - salvar e desfazer a definição do rig de forma transacional.
 
+Este worktree não edita colliders ligados a partes articuladas. A opção `Target type` fica limitada
+a `Bone` e `Socket`. Durante o desenvolvimento, um asset que contenha `part` não é tratado como
+compatível pelo editor esquelético; ele deve ser recriado no Physics Editor, sem migração implícita.
+
 ### 7.3 Editor articulado
 
-Deve oferecer a mesma ideia usando `partId`, subset e pivot como referências. A UI pode compartilhar o modelo e a visualização, mas não deve presumir que bone e parte articulada tenham a mesma semântica.
+O Physics Editor deve oferecer um worktree próprio para partes articuladas, usando `partId`, subset
+e pivot como referências. A UI pode compartilhar o modelo, o catálogo de alvos e a visualização com
+o editor esquelético, mas não deve presumir que bone e parte articulada tenham a mesma semântica.
+
+O mesmo editor deve oferecer uma variante para sprites articulados. Nesse caso, a viewport é 2D,
+as partes continuam sendo os alvos de `PHYSICS_RIG` e `INFO_PHYSICS` permanece reservado para a
+física legada sem vínculo. A edição de partes, pivôs e animações continua no `Sprite Maker
+(Articulated)`; o Physics Editor apenas cria e modifica os colliders vinculados às partes.
+
+O runtime nativo de Box2D precisa aceitar tanto meshes quanto sprites articulados antes da
+validação final desse fluxo. O caminho atual de `world:attachRigPhysics` já resolve partes de
+meshes, mas ainda restringe o owner nativo a `MESH`; o adaptador para `SPRITE` é uma pendência
+específica e não deve ser simulada como física legada.
 
 ### 7.4 Política de recálculo no salvamento
 
@@ -313,10 +331,10 @@ Depois de validar o modelo no editor, a persistência final será uma seção de
 
 O formato deve guardar definições autorais e IDs estáveis, nunca identificadores de corpos do Box2D/Bullet.
 
-`PHYSICS_RIG` fica embutido no próprio MSH, para que mesh, skeleton, partes, sockets e colliders
-sejam distribuídos como um único asset. O editor não cria, lê ou migra arquivos auxiliares
-`.msh.rigphysics.lua`; meshes sem a seção começam com um rig vazio e devem ser salvas novamente
-para receber a seção.
+`PHYSICS_RIG` fica embutido no próprio asset fonte (`.msh` ou `.spt`), para que mesh, skeleton,
+partes, sockets e colliders sejam distribuídos como um único asset. O editor não cria, lê ou migra
+arquivos auxiliares `.msh.rigphysics.lua`; assets sem a seção começam com um rig vazio e devem ser
+salvos novamente para receber a seção.
 
 O round-trip final precisa criar, salvar, fechar, reabrir e comparar a seção `PHYSICS_RIG`. O fluxo
 FBX/Blender não embute essa seção: o importador pode preservar nomes e hierarquia, mas IDs numéricos
@@ -447,6 +465,10 @@ real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de inte
       `front/left/right/back` e a rotação Z explícita sem aplicação duplicada;
 - [x] validar a criação de objetos temporários e o arraste por mouse joint no mesmo mundo Box2D;
 - [x] validar `bone`, `part` e `socket` com fixtures locais pelo simulador nativo, sem alterar o TitanWork; o socket foi confirmado visualmente nos editores e no caminho `world:attachRigPhysics`;
+- [x] remover `part` da autoria do Rig Physics no editor esquelético; assets com esse alvo devem ser recriados no Physics Editor durante o desenvolvimento;
+- [ ] adicionar no Physics Editor a autoria de `PHYSICS_RIG` para partes de meshes articuladas;
+- [ ] adicionar no Physics Editor a autoria de `PHYSICS_RIG` para partes de sprites articulados;
+- [ ] estender `world:attachRigPhysics` para aceitar `SPRITE` articulado;
 - [ ] migrar o botão `Start rig simulation` do Physics Editor para `world:attachRigPhysics`, mantendo o desenho dos colliders em uma camada exclusiva do editor;
 - [ ] validar troca de clips esqueléticos com bones e sockets durante `attachRigPhysics`, preservando a identidade e a transformação de cada collider;
 - [ ] validar animação articulada com alvos `part` durante `attachRigPhysics`, antes de considerar concluída a cobertura de troca de animações;

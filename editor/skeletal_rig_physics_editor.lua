@@ -30,12 +30,12 @@ local model = require 'rig_physics_model'
 
 local SHAPES = {'cube', 'sphere', 'capsule', 'cylinder'}
 local MOTION_MODES = {'follow_pose', 'kinematic', 'dynamic'}
-local TARGET_KINDS = {'bone', 'part', 'socket'}
+local TARGET_KINDS = {'bone', 'socket'}
 
 local function targetList(targets, kind)
     if targets and targets.bones then
-        local key=kind=='bone' and 'bones' or kind=='part' and 'parts' or 'sockets'
-        return targets[key] or {}
+        local key=kind=='bone' and 'bones' or kind=='socket' and 'sockets' or nil
+        return key and targets[key] or {}
     end
     return kind == 'bone' and (targets or {}) or {}
 end
@@ -153,8 +153,7 @@ end
 
 local function syncDraft(authoring, targets)
     local signature = tostring(authoring.selectedId or '<new>') .. ':' ..
-        tostring(#targetList(targets,'bone')) .. ':' .. tostring(#targetList(targets,'part')) .. ':' ..
-        tostring(#targetList(targets,'socket'))
+        tostring(#targetList(targets,'bone')) .. ':' .. tostring(#targetList(targets,'socket'))
     if authoring.draftSignature ~= signature then
         authoring.draft = draftFor(authoring, targets)
         authoring.draftSignature = signature
@@ -290,8 +289,8 @@ end
 
 function M.draw(authoring, targets, imgui, lang, callbacks)
     if not authoring or not authoring.data then return end
-    targets = targets or {bones={},parts={},sockets={}}
-    local totalTargets=#targetList(targets,'bone')+#targetList(targets,'part')+#targetList(targets,'socket')
+    targets = targets or {bones={},sockets={}}
+    local totalTargets=#targetList(targets,'bone')+#targetList(targets,'socket')
     imgui.TextWrapped(lang.L('swl_rig_physics_help'))
     imgui.TextDisabled(lang.L('swl_rig_physics_viewport_hint'))
     local useAuthoringPose=imgui.Checkbox(lang.L('swl_rig_physics_use_pose')..
@@ -340,8 +339,7 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     end
 
     local draft = authoring.draft
-    local kindNames = {lang.L('swl_rig_physics_target_bone'),lang.L('swl_rig_physics_target_part'),
-        lang.L('swl_rig_physics_target_socket')}
+    local kindNames = {lang.L('swl_rig_physics_target_bone'),lang.L('swl_rig_physics_target_socket')}
     imgui.PushItemWidth(280)
     local kindChanged, kindIndex = imgui.Combo(lang.L('swl_rig_physics_target_kind') ..
         '##rigPhysicsTargetKind',optionIndex(TARGET_KINDS,draft.targetKind),kindNames,-1)

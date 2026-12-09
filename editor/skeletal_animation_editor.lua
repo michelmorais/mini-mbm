@@ -341,6 +341,13 @@ end
 -- ceiling, and keeping these named callbacks avoids adding top-level locals.
 function swlRigPhysicsFromMesh(raw)
     if type(raw) ~= 'table' then return nil, 'embedded physics rig is not a table' end
+    for _, collider in ipairs(raw.colliders or {}) do
+        local target = collider.target or {}
+        local targetEnd = collider.targetEnd
+        if target.kind == 'part' or (targetEnd and targetEnd.kind == 'part') then
+            return nil, 'rig_physics_part_requires_physics_editor'
+        end
+    end
     local data = tRigPhysics.new()
     data.colliders = tRigPhysics.copy(raw.colliders or {})
     local nextId = 1
