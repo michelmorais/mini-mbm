@@ -1274,6 +1274,12 @@ function rigSimulationDefinition(requestedAngleY)
     local effectiveProjection = nil
     for _,definition in ipairs(rig.colliders) do
         if definition.enabled ~= false then
+            if bSpriteBackedObject and definition.target and definition.target.kind ~= 'part' then
+                return nil,nil,'rig_simulation_sprite_target_unsupported'
+            end
+            if bSpriteBackedObject and definition.targetEnd and definition.targetEnd.kind ~= 'part' then
+                return nil,nil,'rig_simulation_sprite_target_unsupported'
+            end
             if definition.target and definition.target.kind == 'bone' then
                 local metadata = tRigPhysicsBoneMetadata and
                     tRigPhysicsBoneMetadata[tostring(definition.target.id)] or nil
@@ -1424,6 +1430,8 @@ function startRigPhysicsSimulation()
             end
         elseif rigError == 'rig_simulation_projection_validator_unavailable' then
             message = tLang.L('rig_simulation_projection_validator_unavailable')
+        elseif rigError == 'rig_simulation_sprite_target_unsupported' then
+            message = tLang.L('rig_simulation_sprite_target_unsupported')
         else
             message = tLang.L('rig_simulation_no_projected_colliders')
         end

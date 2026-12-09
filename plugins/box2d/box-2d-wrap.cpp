@@ -251,18 +251,25 @@ namespace mbm
                                  const util::PHYSICS_RIG_COLLIDER_V11 &definition,
                                  VEC3 &start, VEC3 &finish,
                                  VEC3 *unprojectedStart = nullptr,
-                                 VEC3 *unprojectedFinish = nullptr) noexcept
+                                 VEC3 *unprojectedFinish = nullptr,
+                                 const util::PHYSICS_RIG_TARGET_V11 **failedTarget = nullptr) noexcept
         {
             RIG_POINT startTarget;
             if (!resolveRigTarget(instance.owner, definition.target, startTarget))
+            {
+                if (failedTarget) *failedTarget = &definition.target;
                 return false;
+            }
             VEC3 localStart = startTarget.position;
             VEC3 localFinish = localStart;
             if (definition.hasTargetEnd)
             {
                 RIG_POINT endTarget;
                 if (!resolveRigTarget(instance.owner, definition.targetEnd, endTarget))
+                {
+                    if (failedTarget) *failedTarget = &definition.targetEnd;
                     return false;
+                }
                 localFinish = endTarget.position;
             }
             else if (definition.target.hasTailOffset)
@@ -632,11 +639,20 @@ namespace mbm
             VEC3 finish;
             VEC3 unprojectedStart;
             VEC3 unprojectedFinish;
+            const util::PHYSICS_RIG_TARGET_V11 *failedTarget = nullptr;
             if (!resolveRigEndpoints(*instance, definition, start, finish,
-                                     &unprojectedStart, &unprojectedFinish))
+                                     &unprojectedStart, &unprojectedFinish, &failedTarget))
             {
                 this->destroyRigPhysics(instance);
-                return rigError(errorOut, errorOutLen, "could not resolve a PHYSICS_RIG target");
+                char message[256] = {};
+                const auto *target = failedTarget ? failedTarget : &definition.target;
+                std::snprintf(message, sizeof(message),
+                              "could not resolve PHYSICS_RIG target for collider '%s' "
+                              "(kind=%u id=%llu%s)", definition.id.c_str(),
+                              static_cast<unsigned>(target->kind),
+                              static_cast<unsigned long long>(target->id),
+                              target == &definition.targetEnd ? "; targetEnd" : "");
+                return rigError(errorOut, errorOutLen, message);
             }
             const b2BodyType bodyType = rigBodyType(definition);
             auto *collider = new RIG_PHYSICS_COLLIDER(owner, definition, bodyType);
