@@ -221,7 +221,7 @@ function M.newState()
     return {data=model.new(), selectedId=nil, draft=nil, draftSignature=nil,
         meshPath=nil, dirty=false, undo={}, redo={}, viewportBoneIndex=1,
         viewportEndpoint='start', visuals={}, visualsDirty=false, alwaysOnTop=true,
-        useAuthoringPose=false}
+        highlightTarget=true, useAuthoringPose=false}
 end
 
 function M.reset(authoring, data, meshPath)
@@ -239,6 +239,7 @@ function M.reset(authoring, data, meshPath)
     authoring.visuals = {}
     authoring.visualsDirty = false
     authoring.alwaysOnTop = true
+    authoring.highlightTarget = true
     authoring.liveEdit = nil
     authoring.useAuthoringPose = false
 end
@@ -302,6 +303,9 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     local viewportHintKey=callbacks.viewportHintKey or 'swl_rig_physics_viewport_hint'
     local storageKey=callbacks.storageKey or 'swl_rig_physics_storage'
     local requiresTargetKey=callbacks.requiresTargetKey or 'swl_rig_physics_requires_skeleton'
+    local targetLabelKey=callbacks.targetLabelKey or 'swl_rig_physics_target'
+    local targetEndLabelKey=callbacks.targetEndLabelKey or 'swl_rig_physics_target_end'
+    local comboWidth=callbacks.comboWidth or 168
     imgui.TextWrapped(lang.L(helpKey))
     imgui.TextDisabled(lang.L(viewportHintKey))
     local useAuthoringPose=imgui.Checkbox(lang.L('swl_rig_physics_use_pose')..
@@ -315,6 +319,12 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     imgui.TextDisabled(lang.L(storageKey))
     authoring.alwaysOnTop = imgui.Checkbox(lang.L('swl_rig_physics_always_on_top') ..
         '##rigPhysicsAlwaysOnTop', authoring.alwaysOnTop)
+    local previousHighlightTarget = authoring.highlightTarget
+    authoring.highlightTarget = imgui.Checkbox(lang.L('swl_rig_physics_highlight_target') ..
+        '##rigPhysicsHighlightTarget', authoring.highlightTarget)
+    if previousHighlightTarget ~= authoring.highlightTarget and callbacks.highlightChanged then
+        callbacks.highlightChanged(authoring.highlightTarget)
+    end
     if totalTargets == 0 then
         imgui.TextWrapped(lang.L(requiresTargetKey))
         return
@@ -326,7 +336,7 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         entries[#entries + 1] = collider.id .. ' - ' .. collider.shape
     end
     local current = selectedIndex(authoring) + 1
-    imgui.PushItemWidth(280)
+    imgui.PushItemWidth(comboWidth)
     local changed, selected = imgui.Combo(lang.L('swl_rig_physics_select') .. '##rigPhysicsSelect',
         current, entries, -1)
     imgui.PopItemWidth()
@@ -354,7 +364,7 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     for _, kind in ipairs(allowedTargetKinds) do
         kindNames[#kindNames + 1] = lang.L('swl_rig_physics_target_' .. kind)
     end
-    imgui.PushItemWidth(280)
+    imgui.PushItemWidth(comboWidth)
     local kindChanged, kindIndex = imgui.Combo(lang.L('swl_rig_physics_target_kind') ..
         '##rigPhysicsTargetKind',optionIndex(allowedTargetKinds,draft.targetKind),kindNames,-1)
     imgui.PopItemWidth()
@@ -370,8 +380,8 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     local targetOptionsList=targetList(targets,draft.targetKind)
     local targetOptions = {}
     for _, target in ipairs(targetOptionsList) do targetOptions[#targetOptions + 1] = targetLabel(target) end
-    imgui.PushItemWidth(280)
-    local targetChanged, target = imgui.Combo(lang.L('swl_rig_physics_target') .. '##rigPhysicsTarget',
+    imgui.PushItemWidth(comboWidth)
+    local targetChanged, target = imgui.Combo(lang.L(targetLabelKey) .. '##rigPhysicsTarget',
         math.max(1, math.min(draft.targetIndex, #targetOptions)), targetOptions, -1)
     imgui.PopItemWidth()
     if targetChanged and targetOptionsList[target] then
@@ -383,6 +393,9 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         suggestDimensions(draft, targets)
         applyLiveDefinition(authoring,targets,callbacks)
         finishLiveEdit(authoring,callbacks)
+        if callbacks.targetChanged then
+            callbacks.targetChanged(draft.targetKind,target,targetOptionsList[target])
+        end
     end
     local useEnd = imgui.Checkbox(lang.L('swl_rig_physics_use_end') .. '##rigPhysicsUseEnd', draft.useEnd)
     if useEnd ~= draft.useEnd then
@@ -393,8 +406,8 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         finishLiveEdit(authoring,callbacks)
     end
     if draft.useEnd then
-        imgui.PushItemWidth(280)
-        local endChanged, targetEnd = imgui.Combo(lang.L('swl_rig_physics_target_end') .. '##rigPhysicsTargetEnd',
+        imgui.PushItemWidth(comboWidth)
+        local endChanged, targetEnd = imgui.Combo(lang.L(targetEndLabelKey) .. '##rigPhysicsTargetEnd',
             math.max(1, math.min(draft.targetEndIndex > 0 and draft.targetEndIndex or draft.targetIndex, #targetOptions)),
             targetOptions, -1)
         imgui.PopItemWidth()
@@ -411,7 +424,7 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     end
 
     local shapeNames = shapeOptions(lang)
-    imgui.PushItemWidth(280)
+    imgui.PushItemWidth(comboWidth)
     local shapeChanged, shape = imgui.Combo(lang.L('swl_rig_physics_shape') .. '##rigPhysicsShape',
         optionIndex(SHAPES, draft.shape), shapeNames, -1)
     imgui.PopItemWidth()
@@ -472,14 +485,13 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         local finished=imgui.IsItemDeactivatedAfterEdit()
         if changed then draft.offset[field]=value; offsetChanged=true end
         offsetFinished=offsetFinished or finished
-        if field~='z' then imgui.SameLine() end
     end
     imgui.PopItemWidth()
     if offsetChanged then applyLiveDefinition(authoring,targets,callbacks) end
     if offsetFinished then finishLiveEdit(authoring,callbacks) end
 
     local motionNames = motionOptions(lang)
-    imgui.PushItemWidth(280)
+    imgui.PushItemWidth(comboWidth)
     local motionChanged, motion = imgui.Combo(lang.L('swl_rig_physics_motion') .. '##rigPhysicsMotion',
         optionIndex(MOTION_MODES, draft.motion), motionNames, -1)
     imgui.PopItemWidth()

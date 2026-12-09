@@ -1503,7 +1503,8 @@ function applyWorkspaceVisibility()
         elseif removalPreviewBone and (name==removalPreviewBone.name or
                 name==removalPreviewBone.name..'::tail') then
             object:setColor(0.2,1,0.25,1)
-        elseif selectedBindBone and name==selectedBindBone.name then
+        elseif selectedBindBone and state.rigPhysics.highlightTarget ~= false and
+                name==selectedBindBone.name then
             object:setColor(0.1,0.85,1,1)
         elseif state.workspace=='runtime' then
             object:setColor(runtimeMaskColor(runtimeMaskByName[name]))
@@ -1518,7 +1519,8 @@ function applyWorkspaceVisibility()
             object:setColor(0.1,0.85,1,1)
         elseif removalPreviewBone and boneId==removalPreviewBone.boneId then
             object:setColor(0.2,1,0.25,1)
-        elseif selectedBindBone and boneId==selectedBindBone.boneId then
+        elseif selectedBindBone and state.rigPhysics.highlightTarget ~= false and
+                boneId==selectedBindBone.boneId then
             object:setColor(0.1,0.85,1,1)
         elseif state.workspace=='runtime' then
             local bone=nil
@@ -11809,6 +11811,9 @@ local function showPanel()
                     mutate=swlMutateRigPhysics,
                     poseChanged=function()
                         rebuildSkeletonVisuals()
+                        applyWorkspaceVisibility()
+                    end,
+                    highlightChanged=function()
                         applyWorkspaceVisibility()
                     end,
                     commitLive=function(liveEdit)

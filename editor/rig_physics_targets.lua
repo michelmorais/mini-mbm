@@ -105,7 +105,7 @@ local function partTarget(meshD, index)
     return {kind='part',id=partId,label=(name and name~='' and name or 'part_'..tostring(partId)),
         name=name,frame=frame,subset=subset,parentId=parentId,pivot=head,head=head,tail=tail,
         radius=radius,length=length,size={x=sizeX,y=sizeY,z=sizeZ},
-        rotation={x=qx or 0,y=qy or 0,z=qz or 0,w=qw or 1}}
+        rotation={x=qx or 0,y=qy or 0,z=qz or 0,w=qw or 1},bounds=bounds}
 end
 
 local function socketTarget(socket, bonesByName)

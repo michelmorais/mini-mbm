@@ -46,6 +46,136 @@ function dpCall(fn,...)
     return table.unpack(result,1,result.n)
 end
 
+local articulatedPartHighlightGeneration = 0
+
+local function destroyArticulatedMeshPartHighlight()
+    if tRigPhysicsArticulatedPartHighlight then
+        pcall(function() tRigPhysicsArticulatedPartHighlight:destroy() end)
+        tRigPhysicsArticulatedPartHighlight = nil
+    end
+    tRigPhysicsArticulatedPartHighlightId = nil
+end
+
+local function rotateArticulatedHighlightPoint(point, rotation)
+    local x,y,z = point.x,point.y,point.z
+    local qx,qy,qz,qw = rotation.x or 0,rotation.y or 0,rotation.z or 0,rotation.w or 1
+    local tx = 2 * (qy*z - qz*y)
+    local ty = 2 * (qz*x - qx*z)
+    local tz = 2 * (qx*y - qy*x)
+    return {
+        x=x + qw*tx + (qy*tz - qz*ty),
+        y=y + qw*ty + (qz*tx - qx*tz),
+        z=z + qw*tz + (qx*ty - qy*tx),
+    }
+end
+
+local function articulatedPartHighlightVertices(target, targets)
+    local bounds = target and target.bounds or nil
+    if not bounds then
+        local size = target and target.size or {x=1,y=1,z=1}
+        bounds = {
+            minX=-(size.x or 1)*0.5,maxX=(size.x or 1)*0.5,
+            minY=-(size.y or 1)*0.5,maxY=(size.y or 1)*0.5,
+            minZ=-(size.z or 1)*0.5,maxZ=(size.z or 1)*0.5,
+        }
+    end
+    local localCorners = {
+        {x=bounds.minX,y=bounds.minY,z=bounds.maxZ},
+        {x=bounds.minX,y=bounds.maxY,z=bounds.maxZ},
+        {x=bounds.maxX,y=bounds.maxY,z=bounds.maxZ},
+        {x=bounds.maxX,y=bounds.minY,z=bounds.maxZ},
+        {x=bounds.minX,y=bounds.minY,z=bounds.minZ},
+        {x=bounds.minX,y=bounds.maxY,z=bounds.minZ},
+        {x=bounds.maxX,y=bounds.maxY,z=bounds.minZ},
+        {x=bounds.maxX,y=bounds.minY,z=bounds.minZ},
+    }
+    local function transformPoint(point, current, visited)
+        if not current then return point end
+        visited = visited or {}
+        if visited[current.id] then return point end
+        visited[current.id] = true
+        local pivot = current.pivot or {x=0,y=0,z=0}
+        local rotation = current.rotation or {x=0,y=0,z=0,w=1}
+        local relative = {
+            x=point.x-(pivot.x or 0), y=point.y-(pivot.y or 0),
+            z=point.z-(pivot.z or 0),
+        }
+        local rotated = rotateArticulatedHighlightPoint(relative,rotation)
+        local transformed = {
+            x=rotated.x+(pivot.x or 0), y=rotated.y+(pivot.y or 0),
+            z=rotated.z+(pivot.z or 0),
+        }
+        if current.parentId and current.parentId ~= 0 and targets and targets.parts then
+            for _, parent in ipairs(targets.parts) do
+                if parent.id == current.parentId then
+                    return transformPoint(transformed,parent,visited)
+                end
+            end
+        end
+        return transformed
+    end
+    local corners = {}
+    for index, point in ipairs(localCorners) do
+        corners[index] = transformPoint(point,target)
+    end
+    local faces = {
+        {1,2,3},{1,3,4},{8,7,6},{8,6,5},
+        {5,6,2},{5,2,1},{4,3,7},{4,7,8},
+        {2,6,7},{2,7,3},{5,1,4},{5,4,8},
+    }
+    local vertices = {}
+    for _, face in ipairs(faces) do
+        for _, index in ipairs(face) do
+            local point = corners[index]
+            vertices[#vertices+1] = point.x
+            vertices[#vertices+1] = point.y
+            vertices[#vertices+1] = point.z
+        end
+        for index = #face,1,-1 do
+            local point = corners[face[index]]
+            vertices[#vertices+1] = point.x
+            vertices[#vertices+1] = point.y
+            vertices[#vertices+1] = point.z
+        end
+    end
+    return vertices
+end
+
+local function updateArticulatedMeshPartHighlight(targets)
+    local authoring = tRigPhysicsAuthoring
+    local draft = authoring and authoring.draft
+    if not authoring or authoring.highlightTarget == false then
+        destroyArticulatedMeshPartHighlight()
+        return
+    end
+    local target = draft and draft.targetKind == 'part' and targets and targets.parts and
+        targets.parts[draft.targetIndex] or nil
+    if not target then
+        destroyArticulatedMeshPartHighlight()
+        return
+    end
+    if tRigPhysicsArticulatedPartHighlightId == target.id and tRigPhysicsArticulatedPartHighlight then
+        tRigPhysicsArticulatedPartHighlight.visible = true
+        return
+    end
+    destroyArticulatedMeshPartHighlight()
+    articulatedPartHighlightGeneration = articulatedPartHighlightGeneration + 1
+    local object = shape:new('3d',0,0,0)
+    local name = 'rig_physics_articulated_part_highlight_' .. articulatedPartHighlightGeneration
+    if not object:create(articulatedPartHighlightVertices(target,targets),nil,name) then
+        pcall(function() object:destroy() end)
+        return
+    end
+    object:setPos(0,0,0)
+    object:setColor(1,0.55,0.05,0.28)
+    object.alwaysRender = true
+    object.alwaysOnTop = true
+    object.alwaysOnTopPriority = 3
+    object.visible = true
+    tRigPhysicsArticulatedPartHighlight = object
+    tRigPhysicsArticulatedPartHighlightId = target.id
+end
+
 function ensureRigPhysicsModulePath()
     local source = debug.getinfo(1, 'S').source or ''
     if source:sub(1, 1) ~= '@' then return nil end
@@ -189,6 +319,9 @@ function setPhysicsEditorWorktree(key)
     if tRigPhysicsAuthoring then
         tRigPhysicsEditor.setVisualVisibility(tRigPhysicsAuthoring,false)
     end
+    if key ~= 'rig_physics_articulated_mesh' then
+        destroyArticulatedMeshPartHighlight()
+    end
     setPhysicsEditorReferenceMarkersVisible(false)
     if tRenderBoundsVisual then tRenderBoundsVisual.visible = false end
     for _,handle in ipairs(tRenderBoundsHandles or {}) do handle.visible = false end
@@ -303,6 +436,8 @@ function onInitScene()
     tRigPhysicsLoadError = nil
     tRigPhysicsBoneMetadata = {}
     tRigPhysicsAuthoring = tRigPhysicsEditor.newState()
+    tRigPhysicsArticulatedPartHighlight = nil
+    tRigPhysicsArticulatedPartHighlightId = nil
     tRigPhysicsTargetMeshDebug = nil
     tRigPhysicsTargetCatalog = nil
     tRigPhysicsRuntime   = nil
@@ -3420,6 +3555,7 @@ end
 function onLoadMesh()
     local file_name = mbm.openFile(sLastEditorFileName,'*.spt','*.msh')
     if file_name then
+        destroyArticulatedMeshPartHighlight()
         stopPhysicsSimulation()
         if tRigPhysicsAuthoring then
             tRigPhysicsEditor.destroyVisuals(tRigPhysicsAuthoring)
@@ -3890,6 +4026,8 @@ function showArticulatedMeshRigPhysicsWorktree()
         viewportHintKey='physics_rig_articulated_hint',
         storageKey='physics_rig_articulated_storage',
         requiresTargetKey='physics_rig_articulated_requires_part',
+        targetLabelKey='physics_rig_articulated_subset',
+        targetEndLabelKey='physics_rig_articulated_subset_end',
         mutate=mutateArticulatedRigPhysics,
         commitLive=commitArticulatedRigPhysicsLiveEdit,
         undo=undoArticulatedRigPhysics,
@@ -3898,6 +4036,7 @@ function showArticulatedMeshRigPhysicsWorktree()
         canRedo=#tRigPhysicsAuthoring.redo > 0,
     })
     tRigPhysicsEditor.setVisualVisibility(tRigPhysicsAuthoring,true)
+    updateArticulatedMeshPartHighlight(targets)
     tImGui.Separator()
     if tImGui.Button(tLang.L('physics_rig_save') .. '##articulatedRigPhysicsSave') then
         saveRigPhysicsDefinition()
@@ -4172,7 +4311,7 @@ function showEditPhysics()
         tPhysicsOptions.iIndexPrimitiveType = 1
     end
 
-    local width = 250
+    local width = 320
     local x_pos, y_pos = 0, 0
     local fixedWorktreeItemWidth = 160
     local tSizeBtn   = {x=width - 20,y=0} -- size button
