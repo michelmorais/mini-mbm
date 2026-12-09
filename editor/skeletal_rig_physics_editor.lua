@@ -18,10 +18,10 @@
 |                                                                                                                        |
 |------------------------------------------------------------------------------------------------------------------------|
 
-   Skeletal rig physics authoring worktree.
+   Rig physics authoring controls shared by the skeletal and Physics editors.
 
-   This milestone edits backend-neutral collider definitions and leaves runtime bodies and
-   viewport geometry for later milestones.
+   The caller selects the allowed target kinds; the module edits backend-neutral collider
+   definitions and leaves runtime bodies to the selected editor or physics plugin.
 
 ]]--
 
@@ -30,11 +30,12 @@ local model = require 'rig_physics_model'
 
 local SHAPES = {'cube', 'sphere', 'capsule', 'cylinder'}
 local MOTION_MODES = {'follow_pose', 'kinematic', 'dynamic'}
-local TARGET_KINDS = {'bone', 'socket'}
+local DEFAULT_TARGET_KINDS = {'bone', 'socket'}
 
 local function targetList(targets, kind)
     if targets and targets.bones then
-        local key=kind=='bone' and 'bones' or kind=='socket' and 'sockets' or nil
+        local key=kind=='bone' and 'bones' or kind=='part' and 'parts' or
+            kind=='socket' and 'sockets' or nil
         return key and targets[key] or {}
     end
     return kind == 'bone' and (targets or {}) or {}
@@ -52,8 +53,8 @@ local function targetIndexById(targets, kind, id)
     return nil
 end
 
-local function defaultDraft()
-    return {targetKind='bone', targetIndex=1, targetEndIndex=0, useEnd=false, shape='capsule',
+local function defaultDraft(targetKind)
+    return {targetKind=targetKind or 'bone', targetIndex=1, targetEndIndex=0, useEnd=false, shape='capsule',
         dimensions={radius=0.1, length=1, x=1, y=1, z=1},
         motion='follow_pose', authority='pose', bodyType='kinematic', sensor=true, autoSize=true, suggestedRadius=0.1,
         suggestedLength=1, offset={x=0,y=0,z=0}, base=nil, id=nil}
@@ -139,23 +140,26 @@ local function suggestDimensions(draft, targets)
     end
 end
 
-local function draftFor(authoring, targets)
+local function draftFor(authoring, targets, allowedTargetKinds)
     local index = selectedIndex(authoring)
     if index > 0 then
         local draft = draftFromCollider(authoring.data.colliders[index], targets)
         return draft
     end
-    local draft = defaultDraft()
-    draft.targetEndIndex = #targetList(targets,'bone') > 1 and 2 or 0
+    local targetKind = allowedTargetKinds[1] or 'bone'
+    local draft = defaultDraft(targetKind)
+    draft.targetEndIndex = targetKind == 'bone' and #targetList(targets,'bone') > 1 and 2 or 0
     draft.useEnd = false
     return draft
 end
 
-local function syncDraft(authoring, targets)
+local function syncDraft(authoring, targets, allowedTargetKinds)
     local signature = tostring(authoring.selectedId or '<new>') .. ':' ..
-        tostring(#targetList(targets,'bone')) .. ':' .. tostring(#targetList(targets,'socket'))
+        table.concat(allowedTargetKinds, ',') .. ':' ..
+        tostring(#targetList(targets,'bone')) .. ':' .. tostring(#targetList(targets,'part')) .. ':' ..
+        tostring(#targetList(targets,'socket'))
     if authoring.draftSignature ~= signature then
-        authoring.draft = draftFor(authoring, targets)
+        authoring.draft = draftFor(authoring, targets, allowedTargetKinds)
         authoring.draftSignature = signature
         suggestDimensions(authoring.draft, targets)
     end
@@ -289,10 +293,17 @@ end
 
 function M.draw(authoring, targets, imgui, lang, callbacks)
     if not authoring or not authoring.data then return end
-    targets = targets or {bones={},sockets={}}
-    local totalTargets=#targetList(targets,'bone')+#targetList(targets,'socket')
-    imgui.TextWrapped(lang.L('swl_rig_physics_help'))
-    imgui.TextDisabled(lang.L('swl_rig_physics_viewport_hint'))
+    callbacks = callbacks or {}
+    targets = targets or {bones={},parts={},sockets={}}
+    local allowedTargetKinds = callbacks.targetKinds or DEFAULT_TARGET_KINDS
+    local totalTargets=0
+    for _, kind in ipairs(allowedTargetKinds) do totalTargets=totalTargets+#targetList(targets,kind) end
+    local helpKey=callbacks.helpKey or 'swl_rig_physics_help'
+    local viewportHintKey=callbacks.viewportHintKey or 'swl_rig_physics_viewport_hint'
+    local storageKey=callbacks.storageKey or 'swl_rig_physics_storage'
+    local requiresTargetKey=callbacks.requiresTargetKey or 'swl_rig_physics_requires_skeleton'
+    imgui.TextWrapped(lang.L(helpKey))
+    imgui.TextDisabled(lang.L(viewportHintKey))
     local useAuthoringPose=imgui.Checkbox(lang.L('swl_rig_physics_use_pose')..
         '##rigPhysicsUsePose',authoring.useAuthoringPose)
     if useAuthoringPose~=authoring.useAuthoringPose then
@@ -301,15 +312,15 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         if callbacks and callbacks.poseChanged then callbacks.poseChanged() end
     end
     imgui.TextDisabled(lang.L('swl_rig_physics_mapping_xy'))
-    imgui.TextDisabled(lang.L('swl_rig_physics_storage'))
+    imgui.TextDisabled(lang.L(storageKey))
     authoring.alwaysOnTop = imgui.Checkbox(lang.L('swl_rig_physics_always_on_top') ..
         '##rigPhysicsAlwaysOnTop', authoring.alwaysOnTop)
     if totalTargets == 0 then
-        imgui.TextWrapped(lang.L('swl_rig_physics_requires_skeleton'))
+        imgui.TextWrapped(lang.L(requiresTargetKey))
         return
     end
 
-    syncDraft(authoring, targets)
+    syncDraft(authoring, targets, allowedTargetKinds)
     local entries = {lang.L('swl_rig_physics_new')}
     for _, collider in ipairs(authoring.data.colliders) do
         entries[#entries + 1] = collider.id .. ' - ' .. collider.shape
@@ -325,7 +336,7 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         local collider=colliderIndex and authoring.data.colliders[colliderIndex] or nil
         authoring.selectedId = selected == 1 and nil or collider and collider.id or nil
         authoring.draftSignature = nil
-        syncDraft(authoring, targets)
+        syncDraft(authoring, targets, allowedTargetKinds)
         authoring.viewportBoneIndex = authoring.draft.targetIndex
         authoring.viewportEndpoint = 'start'
     end
@@ -333,20 +344,23 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         finishLiveEdit(authoring, callbacks)
         authoring.selectedId = nil
         authoring.draftSignature = nil
-        syncDraft(authoring, targets)
+        syncDraft(authoring, targets, allowedTargetKinds)
         authoring.viewportBoneIndex = authoring.draft.targetIndex
         authoring.viewportEndpoint = 'start'
     end
 
     local draft = authoring.draft
-    local kindNames = {lang.L('swl_rig_physics_target_bone'),lang.L('swl_rig_physics_target_socket')}
+    local kindNames = {}
+    for _, kind in ipairs(allowedTargetKinds) do
+        kindNames[#kindNames + 1] = lang.L('swl_rig_physics_target_' .. kind)
+    end
     imgui.PushItemWidth(280)
     local kindChanged, kindIndex = imgui.Combo(lang.L('swl_rig_physics_target_kind') ..
-        '##rigPhysicsTargetKind',optionIndex(TARGET_KINDS,draft.targetKind),kindNames,-1)
+        '##rigPhysicsTargetKind',optionIndex(allowedTargetKinds,draft.targetKind),kindNames,-1)
     imgui.PopItemWidth()
-    if kindChanged and TARGET_KINDS[kindIndex] then
+    if kindChanged and allowedTargetKinds[kindIndex] then
         finishLiveEdit(authoring,callbacks)
-        draft.targetKind=TARGET_KINDS[kindIndex]
+        draft.targetKind=allowedTargetKinds[kindIndex]
         draft.targetIndex=1; draft.targetEndIndex=0; draft.useEnd=false; draft.autoSize=true
         draft.unresolvedTarget=false
         suggestDimensions(draft,targets)

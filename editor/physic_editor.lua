@@ -32,6 +32,8 @@ tImGui        =     require "ImGui"
 tUtil         =     require "editor_utils"
 tConvexPreview =    require "convex_polyhedron_preview"
 tRigPhysicsModel =  require "rig_physics_model"
+tRigPhysicsEditor =  require "skeletal_rig_physics_editor"
+tRigPhysicsTargets = require "rig_physics_targets"
 require "box2d"
 
 -- pcall wrapper used by the editor's protected engine calls. Keep diagnostics visible while
@@ -120,7 +122,9 @@ function physicsEditorRefreshCapabilities()
         render_bounds = hasAsset and (lowerPath:match('%.spt$') ~= nil or lowerPath:match('%.msh$') ~= nil),
         box2d_simulation = hasAsset and isSprite and type(tInfoPhysics) == 'table'
             and #tInfoPhysics > 0,
-        box2d_rig_2_5d = hasAsset and not isSprite and tRigPhysics ~= nil and skeletalCount > 0
+        rig_physics_articulated_mesh = hasAsset and not isSprite and tRigPhysics ~= nil and articulatedCount > 0,
+        box2d_rig_2_5d = hasAsset and not isSprite and tRigPhysics ~= nil and
+            #(tRigPhysics.colliders or {}) > 0 and skeletalCount > 0
             and type(box2d) == 'table' and type(tRigPhysicsRuntimeModule) == 'table',
         bullet3d_simulation = false,
     }
@@ -132,6 +136,7 @@ function physicsEditorWorktreeDefinitions()
         {key='legacy_physics', label=tLang.L('physics_worktree_physics_edit'), capability='legacy_physics', ready=true},
         {key='render_bounds', label=tLang.L('physics_worktree_render_bounds'), capability='render_bounds', ready=true},
         {key='box2d_simulation', label=tLang.L('physics_worktree_box2d_simulation'), capability='box2d_simulation', ready=true},
+        {key='rig_physics_articulated_mesh', label=tLang.L('physics_worktree_rig_physics_articulated_mesh'), capability='rig_physics_articulated_mesh', ready=true},
         {key='box2d_rig_2_5d', label=tLang.L('physics_worktree_box2d_rig_2_5d'), capability='box2d_rig_2_5d', ready=true},
         {key='bullet3d_simulation', label=tLang.L('physics_worktree_bullet3d_simulation'), capability='bullet3d_simulation', ready=false},
     }
@@ -181,6 +186,9 @@ function setPhysicsEditorWorktree(key)
         stopPhysicsSimulation()
     end
     setPhysicsEditorVisualVisibility(false)
+    if tRigPhysicsAuthoring then
+        tRigPhysicsEditor.setVisualVisibility(tRigPhysicsAuthoring,false)
+    end
     setPhysicsEditorReferenceMarkersVisible(false)
     if tRenderBoundsVisual then tRenderBoundsVisual.visible = false end
     for _,handle in ipairs(tRenderBoundsHandles or {}) do handle.visible = false end
@@ -192,6 +200,8 @@ function setPhysicsEditorWorktree(key)
         updateRenderBoundsVisual()
     elseif key == 'box2d_simulation' then
         startBox2dSimulation()
+    elseif key == 'rig_physics_articulated_mesh' then
+        tRigPhysicsEditor.setVisualVisibility(tRigPhysicsAuthoring,true)
     elseif key == 'box2d_rig_2_5d' then
         startRigPhysicsSimulation()
     end
@@ -220,6 +230,8 @@ function showPhysicsEditorWorktreeShell(content)
                     showRenderBoundsWorktree()
                 elseif definition.key == 'box2d_simulation' then
                     showBox2dSimulationWorktree()
+                elseif definition.key == 'rig_physics_articulated_mesh' then
+                    showArticulatedMeshRigPhysicsWorktree()
                 elseif definition.key == 'box2d_rig_2_5d' then
                     showBox2dRig2d5Worktree()
                 else
@@ -290,6 +302,9 @@ function onInitScene()
     tRigPhysics          = nil
     tRigPhysicsLoadError = nil
     tRigPhysicsBoneMetadata = {}
+    tRigPhysicsAuthoring = tRigPhysicsEditor.newState()
+    tRigPhysicsTargetMeshDebug = nil
+    tRigPhysicsTargetCatalog = nil
     tRigPhysicsRuntime   = nil
     tRigSimulationValidationIssues = {}
     tRigSimulation       = nil
@@ -408,12 +423,33 @@ function loadRigPhysicsDefinition(path)
         tRigPhysicsLoadError = rawRig
         return
     end
-    if rawRig == nil then return end
+    if rawRig == nil then
+        tRigPhysics = tRigPhysicsModel.new()
+        return
+    end
     local loaded, loadError = rigPhysicsFromEmbedded(rawRig)
     if loaded then
         tRigPhysics = loaded
     else
         tRigPhysicsLoadError = loadError
+    end
+end
+
+function loadRigPhysicsTargetCatalog(path)
+    tRigPhysicsTargetMeshDebug = nil
+    tRigPhysicsTargetCatalog = nil
+    if not bIs3d or not path or path == '' or not path:lower():match('%.msh$') or
+        not meshDebug or type(meshDebug.new) ~= 'function' then
+        return
+    end
+    local ok, debugMesh = dpCall(function()
+        local value = meshDebug:new()
+        if not value:load(path) then return nil end
+        return value
+    end)
+    if ok and debugMesh then
+        tRigPhysicsTargetMeshDebug = debugMesh
+        tRigPhysicsTargetCatalog = tRigPhysicsTargets.collect(debugMesh,{})
     end
 end
 
@@ -1654,9 +1690,43 @@ function saveRigPhysicsPreviewAs()
     return true
 end
 
+function saveRigPhysicsDefinition()
+    if not bIs3d or not tRigPhysics or not sLastEditorFileName or sLastEditorFileName == '' then
+        return false
+    end
+    local debugMesh = meshDebug:new()
+    if not debugMesh:load(sLastEditorFileName) then
+        tUtil.showMessageWarn(string.format(tLang.L('failed_to_load_edit_fmt'),sLastEditorFileName))
+        return false
+    end
+    local ok, saved = dpCall(function()
+        if #tRigPhysics.colliders == 0 then
+            debugMesh:clearPhysicsRig()
+        else
+            if not debugMesh:setPhysicsRig(tRigPhysics) then return false end
+        end
+        return debugMesh:save(sLastEditorFileName)
+    end)
+    if not ok or not saved then
+        tUtil.showMessageWarn(string.format(tLang.L('failed_to_save_mesh_fmt'),sLastEditorFileName))
+        return false
+    end
+    tRigPhysicsAuthoring.dirty = false
+    tUtil.showMessage(tLang.L('physics_rig_saved_ok'))
+    return true
+end
+
 
 
 function onSaveMesh()
+    local activeWorktree = ensurePhysicsEditorState().activeWorktree
+    if activeWorktree == 'rig_physics_articulated_mesh' then
+        saveRigPhysicsDefinition()
+        return
+    end
+    if tRigPhysicsAuthoring and tRigPhysicsAuthoring.dirty then
+        if not saveRigPhysicsDefinition() then return end
+    end
     if ensurePhysicsEditorState().activeWorktree == 'render_bounds' then
         saveRenderBoundsMesh()
         return
@@ -3351,9 +3421,14 @@ function onLoadMesh()
     local file_name = mbm.openFile(sLastEditorFileName,'*.spt','*.msh')
     if file_name then
         stopPhysicsSimulation()
+        if tRigPhysicsAuthoring then
+            tRigPhysicsEditor.destroyVisuals(tRigPhysicsAuthoring)
+        end
         tRigPhysics = nil
         tRigPhysicsLoadError = nil
         tRigPhysicsBoneMetadata = {}
+        tRigPhysicsTargetMeshDebug = nil
+        tRigPhysicsTargetCatalog = nil
         if tMesh then
             tMesh:destroy()
             tMesh = nil
@@ -3430,6 +3505,11 @@ function onLoadMesh()
                 tUtil.showMessageWarn('Unsupported 3D physics entries were skipped for this 2D sprite.')
             end
             loadRigPhysicsDefinition(file_name)
+            if tRigPhysics then
+                tRigPhysicsEditor.reset(tRigPhysicsAuthoring,tRigPhysics,file_name)
+                tRigPhysicsAuthoring.visualsDirty = true
+                loadRigPhysicsTargetCatalog(file_name)
+            end
             tRigSimulationOptions.selectedColliderIndex = 1
             if tRigPhysics and tRigPhysics.colliders and tRigPhysics.colliders[1] then
                 syncRigSimulationCubeFromCollider(tRigPhysics.colliders[1])
@@ -3735,6 +3815,92 @@ function onLoadMesh()
             bShowEditPhysics = false
             tUtil.showMessageWarn(string.format(tLang.L("failed_to_load_file_fmt"), file_name))
         end
+    end
+end
+
+function mutateArticulatedRigPhysics(descriptionKey, operation)
+    local authoring = tRigPhysicsAuthoring
+    if not authoring or not authoring.data then return false end
+    local before = tRigPhysicsModel.copy(authoring.data)
+    local ok, result = dpCall(operation)
+    if not ok then return false, result end
+    authoring.undo[#authoring.undo + 1] = {data=before,descriptionKey=descriptionKey}
+    authoring.redo = {}
+    authoring.dirty = true
+    authoring.visualsDirty = true
+    return true, result
+end
+
+function commitArticulatedRigPhysicsLiveEdit(liveEdit)
+    local authoring = tRigPhysicsAuthoring
+    if not authoring or not liveEdit then return end
+    authoring.undo[#authoring.undo + 1] = {
+        data=liveEdit.before,descriptionKey=liveEdit.descriptionKey}
+    authoring.redo = {}
+end
+
+function restoreArticulatedRigPhysicsSnapshot(snapshot)
+    if not snapshot or not snapshot.data then return false end
+    tRigPhysicsAuthoring.data = tRigPhysicsModel.copy(snapshot.data)
+    tRigPhysics = tRigPhysicsAuthoring.data
+    tRigPhysicsAuthoring.draftSignature = nil
+    tRigPhysicsAuthoring.dirty = true
+    tRigPhysicsAuthoring.visualsDirty = true
+    return true
+end
+
+function undoArticulatedRigPhysics()
+    local authoring = tRigPhysicsAuthoring
+    local entry = authoring and table.remove(authoring.undo) or nil
+    if not entry then return false end
+    authoring.redo[#authoring.redo + 1] = {
+        data=tRigPhysicsModel.copy(authoring.data),descriptionKey=entry.descriptionKey}
+    restoreArticulatedRigPhysicsSnapshot(entry)
+    return true
+end
+
+function redoArticulatedRigPhysics()
+    local authoring = tRigPhysicsAuthoring
+    local entry = authoring and table.remove(authoring.redo) or nil
+    if not entry then return false end
+    authoring.undo[#authoring.undo + 1] = {
+        data=tRigPhysicsModel.copy(authoring.data),descriptionKey=entry.descriptionKey}
+    restoreArticulatedRigPhysicsSnapshot(entry)
+    return true
+end
+
+function showArticulatedMeshRigPhysicsWorktree()
+    if not tRigPhysics then
+        if tRigPhysicsLoadError then
+            tImGui.TextDisabled(string.format(tLang.L('rig_simulation_rig_failed_fmt'),
+                tostring(tRigPhysicsLoadError)))
+        else
+            tImGui.TextDisabled(tLang.L('physics_rig_articulated_requires_part'))
+        end
+        return
+    end
+    local targets = tRigPhysicsTargetCatalog or {bones={},parts={},sockets={}}
+    if tRigPhysicsAuthoring.visualsDirty then
+        tRigPhysicsEditor.rebuildVisuals(tRigPhysicsAuthoring,targets)
+        tRigPhysicsAuthoring.visualsDirty = false
+    end
+    tRigPhysicsEditor.draw(tRigPhysicsAuthoring,targets,tImGui,tLang,{
+        targetKinds={'part'},
+        helpKey='physics_rig_articulated_help',
+        viewportHintKey='physics_rig_articulated_hint',
+        storageKey='physics_rig_articulated_storage',
+        requiresTargetKey='physics_rig_articulated_requires_part',
+        mutate=mutateArticulatedRigPhysics,
+        commitLive=commitArticulatedRigPhysicsLiveEdit,
+        undo=undoArticulatedRigPhysics,
+        redo=redoArticulatedRigPhysics,
+        canUndo=#tRigPhysicsAuthoring.undo > 0,
+        canRedo=#tRigPhysicsAuthoring.redo > 0,
+    })
+    tRigPhysicsEditor.setVisualVisibility(tRigPhysicsAuthoring,true)
+    tImGui.Separator()
+    if tImGui.Button(tLang.L('physics_rig_save') .. '##articulatedRigPhysicsSave') then
+        saveRigPhysicsDefinition()
     end
 end
 

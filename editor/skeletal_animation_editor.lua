@@ -11805,6 +11805,7 @@ local function showPanel()
                             tostring(state.rigPhysics.loadError)))
                 end
                 tRigPhysicsEditor.draw(state.rigPhysics, swlGetRigPhysicsTargets(), tImGui, tLang, {
+                    targetKinds={'bone','socket'},
                     mutate=swlMutateRigPhysics,
                     poseChanged=function()
                         rebuildSkeletonVisuals()
