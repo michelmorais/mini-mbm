@@ -438,9 +438,13 @@ real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de inte
 - [ ] concluir o suporte a `dynamic` da v1 sem sobrescrever a transformação pelo runtime de pose;
 - [x] implementar `attachRigPhysics` no plugin Box2D lendo `PHYSICS_RIG` do MSH;
 - [x] implementar o solver C++ nativo sem chamar módulos Lua durante o loop; o writeback de corpos dinâmicos para a mesh permanece fora deste milestone;
-- [ ] validar `bone`, `part` e `socket` com fixtures reais antes do cenário do TitanWork;
+- [x] adicionar ao Physics Editor um preview externo do caminho nativo Box2D, executado em uma nova
+      instância do `mini-mbm` a partir de um arquivo Lua temporário;
+- [x] permitir salvar esse preview como uma cena Lua reproduzível, contendo mesh, clip, transform,
+      facing e rotação selecionados no WorkTree;
+- [ ] validar `bone`, `part` e `socket` com fixtures locais pelo preview externo, sem alterar o TitanWork;
 - [ ] executar a cena de integração Box2D real, cobrindo criação, atualização, contato, identidade e destruição;
-- [ ] validar o mapeamento direto XY no personagem de teste do TitanWork;
+- futura: validar o mapeamento direto XY no personagem de teste do TitanWork quando essa integração entrar na roadmap;
 - [ ] validar `PHYSICS_RIG` no MSH após salvar/reabrir e após o fluxo FBX/Blender;
 - [ ] executar a matriz final de build/teste com Lua, ImGui e Box2D habilitados;
 - [ ] registrar a decisão final de performance a partir da baseline do benchmark.
@@ -857,7 +861,12 @@ uma capacidade que o usuário espera encontrar.
 - [x] validar a projeção direta XY sem rejeitar profundidade Z ou `dimensions.z`;
 - [x] distinguir explicitamente os modos `front`, `left`, `right` e `back` no editor;
 - [x] validar novamente toda troca de orientação durante a simulação antes de aplicá-la;
-- [ ] executar o teste real com `/home/michel/TitanWork` usando o mapeamento direto XY;
+- [x] criar a ação `Run native Box2D preview` no WorkTree, com atalho `F5`, sem exigir alterações no TitanWork;
+- [x] oferecer `Save native Box2D preview as...` para reproduzir a validação fora do editor;
+- [x] permitir adicionar um cubo projetado a partir do botão direito, usando dimensões editáveis
+      ou as dimensões do collider selecionado;
+- [x] permitir arrastar objetos temporários no editor e no preview externo com mouse joint;
+- [ ] validar o preview externo com fixtures de bone, parte articulada e socket;
 - [x] adicionar controles temporários de posição visual, rotação Z e orientação `left/right`;
 - [ ] validar poses esqueléticas e rotações locais somente quando produzirem dados incompatíveis com o contrato direto XY;
 - [ ] concluir o caminho `dynamic` com ownership do solver;

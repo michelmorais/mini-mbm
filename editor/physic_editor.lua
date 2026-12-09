@@ -316,6 +316,8 @@ function onInitScene()
     tRigSimulationOptions.rectangle = {width=100,height=100}
     tRigSimulationOptions.circle = {width=100,height=100}
     tRigSimulationOptions.triangle = {width=100,height=100}
+    tRigSimulationOptions.cube = {width=100,height=100,depth=100}
+    tRigSimulationOptions.selectedColliderIndex = 1
     tRigSimulationPointer = {
         active=false,moved=false,dragging=false,draggingMesh=false,
         x=0,y=0,meshOffsetX=0,meshOffsetY=0,
@@ -375,21 +377,50 @@ function onInitScene()
     physicsEditorRefreshCapabilities()
 end
 
-function loadRigPhysicsSidecar(path)
+function rigPhysicsFromEmbedded(raw)
+    if type(raw) ~= 'table' then return nil, 'embedded physics rig is not a table' end
+    local data = tRigPhysicsModel.new()
+    data.colliders = tRigPhysicsModel.copy(raw.colliders or {})
+    local nextId = 1
+    for _, collider in ipairs(data.colliders) do
+        local numericId = type(collider.id) == 'string' and collider.id:match('^collider_(%d+)$') or nil
+        numericId = tonumber(numericId)
+        if numericId and numericId >= nextId then nextId = numericId + 1 end
+    end
+    data.nextColliderId = nextId
+    local valid, errorMessage = dpCall(function() return tRigPhysicsModel.validate(data) end)
+    if not valid then return nil, errorMessage end
+    return data
+end
+
+function loadRigPhysicsDefinition(path)
     tRigPhysics = nil
     tRigPhysicsLoadError = nil
     if not path or path == '' or not path:lower():match('%.msh$') then return end
-    local sidecar = tRigPhysicsModel.sidecarPath(path)
-    local file = io.open(sidecar,'r')
-    if not file then return end
-    file:close()
-    local ok, loaded, loadError = dpCall(function()
-        return tRigPhysicsModel.loadFile(sidecar)
+    if not meshDebug or type(meshDebug.new) ~= 'function' then
+        tRigPhysicsLoadError = 'meshDebug is unavailable to read PHYSICS_RIG'
+        return
+    end
+    local ok, debugMesh = dpCall(function()
+        local value = meshDebug:new()
+        if not value:load(path) then return nil end
+        return value
     end)
-    if ok and loaded then
+    if not ok or not debugMesh then
+        tRigPhysicsLoadError = debugMesh or 'could not load mesh for PHYSICS_RIG'
+        return
+    end
+    local okRig, rawRig = dpCall(function() return debugMesh:getPhysicsRig() end)
+    if not okRig then
+        tRigPhysicsLoadError = rawRig
+        return
+    end
+    if rawRig == nil then return end
+    local loaded, loadError = rigPhysicsFromEmbedded(rawRig)
+    if loaded then
         tRigPhysics = loaded
     else
-        tRigPhysicsLoadError = loadError or loaded
+        tRigPhysicsLoadError = loadError
     end
 end
 
@@ -824,7 +855,7 @@ end
 function startRigPhysicsSimulation()
     if not tMesh or not bIs3d or not tRigPhysics or
         type(tRigPhysicsRuntimeModule) ~= 'table' or type(tRigPhysicsBox2d) ~= 'table' then
-        tUtil.showMessageWarn(tLang.L('rig_simulation_requires_sidecar'))
+        tUtil.showMessageWarn(tLang.L('rig_simulation_requires_rig'))
         return false
     end
     local clipNames = rigSimulationClipNames()
@@ -1026,8 +1057,28 @@ function showRigSimulationTransformControls()
 end
 
 function getRigSimulationSelectedKind()
-    local kinds = {'rectangle','circle','triangle'}
+    local kinds = {'rectangle','circle','triangle','cube'}
     return kinds[tRigSimulationOptions.addKindIndex] or kinds[1]
+end
+
+function syncRigSimulationCubeFromCollider(definition)
+    if not definition or not tRigSimulationOptions then return end
+    local dimensions = definition.dimensions or {}
+    local width,height,depth
+    if definition.shape == 'cube' then
+        width,height,depth = dimensions.x,dimensions.y,dimensions.z
+    elseif definition.shape == 'sphere' then
+        local diameter = (dimensions.radius or 50) * 2
+        width,height,depth = diameter,diameter,diameter
+    else
+        local radius = dimensions.radius or 50
+        local length = dimensions.length or 100
+        width,height,depth = radius * 2,length,radius * 2
+    end
+    local cube = tRigSimulationOptions.cube
+    cube.width = math.max(tonumber(width) or 100,1)
+    cube.height = math.max(tonumber(height) or 100,1)
+    cube.depth = math.max(tonumber(depth) or cube.width,1)
 end
 
 function rigSimulationPlaneHit(screenX,screenY)
@@ -1096,6 +1147,274 @@ function addRigSimulationPrimitive(kind,worldX,worldY)
         return
     end
     table.insert(tSimulate,object)
+end
+
+function rigPhysicsPreviewDefaultPath()
+    if not sLastEditorFileName or sLastEditorFileName == '' then
+        return 'rig-physics-box2d-preview.lua'
+    end
+    local base = sLastEditorFileName:gsub('%.msh$', '')
+    return base .. '-box2d-preview.lua'
+end
+
+function rigPhysicsPreviewConfig()
+    if not tMesh or not bIs3d or not tRigPhysics then return nil end
+    local clipNames = rigSimulationClipNames()
+    local transform = tRigSimulationOptions and tRigSimulationOptions.transform or {}
+    local facingMode = transform.facingMode or 'front'
+    local rotationZ = tonumber(transform.rotationZ) or 0
+    local position = {
+        x=tonumber(transform.x) or 0,
+        y=tonumber(transform.y) or 0,
+        z=tonumber(transform.z) or 0,
+    }
+    if tRigSimulation then
+        local currentPosition = tMesh:getPos() or {}
+        position.x = tonumber(currentPosition.x) or position.x
+        position.y = tonumber(currentPosition.y) or position.y
+        position.z = tonumber(currentPosition.z) or position.z
+        facingMode = tRigSimulation.facingMode or facingMode
+        rotationZ = tonumber(tRigSimulation.rotationZ) or rotationZ
+    end
+    local clipName = clipNames[tRigSimulationOptions.clipIndex]
+    if not clipName then return nil end
+    local eulerX,eulerY,eulerZ = rigSimulationMeshEuler(facingMode,rotationZ)
+    local addKind = getRigSimulationSelectedKind()
+    local addOptions = tRigSimulationOptions[addKind] or {}
+    return {
+        meshPath=sLastEditorFileName,
+        clipName=clipName,
+        position=position,
+        facing=rigSimulationFacingSign(facingMode),
+        facingAngleY=rigSimulationFacingVisualY(facingMode),
+        rotationZ=rotationZ,
+        eulerX=eulerX,
+        eulerY=eulerY,
+        eulerZ=eulerZ,
+        addKind=addKind,
+        addWidth=math.max(tonumber(addOptions.width) or 100,1),
+        addHeight=math.max(tonumber(addOptions.height) or 100,1),
+        addDepth=math.max(tonumber(addOptions.depth) or 100,1),
+    }
+end
+
+function rigPhysicsPreviewSource(config)
+    local meshPath = string.format('%q',config.meshPath)
+    local clipName = string.format('%q',config.clipName)
+    local position = config.position
+    return string.format([[
+require 'box2d'
+
+local meshPath = %s
+local clipName = %s
+local addKind = %q
+local addWidth = %0.9g
+local addHeight = %0.9g
+local addDepth = %0.9g
+local meshObject
+local world
+local ground
+local startTime
+local objects = {}
+local pointer = {rightDown=false, rightMoved=false, x=0, y=0}
+local mouseJoint
+local draggedObject
+local jointTarget = {x=0,y=0}
+local jointDefinition = {
+    name='mouse',
+    target=jointTarget,
+    maxForce=0,
+    frequencyHz=30.0,
+    dampingRatio=0.7,
+    collideConnected=false,
+}
+
+local function loadFolder(path)
+    local folder = path:match('^(.*)[/\\][^/\\]+$')
+    if folder then mbm.addPath(folder) end
+end
+
+local function hitPlane(screenX,screenY)
+    local ox,oy,oz,dx,dy,dz = mbm.getPickRay(screenX,screenY)
+    if not ox or math.abs(dz) < 0.000001 then return nil end
+    local distance = ((ground and ground.z) or 0) - oz
+    distance = distance / dz
+    if distance < 0 then return nil end
+    return ox + dx * distance, oy + dy * distance
+end
+
+local function setJointTarget(screenX,screenY)
+    local worldX,worldY = hitPlane(screenX,screenY)
+    if not worldX then return false end
+    jointTarget.x = worldX / world:getScale()
+    jointTarget.y = worldY / world:getScale()
+    if mouseJoint then mouseJoint:setTarget(jointTarget.x,jointTarget.y) end
+    return true
+end
+
+local function addPreviewObject(worldX,worldY)
+    local object = shape:new('3d',worldX,worldY,(ground and ground.z) or 0)
+    if addKind == 'circle' then
+        object:create('circle',addWidth,addHeight)
+        object:setColor(1,1,0,0.4)
+    elseif addKind == 'triangle' then
+        object:create('triangle',addWidth,addHeight)
+        object:setColor(0,1,1,0.4)
+    else
+        object:create('rectangle',addWidth,addHeight)
+        object:setColor(1,1,1,0.4)
+    end
+    object.alwaysOnTop = true
+    if not world:addDynamicBody(object) then
+        object:destroy()
+        return false
+    end
+    world:setTransform(object,worldX,worldY,0)
+    objects[#objects + 1] = object
+    return true
+end
+
+local function beginObjectDrag(screenX,screenY)
+    local worldX,worldY = hitPlane(screenX,screenY)
+    if not worldX then return false end
+    for index=#objects,1,-1 do
+        local object = objects[index]
+        if world:testPoint(object,worldX,worldY) then
+            jointDefinition.maxForce = 1000 * world:getMass(object)
+            jointTarget.x = worldX / world:getScale()
+            jointTarget.y = worldY / world:getScale()
+            if world:joint(object,object,jointDefinition) > 0 then
+                mouseJoint = world:getJoint(object)
+                draggedObject = object
+                return true
+            end
+        end
+    end
+    return false
+end
+
+function onInitScene()
+    loadFolder(meshPath)
+    meshObject = mesh:new('3d')
+    assert(meshObject:load(meshPath), 'Could not load rig physics preview mesh: ' .. meshPath)
+    meshObject:setPos(%0.9g,%0.9g,%0.9g)
+    meshObject:setAngle(%0.9g,%0.9g,%0.9g)
+    meshObject.alwaysRender = true
+    assert(meshObject:playSkeletalAnimation(clipName), 'Could not play preview clip: ' .. clipName)
+
+    world = box2d:new(0,-90.8,10,10,3,1)
+    assert(world, 'Could not create Box2D preview world')
+    local width,height,depth = meshObject:getSize()
+    local centerX,centerY,centerZ = meshObject:getAABBCenter(true)
+    local groundHeight = math.max((height or 300) * 0.08,20)
+    local groundWidth = math.max((width or 300) * 2,1000)
+    local groundY = centerY - (height or 300) * 0.5 - groundHeight * 0.5
+    ground = shape:new('3d',centerX,groundY,centerZ)
+    ground:create('rectangle',groundWidth,groundHeight)
+    ground:setColor(0.35,0.35,0.35,0.45)
+    ground.alwaysOnTop = true
+    assert(world:addStaticBody(ground), 'Could not add Box2D preview ground')
+
+    local attached = world:attachRigPhysics(meshObject, {
+        facing=%d,
+        facingAngleY=%0.9g,
+        rotationZ=%0.9g,
+    })
+    assert(attached and attached.colliderCount > 0, 'Could not attach native PHYSICS_RIG')
+
+    local camera = mbm.getCamera('3d')
+    local distance = math.max(width or 300,height or 300,depth or 300) * 2.5
+    camera:setPos(centerX,centerY + (height or 300) * 0.1,centerZ + distance)
+    camera:setFocus(centerX,centerY,centerZ)
+    startTime = mbm.getTimeRun()
+end
+
+function onLoop()
+    if startTime and mbm.getTimeRun() - startTime > 86400 then mbm.quit() end
+end
+
+function onTouchDown(key,x,y)
+    if key == 0 then
+        beginObjectDrag(x,y)
+    elseif key == 1 then
+        pointer.rightDown = true
+        pointer.rightMoved = false
+        pointer.x,pointer.y = x,y
+    end
+end
+
+function onTouchMove(key,x,y)
+    if mouseJoint and key == 0 then
+        setJointTarget(x,y)
+        return
+    end
+    if pointer.rightDown and key == 1 then
+        if math.abs(x - pointer.x) > 2 or math.abs(y - pointer.y) > 2 then
+            pointer.rightMoved = true
+        end
+    end
+end
+
+function onTouchUp(key,x,y)
+    if key == 0 then
+        if mouseJoint then
+            world:destroyJoint(draggedObject)
+            mouseJoint = nil
+            draggedObject = nil
+        end
+    elseif key == 1 then
+        if pointer.rightDown and not pointer.rightMoved then
+            local worldX,worldY = hitPlane(x,y)
+            if worldX then addPreviewObject(worldX,worldY) end
+        end
+        pointer.rightDown = false
+    end
+end
+
+function onKeyDown(key)
+    if key == mbm.getKeyCode('ESC') then mbm.quit() end
+end
+]], meshPath,clipName,config.addKind,config.addWidth,config.addHeight,config.addDepth,
+        position.x,position.y,position.z,config.eulerX,config.eulerY,config.eulerZ,
+        config.facing,config.facingAngleY,config.rotationZ)
+end
+
+function writeRigPhysicsPreview(path)
+    local config = rigPhysicsPreviewConfig()
+    if not config then
+        tUtil.showMessageWarn(tLang.L('rig_simulation_preview_requires_rig'))
+        return false
+    end
+    local file, errorMessage = io.open(path,'w')
+    if not file then
+        tUtil.showMessageWarn(tostring(errorMessage))
+        return false
+    end
+    local ok, writeError = file:write(rigPhysicsPreviewSource(config))
+    file:close()
+    if not ok then
+        tUtil.showMessageWarn(tostring(writeError))
+        return false
+    end
+    return true
+end
+
+function runRigPhysicsPreview()
+    local path = tUtil.getTemporaryFilePath('_rig_physics_box2d_preview.lua')
+    if not writeRigPhysicsPreview(path) then return false end
+    local width,height = mbm.getSizeScreen()
+    tUtil.newInstance(math.max(320,math.floor(width or 1280)),math.max(240,math.floor(height or 720)),
+        math.max(320,math.floor(width or 1280)),math.max(240,math.floor(height or 720)),path)
+    tUtil.showMessage(tLang.L('rig_simulation_preview_started'))
+    return true
+end
+
+function saveRigPhysicsPreviewAs()
+    local path = mbm.saveFile(rigPhysicsPreviewDefaultPath(),'lua')
+    if not path then return false end
+    if not writeRigPhysicsPreview(path) then return false end
+    tUtil.showMessage(string.format(tLang.L('rig_simulation_preview_saved'),path))
+    return true
 end
 
 
@@ -2873,7 +3192,11 @@ function onLoadMesh()
             if discardedSpritePhysics > 0 then
                 tUtil.showMessageWarn('Unsupported 3D physics entries were skipped for this 2D sprite.')
             end
-            loadRigPhysicsSidecar(file_name)
+            loadRigPhysicsDefinition(file_name)
+            tRigSimulationOptions.selectedColliderIndex = 1
+            if tRigPhysics and tRigPhysics.colliders and tRigPhysics.colliders[1] then
+                syncRigSimulationCubeFromCollider(tRigPhysics.colliders[1])
+            end
             loadRigPhysicsBoneMetadata(file_name)
             camera2d:setPos(-150,0)
 
@@ -3181,10 +3504,10 @@ end
 function showBox2dRig2d5Worktree()
     if not tRigPhysics then
         if tRigPhysicsLoadError then
-            tImGui.TextDisabled(string.format(tLang.L('rig_simulation_sidecar_failed_fmt'),
+            tImGui.TextDisabled(string.format(tLang.L('rig_simulation_rig_failed_fmt'),
                 tostring(tRigPhysicsLoadError)))
         else
-            tImGui.TextDisabled(tLang.L('rig_simulation_requires_sidecar'))
+            tImGui.TextDisabled(tLang.L('rig_simulation_requires_rig'))
         end
         return
     end
@@ -3213,7 +3536,7 @@ function showBox2dRig2d5Worktree()
     for _,issue in ipairs(tRigSimulationValidationIssues or {}) do
         tImGui.TextDisabled(rigSimulationProjectionIssueText(issue))
     end
-    for _,definition in ipairs(tRigPhysics.colliders or {}) do
+    for index,definition in ipairs(tRigPhysics.colliders or {}) do
         if definition.enabled ~= false then
             local target = definition.target or {}
             local targetEnd = definition.targetEnd
@@ -3221,7 +3544,13 @@ function showBox2dRig2d5Worktree()
             if targetEnd then
                 targetText = targetText .. ' -> ' .. tostring(targetEnd.kind or '?') .. ':' .. tostring(targetEnd.id or '?')
             end
-            tImGui.TextDisabled(tostring(definition.id) .. ' | ' .. targetText)
+            local label = tostring(definition.id) .. ' | ' .. targetText
+            if tImGui.Selectable(label .. '##rigSimulationCollider' .. tostring(index),
+                tRigSimulationOptions.selectedColliderIndex == index) then
+                tRigSimulationOptions.selectedColliderIndex = index
+                syncRigSimulationCubeFromCollider(definition)
+                tRigSimulationOptions.addKindIndex = 4
+            end
         end
     end
     showRigSimulationTransformControls()
@@ -3231,6 +3560,7 @@ function showBox2dRig2d5Worktree()
     addKindIndex = tImGui.RadioButton(tLang.L('rectangle') .. '##rigSimulationRectangle',addKindIndex,1)
     addKindIndex = tImGui.RadioButton(tLang.L('circle') .. '##rigSimulationCircle',addKindIndex,2)
     addKindIndex = tImGui.RadioButton(tLang.L('triangle') .. '##rigSimulationTriangle',addKindIndex,3)
+    addKindIndex = tImGui.RadioButton(tLang.L('cube') .. '##rigSimulationCube',addKindIndex,4)
     tRigSimulationOptions.addKindIndex = addKindIndex
     local selectedKind = getRigSimulationSelectedKind()
     local selectedOptions = tRigSimulationOptions[selectedKind]
@@ -3240,12 +3570,24 @@ function showBox2dRig2d5Worktree()
     local heightChanged,newHeight = tImGui.DragFloat(tLang.L('height') .. '##rigSimulationHeight',
         selectedOptions.height,1,1,10000,'%.1f')
     if heightChanged then selectedOptions.height = math.max(newHeight,1) end
+    if selectedKind == 'cube' then
+        local depthChanged,newDepth = tImGui.DragFloat(tLang.L('depth') .. '##rigSimulationDepth',
+            selectedOptions.depth,1,1,10000,'%.1f')
+        if depthChanged then selectedOptions.depth = math.max(newDepth,1) end
+    end
     if tImGui.Button(tLang.L('rig_simulation_add_selected') .. '##rigSimulationAdd') then
         addRigSimulationPrimitive(selectedKind)
     end
     tImGui.TextDisabled(tLang.L('rig_simulation_right_click_hint'))
     tImGui.TextDisabled(tLang.L('rig_simulation_drag_mesh_hint'))
+    tImGui.TextDisabled(tLang.L('rig_simulation_drag_object_hint'))
     tImGui.Separator()
+    if tImGui.Button(tLang.L('rig_simulation_run_preview') .. '##rigSimulationRunPreview') then
+        runRigPhysicsPreview()
+    end
+    if tImGui.Button(tLang.L('rig_simulation_save_preview_as') .. '##rigSimulationSavePreview') then
+        saveRigPhysicsPreviewAs()
+    end
 
     if not tRigSimulation then
         if tImGui.Button(tLang.L('rig_simulation_start') .. '##box2dRigStart') then
@@ -3317,7 +3659,7 @@ function main_menu_physic_editor()
                             setPhysicsEditorWorktree('box2d_rig_2_5d')
                         end
                     elseif not tRigPhysics then
-                        tImGui.TextDisabled(tLang.L('rig_simulation_requires_sidecar'))
+                        tImGui.TextDisabled(tLang.L('rig_simulation_requires_rig'))
                     else
                         tImGui.TextDisabled(tLang.L('rig_simulation_requires_clip'))
                     end
@@ -3333,6 +3675,22 @@ function main_menu_physic_editor()
                     end
                 end
                 tImGui.EndMenu()
+            end
+            tImGui.EndMenu()
+        end
+
+        if tImGui.BeginMenu(tLang.L("menu_run")) then
+            local canPreview = ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d'
+                and tRigPhysics ~= nil
+            if canPreview then
+                if tImGui.MenuItem(tLang.L('rig_simulation_run_preview'), 'F5', false) then
+                    runRigPhysicsPreview()
+                end
+                if tImGui.MenuItem(tLang.L('rig_simulation_save_preview_as'), nil, false) then
+                    saveRigPhysicsPreviewAs()
+                end
+            else
+                tImGui.TextDisabled(tLang.L('rig_simulation_preview_requires_rig'))
             end
             tImGui.EndMenu()
         end
@@ -3916,6 +4274,10 @@ end
 function onKeyDown(key)
     if key == mbm.getKeyCode('control') then
         keyControlPressed = true
+    elseif key == mbm.getKeyCode('F5') then
+        if ensurePhysicsEditorState().activeWorktree == 'box2d_rig_2_5d' then
+            runRigPhysicsPreview()
+        end
     elseif key == mbm.getKeyCode('esc') then
         if tInfoPhysics then
             tInfoPhysics:unSelectFrame()
