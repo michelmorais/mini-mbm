@@ -965,7 +965,12 @@ end
 function rigSimulationVisualBackend()
     local backend={}
     function backend.create(definition,state)
-        local spec=rigSimulationVisualSpec(definition,state)
+        local authority=state.authority or definition.authority or 'pose'
+        -- An externally controlled kinematic body has no pose update in the
+        -- native backend. Keep the editor overlay at the same initial state so
+        -- it does not visually suggest that the body still follows animation.
+        local visualState=state
+        local spec=rigSimulationVisualSpec(definition,visualState)
         local object=rigSimulationShapeFactory(state,definition.id)
         if not object:create(spec.kind,spec.width,spec.height) then
             object:destroy()
@@ -975,17 +980,24 @@ function rigSimulationVisualBackend()
             definition.sensor == false and 0.35 or 0.8,
             definition.sensor == false and 0.1 or 1,0.35)
         object.alwaysOnTop=true
-        rigSimulationVisualTransform(object,state)
-        return {object=object,signature=rigSimulationVisualSignature(spec)}
+        rigSimulationVisualTransform(object,visualState)
+        return {object=object,signature=rigSimulationVisualSignature(spec),
+            authority=authority,visualState=visualState}
     end
     function backend.update(handle, state, definition)
-        local spec=rigSimulationVisualSpec(definition,state)
-        local signature=rigSimulationVisualSignature(spec)
-        if signature ~= handle.signature then
+        local authority=state.authority or definition.authority or 'pose'
+        if handle.authority ~= authority then
             if handle.object then handle.object:destroy() end
             return backend.create(definition,state)
         end
-        rigSimulationVisualTransform(handle.object,state)
+        local visualState=authority == 'pose' and state or handle.visualState or state
+        local spec=rigSimulationVisualSpec(definition,visualState)
+        local signature=rigSimulationVisualSignature(spec)
+        if signature ~= handle.signature then
+            if handle.object then handle.object:destroy() end
+            return backend.create(definition,visualState)
+        end
+        if authority == 'pose' then rigSimulationVisualTransform(handle.object,state) end
         return handle
     end
     function backend.destroy(handle)
@@ -1005,6 +1017,9 @@ function attachRigSimulationNative()
         facingAngleY=rigSimulationFacingVisualY(facingMode),
         rotationZ=tRigSimulation.rotationZ or 0,
         replaceExisting=true,
+        -- Use the in-memory PHYSICS_RIG so switching worktrees does not require
+        -- saving the MSH before the native editor simulation is rebuilt.
+        physicsRig=tRigSimulation.rig,
     }
     local ok,attached=dpCall(function()
         return tPhysicSimulate:attachRigPhysics(tMesh,options)

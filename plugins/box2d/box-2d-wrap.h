@@ -29,6 +29,11 @@ struct lua_State;
 class b2Body;
 class b2Joint;
 
+namespace util
+{
+    struct PHYSICS_RIG_V11;
+}
+
 namespace mbm
 {
 class RENDERIZABLE;
@@ -60,6 +65,10 @@ struct VEC3;
         bool hasRotationZ = false;
         float rotationZ = 0.0f;
         bool replaceExisting = true;
+        // Optional editor/runtime override. The pointed rig is owned by the
+        // caller and must remain alive only for attachRigPhysics(). Normal
+        // runtime calls leave this null and read PHYSICS_RIG from the mesh.
+        const util::PHYSICS_RIG_V11 *rigOverride = nullptr;
     };
 
     struct RIG_PHYSICS_INSTANCE;

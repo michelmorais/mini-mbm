@@ -495,8 +495,13 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     local motionChanged, motion = imgui.Combo(lang.L('swl_rig_physics_motion') .. '##rigPhysicsMotion',
         optionIndex(MOTION_MODES, draft.motion), motionNames, -1)
     imgui.PopItemWidth()
-    if motionChanged and MOTION_MODES[motion] then draft.motion = MOTION_MODES[motion] end
-    if motionChanged then model.normalizeMotion(draft) end
+    if motionChanged and MOTION_MODES[motion] then
+        model.setMotion(draft, MOTION_MODES[motion])
+        if authoring.selectedId then
+            applyLiveDefinition(authoring, targets, callbacks)
+            finishLiveEdit(authoring, callbacks)
+        end
+    end
     if draft.authority == 'pose' then
         imgui.TextDisabled(lang.L('swl_rig_physics_motion_help_follow'))
     elseif draft.authority == 'external' then

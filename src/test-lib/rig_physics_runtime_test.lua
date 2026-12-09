@@ -37,6 +37,17 @@ assert(externalCollider.authority == 'external' and externalCollider.bodyType ==
 local solverCollider = modelModule.newCollider(contractRig, {id='solver-collider',
     target={kind='part', id=1}, shape='sphere', dimensions={radius=1}, motion='dynamic'})
 assert(solverCollider.authority == 'solver' and solverCollider.bodyType == 'dynamic')
+local motionDraft = {motion='follow_pose', authority='pose', bodyType='kinematic'}
+modelModule.setMotion(motionDraft, 'kinematic')
+assert(motionDraft.motion == 'kinematic' and motionDraft.authority == 'external' and
+    motionDraft.bodyType == 'kinematic')
+modelModule.setMotion(motionDraft, 'dynamic')
+assert(motionDraft.motion == 'dynamic' and motionDraft.authority == 'solver' and
+    motionDraft.bodyType == 'dynamic')
+local inconsistentMotion = {motion='kinematic', authority='pose', bodyType='kinematic'}
+modelModule.normalizeMotion(inconsistentMotion)
+assert(inconsistentMotion.motion == 'follow_pose' and inconsistentMotion.authority == 'pose' and
+    inconsistentMotion.bodyType == 'kinematic')
 
 local asymmetricProjectionOk = projectionModule.validate({colliders={{id='front-cube', shape='cube',
     dimensions={x=10, y=14, z=1}, rotation={x=0, y=0, z=0, w=1}, enabled=true}}},

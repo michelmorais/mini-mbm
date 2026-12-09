@@ -509,7 +509,8 @@ namespace mbm
             return rigError(errorOut, errorOutLen, "invalid Box2D rig options");
         MESH *mesh = dynamic_cast<MESH *>(owner);
         const MESH_MBM *meshData = owner->getMesh();
-        const util::PHYSICS_RIG_V11 *rig = meshData ? meshData->getPhysicsRig() : nullptr;
+        const util::PHYSICS_RIG_V11 *rig = options.rigOverride ? options.rigOverride :
+            (meshData ? meshData->getPhysicsRig() : nullptr);
         if (!mesh || !rig)
             return rigError(errorOut, errorOutLen, "rig owner must be a mesh with PHYSICS_RIG");
         if (!options.replaceExisting)
@@ -527,6 +528,9 @@ namespace mbm
         instance->owner = owner;
         instance->mesh = mesh;
         instance->options = options;
+        // The override is only needed while reading the definitions above. Do
+        // not retain the caller-owned pointer in the long-lived instance.
+        instance->options.rigOverride = nullptr;
         instance->id = this->nextRigPhysicsId++;
         uint32_t created = 0;
         for (const util::PHYSICS_RIG_COLLIDER_V11 &definition : rig->colliders)

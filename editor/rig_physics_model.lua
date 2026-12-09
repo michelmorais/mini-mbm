@@ -104,13 +104,26 @@ local function normalizeMotion(collider)
         collider.authority = motion == 'follow_pose' and 'pose' or
             motion == 'kinematic' and 'external' or 'solver'
     end
-    if collider.bodyType == nil then
-        collider.bodyType = collider.authority == 'solver' and 'dynamic' or 'kinematic'
+    if collider.authority == 'pose' then
+        collider.motion = 'follow_pose'
+        collider.bodyType = 'kinematic'
+    elseif collider.authority == 'external' then
+        collider.motion = 'kinematic'
+        collider.bodyType = 'kinematic'
+    elseif collider.authority == 'solver' then
+        collider.motion = 'dynamic'
+        collider.bodyType = 'dynamic'
     end
-    if collider.motion == nil then
-        collider.motion = collider.authority == 'pose' and 'follow_pose' or
-            collider.authority == 'external' and 'kinematic' or 'dynamic'
-    end
+end
+
+function M.setMotion(collider, motion)
+    assert(type(collider) == 'table', 'rig_physics_invalid_collider')
+    assert(MOTION_MODES[motion], 'rig_physics_invalid_motion')
+    collider.motion = motion
+    collider.authority = motion == 'follow_pose' and 'pose' or
+        motion == 'kinematic' and 'external' or 'solver'
+    collider.bodyType = collider.authority == 'solver' and 'dynamic' or 'kinematic'
+    return normalizeMotion(collider)
 end
 
 function M.normalizeMotion(collider)
