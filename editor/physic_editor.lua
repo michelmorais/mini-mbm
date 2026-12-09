@@ -1214,8 +1214,10 @@ function rigSimulationVisualBackend()
             local object=rigSimulationShapeFactory(state,definition.id,suffix)
             local created
             if kind == 'points' then
-                created=object:create(spec.points,nil,
-                    'rig_physics_simulation_' .. tostring(definition.id) .. suffix)
+                -- Do not provide a fixed mesh nickname: ShapeMesh caches explicit
+                -- triangles by nickname, so scale changes must derive a new name
+                -- from the current point values.
+                created=object:create('triangle',spec.points)
             else
                 created=object:create(kind,width,height)
             end

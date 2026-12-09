@@ -953,7 +953,16 @@ local function createVisual(collider,targets,coordinateSystem)
     end
     visualGeneration=visualGeneration+1
     local object=shape:new(coordinateSystem == '2dw' and '2dw' or '3d',0,0,0)
-    if not object:create(points,nil,'rig_physics_collider_'..visualGeneration) then
+    local created
+    if coordinateSystem == '2dw' and collider.shape == 'triangle' and #points == 6 then
+        -- Keep the 2D authoring path identical to the Box2D simulator. The
+        -- generic vertex overload can derive a slightly different mesh and
+        -- also keeps stale cached geometry when the triangle is resized.
+        created=object:create('triangle',points)
+    else
+        created=object:create(points,nil,'rig_physics_collider_'..visualGeneration)
+    end
+    if not created then
         pcall(function() object:destroy() end)
         return nil
     end
