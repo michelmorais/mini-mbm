@@ -1118,11 +1118,11 @@ function rigSimulationApplyGroundTransform(ground,transform,world)
     world:setTransform(ground,transform.physicsPosition.x,transform.physicsPosition.y,0)
 end
 
-function rigSimulationShapeFactory(state,id)
+function rigSimulationShapeFactory(state,id,suffix)
     local position = state.renderPosition or state.position or {}
     local object = shape:new(bSpriteBackedObject and '2dw' or '3d',
         position.x or 0,position.y or 0,position.z or 0)
-    object.name = 'rig_physics_simulation_' .. tostring(id)
+    object.name = 'rig_physics_simulation_' .. tostring(id) .. (suffix or '')
     object.visible = true
     object.alwaysRender = true
     object.alwaysOnTop = true
@@ -1145,49 +1145,59 @@ function rigSimulationVisualSpec(definition, state)
     end
     if definition.shape == 'triangle' then
         local authoredPoints = definition.dimensions and definition.dimensions.points
+        local points = {}
         if type(authoredPoints) == 'table' and #authoredPoints == 3 then
-            local meshScale = tMesh and tMesh:getScale() or {}
-            local sx = math.abs(tonumber(meshScale.x) or 1) * scaleX
-            local sy = math.abs(tonumber(meshScale.y) or 1) * scaleY
-            local points = {}
             for _, point in ipairs(authoredPoints) do
-                if bSpriteBackedObject then
-                    points[#points + 1] = (point.x or 0) * sx
-                    points[#points + 1] = (point.y or 0) * sy
-                else
-                    points[#points + 1] = (point.x or 0) * sx
-                    points[#points + 1] = (point.y or 0) * sy
-                    points[#points + 1] = (point.z or 0) * (math.abs(tonumber(meshScale.z) or 1) *
-                        (math.abs(tonumber(scale.z) or 1)))
-                end
+                -- ShapeMesh's explicit triangle API is a 2D six-number form,
+                -- including when the owner is rendered in the 3D viewport.
+                points[#points + 1] = (point.x or 0) * scaleX
+                points[#points + 1] = (point.y or 0) * scaleY
             end
             return {kind='points',points=points}
         end
-        return {kind='triangle',width=math.max((tonumber(dimensions.x) or 1) * scaleX,0.001),
-            height=math.max((tonumber(dimensions.y) or 1) * scaleY,0.001)}
+        local halfWidth=math.max((tonumber(dimensions.x) or 1) * scaleX * 0.5,0.001)
+        local halfHeight=math.max((tonumber(dimensions.y) or 1) * scaleY * 0.5,0.001)
+        return {kind='points',points={-halfWidth,-halfHeight,halfWidth,-halfHeight,0,halfHeight}}
     end
     local start,stateFinish = state.start or {},state.finish or {}
     local dx=(stateFinish.x or 0)-(start.x or 0)
     local dy=(stateFinish.y or 0)-(start.y or 0)
     local length=math.sqrt(dx*dx+dy*dy)
-    if length <= 0.00001 then length=tonumber(dimensions.length) or 1 end
-    if definition.shape == 'capsule' then
-        length=length+(tonumber(dimensions.radius) or 0.5)*2
+    if length <= 0.00001 then
+        length=math.max((tonumber(dimensions.length) or 1) * scaleY,0.001)
     end
-    local radius=math.max((tonumber(dimensions.radius) or 0.5)*2*math.max(scaleX,scaleY),0.001)
-    return {kind='rectangle',width=math.max(length*math.max(scaleX,scaleY),0.001),height=radius}
+    local diameter=math.max((tonumber(dimensions.radius) or 0.5)*2*math.max(scaleX,scaleY),0.001)
+    if definition.shape == 'capsule' then
+        return {kind='capsule',length=math.max(length,0.001),diameter=diameter}
+    end
+    return {kind='rectangle',width=math.max(length,0.001),height=diameter}
 end
 
 function rigSimulationVisualSignature(spec)
     if spec.kind == 'points' then return spec.kind .. '|' .. table.concat(spec.points,'|') end
+    if spec.kind == 'capsule' then
+        return string.format('%s|%.9g|%.9g',spec.kind,spec.length,spec.diameter)
+    end
     return string.format('%s|%.9g|%.9g',spec.kind,spec.width,spec.height)
 end
 
-function rigSimulationVisualTransform(object,state)
+function rigSimulationVisualTransform(object,state,offsetX)
     local position=state.renderPosition or state.position or {}
     local rotation=state.renderRotation or {x=0,y=0,z=state.angle or 0}
-    object:setPos(position.x or 0,position.y or 0,position.z or 0)
+    local angle=rotation.z or 0
+    local localOffsetX=offsetX or 0
+    local offsetWorldX=localOffsetX*math.cos(angle)
+    local offsetWorldY=localOffsetX*math.sin(angle)
+    object:setPos((position.x or 0)+offsetWorldX,(position.y or 0)+offsetWorldY,position.z or 0)
     object:setAngle(rotation.x or 0,rotation.y or 0,rotation.z or 0)
+end
+
+function rigSimulationVisualDestroy(handle)
+    if not handle then return end
+    for _,part in ipairs(handle.parts or {}) do
+        if part.object then part.object:destroy() end
+    end
+    if handle.object then handle.object:destroy() end
 end
 
 function rigSimulationVisualBackend()
@@ -1199,40 +1209,71 @@ function rigSimulationVisualBackend()
         -- it does not visually suggest that the body still follows animation.
         local visualState=state
         local spec=rigSimulationVisualSpec(definition,visualState)
-        local object=rigSimulationShapeFactory(state,definition.id)
-        local created = spec.kind == 'points' and object:create(spec.points,nil,
-            'rig_physics_simulation_' .. tostring(definition.id)) or
-            object:create(spec.kind,spec.width,spec.height)
-        if not created then
-            object:destroy()
+        local parts={}
+        local function createPart(kind,width,height,suffix)
+            local object=rigSimulationShapeFactory(state,definition.id,suffix)
+            local created
+            if kind == 'points' then
+                created=object:create(spec.points,nil,
+                    'rig_physics_simulation_' .. tostring(definition.id) .. suffix)
+            else
+                created=object:create(kind,width,height)
+            end
+            if not created then
+                object:destroy()
+                return nil
+            end
+            object:setColor(definition.sensor == false and 1 or 0.2,
+                definition.sensor == false and 0.35 or 0.8,
+                definition.sensor == false and 0.1 or 1,0.35)
+            object.alwaysOnTop=true
+            parts[#parts + 1]={object=object,offsetX=0}
+            return object
+        end
+        if spec.kind == 'capsule' then
+            if not createPart('rectangle',spec.length,spec.diameter,'_body') or
+                not createPart('circle',spec.diameter,spec.diameter,'_start') or
+                not createPart('circle',spec.diameter,spec.diameter,'_finish') then
+                for _,part in ipairs(parts) do part.object:destroy() end
+                error('rig_physics_visual_shape_creation_failed')
+            end
+            parts[2].offsetX=-spec.length*0.5
+            parts[3].offsetX=spec.length*0.5
+        elseif spec.kind == 'points' then
+            if not createPart('points',nil,nil,'') then
+                error('rig_physics_visual_shape_creation_failed')
+            end
+        elseif not createPart(spec.kind,spec.width,spec.height,'') then
             error('rig_physics_visual_shape_creation_failed')
         end
-        object:setColor(definition.sensor == false and 1 or 0.2,
-            definition.sensor == false and 0.35 or 0.8,
-            definition.sensor == false and 0.1 or 1,0.35)
-        object.alwaysOnTop=true
-        rigSimulationVisualTransform(object,visualState)
-        return {object=object,signature=rigSimulationVisualSignature(spec),
+        for _,part in ipairs(parts) do
+            rigSimulationVisualTransform(part.object,visualState,part.offsetX)
+        end
+        return {object=parts[1].object,parts=parts,signature=rigSimulationVisualSignature(spec),
             authority=authority,visualState=visualState}
     end
     function backend.update(handle, state, definition)
         local authority=state.authority or definition.authority or 'pose'
         if handle.authority ~= authority then
-            if handle.object then handle.object:destroy() end
+            rigSimulationVisualDestroy(handle)
             return backend.create(definition,state)
         end
         local visualState=authority == 'pose' and state or handle.visualState or state
         local spec=rigSimulationVisualSpec(definition,visualState)
         local signature=rigSimulationVisualSignature(spec)
         if signature ~= handle.signature then
-            if handle.object then handle.object:destroy() end
+            rigSimulationVisualDestroy(handle)
             return backend.create(definition,visualState)
         end
-        if authority == 'pose' then rigSimulationVisualTransform(handle.object,state) end
+        if authority == 'pose' then
+            for _,part in ipairs(handle.parts or {}) do
+                rigSimulationVisualTransform(part.object,state,part.offsetX)
+            end
+        end
         return handle
     end
     function backend.destroy(handle)
-        if handle and handle.object then handle.object:destroy() end
+        rigSimulationVisualDestroy(handle)
     end
     return backend
 end

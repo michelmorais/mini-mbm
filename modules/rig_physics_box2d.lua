@@ -72,7 +72,13 @@ local function geometry(definition, state)
         local length = projectedSegmentLength(state)
         if length <= 0.00001 then length = positive(dimensions.length, 1) end
         length = length * math.max(widthScale, heightScale)
-        if shape == 'capsule' then length = length + radius * 2 end
+        if shape == 'capsule' then
+            return {kind='rectangle', width=length + radius * 2, height=radius * 2,
+                physics={{type='cube', center={x=0, y=0, z=0},
+                    half={x=length * 0.5, y=radius, z=0}},
+                    {type='sphere', center={x=-length * 0.5, y=0, z=0}, ray=radius},
+                    {type='sphere', center={x=length * 0.5, y=0, z=0}, ray=radius}}}
+        end
         return {kind='rectangle', width=length, height=radius * 2,
             physics={{type='cube', center={x=0, y=0, z=0},
                 half={x=length * 0.5, y=radius, z=0}}}}

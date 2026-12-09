@@ -686,37 +686,69 @@ namespace mbm
             {
                 circle.m_radius = radius;
                 fixture.shape = &circle;
+                collider->body->CreateFixture(&fixture);
+            }
+            else if (definition.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE)
+            {
+                float halfWidth = width * 0.5f;
+                float halfHeight = height * 0.5f;
+                if (halfWidth <= 0.0f || halfHeight <= 0.0f)
+                {
+                    this->world->DestroyBody(collider->body);
+                    collider->body = nullptr;
+                    delete collider;
+                    this->destroyRigPhysics(instance);
+                    return rigError(errorOut, errorOutLen, "invalid PHYSICS_RIG Box2D dimensions");
+                }
+                b2Vec2 vertices[3];
+                if (definition.points.size() == 3)
+                {
+                    for (size_t point = 0; point < definition.points.size(); ++point)
+                    {
+                        vertices[point].Set(definition.points[point].x * scaleX *
+                                this->scalePercentage,
+                            definition.points[point].y * scaleY * this->scalePercentage);
+                    }
+                }
+                else
+                {
+                    vertices[0].Set(-halfWidth, -halfHeight);
+                    vertices[1].Set(halfWidth, -halfHeight);
+                    vertices[2].Set(0.0f, halfHeight);
+                }
+                polygon.Set(vertices, 3);
+                fixture.shape = &polygon;
+                collider->body->CreateFixture(&fixture);
+            }
+            else if (definition.shape == util::PHYSICS_RIG_SHAPE_CAPSULE)
+            {
+                if (segmentLength <= 0.0f || radius <= 0.0f)
+                {
+                    this->world->DestroyBody(collider->body);
+                    collider->body = nullptr;
+                    delete collider;
+                    this->destroyRigPhysics(instance);
+                    return rigError(errorOut, errorOutLen, "invalid PHYSICS_RIG Box2D dimensions");
+                }
+                const float halfSegment = segmentLength * 0.5f;
+                polygon.SetAsBox(halfSegment, radius);
+                fixture.shape = &polygon;
+                collider->body->CreateFixture(&fixture);
+
+                circle.m_radius = radius;
+                circle.m_p.Set(-halfSegment, 0.0f);
+                fixture.shape = &circle;
+                collider->body->CreateFixture(&fixture);
+                circle.m_p.Set(halfSegment, 0.0f);
+                collider->body->CreateFixture(&fixture);
             }
             else
             {
                 float halfWidth = width * 0.5f;
                 float halfHeight = height * 0.5f;
-                if (definition.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE)
+                if (definition.shape == util::PHYSICS_RIG_SHAPE_CYLINDER)
                 {
-                    b2Vec2 vertices[3];
-                    if (definition.points.size() == 3)
-                    {
-                        for (size_t point = 0; point < definition.points.size(); ++point)
-                        {
-                            vertices[point].Set(definition.points[point].x * scaleX *
-                                    this->scalePercentage,
-                                definition.points[point].y * scaleY * this->scalePercentage);
-                        }
-                    }
-                    else
-                    {
-                        vertices[0].Set(-halfWidth, -halfHeight);
-                        vertices[1].Set(halfWidth, -halfHeight);
-                        vertices[2].Set(0.0f, halfHeight);
-                    }
-                    polygon.Set(vertices, 3);
-                }
-                else if (definition.shape == util::PHYSICS_RIG_SHAPE_CAPSULE ||
-                    definition.shape == util::PHYSICS_RIG_SHAPE_CYLINDER)
-                {
-                    const float capsuleLength = segmentLength +
-                        (definition.shape == util::PHYSICS_RIG_SHAPE_CAPSULE ? radius * 2.0f : 0.0f);
-                    halfWidth = capsuleLength * 0.5f;
+                    halfWidth = segmentLength * 0.5f;
                     halfHeight = radius;
                 }
                 if (halfWidth <= 0.0f || halfHeight <= 0.0f)
@@ -729,8 +761,8 @@ namespace mbm
                 }
                 polygon.SetAsBox(halfWidth, halfHeight);
                 fixture.shape = &polygon;
+                collider->body->CreateFixture(&fixture);
             }
-            collider->body->CreateFixture(&fixture);
             collider->info.body = collider->body;
             collider->body->SetUserData(&collider->info);
             instance->colliders.push_back(collider);

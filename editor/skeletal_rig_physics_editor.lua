@@ -55,7 +55,7 @@ end
 local function defaultDraft(targetKind)
     return {targetKind=targetKind or 'bone', targetIndex=1, targetEndIndex=0, useEnd=false, shape='capsule',
         dimensions={radius=0.1, length=1, x=1, y=1, z=1},
-        motion='follow_pose', authority='pose', bodyType='kinematic', sensor=true, autoSize=true, suggestedRadius=0.1,
+        motion='follow_pose', authority='pose', bodyType='kinematic', sensor=false, autoSize=true, suggestedRadius=0.1,
         suggestedLength=1, offset={x=0,y=0,z=0}, base=nil, id=nil}
 end
 

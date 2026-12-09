@@ -168,7 +168,7 @@ function M.newCollider(rig, definition)
     if collider.enabled == nil then collider.enabled = true end
     collider.projection = nil
     normalizeMotion(collider)
-    if collider.sensor == nil then collider.sensor = true end
+    if collider.sensor == nil then collider.sensor = false end
     if collider.offset == nil then collider.offset = {x = 0, y = 0, z = 0} end
     if collider.rotation == nil then collider.rotation = {x = 0, y = 0, z = 0, w = 1} end
     if collider.scale == nil then collider.scale = {x = 1, y = 1, z = 1} end

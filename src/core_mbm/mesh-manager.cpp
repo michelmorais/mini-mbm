@@ -14154,19 +14154,31 @@ namespace mbm
             MatrixMultiply(&composed, matrix, modelMatrix);
             *matrix = composed;
         }
-        skeletal::LOCAL_TRANSFORM transform;
-        bool hasNegativeScale = false;
-        bool hasShear = false;
-        if (!skeletal::decomposeTrsMatrix(*matrix, transform, hasNegativeScale, hasShear) || hasShear)
-            return false;
         *partId = part->partId;
-        *position = transform.translation;
         pivotPosition->x = part->pivotX * matrix->_11 + part->pivotY * matrix->_21 +
             part->pivotZ * matrix->_31 + matrix->_41;
         pivotPosition->y = part->pivotX * matrix->_12 + part->pivotY * matrix->_22 +
             part->pivotZ * matrix->_32 + matrix->_42;
         pivotPosition->z = part->pivotX * matrix->_13 + part->pivotY * matrix->_23 +
             part->pivotZ * matrix->_33 + matrix->_43;
+        skeletal::LOCAL_TRANSFORM transform;
+        bool hasNegativeScale = false;
+        bool hasShear = false;
+        if (!skeletal::decomposeTrsMatrix(*matrix, transform, hasNegativeScale, hasShear) || hasShear)
+        {
+            // A hierarchical articulated part can legitimately produce a matrix with shear
+            // after parent rotation and non-uniform scale. Physics and the articulated renderer
+            // need the matrix and transformed pivot, not an Euler/TRS decomposition. Preserve
+            // those authoritative values and provide neutral decomposition fields to callers
+            // that only need the transform query to succeed.
+            *position = VEC3(matrix->_41, matrix->_42, matrix->_43);
+            rotation[0] = rotation[1] = rotation[2] = 0.0f;
+            rotation[3] = 1.0f;
+            *angle = VEC3();
+            *scale = VEC3(1.0f, 1.0f, 1.0f);
+            return true;
+        }
+        *position = transform.translation;
         rotation[0] = transform.rotation.x;
         rotation[1] = transform.rotation.y;
         rotation[2] = transform.rotation.z;
