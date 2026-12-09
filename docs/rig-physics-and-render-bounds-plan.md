@@ -1,8 +1,13 @@
 # Plano de física vinculada a rig e limites de renderização
 
-Status: **bounds de renderização, editor de rig physics, runtime neutro e adaptador Box2D cinemático implementados; dynamic, integração Box2D real, round-trip FBX/Blender e a refatoração WorkTree do Physics Editor ainda são pendências da v1**.
+Status: **bounds de renderização, editor de rig physics, runtime neutro e adaptador Box2D cinemático implementados; o contrato final de alvos/movimento, a persistência MSH de `PHYSICS_RIG`, o backend Box2D do runtime, `dynamic`, integração Box2D real, round-trip FBX/Blender e a refatoração WorkTree do Physics Editor ainda são pendências da v1**.
 
 O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral e carrega/grava o sidecar `.rigphysics.lua`. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua). O [`physic_editor.lua`](../editor/physic_editor.lua) oferece uma prévia Box2D para meshes esqueléticas: carrega um clip e usa o mapeamento direto XY.
+
+O estado acima ainda é um protótipo editor-side. A integração real não deve começar pelo teste do
+TitanWork: primeiro é necessário congelar o contrato de alvos, autoridade da transformação,
+persistência e ownership do backend Box2D. Sem isso, um teste integrado poderia validar uma
+semântica provisória e esconder diferenças entre pose, corpo cinemático e corpo dinâmico.
 
 No editor esquelético, Rig Physics usa diretamente o plano XY. Não há seleção de projeção por
 collider, por rig ou por simulação. O novo formato do arquivo de física não persiste um campo de
@@ -97,20 +102,23 @@ Os tipos de corpo relevantes para a v1 são:
 | Tipo | Autoridade da transformação | Uso no rig physics |
 |---|---|---|
 | `static` | Mundo/solver, sem movimento esperado | Possível para volumes fixos, mas não é o caminho de um collider que acompanha bones |
-| `kinematic` | Animação ou código externo | Caminho principal para colliders que acompanham a pose |
-| `dynamic` | Solver Box2D | Entra na v1 com pose inicial e ownership transferido ao solver |
+| `kinematic` | Código externo, velocidade ou transform | Corpo cinemático; só acompanha a pose quando o binding declarar pose como controlador |
+| `dynamic` | Solver Box2D | Meta da v1; ainda pendente no adaptador atual |
 | `character` | Solver, variante dinâmica com rotação fixa | Pode ser tratado como perfil de `dynamic`, se necessário pelo gameplay |
 
-`follow_pose` e `kinematic` continuam representando a intenção de acompanhar a pose; o adaptador
-Box2D deve materializá-los como corpos cinemáticos. `sensor=true` pode ser combinado com qualquer
-corpo suportado e indica que contatos devem ser reportados sem resposta física.
+`follow_pose` representa autoridade da pose, não um tipo nativo de corpo. O adaptador Box2D atual
+materializa esse modo como corpo cinemático. `kinematic` representa um corpo cinemático que pode
+ser movido por código externo; ele só deve acompanhar a pose quando um binding explícito definir
+essa pose como controlador. `sensor=true` pode ser combinado com qualquer corpo suportado e indica
+que contatos devem ser reportados sem resposta física.
 
 Um corpo Box2D realmente dinâmico não deve ser reposicionado pela animação a cada frame, porque o solver deixa de ser a autoridade sobre a transformação.
 
 ### 5.2 Dynamic dirigido pelo solver
 
-`dynamic` será suportado na v1, mas com uma regra diferente de `follow_pose`: a pose fornece a
-transformação inicial e, depois da criação, o runtime não deve chamar `setTransform` a cada frame.
+`dynamic` é uma meta da v1, mas ainda não está implementado no adaptador atual. Ele terá uma regra
+diferente de `follow_pose`: a pose fornece a transformação inicial e, depois da criação, o runtime
+não deve chamar `setTransform` a cada frame.
 O solver passa a ser a autoridade do corpo. A sincronização do resultado dinâmico de volta para a
 pose da mesh, inclusive a definição de joints entre bones, não faz parte deste milestone.
 
@@ -122,6 +130,64 @@ depois são liberados para a simulação, sem prometer um ragdoll completo.
 Cada segmento pode ter um corpo físico, joints e restrições, e o resultado físico pode alimentar a pose do skeleton. Esse é um projeto posterior, com requisitos próprios de estabilidade, ownership da pose, joints, massa, limites angulares e sincronização.
 
 O primeiro MVP de colliders vinculados a bones não deve prometer ragdoll.
+
+### 5.4 Revisão do contrato antes da integração Box2D real
+
+A auditoria do protótipo encontrou três níveis diferentes de suporte que não devem ser confundidos:
+
+| Alvo | Estado atual | Critério para ser considerado suportado |
+|---|---|---|
+| `bone` | editor, resolvedor neutro e prévia Box2D implementados | fixture real acompanha head/tail em pose animada |
+| `part` | catálogo do editor e resolvedor neutro implementados | mesh articulada real, pivot/subset, animação articulada e fixture real |
+| `socket` | catálogo do editor e resolvedor neutro implementados | socket real, transformação bind/runtime e fixture real |
+
+Portanto, o código já contém caminhos para partes articuladas e sockets, mas eles ainda não foram
+validados como integração. A Fase 0 não deve marcá-los como concluídos apenas porque o combo e o
+resolvedor existem. O teste de aceitação precisa cobrir criação, atualização, troca de clip,
+destruição e identidade do collider para cada tipo de alvo.
+
+Também fica decidido que `follow_pose`, `kinematic` e `dynamic` não são três valores equivalentes
+de uma única propriedade. O contrato final separa a autoridade da transformação do tipo nativo do
+corpo:
+
+| Conceito | Significado | Implementação prevista |
+|---|---|---|
+| `pose` / `follow_pose` | a pose do skeleton, parte ou socket é a autoridade | sincroniza o collider; em Box2D usa corpo cinemático ou sensor |
+| `kinematic` | o corpo Box2D é cinemático e é movido por código externo, velocidade ou transform | requer binding explícito entre corpo e mesh/rig; não é apenas outro nome para seguir pose |
+| `dynamic` | o solver é a autoridade depois da pose inicial | não recebe `setTransform` contínuo; o retorno para a mesh exige binding de root |
+
+No protótipo atual, `follow_pose` e `kinematic` acabam materializados como
+`addKinematicBody`, e `dynamic` é rejeitado pelo adaptador Box2D. Essa é uma limitação conhecida,
+não uma implementação da semântica final. A UI deve deixar essa diferença explícita até que o
+backend seja corrigido.
+
+`mesh:setPos()` e a rotação global da mesh devem afetar os colliders quando a pose for a autoridade,
+porque são transformações externas do objeto. Quando o solver for a autoridade, a direção deve ser
+inversa: o corpo controla uma transformação raiz definida pelo binding, e a mesh só recebe o
+resultado se esse binding estiver habilitado. `setLinearVelocity()` pode controlar um corpo
+cinemático ou dinâmico, mas não deve criar implicitamente um ragdoll.
+
+Por esse motivo, a API final não deve se chamar `setPhysicsFromBones`: ela precisa aceitar os três
+tipos de alvo. O nome recomendado é `attachRigPhysics` no objeto Box2D ou `setRigPhysics` na mesh,
+recebendo uma definição `PHYSICS_RIG` e opções de ownership. O contrato deve devolver uma identidade
+de rig e handles/identidades de colliders para callbacks, sem expor `b2Body` persistido no asset.
+
+### 5.5 Fronteira entre editor, runtime Lua e plugin Box2D
+
+Os arquivos têm responsabilidades diferentes:
+
+- `editor/rig_physics_model.lua`, `editor/rig_physics_targets.lua` e
+  `editor/skeletal_rig_physics_editor.lua` pertencem à autoria e à UI;
+- `modules/rig_physics_runtime.lua` e `modules/rig_physics_box2d.lua` são o protótipo Lua
+  runtime-neutral usado pelo editor e pelos testes;
+- a integração definitiva deve ficar no runtime do plugin Box2D, criado por `newBox2dLua`, com
+  estado de corpos, fixtures, callbacks e sincronização mantido pelo plugin.
+
+Não devemos manter duas implementações de `rig_physics_runtime.lua`, uma no editor e outra no
+plugin, com regras potencialmente diferentes. O módulo Lua atual deve servir para especificar e
+testar o contrato durante a transição; depois que `attachRigPhysics` estiver disponível, o
+Physics Editor apenas cria o mundo, chama a API pública e inspeciona o diagnóstico. A resolução de
+bone, parte, socket, posição da mesh e rotação deve ter uma única fonte de verdade no runtime.
 
 ## 6. Relação com `INFO_PHYSICS`
 
@@ -238,18 +304,20 @@ porque o usuário abriu a tela.
 
 `SECTION_DETAIL_PHYSICS` deve continuar representando os volumes legados/estáticos. O formato MSH v11 já possui seções próprias para skeleton, animação, partes articuladas e sockets ([`header-mesh.h`](../include/core_mbm/header-mesh.h), [`mesh-v11-format.md`](mesh-v11-format.md)).
 
-Depois de validar o modelo no editor, a persistência recomendada é uma seção dedicada de colliders de rig. Uma seção genérica pode atender bones, partes e sockets por meio de um tipo de alvo, evitando formatos duplicados.
+Depois de validar o modelo no editor, a persistência final será uma seção dedicada de colliders de rig. Uma seção genérica pode atender bones, partes e sockets por meio de um tipo de alvo, evitando formatos duplicados.
 
 O formato deve guardar definições autorais e IDs estáveis, nunca identificadores de corpos do Box2D/Bullet.
 
-Durante o protótipo, é aceitável manter a definição em um arquivo de projeto Lua ou sidecar. Isso permite validar UX, coordenadas, performance e política de runtime antes de congelar uma nova seção MSH.
+Durante o protótipo, o sidecar `.msh.rigphysics.lua` continua permitido somente como armazenamento
+transitório. A decisão para a v1 é embutir `PHYSICS_RIG` no próprio MSH, para que mesh, skeleton,
+partes, sockets e colliders sejam distribuídos como um único asset. Não haverá dependência final do
+sidecar nem obrigação de preservar assets experimentais baseados nele.
 
-O sidecar precisa de um teste de round-trip: criar, salvar, fechar, reabrir e comparar todas as
-definições do `PHYSICS_RIG`. Também deve ser testado junto do fluxo FBX/Blender. O sidecar não é
-embutido no FBX; o importador pode preservar nomes e hierarquia, mas IDs numéricos de bones podem
-mudar entre importações. Antes do merge, é necessário verificar se o mesmo asset mantém os IDs ou
-definir uma remapagem por nome/caminho canônico. Não se deve considerar o fluxo FBX/Blender
-compatível apenas porque o `.msh` foi exportado com sucesso.
+O round-trip final precisa criar, salvar, fechar, reabrir e comparar a seção `PHYSICS_RIG`. O fluxo
+FBX/Blender não embute essa seção: o importador pode preservar nomes e hierarquia, mas IDs numéricos
+de bones podem mudar entre importações. Antes do merge, é necessário definir remapeamento por
+nome/caminho canônico ou invalidar alvos que não possam ser resolvidos. Não se deve considerar o
+fluxo FBX/Blender compatível apenas porque o `.msh` foi exportado com sucesso.
 
 Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualquer nova seção; o formato atual rejeita seções desconhecidas nos loaders completos.
 
@@ -266,7 +334,7 @@ Os loaders v11 de runtime e de edição precisam reconhecer explicitamente qualq
 - [x] sugerir raio, comprimento e dimensões automaticamente ao trocar os bones, com opção de ajuste manual;
 - [x] editar dimensões com `DragFloat` e atualizar o collider selecionado em tempo real, consolidando o undo ao terminar o arraste;
 - [x] permitir visualizar a última pose autoral disponível e aplicar o offset local ao referencial do bone;
-- [x] estender a autoria para partes articuladas e sockets, usando o subset/pivô da parte e a transformação de bind do socket;
+- [ ] concluir e aceitar a autoria para partes articuladas e sockets, incluindo teste com mesh real, usando o subset/pivô da parte e a transformação de bind do socket;
 - [x] testar conversão direta de segmentos 3D para formas 2D no plano XY;
 - não alterar ainda o formato MSH.
 
@@ -311,7 +379,7 @@ melhoria opcional, não um bloqueador desta v1.
 - [ ] materializar colliders `dynamic` com pose inicial e ownership transferido ao solver;
 - [ ] validar o mapeamento direto XY em uma cena de integração, usando um personagem do `/home/michel/TitanWork`;
 - [ ] implementar e testar `categoryBits`, `maskBits` e `groupIndex`, além dos overrides físicos;
-- [ ] validar o round-trip do sidecar e sua resolução após exportação/importação FBX via Blender.
+- [ ] validar o round-trip de `PHYSICS_RIG` e sua resolução após exportação/importação FBX via Blender.
 
 O módulo [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua) entrega a primeira ponte
 runtime-neutral. O adaptador [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua) cria um
@@ -345,10 +413,11 @@ real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de inte
 
 ### Fase 3 - persistência MSH
 
-- [x] definir seção v11 versionada;
-- [x] atualizar os dois loaders e o writer;
-- [x] migrar o editor para salvar a seção;
-- [x] preservar `INFO_PHYSICS` existente sem conversão destrutiva.
+- [x] decidir que `PHYSICS_RIG` será uma seção v11 versionada e distinta de `SECTION_DETAIL_PHYSICS`;
+- [ ] definir o payload da seção, incluindo versão, IDs estáveis, target kind, endpoints, motion authority e parâmetros físicos;
+- [ ] atualizar os loaders e o writer;
+- [ ] migrar o editor para salvar a seção, removendo a dependência final do sidecar;
+- [ ] preservar `INFO_PHYSICS` existente sem conversão destrutiva.
 
 ### Fase 4 - ragdoll, se necessário
 
@@ -359,9 +428,11 @@ real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de inte
 ### Fase 5 - preparação para merge com `master`
 
 - [ ] concluir o suporte a `dynamic` da v1 sem sobrescrever a transformação pelo runtime de pose;
+- [ ] implementar `attachRigPhysics`/`setRigPhysics` no plugin Box2D sem duplicar o resolvedor do editor;
+- [ ] validar `bone`, `part` e `socket` com fixtures reais antes do cenário do TitanWork;
 - [ ] executar a cena de integração Box2D real, cobrindo criação, atualização, contato, identidade e destruição;
 - [ ] validar o mapeamento direto XY no personagem de teste do TitanWork;
-- [ ] validar sidecar Lua após salvar/reabrir e após o fluxo FBX/Blender;
+- [ ] validar `PHYSICS_RIG` no MSH após salvar/reabrir e após o fluxo FBX/Blender;
 - [ ] executar a matriz final de build/teste com Lua, ImGui e Box2D habilitados;
 - [ ] registrar a decisão final de performance a partir da baseline do benchmark.
 
@@ -383,13 +454,14 @@ real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de inte
 
 Decisões registradas:
 
-- a v1 suporta sensores, corpos cinemáticos e corpos dinâmicos; ragdoll permanece separado;
-- `dynamic` é solver-owned depois da pose inicial e não recebe `setTransform` contínuo da animação;
+- a v1 pretende suportar sensores, corpos cinemáticos e corpos dinâmicos; no estado atual somente o caminho de pose/cinemático está implementado e ragdoll permanece separado;
+- `dynamic` será solver-owned depois da pose inicial e não receberá `setTransform` contínuo da animação;
 - Rig Physics usa exclusivamente o mapeamento direto XY nesta entrega;
 - o formato atual não persiste uma escolha de projeção; Rig Physics é sempre XY;
 - um collider pode ter um alvo ou dois endpoints;
 - o culling por bounds de renderização foi validado manualmente;
-- o sidecar Lua continua sendo a persistência provisória do `PHYSICS_RIG` até que o contrato MSH seja congelado.
+- o sidecar Lua é apenas uma persistência transitória; a v1 final usará `PHYSICS_RIG` embutido no MSH;
+- o próximo milestone é fechar o contrato de targets, authority/body type, API Box2D e persistência MSH, antes da integração do TitanWork.
 
 Pendências que bloqueiam o merge:
 
@@ -397,7 +469,7 @@ Pendências que bloqueiam o merge:
 - teste real de fixtures Box2D, incluindo callbacks e destruição;
 - teste do mapeamento direto XY no TitanWork;
 - suporte a filtros, grupos e parâmetros físicos;
-- round-trip do sidecar e compatibilidade de IDs após FBX/Blender;
+- round-trip de `PHYSICS_RIG` e compatibilidade de IDs após FBX/Blender;
 - validação final de build, performance e documentação.
 
 ## 12. Extensão do Physics Editor por WorkTrees
@@ -485,7 +557,7 @@ deve reaproveitar um renderizável criado com o tipo de coordenada anterior.
 | **Edição de Física** | Criar, editar e remover primitivas legadas | `INFO_PHYSICS` | asset com física legada editável |
 | **Render Bounds** | Editar o envelope usado por seleção e frustum | `SECTION_RENDER_BOUNDS` | asset com bounds persistíveis |
 | **Box2D Simulation** | Testar física 2D convencional | somente estado temporário do mundo | plugin Box2D e asset compatível |
-| **Box2D Rig 2.5D** | Projetar rig 3D para fixtures Box2D | somente estado temporário; lê `PHYSICS_RIG` | mesh esquelética/articulada, sidecar e Box2D |
+| **Box2D Rig 2.5D** | Projetar rig 3D para fixtures Box2D | somente estado temporário; lê `PHYSICS_RIG` | mesh esquelética/articulada, seção `PHYSICS_RIG` e Box2D |
 | **Bullet3D Simulation** | Testar dinâmica 3D | somente estado temporário do mundo | mesh 3D e plugin Bullet3D |
 
 As simulações não salvam corpos, fixtures ou transforms de solver no asset. O WorkTree de rig
@@ -562,7 +634,7 @@ O escopo inicial é:
 - diagnóstico claro quando Box2D não está disponível ou quando o asset não tem uma representação
   2D compatível.
 
-Esse WorkTree não deve carregar automaticamente o sidecar de `PHYSICS_RIG`. A entrada de rig tem
+Esse WorkTree não deve carregar automaticamente a definição de `PHYSICS_RIG`. A entrada de rig tem
 um propósito e regras de projeção diferentes e pertence ao WorkTree `Box2D Rig 2.5D`.
 
 ### 12.6 WorkTree `Box2D Rig 2.5D`
@@ -571,12 +643,12 @@ Este WorkTree é o teste de integração do recurso em desenvolvimento. Ele deve
 meshes esqueléticas e, posteriormente, para meshes articuladas que tenham um resolvedor equivalente.
 Ao entrar, deve:
 
-1. validar o sidecar `PHYSICS_RIG` e a existência de um clip;
+1. validar a seção `PHYSICS_RIG` e a existência de um clip;
 2. criar o mundo Box2D, o chão e os proxies temporários;
 3. usar o plano XY com mapeamento direto `(x,y)`;
 4. iniciar o clip selecionado e atualizar os colliders somente quando a pose mudar;
 5. mostrar a identidade de cada collider e o estado de suporte do seu tipo de corpo;
-6. destruir toda a simulação ao sair, sem alterar a mesh ou o sidecar.
+6. destruir toda a simulação ao sair, sem alterar a mesh ou a definição persistida.
 
 O cenário de prévia é 3D: a mesh, o chão procedural e os proxies dos colliders são renderizados como
 objetos `3d`. O Box2D continua sendo um solver 2D e recebe diretamente `(x,y)` da mesh. A
@@ -695,12 +767,12 @@ simulação são operações distintas.
 |---|---:|---:|---:|---:|---:|
 | Sprite 2D | 2D | conforme suporte de persistência | sim | não | não |
 | Mesh 3D estática | 3D | sim | somente se houver projeção 2D explícita | não | sim, com plugin |
-| Mesh esquelética | 3D legada | sim | não como atalho de rig | sim, com sidecar | sim, com plugin |
+| Mesh esquelética | 3D legada | sim | não como atalho de rig | sim, com `PHYSICS_RIG` | sim, com plugin |
 | Mesh articulada | 3D legada | conforme envelope disponível | não como atalho de rig | depois do resolvedor de partes | sim, com plugin |
 | Asset inválido/sem suporte | desabilitado | desabilitado | desabilitado | desabilitado | desabilitado |
 
 Cada item desabilitado deve ter uma mensagem curta explicando o requisito ausente: tipo de asset,
-plugin, sidecar, clip, seção de bounds ou resolvedor de partes. A UI não deve simplesmente esconder
+plugin, seção `PHYSICS_RIG`, clip, seção de bounds ou resolvedor de partes. A UI não deve simplesmente esconder
 uma capacidade que o usuário espera encontrar.
 
 ### 12.9 Fase 6 - refatoração e testes do Physics Editor
@@ -752,17 +824,17 @@ uma capacidade que o usuário espera encontrar.
       da viewport e inserção contextual pelo botão direito;
 - [x] parametrizar dimensões com `DragFloat` por tipo e escala inicial do sprite em `1.0`;
 - [ ] validar sprites e formas legadas com fixtures reais Box2D;
-- [ ] manter o sidecar de rig fora desse caminho.
+- [ ] manter `PHYSICS_RIG` fora desse caminho.
 
 #### Fase 6E - WorkTree `Box2D Rig 2.5D`
 
 - [x] separar a prévia atual de rig do menu de simulação comum;
-- [x] validar sidecar, clip, mapeamento XY e identidade dos colliders antes de criar o mundo;
+- [x] validar a definição transitória de `PHYSICS_RIG`, o clip, o mapeamento XY e a identidade dos colliders antes de criar o mundo;
 - [x] manter a mesh, o chão e os proxies em uma cena 3D, com Box2D restrito ao plano projetado;
 - [x] separar coordenadas `physicsPosition` e `renderPosition` no runtime;
 - [x] manter a câmera 3D e o chão no plano XY, sem conversão de eixos;
 - [x] derivar o chão procedural dos bounds XY, sem carregar mesh externa;
-- [x] normalizar sidecars antigos para `xy` sem descartar a leitura de arquivos existentes;
+- [x] normalizar definições experimentais para `xy` durante a transição, sem introduzir novas projeções;
 - [x] desenhar chão e colliders preenchidos com a mesma orientação XY;
 - [x] normalizar colliders em endpoints internos, usando head/tail para um bone único;
 - [x] capturar a posição inicial temporária da mesh e aplicar o delta de translação aos proxies;
@@ -781,7 +853,7 @@ uma capacidade que o usuário espera encontrar.
 - [ ] validar poses esqueléticas e rotações locais somente quando produzirem dados incompatíveis com o contrato direto XY;
 - [ ] concluir o caminho `dynamic` com ownership do solver;
 - [ ] testar filtros, parâmetros físicos, contatos e destruição;
-- [ ] testar sidecar após salvar/reabrir e após importação/exportação FBX via Blender.
+- [ ] testar `PHYSICS_RIG` após salvar/reabrir e após importação/exportação FBX via Blender.
 
 #### Fase 6F - WorkTree `Bullet3D Simulation`
 
@@ -805,7 +877,7 @@ uma capacidade que o usuário espera encontrar.
 - o usuário identifica visualmente qual WorkTree está ativo e quais estão indisponíveis;
 - `Edição de Física` não contém controles de simulação nem edição de bounds;
 - `Render Bounds` não cria, remove ou redimensiona colliders físicos;
-- `Box2D Simulation` não interpreta automaticamente um sidecar de rig;
+- `Box2D Simulation` não interpreta automaticamente `PHYSICS_RIG`;
 - `Box2D Rig 2.5D` é a única rota do Physics Editor que transforma colliders de bones/partes em
   proxies Box2D;
 - `Bullet3D Simulation` não reutiliza a semântica de projeção 2D;
