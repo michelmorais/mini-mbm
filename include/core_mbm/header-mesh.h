@@ -599,6 +599,7 @@ namespace util
         PHYSICS_RIG_SHAPE_CAPSULE           = 3,
         PHYSICS_RIG_SHAPE_CYLINDER          = 4,
         PHYSICS_RIG_SHAPE_CONVEX_POLYHEDRON = 5,
+        PHYSICS_RIG_SHAPE_TRIANGLE          = 6,
     };
 
     enum PHYSICS_RIG_MOTION_V11 : uint8_t

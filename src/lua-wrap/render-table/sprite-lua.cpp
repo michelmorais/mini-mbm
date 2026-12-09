@@ -224,7 +224,8 @@ namespace mbm
     int onGetArticulatedPartTransformSpriteLua(lua_State *lua)
     {
         SPRITE *sprite = getSpriteFromRawTable(lua, 1, 1);
-        const char *partName = luaL_checkstring(lua, 2);
+        const bool byId = lua_isinteger(lua, 2) != 0;
+        const char *partName = byId ? "" : luaL_checkstring(lua, 2);
         const char *space = luaL_optstring(lua, 3, "model");
         const bool worldSpace = strcmp(space, "world") == 0;
         if (!worldSpace && strcmp(space, "model") != 0)
@@ -236,8 +237,13 @@ namespace mbm
         float rotation[4] = {};
         VEC3 angle;
         VEC3 scale;
-        if (!sprite->getArticulatedPartTransform(partName, worldSpace, &partId, &matrix,
-                                                 &position, &pivotPosition, rotation, &angle, &scale))
+        const bool resolved = byId
+            ? sprite->getArticulatedPartTransformById(static_cast<uint64_t>(lua_tointeger(lua, 2)),
+                                                      worldSpace, &partId, &matrix, &position,
+                                                      &pivotPosition, rotation, &angle, &scale)
+            : sprite->getArticulatedPartTransform(partName, worldSpace, &partId, &matrix,
+                                                  &position, &pivotPosition, rotation, &angle, &scale);
+        if (!resolved)
         {
             lua_pushnil(lua);
             return 1;
@@ -405,6 +411,7 @@ namespace mbm
                                         {"getTotalArticulatedParts", onGetTotalArticulatedPartsSpriteLua},
                                         {"getArticulatedPartInfo", onGetArticulatedPartInfoSpriteLua},
                                         {"getArticulatedPartTransform", onGetArticulatedPartTransformSpriteLua},
+                                        {"getArticulatedPartTransformById", onGetArticulatedPartTransformSpriteLua},
                                         {nullptr, nullptr}};
 
         SELF_ADD_COMMON_METHODS selfMethods(regSpriteMethods);

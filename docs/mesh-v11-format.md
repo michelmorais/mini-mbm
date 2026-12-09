@@ -190,7 +190,7 @@ string id               // length-prefixed UTF-8 collider identity
 TARGET target
 uint8 hasTargetEnd
 TARGET targetEnd        // present only when hasTargetEnd != 0; same kind as target
-uint8 shape              // 1=cube, 2=sphere, 3=capsule, 4=cylinder, 5=convex polyhedron
+uint8 shape              // 1=cube, 2=sphere, 3=capsule, 4=cylinder, 5=convex polyhedron, 6=triangle
 uint8 motion              // 1=follow pose, 2=kinematic, 3=dynamic; legacy/editor label
 uint8 authority           // 1=pose, 2=external, 3=solver
 uint8 bodyType            // 1=kinematic, 2=dynamic
@@ -209,7 +209,9 @@ pointCount * { float32 x, float32 y, float32 z }
 `float32` tail-offset components when present. `kind` is 1=bone, 2=part, 3=socket. Target IDs
 are the stable numeric IDs already used by the canonical skeleton, articulated parts and sockets.
 The point list is required to contain at least four points only for shape 5; it is empty for the
-other shapes. Cube dimensions, radius, length and scale are strictly positive. `pose` requires a
+other shapes. Cube and triangle dimensions, radius, length and scale are strictly positive. A
+triangle uses `dimensions.x` as width and `dimensions.y` as height; it is intended for direct XY
+Box2D projection. `pose` requires a
 kinematic body and `solver` requires a dynamic body. An empty collider list is valid and explicitly
 represents an authored rig with no colliders.
 

@@ -141,17 +141,17 @@ namespace mbm
                         index, &partId, &frameIndex, &subsetIndex, &name, &parentPartId) :
                         sprite && sprite->getArticulatedPartInfo(
                             index, &partId, &frameIndex, &subsetIndex, &name, &parentPartId);
-                    if (!hasPartInfo || partId != target.id || !name)
+                    if (!hasPartInfo || partId != target.id)
                         continue;
                     float rotation[4] = {0.0f, 0.0f, 0.0f, 1.0f};
                     VEC3 pivot;
                     VEC3 animationPosition;
                     VEC3 angle;
                     VEC3 scale;
-                    const bool hasTransform = mesh ? mesh->getArticulatedPartTransform(
-                        name, false, &partId, &out.matrix, &animationPosition, &pivot, rotation,
-                        &angle, &scale) : sprite && sprite->getArticulatedPartTransform(
-                            name, false, &partId, &out.matrix, &animationPosition, &pivot,
+                    const bool hasTransform = mesh ? mesh->getArticulatedPartTransformById(
+                        target.id, false, &partId, &out.matrix, &animationPosition, &pivot, rotation,
+                        &angle, &scale) : sprite && sprite->getArticulatedPartTransformById(
+                            target.id, false, &partId, &out.matrix, &animationPosition, &pivot,
                             rotation, &angle, &scale);
                     if (!hasTransform)
                         return false;
@@ -270,6 +270,8 @@ namespace mbm
                 float length = 0.0f;
                 if (definition.shape == util::PHYSICS_RIG_SHAPE_CUBE)
                     length = definition.dimensions.y;
+                else if (definition.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE)
+                    length = definition.dimensions.y;
                 else if (definition.shape == util::PHYSICS_RIG_SHAPE_CAPSULE ||
                          definition.shape == util::PHYSICS_RIG_SHAPE_CYLINDER)
                     length = definition.length;
@@ -312,7 +314,8 @@ namespace mbm
             {
                 angle = std::atan2(angleFinish.y - angleStart.y,
                                    angleFinish.x - angleStart.x);
-                if (definition.shape == util::PHYSICS_RIG_SHAPE_CUBE)
+                if (definition.shape == util::PHYSICS_RIG_SHAPE_CUBE ||
+                    definition.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE)
                     angle -= 1.5707963267948966f;
             }
             angle += rigQuaternionAngleZ(definition.rotationX, definition.rotationY,
@@ -664,7 +667,16 @@ namespace mbm
             {
                 float halfWidth = width * 0.5f;
                 float halfHeight = height * 0.5f;
-                if (definition.shape == util::PHYSICS_RIG_SHAPE_CAPSULE ||
+                if (definition.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE)
+                {
+                    const b2Vec2 vertices[3] = {
+                        b2Vec2(-halfWidth, -halfHeight),
+                        b2Vec2(halfWidth, -halfHeight),
+                        b2Vec2(0.0f, halfHeight),
+                    };
+                    polygon.Set(vertices, 3);
+                }
+                else if (definition.shape == util::PHYSICS_RIG_SHAPE_CAPSULE ||
                     definition.shape == util::PHYSICS_RIG_SHAPE_CYLINDER)
                 {
                     const float capsuleLength = segmentLength +

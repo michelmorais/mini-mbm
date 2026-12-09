@@ -495,7 +495,7 @@ namespace
                  collider.targetEnd.kind != collider.target.kind)))
                 return fail("invalid PHYSICS_RIG target");
             if (collider.shape < util::PHYSICS_RIG_SHAPE_CUBE ||
-                collider.shape > util::PHYSICS_RIG_SHAPE_CONVEX_POLYHEDRON)
+                collider.shape > util::PHYSICS_RIG_SHAPE_TRIANGLE)
                 return fail("invalid PHYSICS_RIG shape");
             if (collider.motion < util::PHYSICS_RIG_MOTION_FOLLOW_POSE ||
                 collider.motion > util::PHYSICS_RIG_MOTION_DYNAMIC ||
@@ -521,6 +521,9 @@ namespace
                 (collider.dimensions.x <= 0.0f || collider.dimensions.y <= 0.0f ||
                  collider.dimensions.z <= 0.0f))
                 return fail("invalid PHYSICS_RIG cube dimensions");
+            if (collider.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE &&
+                (collider.dimensions.x <= 0.0f || collider.dimensions.y <= 0.0f))
+                return fail("invalid PHYSICS_RIG triangle dimensions");
             if ((collider.shape == util::PHYSICS_RIG_SHAPE_SPHERE ||
                  collider.shape == util::PHYSICS_RIG_SHAPE_CAPSULE ||
                  collider.shape == util::PHYSICS_RIG_SHAPE_CYLINDER) && collider.radius <= 0.0f)
@@ -14130,26 +14133,14 @@ namespace mbm
         return buildRecursive(buildRecursive, part, out);
     }
 
-    bool MESH_MBM::getArticulatedPartTransform(
-        const ARTICULATED_ANIMATION_PLAYER &player, const char *partName,
+    bool MESH_MBM::fillArticulatedPartTransform(
+        const ARTICULATED_ANIMATION_PLAYER &player, const util::ARTICULATED_PART_V11 *part,
         const MATRIX *modelMatrix, uint64_t *partId, MATRIX *matrix, VEC3 *position,
         VEC3 *pivotPosition, float rotation[4], VEC3 *angle, VEC3 *scale) const noexcept
     {
-        if (!partName || !partName[0] || !partId || !matrix || !position || !rotation ||
-            !pivotPosition || !angle || !scale)
-            return false;
-        const util::ARTICULATED_PART_V11 *part = nullptr;
-        for (const auto &candidate : impl->articulatedParts)
-        {
-            if (candidate.name == partName)
-            {
-                if (part)
-                    return false;
-                part = &candidate;
-                continue;
-            }
-        }
-        if (!part || !buildArticulatedTransformMatrix(player, part->frameIndex, part->subsetIndex, matrix))
+        if (!part || !partId || !matrix || !position || !rotation || !pivotPosition ||
+            !angle || !scale ||
+            !buildArticulatedTransformMatrix(player, part->frameIndex, part->subsetIndex, matrix))
             return false;
         if (modelMatrix)
         {
@@ -14191,6 +14182,47 @@ namespace mbm
         }
         *scale = transform.scale;
         return true;
+    }
+
+    bool MESH_MBM::getArticulatedPartTransform(
+        const ARTICULATED_ANIMATION_PLAYER &player, const char *partName,
+        const MATRIX *modelMatrix, uint64_t *partId, MATRIX *matrix, VEC3 *position,
+        VEC3 *pivotPosition, float rotation[4], VEC3 *angle, VEC3 *scale) const noexcept
+    {
+        if (!partName || !partName[0])
+            return false;
+        const util::ARTICULATED_PART_V11 *part = nullptr;
+        for (const auto &candidate : impl->articulatedParts)
+        {
+            if (candidate.name == partName)
+            {
+                if (part)
+                    return false;
+                part = &candidate;
+            }
+        }
+        return fillArticulatedPartTransform(player, part, modelMatrix, partId, matrix, position,
+                                            pivotPosition, rotation, angle, scale);
+    }
+
+    bool MESH_MBM::getArticulatedPartTransformById(
+        const ARTICULATED_ANIMATION_PLAYER &player, const uint64_t requestedPartId,
+        const MATRIX *modelMatrix, uint64_t *partId, MATRIX *matrix, VEC3 *position,
+        VEC3 *pivotPosition, float rotation[4], VEC3 *angle, VEC3 *scale) const noexcept
+    {
+        if (requestedPartId == 0)
+            return false;
+        const util::ARTICULATED_PART_V11 *part = nullptr;
+        for (const auto &candidate : impl->articulatedParts)
+        {
+            if (candidate.partId == requestedPartId)
+            {
+                part = &candidate;
+                break;
+            }
+        }
+        return fillArticulatedPartTransform(player, part, modelMatrix, partId, matrix, position,
+                                            pivotPosition, rotation, angle, scale);
     }
 
     bool MESH_MBM::renderArticulatedStatic(const ARTICULATED_ANIMATION_PLAYER &player,

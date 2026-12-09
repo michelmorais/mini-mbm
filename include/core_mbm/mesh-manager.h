@@ -927,6 +927,11 @@ namespace mbm
                                                   uint64_t *partId, MATRIX *matrix, VEC3 *position,
                                                   VEC3 *pivotPosition, float rotation[4],
                                                   VEC3 *angle, VEC3 *scale) const noexcept;
+        API_IMPL bool getArticulatedPartTransformById(const ARTICULATED_ANIMATION_PLAYER &player,
+                                                      uint64_t requestedPartId, const MATRIX *modelMatrix,
+                                                      uint64_t *partId, MATRIX *matrix, VEC3 *position,
+                                                      VEC3 *pivotPosition, float rotation[4],
+                                                      VEC3 *angle, VEC3 *scale) const noexcept;
         API_IMPL void updateArticulatedAnimations(ARTICULATED_ANIMATION_PLAYER &player,
                                                   const float delta, RENDERIZABLE *owner,
                                                   OnEndAnimation onEndAnimation) const;
@@ -956,6 +961,11 @@ namespace mbm
         bool buildArticulatedTransformMatrix(const ARTICULATED_ANIMATION_PLAYER &player,
                                              const uint32_t frameIndex, const uint32_t subsetIndex,
                                              MATRIX *out) const noexcept;
+        bool fillArticulatedPartTransform(const ARTICULATED_ANIMATION_PLAYER &player,
+                                          const util::ARTICULATED_PART_V11 *part,
+                                          const MATRIX *modelMatrix, uint64_t *partId,
+                                          MATRIX *matrix, VEC3 *position, VEC3 *pivotPosition,
+                                          float rotation[4], VEC3 *angle, VEC3 *scale) const noexcept;
         bool load(const char *fileNamePath);
         bool load(const char *fileNamePath, RENDERIZABLE *renderizable);
         // Builds a static one-frame/one-subset runtime preview. The source file remains the

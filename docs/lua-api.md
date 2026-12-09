@@ -699,6 +699,7 @@ composition, authoring, playback lifecycle, and examples.
 | `obj:getTotalArticulatedParts` | `()` | int | Number of named rigid articulated parts in the loaded mesh |
 | `obj:getArticulatedPartInfo` | `(index: int)` | table or nil | 1-based part metadata: `partId`, `frame`, `subset`, `name`, and `parentPartId` |
 | `obj:getArticulatedPartTransform` | `(name, space?)` | table or nil | Evaluated part pose with `position`, `pivotPosition`, quaternion `rotation`, Euler `angle`, `scale`, and `matrix`; `space` is `world` or `model` (default `model`) |
+| `obj:getArticulatedPartTransformById` | `(partId, space?)` | table or nil | Evaluated part pose by stable `partId`; use this for assets whose subset names repeat across frames |
 | `obj:pauseArticulatedAnimation` | `(name)` | bool | Freeze an active clip and its blend progress |
 | `obj:resumeArticulatedAnimation` | `(name)` | bool | Resume a paused active clip |
 | `obj:disableArticulatedAnimation` | `(name)` | bool | Remove an active clip from pose composition |
@@ -1377,8 +1378,10 @@ transient version-1 rig table used by editor previews to attach the current in-m
 when omitted, the plugin reads `PHYSICS_RIG` from the loaded mesh. When `facingAngleY` or
 `rotationZ` is supplied, those values are explicit projection angles and are applied once; if
 omitted, the plugin falls back to the mesh transform. Convex `PHYSICS_RIG` colliders are not
-accepted by this first native adapter yet; use the supported cube, sphere, capsule or cylinder
-forms. The attachment is runtime state only and is never written back to the asset.
+accepted by this first native adapter yet; use the supported cube/rectangle, sphere/circle,
+triangle, capsule or cylinder forms. For articulated sprites, the Physics Editor exposes only
+rectangle, circle, triangle and capsule; the serialized rectangle and circle use the native
+Box2D equivalents. The attachment is runtime state only and is never written back to the asset.
 
 For an articulated `.spt`, the native adapter accepts `part` targets and uses the sprite's
 evaluated articulated-part pose with direct XY mapping. Skeletal `bone` and `socket` targets

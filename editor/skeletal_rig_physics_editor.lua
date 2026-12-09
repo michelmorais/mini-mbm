@@ -28,7 +28,6 @@
 local M = {}
 local model = require 'rig_physics_model'
 
-local SHAPES = {'cube', 'sphere', 'capsule', 'cylinder'}
 local MOTION_MODES = {'follow_pose', 'kinematic', 'dynamic'}
 local DEFAULT_TARGET_KINDS = {'bone', 'socket'}
 
@@ -135,6 +134,8 @@ local function suggestDimensions(draft, targets)
         draft.dimensions = {x=radius * 2, y=span, z=radius * 2}
     elseif draft.shape == 'sphere' then
         draft.dimensions = {radius=radius}
+    elseif draft.shape == 'triangle' then
+        draft.dimensions = {x=radius * 2, y=span, z=0}
     else
         draft.dimensions = {radius=radius, length=span}
     end
@@ -197,9 +198,21 @@ local function makeDefinition(draft, targets)
     return definition
 end
 
-local function shapeOptions(lang)
-    return {lang.L('swl_rig_physics_shape_cube'), lang.L('swl_rig_physics_shape_sphere'),
-        lang.L('swl_rig_physics_shape_capsule'), lang.L('swl_rig_physics_shape_cylinder')}
+local function shapeEntries(lang, sprite2d)
+    if sprite2d then
+        return {
+            {value='cube', label=lang.L('rectangle')},
+            {value='sphere', label=lang.L('circle')},
+            {value='triangle', label=lang.L('triangle')},
+            {value='capsule', label=lang.L('swl_rig_physics_shape_capsule')},
+        }
+    end
+    return {
+        {value='cube', label=lang.L('swl_rig_physics_shape_cube')},
+        {value='sphere', label=lang.L('swl_rig_physics_shape_sphere')},
+        {value='capsule', label=lang.L('swl_rig_physics_shape_capsule')},
+        {value='cylinder', label=lang.L('swl_rig_physics_shape_cylinder')},
+    }
 end
 
 local function motionOptions(lang)
@@ -424,13 +437,19 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         end
     end
 
-    local shapeNames = shapeOptions(lang)
+    local availableShapeEntries = shapeEntries(lang, callbacks.sprite2d == true)
+    local shapeNames = {}
+    local shapeValues = {}
+    for index, entry in ipairs(availableShapeEntries) do
+        shapeNames[index] = entry.label
+        shapeValues[index] = entry.value
+    end
     imgui.PushItemWidth(comboWidth)
     local shapeChanged, shape = imgui.Combo(lang.L('swl_rig_physics_shape') .. '##rigPhysicsShape',
-        optionIndex(SHAPES, draft.shape), shapeNames, -1)
+        optionIndex(shapeValues, draft.shape), shapeNames, -1)
     imgui.PopItemWidth()
-    if shapeChanged and SHAPES[shape] then
-        draft.shape = SHAPES[shape]
+    if shapeChanged and shapeValues[shape] then
+        draft.shape = shapeValues[shape]
         draft.autoSize = true
         suggestDimensions(draft, targets)
     end
@@ -451,13 +470,27 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         local yChanged, y = imgui.DragFloat(lang.L('swl_rig_physics_height') .. '##rigPhysicsHeight',
             draft.dimensions.y or 1, 0.01, 0.001, 0, '%.4f')
         local yFinished=imgui.IsItemDeactivatedAfterEdit()
-        local zChanged, z = imgui.DragFloat(lang.L('swl_rig_physics_depth') .. '##rigPhysicsDepth',
-            draft.dimensions.z or 1, 0.01, 0.001, 0, '%.4f')
-        local zFinished=imgui.IsItemDeactivatedAfterEdit()
+        local zChanged, z = false, draft.dimensions.z or 1
+        local zFinished=false
+        if not callbacks.sprite2d then
+            zChanged, z = imgui.DragFloat(lang.L('swl_rig_physics_depth') .. '##rigPhysicsDepth',
+                draft.dimensions.z or 1, 0.01, 0.001, 0, '%.4f')
+            zFinished=imgui.IsItemDeactivatedAfterEdit()
+        end
         if xChanged then draft.dimensions.x = math.max(x,0.001); draft.autoSize = false; dimensionsChanged=true end
         if yChanged then draft.dimensions.y = math.max(y,0.001); draft.autoSize = false; dimensionsChanged=true end
         if zChanged then draft.dimensions.z = math.max(z,0.001); draft.autoSize = false; dimensionsChanged=true end
         dimensionsFinished=xFinished or yFinished or zFinished
+    elseif draft.shape == 'triangle' then
+        local xChanged, x = imgui.DragFloat(lang.L('swl_rig_physics_width') .. '##rigPhysicsWidth',
+            draft.dimensions.x or 1, 0.01, 0.001, 0, '%.4f')
+        local xFinished=imgui.IsItemDeactivatedAfterEdit()
+        local yChanged, y = imgui.DragFloat(lang.L('swl_rig_physics_height') .. '##rigPhysicsHeight',
+            draft.dimensions.y or 1, 0.01, 0.001, 0, '%.4f')
+        local yFinished=imgui.IsItemDeactivatedAfterEdit()
+        if xChanged then draft.dimensions.x = math.max(x,0.001); draft.autoSize = false; dimensionsChanged=true end
+        if yChanged then draft.dimensions.y = math.max(y,0.001); draft.autoSize = false; dimensionsChanged=true end
+        dimensionsFinished=xFinished or yFinished
     else
         local radiusChanged, radius = imgui.DragFloat(lang.L('swl_rig_physics_radius') .. '##rigPhysicsRadius',
             draft.dimensions.radius or 0.1, 0.01, 0.001, 0, '%.4f')
@@ -813,6 +846,15 @@ local function visualPoints(collider,targets)
             math.max((dimensions.x or 1)*math.abs(scale.x or 1)*0.5,0.001),
             lengthValue*0.5,
             math.max((dimensions.z or 1)*math.abs(scale.z or 1)*0.5,0.001))
+    elseif collider.shape=='triangle' then
+        local center={x=(startPoint.x+finishPoint.x)*0.5,y=(startPoint.y+finishPoint.y)*0.5,
+            z=(startPoint.z+finishPoint.z)*0.5}
+        local halfWidth=math.max((dimensions.x or 1)*math.abs(scale.x or 1)*0.5,0.001)
+        local halfHeight=math.max((dimensions.y or 1)*math.abs(scale.y or 1)*0.5,0.001)
+        local a=offsetPoint(center,right,axis,forward,-halfWidth,-halfHeight,0)
+        local b=offsetPoint(center,right,axis,forward,halfWidth,-halfHeight,0)
+        local c=offsetPoint(center,right,axis,forward,0,halfHeight,0)
+        addTriangle(points,a,b,c)
     else
         local lengthValue=math.max((dimensions.length or 1)*math.abs(scale.y or 1),0.001)
         local center={x=(startPoint.x+finishPoint.x)*0.5,y=(startPoint.y+finishPoint.y)*0.5,
@@ -834,6 +876,14 @@ local visualGeneration=0
 local function createVisual(collider,targets,coordinateSystem)
     local points=visualPoints(collider,targets)
     if not points or #points==0 then return nil end
+    if coordinateSystem == '2dw' then
+        local projected={}
+        for index=1,#points,3 do
+            projected[#projected+1]=points[index]
+            projected[#projected+1]=points[index+1]
+        end
+        points=projected
+    end
     visualGeneration=visualGeneration+1
     local object=shape:new(coordinateSystem == '2dw' and '2dw' or '3d',0,0,0)
     if not object:create(points,nil,'rig_physics_collider_'..visualGeneration) then

@@ -776,6 +776,7 @@ namespace mbm
             if (std::strcmp(name, "capsule") == 0) return util::PHYSICS_RIG_SHAPE_CAPSULE;
             if (std::strcmp(name, "cylinder") == 0) return util::PHYSICS_RIG_SHAPE_CYLINDER;
             if (std::strcmp(name, "convex_polyhedron") == 0) return util::PHYSICS_RIG_SHAPE_CONVEX_POLYHEDRON;
+            if (std::strcmp(name, "triangle") == 0) return util::PHYSICS_RIG_SHAPE_TRIANGLE;
             return 0;
         }
 
@@ -811,6 +812,7 @@ namespace mbm
                 case util::PHYSICS_RIG_SHAPE_CAPSULE: return "capsule";
                 case util::PHYSICS_RIG_SHAPE_CYLINDER: return "cylinder";
                 case util::PHYSICS_RIG_SHAPE_CONVEX_POLYHEDRON: return "convex_polyhedron";
+                case util::PHYSICS_RIG_SHAPE_TRIANGLE: return "triangle";
                 default: return nullptr;
             }
         }
@@ -909,7 +911,8 @@ namespace mbm
                 lua_getfield(lua, colliderIndex, "dimensions");
                 const int dimensionsIndex = lua_absindex(lua, -1);
                 luaL_checktype(lua, dimensionsIndex, LUA_TTABLE);
-                if (collider.shape == util::PHYSICS_RIG_SHAPE_CUBE)
+                if (collider.shape == util::PHYSICS_RIG_SHAPE_CUBE ||
+                    collider.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE)
                     readPhysicsRigVector(lua, dimensionsIndex, collider.dimensions, "physics rig dimensions");
                 else if (collider.shape == util::PHYSICS_RIG_SHAPE_SPHERE)
                     readPhysicsRigNumber(lua, dimensionsIndex, "radius", collider.radius, 0.0f);
@@ -1002,7 +1005,8 @@ namespace mbm
                 lua_pushboolean(lua, collider.sensor); lua_setfield(lua, -2, "sensor");
                 lua_pushboolean(lua, collider.enabled); lua_setfield(lua, -2, "enabled");
                 lua_newtable(lua);
-                if (collider.shape == util::PHYSICS_RIG_SHAPE_CUBE)
+                if (collider.shape == util::PHYSICS_RIG_SHAPE_CUBE ||
+                    collider.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE)
                 {
                     lua_pushnumber(lua, collider.dimensions.x); lua_setfield(lua, -2, "x");
                     lua_pushnumber(lua, collider.dimensions.y); lua_setfield(lua, -2, "y");

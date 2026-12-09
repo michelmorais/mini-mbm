@@ -121,6 +121,7 @@ namespace mbm
             if (std::strcmp(name, "sphere") == 0) return util::PHYSICS_RIG_SHAPE_SPHERE;
             if (std::strcmp(name, "capsule") == 0) return util::PHYSICS_RIG_SHAPE_CAPSULE;
             if (std::strcmp(name, "cylinder") == 0) return util::PHYSICS_RIG_SHAPE_CYLINDER;
+            if (std::strcmp(name, "triangle") == 0) return util::PHYSICS_RIG_SHAPE_TRIANGLE;
             if (std::strcmp(name, "convex_polyhedron") == 0)
                 return util::PHYSICS_RIG_SHAPE_CONVEX_POLYHEDRON;
             return 0;
@@ -225,7 +226,8 @@ namespace mbm
                 lua_getfield(lua, colliderIndex, "dimensions");
                 const int dimensions = lua_absindex(lua, -1);
                 luaL_checktype(lua, dimensions, LUA_TTABLE);
-                if (collider.shape == util::PHYSICS_RIG_SHAPE_CUBE)
+                if (collider.shape == util::PHYSICS_RIG_SHAPE_CUBE ||
+                    collider.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE)
                     readRigOverrideVector(lua, dimensions, collider.dimensions, "physics rig dimensions");
                 else if (collider.shape == util::PHYSICS_RIG_SHAPE_SPHERE)
                     readRigOverrideNumber(lua, dimensions, "radius", collider.radius, 0.0f);

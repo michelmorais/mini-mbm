@@ -128,7 +128,7 @@ local function shapeAngle(shape, axisAngle)
     -- Rig authoring stores cube dimensions as x=transverse width and
     -- y=bone-axis length. Box2D rectangles use x as their local long axis,
     -- while capsules/cylinders are created with their length on local +X.
-    if shape == 'cube' then return axisAngle - math.pi * 0.5 end
+    if shape == 'cube' or shape == 'triangle' then return axisAngle - math.pi * 0.5 end
     return axisAngle
 end
 
@@ -204,11 +204,15 @@ end
 
 local function readParts(mesh)
     local result = {}
+    if type(mesh.getTotalArticulatedParts) ~= 'function' or
+        type(mesh.getArticulatedPartInfo) ~= 'function' then
+        return result
+    end
     local total = tonumber(mesh:getTotalArticulatedParts()) or 0
     for index=1,total do
         local info = mesh:getArticulatedPartInfo(index)
-        if type(info) == 'table' and info.partId ~= nil and info.name and info.name ~= '' then
-            result[partKey(info.partId)] = info.name
+        if type(info) == 'table' and info.partId ~= nil then
+            result[partKey(info.partId)] = info.name or ''
         end
     end
     return result
@@ -216,6 +220,7 @@ end
 
 local function readSockets(mesh)
     local result = {}
+    if type(mesh.getSkeletalSocketReport) ~= 'function' then return result end
     local report = mesh:getSkeletalSocketReport()
     if type(report) ~= 'table' then return result end
     for _, socket in ipairs(report) do
@@ -352,8 +357,13 @@ local function targetTransform(runtime, target, bones, parts, sockets)
             parentIndex=pose.parentIndex, poseIndex=pose.poseIndex}
     elseif target.kind == 'part' then
         local name = parts[partKey(target.id)]
-        if not name then return nil, 'rig_physics_part_not_found' end
-        local pose = runtime.mesh:getArticulatedPartTransform(name, 'model')
+        if name == nil then return nil, 'rig_physics_part_not_found' end
+        local pose
+        if type(runtime.mesh.getArticulatedPartTransformById) == 'function' then
+            pose = runtime.mesh:getArticulatedPartTransformById(target.id, 'model')
+        elseif name ~= '' then
+            pose = runtime.mesh:getArticulatedPartTransform(name, 'model')
+        end
         if not pose then return nil, 'rig_physics_part_not_evaluated' end
         -- The articulated API exposes animation translation in `position`, but
         -- the spatial anchor used to render the subset is `pivotPosition`.
@@ -372,7 +382,9 @@ end
 
 local function singleTargetLength(definition)
     local dimensions = definition.dimensions or {}
-    if definition.shape == 'cube' then return tonumber(dimensions.y) or 0 end
+    if definition.shape == 'cube' or definition.shape == 'triangle' then
+        return tonumber(dimensions.y) or 0
+    end
     if definition.shape == 'capsule' or definition.shape == 'cylinder' then
         return tonumber(dimensions.length) or 0
     end
@@ -529,7 +541,10 @@ local function defaultBackend()
 end
 
 function M.new(mesh, rig, backend)
-    assert(mesh and type(mesh.getSkeletalAnimationPose) == 'function', 'rig_physics_invalid_mesh')
+    local hasSkeletalPose = mesh and type(mesh.getSkeletalAnimationPose) == 'function'
+    local hasArticulatedParts = mesh and type(mesh.getTotalArticulatedParts) == 'function' and
+        type(mesh.getArticulatedPartInfo) == 'function'
+    assert(mesh and (hasSkeletalPose or hasArticulatedParts), 'rig_physics_invalid_mesh')
     assert(type(rig) == 'table' and type(rig.colliders) == 'table', 'rig_physics_invalid_rig')
     backend = backend or defaultBackend()
     assert(type(backend.create) == 'function' and type(backend.update) == 'function' and

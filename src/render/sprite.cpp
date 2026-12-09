@@ -257,6 +257,29 @@ namespace mbm
             this->getArticulatedAnimationPlayer(), partName, modelMatrixPtr,
             partId, matrix, position, pivotPosition, rotation, angle, scale);
     }
+
+    bool SPRITE::getArticulatedPartTransformById(const uint64_t requestedPartId,
+                                                 const bool worldSpace, uint64_t *partId,
+                                                 MATRIX *matrix, VEC3 *position,
+                                                 VEC3 *pivotPosition, float rotation[4],
+                                                 VEC3 *angle, VEC3 *scale) const noexcept
+    {
+        if (!this->mesh)
+            return false;
+        MATRIX modelMatrix;
+        const MATRIX *modelMatrixPtr = nullptr;
+        if (worldSpace)
+        {
+            const VEC3 &objectPosition = getPosition();
+            const VEC3 &objectAngle = getAngle();
+            const VEC3 &objectScale = getScale();
+            MatrixTranslationRotationScale(&modelMatrix, &objectPosition, &objectAngle, &objectScale);
+            modelMatrixPtr = &modelMatrix;
+        }
+        return this->mesh->getArticulatedPartTransformById(
+            this->getArticulatedAnimationPlayer(), requestedPartId, modelMatrixPtr,
+            partId, matrix, position, pivotPosition, rotation, angle, scale);
+    }
     
     bool SPRITE::isOnFrustum()
     {

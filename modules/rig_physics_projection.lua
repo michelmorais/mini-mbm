@@ -64,7 +64,8 @@ function M.validate(rig, options)
     for _, collider in ipairs(rig.colliders) do
         if collider.enabled ~= false then
             local shape = collider.shape
-            if shape ~= 'cube' and shape ~= 'sphere' and shape ~= 'capsule' and shape ~= 'cylinder' then
+            if shape ~= 'cube' and shape ~= 'sphere' and shape ~= 'capsule' and shape ~= 'cylinder' and
+                shape ~= 'triangle' then
                 issues[#issues + 1] = issue(collider, 'unsupported_shape')
             end
 

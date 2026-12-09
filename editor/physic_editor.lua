@@ -124,18 +124,19 @@ local function articulatedPartHighlightVertices(target, targets)
         {2,6,7},{2,7,3},{5,1,4},{5,4,8},
     }
     local vertices = {}
+    local isSprite = bSpriteBackedObject == true
     for _, face in ipairs(faces) do
         for _, index in ipairs(face) do
             local point = corners[index]
             vertices[#vertices+1] = point.x
             vertices[#vertices+1] = point.y
-            vertices[#vertices+1] = point.z
+            if not isSprite then vertices[#vertices+1] = point.z end
         end
         for index = #face,1,-1 do
             local point = corners[face[index]]
             vertices[#vertices+1] = point.x
             vertices[#vertices+1] = point.y
-            vertices[#vertices+1] = point.z
+            if not isSprite then vertices[#vertices+1] = point.z end
         end
     end
     return vertices
@@ -160,7 +161,7 @@ local function updateArticulatedMeshPartHighlight(targets)
     end
     destroyArticulatedMeshPartHighlight()
     articulatedPartHighlightGeneration = articulatedPartHighlightGeneration + 1
-    local object = shape:new('3d',0,0,0)
+    local object = shape:new(bSpriteBackedObject and '2dw' or '3d',0,0,0)
     local name = 'rig_physics_articulated_part_highlight_' .. articulatedPartHighlightGeneration
     if not object:create(articulatedPartHighlightVertices(target,targets),nil,name) then
         pcall(function() object:destroy() end)
@@ -172,6 +173,14 @@ local function updateArticulatedMeshPartHighlight(targets)
     object.alwaysOnTop = true
     object.alwaysOnTopPriority = 3
     object.visible = true
+    if bSpriteBackedObject and tMesh then
+        local position = tMesh:getPos() or {}
+        local angle = tMesh:getAngle() or {}
+        local scaleValue = tMesh:getScale() or {}
+        object:setPos(position.x or 0,position.y or 0,position.z or 0)
+        object:setAngle(0,0,angle.z or 0)
+        object:setScale(scaleValue.x or 1,scaleValue.y or 1,1)
+    end
     tRigPhysicsArticulatedPartHighlight = object
     tRigPhysicsArticulatedPartHighlightId = target.id
 end
@@ -258,7 +267,7 @@ function physicsEditorRefreshCapabilities()
             #(tRigPhysics.colliders or {}) > 0 and (skeletalCount > 0 or articulatedCount > 0)
             and type(box2d) == 'table' and type(tRigPhysicsRuntimeModule) == 'table',
         box2d_rig_sprite = hasAsset and isSprite and tRigPhysics ~= nil and
-            #(tRigPhysics.colliders or {}) > 0 and articulatedCount > 0
+            articulatedCount > 0
             and type(box2d) == 'table' and type(tRigPhysicsRuntimeModule) == 'table',
         bullet3d_simulation = false,
     }
@@ -950,14 +959,19 @@ end
 function rigSimulationVisualSpec(definition, state)
     local dimensions = definition.dimensions or {}
     local scale = definition.scale or {x=1,y=1,z=1}
-    local scaleX = math.abs(tonumber(scale.x) or 1)
-    local scaleY = math.abs(tonumber(scale.y) or 1)
+    local meshScale = tMesh and tMesh:getScale() or {}
+    local scaleX = math.abs(tonumber(scale.x) or 1) * math.abs(tonumber(meshScale.x) or 1)
+    local scaleY = math.abs(tonumber(scale.y) or 1) * math.abs(tonumber(meshScale.y) or 1)
     if definition.shape == 'sphere' then
         local diameter = math.max((tonumber(dimensions.radius) or 0.5) * 2 * math.max(scaleX,scaleY),0.001)
         return {kind='circle',width=diameter,height=diameter}
     end
     if definition.shape == 'cube' then
         return {kind='rectangle',width=math.max((tonumber(dimensions.x) or 1) * scaleX,0.001),
+            height=math.max((tonumber(dimensions.y) or 1) * scaleY,0.001)}
+    end
+    if definition.shape == 'triangle' then
+        return {kind='triangle',width=math.max((tonumber(dimensions.x) or 1) * scaleX,0.001),
             height=math.max((tonumber(dimensions.y) or 1) * scaleY,0.001)}
     end
     local start,stateFinish = state.start or {},state.finish or {}
@@ -1287,7 +1301,16 @@ function startRigPhysicsSimulation()
         tUtil.showMessageWarn(tLang.L('rig_simulation_world_failed'))
         return false
     end
-    tRigPhysicsRuntime = tRigPhysicsRuntimeModule.new(tMesh,rig,rigSimulationVisualBackend())
+    local runtimeOk, runtimeOrError = dpCall(function()
+        return tRigPhysicsRuntimeModule.new(tMesh,rig,rigSimulationVisualBackend())
+    end)
+    if not runtimeOk then
+        stopPhysicsSimulation()
+        tUtil.showMessageWarn(string.format(tLang.L('rig_simulation_update_failed_fmt'),
+            tostring(runtimeOrError)))
+        return false
+    end
+    tRigPhysicsRuntime = runtimeOrError
     tRigPhysicsRuntime:setFacing(initialFacing, rigSimulationFacingVisualY(initialFacingMode))
     if tRigPhysicsRuntime.setWorldRotationZ then
         tRigPhysicsRuntime:setWorldRotationZ(initialRotationZ)
@@ -1555,7 +1578,8 @@ function showRigSimulationTransformControls()
 end
 
 function getRigSimulationSelectedKind()
-    local kinds = {'rectangle','circle','triangle','cube'}
+    local kinds = bSpriteBackedObject and {'rectangle','circle','triangle'} or
+        {'rectangle','circle','triangle','cube'}
     return kinds[tRigSimulationOptions.addKindIndex] or kinds[1]
 end
 
@@ -1563,7 +1587,7 @@ function syncRigSimulationCubeFromCollider(definition)
     if not definition or not tRigSimulationOptions then return end
     local dimensions = definition.dimensions or {}
     local width,height,depth
-    if definition.shape == 'cube' then
+    if definition.shape == 'cube' or definition.shape == 'triangle' then
         width,height,depth = dimensions.x,dimensions.y,dimensions.z
     elseif definition.shape == 'sphere' then
         local diameter = (dimensions.radius or 50) * 2
@@ -1573,10 +1597,11 @@ function syncRigSimulationCubeFromCollider(definition)
         local length = dimensions.length or 100
         width,height,depth = radius * 2,length,radius * 2
     end
-    local cube = tRigSimulationOptions.cube
-    cube.width = math.max(tonumber(width) or 100,1)
-    cube.height = math.max(tonumber(height) or 100,1)
-    cube.depth = math.max(tonumber(depth) or cube.width,1)
+    local selectedOptions = bSpriteBackedObject and tRigSimulationOptions.rectangle or
+        tRigSimulationOptions.cube
+    selectedOptions.width = math.max(tonumber(width) or 100,1)
+    selectedOptions.height = math.max(tonumber(height) or 100,1)
+    selectedOptions.depth = math.max(tonumber(depth) or selectedOptions.width,1)
 end
 
 function rigSimulationPlaneHit(screenX,screenY)
@@ -4127,6 +4152,7 @@ function mutateArticulatedRigPhysics(descriptionKey, operation)
     authoring.redo = {}
     authoring.dirty = true
     authoring.visualsDirty = true
+    physicsEditorRefreshCapabilities()
     return true, result
 end
 
@@ -4192,8 +4218,10 @@ function showArticulatedMeshRigPhysicsWorktree(isSprite)
         requiresTargetKey='physics_rig_articulated_requires_part',
         targetLabelKey='physics_rig_articulated_subset',
         targetEndLabelKey='physics_rig_articulated_subset_end',
+        sprite2d=isSprite,
         mutate=mutateArticulatedRigPhysics,
         commitLive=commitArticulatedRigPhysicsLiveEdit,
+        changed=physicsEditorRefreshCapabilities,
         undo=undoArticulatedRigPhysics,
         redo=redoArticulatedRigPhysics,
         canUndo=#tRigPhysicsAuthoring.undo > 0,
@@ -4249,7 +4277,7 @@ function showBox2dRig2d5Worktree()
                 tRigSimulationOptions.selectedColliderIndex == index) then
                 tRigSimulationOptions.selectedColliderIndex = index
                 syncRigSimulationCubeFromCollider(definition)
-                tRigSimulationOptions.addKindIndex = 4
+                tRigSimulationOptions.addKindIndex = bSpriteBackedObject and 1 or 4
             end
         end
     end
@@ -4260,7 +4288,11 @@ function showBox2dRig2d5Worktree()
     addKindIndex = tImGui.RadioButton(tLang.L('rectangle') .. '##rigSimulationRectangle',addKindIndex,1)
     addKindIndex = tImGui.RadioButton(tLang.L('circle') .. '##rigSimulationCircle',addKindIndex,2)
     addKindIndex = tImGui.RadioButton(tLang.L('triangle') .. '##rigSimulationTriangle',addKindIndex,3)
-    addKindIndex = tImGui.RadioButton(tLang.L('cube') .. '##rigSimulationCube',addKindIndex,4)
+    if not bSpriteBackedObject then
+        addKindIndex = tImGui.RadioButton(tLang.L('cube') .. '##rigSimulationCube',addKindIndex,4)
+    elseif addKindIndex > 3 then
+        addKindIndex = 1
+    end
     tRigSimulationOptions.addKindIndex = addKindIndex
     local selectedKind = getRigSimulationSelectedKind()
     local selectedOptions = tRigSimulationOptions[selectedKind]
@@ -5418,6 +5450,10 @@ function onTouchMove(key,x,y)
             end
             return
         end
+        if tRigSimulationPointer.draggingMesh and isClickedMouseLeft then
+            moveRigSimulationMeshPointer(x,y)
+            return
+        end
         if tRigSimulationPointer.dragging and tMouseJoint and isClickedMouseLeft then
             local worldX,worldY = rigSimulationPlaneHit(x,y)
             if worldX and worldY then setTarget(worldX,worldY) end
@@ -5563,6 +5599,14 @@ function onTouchZoom(zoom)
             tMesh:setScale(scale,scale,scale)
             if tInfoPhysics then
                 tInfoPhysics:setScale(scale,scale,scale)
+            end
+            if physicsEditorRigSimulationActive() and tRigSimulation then
+                if tRigPhysicsRuntime and tRigPhysicsRuntime.invalidate then
+                    tRigPhysicsRuntime:invalidate()
+                end
+                if not attachRigSimulationNative() then
+                    tUtil.showMessageWarn(tLang.L('rig_simulation_world_failed'))
+                end
             end
             if ensurePhysicsEditorState().activeWorktree == 'render_bounds' and tRenderBoundsVisual then
                 tRenderBoundsVisual:setScale(scale,scale,scale)

@@ -479,6 +479,8 @@ real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de inte
 - [x] remover `part` da autoria do Rig Physics no editor esquelético; assets com esse alvo devem ser recriados no Physics Editor durante o desenvolvimento;
 - [x] adicionar no Physics Editor a autoria de `PHYSICS_RIG` para partes de meshes articuladas;
 - [x] adicionar no Physics Editor a autoria de `PHYSICS_RIG` para partes de sprites articulados;
+- [x] limitar a paleta de sprites articulados a retangulo, circulo, triangulo e capsula;
+- [x] resolver partes articuladas nativas por `partId`, sem depender de nomes unicos entre frames;
 - [x] estender `world:attachRigPhysics` para aceitar `SPRITE` articulado;
 - [x] adicionar worktree de simulação Box2D para sprites articulados com mapeamento direto XY;
 - [x] migrar o botão `Start rig simulation` do Physics Editor para `world:attachRigPhysics`, mantendo o desenho dos colliders em uma camada exclusiva do editor;

@@ -32,7 +32,7 @@ M.VERSION = 1
 
 local TARGET_KINDS = {bone = true, part = true, socket = true}
 local SHAPES = {cube = true, sphere = true, capsule = true, cylinder = true,
-    convex_polyhedron = true}
+    convex_polyhedron = true, triangle = true}
 local MOTION_MODES = {follow_pose = true, kinematic = true, dynamic = true}
 local AUTHORITIES = {pose = true, external = true, solver = true}
 local BODY_TYPES = {kinematic = true, dynamic = true}
@@ -89,6 +89,9 @@ local function validateShape(collider)
     elseif collider.shape == 'cylinder' then
         validatePositive(dimensions.radius, 'rig_physics_invalid_radius')
         validatePositive(dimensions.length, 'rig_physics_invalid_length')
+    elseif collider.shape == 'triangle' then
+        validatePositive(dimensions.x, 'rig_physics_invalid_width')
+        validatePositive(dimensions.y, 'rig_physics_invalid_height')
     else
         assert(type(dimensions.points) == 'table' and #dimensions.points >= 4,
             'rig_physics_invalid_points')
