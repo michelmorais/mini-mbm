@@ -2107,6 +2107,35 @@ namespace mbm
         return 1;
     }
 
+    int onSetRigColliderTransformBox2d(lua_State *lua)
+    {
+        PHYSICS_BOX2D *box2d = getBox2dFromRawTable(lua, 1, 1);
+        RENDERIZABLE *owner = getRenderizableFromRawTable(lua, 1, 2);
+        const char *colliderId = luaL_checkstring(lua, 3);
+        const float x = static_cast<float>(luaL_checknumber(lua, 4));
+        const float y = static_cast<float>(luaL_checknumber(lua, 5));
+        const float angle = static_cast<float>(luaL_checknumber(lua, 6));
+        char errorOut[255] = "";
+        if (!box2d->setRigColliderTransform(owner, colliderId, x, y, angle,
+                                            errorOut, static_cast<int>(sizeof(errorOut))))
+            return lua_error_debug(lua, errorOut);
+        return 0;
+    }
+
+    int onSetRigColliderLinearVelocityBox2d(lua_State *lua)
+    {
+        PHYSICS_BOX2D *box2d = getBox2dFromRawTable(lua, 1, 1);
+        RENDERIZABLE *owner = getRenderizableFromRawTable(lua, 1, 2);
+        const char *colliderId = luaL_checkstring(lua, 3);
+        const float velocityX = static_cast<float>(luaL_checknumber(lua, 4));
+        const float velocityY = static_cast<float>(luaL_checknumber(lua, 5));
+        char errorOut[255] = "";
+        if (!box2d->setRigColliderLinearVelocity(owner, colliderId, velocityX, velocityY,
+                                                 errorOut, static_cast<int>(sizeof(errorOut))))
+            return lua_error_debug(lua, errorOut);
+        return 0;
+    }
+
     static int newBox2dLua(lua_State *lua, bool legacyApi)
     {
         const int  top = lua_gettop(lua);
@@ -2125,6 +2154,8 @@ namespace mbm
                                         {"supportsParticles", supportsParticlesBox2d},  {"addStaticBody", onAddStaticBodyBox2d },
                                         {"attachRigPhysics", onAttachRigPhysicsBox2d},
                                         {"detachRigPhysics", onDetachRigPhysicsBox2d},
+                                        {"setRigColliderTransform", onSetRigColliderTransformBox2d},
+                                        {"setRigColliderLinearVelocity", onSetRigColliderLinearVelocityBox2d},
                                         {"addDynamicBody", onAddDynamicBodyBox2d },
                                         {"addKinematicBody", onAddKinematicBodyBox2d },
                                         {"addBody", onAddBodyBox2d },

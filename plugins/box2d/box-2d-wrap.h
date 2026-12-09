@@ -195,6 +195,12 @@ struct VEC3;
                               uint64_t *rigId, uint32_t *colliderCount,
                               char *errorOut, int errorOutLen);
         bool detachRigPhysics(RENDERIZABLE *owner) noexcept;
+        bool setRigColliderTransform(RENDERIZABLE *owner, const char *colliderId,
+                                     float x, float y, float angle,
+                                     char *errorOut, int errorOutLen) noexcept;
+        bool setRigColliderLinearVelocity(RENDERIZABLE *owner, const char *colliderId,
+                                          float velocityX, float velocityY,
+                                          char *errorOut, int errorOutLen) noexcept;
 #if defined(MBM_BOX2D_PARTICLES) && MBM_BOX2D_PARTICLES
         INFO_FLUID* createRenderizableFluid(const INFO_PHYSICS* const physics,
                                         const VEC3 &position,

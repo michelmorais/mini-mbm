@@ -495,6 +495,69 @@ namespace mbm
         return false;
     }
 
+    bool PHYSICS_BOX2D::setRigColliderTransform(RENDERIZABLE *owner, const char *colliderId,
+                                                const float x, const float y, const float angle,
+                                                char *errorOut, const int errorOutLen) noexcept
+    {
+        if (!this->world || !owner || !colliderId || !colliderId[0])
+            return rigError(errorOut, errorOutLen, "invalid Box2D rig collider transform target");
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(angle))
+            return rigError(errorOut, errorOutLen, "invalid Box2D rig collider transform");
+        for (RIG_PHYSICS_INSTANCE *instance : this->lsRigPhysics)
+        {
+            if (instance->owner != owner)
+                continue;
+            for (RIG_PHYSICS_COLLIDER *collider : instance->colliders)
+            {
+                if (collider->definition.id != colliderId)
+                    continue;
+                if (collider->definition.authority != util::PHYSICS_RIG_AUTHORITY_EXTERNAL ||
+                    collider->definition.bodyType != util::PHYSICS_RIG_BODY_KINEMATIC)
+                    return rigError(errorOut, errorOutLen,
+                                    "rig collider transform requires external kinematic authority");
+                if (!collider->body)
+                    return rigError(errorOut, errorOutLen, "rig collider has no Box2D body");
+                collider->body->SetTransform(b2Vec2(x * this->scalePercentage,
+                                                    y * this->scalePercentage), angle);
+                collider->body->SetAwake(true);
+                return true;
+            }
+            return rigError(errorOut, errorOutLen, "rig collider id not found");
+        }
+        return rigError(errorOut, errorOutLen, "mesh has no attached rig physics");
+    }
+
+    bool PHYSICS_BOX2D::setRigColliderLinearVelocity(RENDERIZABLE *owner, const char *colliderId,
+                                                     const float velocityX, const float velocityY,
+                                                     char *errorOut, const int errorOutLen) noexcept
+    {
+        if (!this->world || !owner || !colliderId || !colliderId[0])
+            return rigError(errorOut, errorOutLen, "invalid Box2D rig collider velocity target");
+        if (!std::isfinite(velocityX) || !std::isfinite(velocityY))
+            return rigError(errorOut, errorOutLen, "invalid Box2D rig collider linear velocity");
+        for (RIG_PHYSICS_INSTANCE *instance : this->lsRigPhysics)
+        {
+            if (instance->owner != owner)
+                continue;
+            for (RIG_PHYSICS_COLLIDER *collider : instance->colliders)
+            {
+                if (collider->definition.id != colliderId)
+                    continue;
+                if (collider->definition.authority != util::PHYSICS_RIG_AUTHORITY_EXTERNAL ||
+                    collider->definition.bodyType != util::PHYSICS_RIG_BODY_KINEMATIC)
+                    return rigError(errorOut, errorOutLen,
+                                    "rig collider velocity requires external kinematic authority");
+                if (!collider->body)
+                    return rigError(errorOut, errorOutLen, "rig collider has no Box2D body");
+                collider->body->SetLinearVelocity(b2Vec2(velocityX, velocityY));
+                collider->body->SetAwake(true);
+                return true;
+            }
+            return rigError(errorOut, errorOutLen, "rig collider id not found");
+        }
+        return rigError(errorOut, errorOutLen, "mesh has no attached rig physics");
+    }
+
     bool PHYSICS_BOX2D::attachRigPhysics(RENDERIZABLE *owner,
                                          const RIG_PHYSICS_OPTIONS &options,
                                          uint64_t *rigId, uint32_t *colliderCount,

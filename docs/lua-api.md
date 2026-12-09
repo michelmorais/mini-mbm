@@ -1364,6 +1364,8 @@ syntax. Omit trailing arguments to use defaults; most numeric options do not acc
 
 | `world:attachRigPhysics(mesh, options?)` | `{rigId=..., colliderCount=...}`; reads `PHYSICS_RIG` from the loaded mesh and creates one native Box2D body per enabled supported collider |
 | `world:detachRigPhysics(mesh)` | boolean; destroys the native rig bodies attached to the mesh |
+| `world:setRigColliderTransform(mesh, colliderId, x, y, angle)` | none; moves an externally controlled kinematic rig collider using render coordinates and radians |
+| `world:setRigColliderLinearVelocity(mesh, colliderId, vx, vy)` | none; sets an externally controlled kinematic rig collider velocity in physics units per second |
 
 `attachRigPhysics` resolves bone, articulated-part and socket targets in the plugin's native
 update loop. It uses direct XY mapping, applies the mesh position/scale and supported Y-facing/Z
@@ -1377,6 +1379,13 @@ when omitted, the plugin reads `PHYSICS_RIG` from the loaded mesh. When `facingA
 omitted, the plugin falls back to the mesh transform. Convex `PHYSICS_RIG` colliders are not
 accepted by this first native adapter yet; use the supported cube, sphere, capsule or cylinder
 forms. The attachment is runtime state only and is never written back to the MSH.
+
+`setRigColliderTransform` and `setRigColliderLinearVelocity` locate the attached collider by
+the stable `colliderId` stored in `PHYSICS_RIG`. They are intended for colliders with
+`authority="external"` and `bodyType="kinematic"`; calling them for `follow_pose` or solver-owned
+colliders raises an error. `setRigColliderTransform` receives render-space `x` and `y`, while
+`angle` is in radians. Linear velocity uses Box2D physics units per second, matching
+`world:setLinearVelocity`. Pose updates do not overwrite externally controlled colliders.
 
 `scale` is render units per physics unit. Body creation and `setTransform`, `testPoint`,
 `queryAABB`, and `rayCast` convert render coordinates. Ray hit positions are converted
