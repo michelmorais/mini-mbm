@@ -57,6 +57,7 @@ struct VEC3;
         int facing = 1;
         bool hasFacingAngleY = false;
         float facingAngleY = 0.0f;
+        bool hasRotationZ = false;
         float rotationZ = 0.0f;
         bool replaceExisting = true;
     };

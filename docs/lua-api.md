@@ -1370,7 +1370,9 @@ update loop. It uses direct XY mapping, applies the mesh position/scale and supp
 rotation before discarding Z, and updates only pose-authoritative bodies from the pose. A collider
 with solver/dynamic authority is left to Box2D after its initial transform. Optional `options`
 fields are `density`, `friction`, `restitution`, `facing` (`1` or `-1`), `facingAngleY` (radians),
-`rotationZ` (radians), and `replaceExisting` (default `true`). Convex `PHYSICS_RIG` colliders are
+`rotationZ` (radians), and `replaceExisting` (default `true`). When `facingAngleY` or `rotationZ`
+is supplied, those values are explicit projection angles and are applied once; if omitted, the
+plugin falls back to the mesh transform. Convex `PHYSICS_RIG` colliders are
 not accepted by this first native adapter yet; use the supported cube, sphere, capsule or cylinder
 forms. The attachment is runtime state only and is never written back to the MSH.
 

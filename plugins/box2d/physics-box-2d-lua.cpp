@@ -1838,7 +1838,11 @@ namespace mbm
             }
             lua_pop(lua, 1);
             lua_getfield(lua, 3, "rotationZ");
-            if (!lua_isnil(lua, -1)) options.rotationZ = static_cast<float>(luaL_checknumber(lua, -1));
+            if (!lua_isnil(lua, -1))
+            {
+                options.hasRotationZ = true;
+                options.rotationZ = static_cast<float>(luaL_checknumber(lua, -1));
+            }
             lua_pop(lua, 1);
             lua_getfield(lua, 3, "replaceExisting");
             if (!lua_isnil(lua, -1))

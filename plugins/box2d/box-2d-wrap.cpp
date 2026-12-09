@@ -194,7 +194,12 @@ namespace mbm
             {
                 transformed.x = -transformed.x;
             }
-            const float rotationZ = meshAngle.z + instance.options.rotationZ;
+            // When the caller supplies the projected rotation explicitly, use it once. The
+            // editor's facing Euler decomposition can contain a non-zero meshAngle.z even when
+            // that component is only part of the equivalent Y/Z orientation. Falling back to
+            // meshAngle.z preserves the ordinary mesh-transform path for callers that omit it.
+            const float rotationZ = instance.options.hasRotationZ
+                ? instance.options.rotationZ : (instance.options.hasFacingAngleY ? 0.0f : meshAngle.z);
             const float sine = std::sin(rotationZ);
             const float cosine = std::cos(rotationZ);
             const VEC3 position = instance.owner->getPosition();
