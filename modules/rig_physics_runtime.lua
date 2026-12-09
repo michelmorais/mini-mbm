@@ -355,7 +355,11 @@ local function targetTransform(runtime, target, bones, parts, sockets)
         if not name then return nil, 'rig_physics_part_not_found' end
         local pose = runtime.mesh:getArticulatedPartTransform(name, 'model')
         if not pose then return nil, 'rig_physics_part_not_evaluated' end
-        return {matrix=pose.matrix, position=vector(pose.position)}
+        -- The articulated API exposes animation translation in `position`, but
+        -- the spatial anchor used to render the subset is `pivotPosition`.
+        -- A static part commonly has position == (0, 0, 0) even when its
+        -- authored pivot is elsewhere in the mesh.
+        return {matrix=pose.matrix, position=vector(pose.pivotPosition or pose.position)}
     elseif target.kind == 'socket' then
         local name = sockets[key(target.id)]
         if not name then return nil, 'rig_physics_socket_not_found' end
@@ -450,15 +454,24 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
     local rotationZ = runtime.worldRotationZ ~= nil and runtime.worldRotationZ or meshAngle.z
     local axisAngle
     if runtime.facingAngleY ~= nil then
-        -- The position follows the full 3D facing transform, but Box2D must not
-        -- infer a 2D angle from a segment whose Z component was discarded.
-        local dx = finish.x - start.x
-        local dy = finish.y - start.y
-        axisAngle = math.abs(dx) + math.abs(dy) > 0.000001 and math.atan(dy, dx)
-            or targetAxisAngleZ({matrix=startTransform.matrix,
-                tailOffset=definition.target and definition.target.tailOffset})
-        state.angle = shapeAngle(definition.shape, axisAngle) +
-            quaternionAngleZ(definition.rotation) + rotationZ
+        -- Use the actual XY projection after facing. This is the angle the
+        -- native Box2D fixture sees. If projection collapses the segment to a
+        -- point, retain the authored XY axis as a stable fallback.
+        local projectedDx = finishProjected.x - startProjected.x
+        local projectedDy = finishProjected.y - startProjected.y
+        if math.abs(projectedDx) + math.abs(projectedDy) > 0.000001 then
+            axisAngle = math.atan(projectedDy, projectedDx)
+            state.angle = shapeAngle(definition.shape, axisAngle) +
+                quaternionAngleZ(definition.rotation)
+        else
+            local dx = finish.x - start.x
+            local dy = finish.y - start.y
+            axisAngle = math.abs(dx) + math.abs(dy) > 0.000001 and math.atan(dy, dx)
+                or targetAxisAngleZ({matrix=startTransform.matrix,
+                    tailOffset=definition.target and definition.target.tailOffset})
+            state.angle = shapeAngle(definition.shape, axisAngle) +
+                quaternionAngleZ(definition.rotation) + rotationZ
+        end
     else
         -- Preserve the legacy mirror-only path for callers that do not provide a
         -- facing Y angle.

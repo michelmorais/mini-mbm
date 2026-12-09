@@ -138,12 +138,17 @@ namespace mbm
                         continue;
                     float rotation[4] = {0.0f, 0.0f, 0.0f, 1.0f};
                     VEC3 pivot;
+                    VEC3 animationPosition;
                     VEC3 angle;
                     VEC3 scale;
                     if (!mesh->getArticulatedPartTransform(name, false, &partId, &out.matrix,
-                                                           &out.position, &pivot, rotation, &angle,
+                                                           &animationPosition, &pivot, rotation, &angle,
                                                            &scale))
                         return false;
+                    // `animationPosition` is only the animated translation. The
+                    // collider must follow the transformed authored pivot, which
+                    // is the same anchor used by the articulated render path.
+                    out.position = pivot;
                     return true;
                 }
                 return false;
@@ -224,7 +229,9 @@ namespace mbm
 
         bool resolveRigEndpoints(const RIG_PHYSICS_INSTANCE &instance,
                                  const util::PHYSICS_RIG_COLLIDER_V11 &definition,
-                                 VEC3 &start, VEC3 &finish) noexcept
+                                 VEC3 &start, VEC3 &finish,
+                                 VEC3 *unprojectedStart = nullptr,
+                                 VEC3 *unprojectedFinish = nullptr) noexcept
         {
             RIG_POINT startTarget;
             if (!resolveRigTarget(instance.mesh, definition.target, startTarget))
@@ -240,7 +247,11 @@ namespace mbm
             }
             else if (definition.target.hasTailOffset)
             {
-                localFinish = rigMatrixPoint(startTarget.matrix, definition.target.tailOffset);
+                const VEC3 tailOffset = rigMatrixVector(startTarget.matrix,
+                                                        definition.target.tailOffset);
+                localFinish = VEC3(localStart.x + tailOffset.x,
+                                   localStart.y + tailOffset.y,
+                                   localStart.z + tailOffset.z);
             }
             else
             {
@@ -250,7 +261,11 @@ namespace mbm
                 else if (definition.shape == util::PHYSICS_RIG_SHAPE_CAPSULE ||
                          definition.shape == util::PHYSICS_RIG_SHAPE_CYLINDER)
                     length = definition.length;
-                localFinish = rigMatrixPoint(startTarget.matrix, VEC3(0.0f, length, 0.0f));
+                const VEC3 axisOffset = rigMatrixVector(startTarget.matrix,
+                                                        VEC3(0.0f, length, 0.0f));
+                localFinish = VEC3(localStart.x + axisOffset.x,
+                                   localStart.y + axisOffset.y,
+                                   localStart.z + axisOffset.z);
             }
             const VEC3 localOffset = rigMatrixVector(startTarget.matrix,
                                                      VEC3(definition.offset.x, definition.offset.y,
@@ -259,6 +274,10 @@ namespace mbm
                               localStart.z + localOffset.z);
             localFinish = VEC3(localFinish.x + localOffset.x, localFinish.y + localOffset.y,
                                localFinish.z + localOffset.z);
+            if (unprojectedStart)
+                *unprojectedStart = localStart;
+            if (unprojectedFinish)
+                *unprojectedFinish = localFinish;
             start = transformRigPoint(instance, localStart);
             finish = transformRigPoint(instance, localFinish);
             return true;
@@ -266,18 +285,28 @@ namespace mbm
 
         float resolveRigAngle(const RIG_PHYSICS_INSTANCE &instance,
                               const util::PHYSICS_RIG_COLLIDER_V11 &definition,
-                              const VEC3 &start, const VEC3 &finish) noexcept
+                              const VEC3 &start, const VEC3 &finish,
+                              const VEC3 *unprojectedStart = nullptr,
+                              const VEC3 *unprojectedFinish = nullptr) noexcept
         {
-            const float segmentLength = rigProjectedLength(start, finish);
+            const float projectedLength = rigProjectedLength(start, finish);
+            const bool useAuthoredAxisFallback = instance.options.hasFacingAngleY &&
+                projectedLength <= 0.000001f && unprojectedStart && unprojectedFinish;
+            const VEC3 &angleStart = useAuthoredAxisFallback ? *unprojectedStart : start;
+            const VEC3 &angleFinish = useAuthoredAxisFallback ? *unprojectedFinish : finish;
+            const float segmentLength = rigProjectedLength(angleStart, angleFinish);
             float angle = 0.0f;
             if (segmentLength > 0.000001f)
             {
-                angle = std::atan2(finish.y - start.y, finish.x - start.x);
+                angle = std::atan2(angleFinish.y - angleStart.y,
+                                   angleFinish.x - angleStart.x);
                 if (definition.shape == util::PHYSICS_RIG_SHAPE_CUBE)
                     angle -= 1.5707963267948966f;
             }
             angle += rigQuaternionAngleZ(definition.rotationX, definition.rotationY,
                                          definition.rotationZ, definition.rotationW);
+            if (useAuthoredAxisFallback)
+                angle += instance.options.rotationZ;
             return angle;
         }
     }
@@ -512,7 +541,10 @@ namespace mbm
             }
             VEC3 start;
             VEC3 finish;
-            if (!resolveRigEndpoints(*instance, definition, start, finish))
+            VEC3 unprojectedStart;
+            VEC3 unprojectedFinish;
+            if (!resolveRigEndpoints(*instance, definition, start, finish,
+                                     &unprojectedStart, &unprojectedFinish))
             {
                 this->destroyRigPhysics(instance);
                 return rigError(errorOut, errorOutLen, "could not resolve a PHYSICS_RIG target");
@@ -529,7 +561,8 @@ namespace mbm
             const VEC3 center((start.x + finish.x) * 0.5f,
                               (start.y + finish.y) * 0.5f,
                               (start.z + finish.z) * 0.5f);
-            const float angle = resolveRigAngle(*instance, definition, start, finish);
+            const float angle = resolveRigAngle(*instance, definition, start, finish,
+                                                &unprojectedStart, &unprojectedFinish);
             b2BodyDef bodyDefinition;
             bodyDefinition.type = bodyType;
             bodyDefinition.position.Set(center.x * this->scalePercentage,
@@ -600,14 +633,18 @@ namespace mbm
                     continue;
                 VEC3 start;
                 VEC3 finish;
-                if (!resolveRigEndpoints(*instance, collider->definition, start, finish))
+                VEC3 unprojectedStart;
+                VEC3 unprojectedFinish;
+                if (!resolveRigEndpoints(*instance, collider->definition, start, finish,
+                                         &unprojectedStart, &unprojectedFinish))
                     continue;
                 const VEC3 center((start.x + finish.x) * 0.5f,
                                   (start.y + finish.y) * 0.5f,
                                   (start.z + finish.z) * 0.5f);
                 collider->body->SetTransform(
                     b2Vec2(center.x * this->scalePercentage, center.y * this->scalePercentage),
-                    resolveRigAngle(*instance, collider->definition, start, finish));
+                    resolveRigAngle(*instance, collider->definition, start, finish,
+                                    &unprojectedStart, &unprojectedFinish));
                 collider->body->SetAwake(true);
             }
         }

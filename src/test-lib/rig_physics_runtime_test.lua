@@ -120,7 +120,8 @@ rig.colliders = {}
 assert(runtime:update() and events.destroy == 2)
 runtime:destroy()
 
-local partTransform = {matrix=matrix(20, 30, 4), position={x=20, y=30, z=4}}
+local partTransform = {matrix=matrix(0, 0, 0), position={x=0, y=0, z=0},
+    pivotPosition={x=20, y=30, z=4}}
 local socketTransform = {matrix=matrix(50, 60, 8), position={x=50, y=60, z=8}}
 local articulatedMesh = {
     getSkeletalAnimationPose=function() return {} end,
@@ -144,10 +145,36 @@ assert(articulatedRuntime:update())
 local partState = articulatedRuntime:getState('articulated-part')
 local socketState = articulatedRuntime:getState('skeletal-socket')
 assert(partState and partState.target.kind == 'part' and partState.target.id == 7)
-assert(math.abs(partState.center.x - 20) < 0.00001 and math.abs(partState.center.y - 32) < 0.00001)
+assert(math.abs(partState.center.x - 20) < 0.00001 and math.abs(partState.center.y - 32) < 0.00001 and
+    math.abs(partState.center.z - 4) < 0.00001)
 assert(socketState and socketState.target.kind == 'socket' and socketState.target.id == 9)
 assert(math.abs(socketState.center.x - 50) < 0.00001 and math.abs(socketState.center.y - 60) < 0.00001)
 articulatedRuntime:destroy()
+
+local rotatedPartMatrix = {1, 0, 0, 0, 0, math.sqrt(0.5), math.sqrt(0.5), 0,
+    0, -math.sqrt(0.5), math.sqrt(0.5), 0, 0, 0, 0, 1}
+local facingPartAngle = {x=0, y=-math.pi * 0.5, z=0}
+local facingPartMesh = {
+    getSkeletalAnimationPose=function() return {} end,
+    getTotalArticulatedParts=function() return 1 end,
+    getArticulatedPartInfo=function() return {partId='0000000000000007', name='arm_part'} end,
+    getArticulatedPartTransform=function()
+        return {matrix=rotatedPartMatrix, position={x=0, y=0, z=0},
+            pivotPosition={x=0, y=0, z=0}}
+    end,
+    getSkeletalSocketReport=function() return {} end,
+    getPos=function() return {x=0, y=0, z=0} end,
+    getScale=function() return {x=1, y=1, z=1} end,
+    getAngle=function() return facingPartAngle end,
+}
+local facingPartRig = {colliders={articulatedRig.colliders[1]}}
+local facingPartRuntime = runtimeModule.new(facingPartMesh, facingPartRig)
+facingPartRuntime:setFacing(-1, facingPartAngle.y)
+assert(facingPartRuntime:update())
+local facingPartState = facingPartRuntime:getState('articulated-part')
+assert(facingPartState and math.abs(facingPartState.angle - math.pi * 0.25) < 0.00001,
+    'part angle must use the facing-projected endpoints')
+facingPartRuntime:destroy()
 
 local proxyEvents = {create=0, setPhysics=0, destroy=0}
 local world = {added=0, dynamicAdded=0, transforms=0, destroyed=0}
