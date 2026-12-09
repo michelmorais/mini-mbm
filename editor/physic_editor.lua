@@ -927,6 +927,7 @@ function startRigPhysicsSimulation()
         facing=initialFacing,
         facingMode=initialFacingMode,
         rotationZ=initialRotationZ,
+        animationPaused=false,
         lastError=nil,
         errorShown=false,
     }
@@ -945,6 +946,98 @@ function startRigPhysicsSimulation()
     end
     initRigCameraProjection(effectiveProjection)
     return true
+end
+
+function rigSimulationSelectedClipName()
+    local clipNames = rigSimulationClipNames()
+    return clipNames[tRigSimulationOptions.clipIndex]
+end
+
+function changeRigSimulationAnimation(clipIndex)
+    if not tRigSimulation or not tMesh then return false end
+    local clipNames = rigSimulationClipNames()
+    local clipName = clipNames[clipIndex]
+    if not clipName then return false end
+    if not tMesh:playSkeletalAnimation(clipName) then
+        tUtil.showMessageWarn(tLang.L('rig_simulation_animation_failed'))
+        return false
+    end
+    tRigSimulationOptions.clipIndex = clipIndex
+    tRigSimulation.clipName = clipName
+    tRigSimulation.animationPaused = false
+    return true
+end
+
+function playRigSimulationAnimation()
+    if not tRigSimulation or not tMesh then return false end
+    local clipName = tRigSimulation.clipName or rigSimulationSelectedClipName()
+    if not clipName then return false end
+    local played
+    if tRigSimulation.animationPaused then
+        played = tMesh:resumeSkeletalAnimation()
+    else
+        played = tMesh:playSkeletalAnimation(clipName)
+    end
+    if not played then
+        tUtil.showMessageWarn(tLang.L('rig_simulation_animation_failed'))
+        return false
+    end
+    tRigSimulation.animationPaused = false
+    return true
+end
+
+function pauseRigSimulationAnimation()
+    if not tRigSimulation or not tMesh then return false end
+    if not tMesh:pauseSkeletalAnimation() then
+        tUtil.showMessageWarn(tLang.L('rig_simulation_animation_failed'))
+        return false
+    end
+    tRigSimulation.animationPaused = true
+    return true
+end
+
+function resetRigSimulationAnimation()
+    if not tRigSimulation or not tMesh then return false end
+    local clipName = tRigSimulation.clipName or rigSimulationSelectedClipName()
+    if not clipName or not tMesh:playSkeletalAnimation(clipName) then
+        tUtil.showMessageWarn(tLang.L('rig_simulation_animation_failed'))
+        return false
+    end
+    if not tMesh:pauseSkeletalAnimation() then
+        tUtil.showMessageWarn(tLang.L('rig_simulation_animation_failed'))
+        return false
+    end
+    tRigSimulation.animationPaused = true
+    return true
+end
+
+function showRigSimulationAnimationControls()
+    if not tMesh then return end
+    tImGui.Separator()
+    tImGui.Text(tLang.L('rig_simulation_animation'))
+    local clipNames = rigSimulationClipNames()
+    local selected = tRigSimulationOptions.clipIndex
+    local changed,clipIndex = tImGui.Combo(tLang.L('rig_simulation_clip') .. '##rigSimulationAnimationClip',
+        selected,clipNames,-1)
+    if changed then
+        if tRigSimulation then
+            changeRigSimulationAnimation(clipIndex)
+        else
+            tRigSimulationOptions.clipIndex = clipIndex
+        end
+    end
+    if not tRigSimulation then return end
+    if tImGui.Button(tLang.L('rig_simulation_animation_play') .. '##rigSimulationAnimationPlay') then
+        playRigSimulationAnimation()
+    end
+    tImGui.SameLine()
+    if tImGui.Button(tLang.L('rig_simulation_animation_pause') .. '##rigSimulationAnimationPause') then
+        pauseRigSimulationAnimation()
+    end
+    tImGui.SameLine()
+    if tImGui.Button(tLang.L('rig_simulation_animation_reset') .. '##rigSimulationAnimationReset') then
+        resetRigSimulationAnimation()
+    end
 end
 
 function setRigSimulationFacing(facingMode)
@@ -3563,13 +3656,6 @@ function showBox2dRig2d5Worktree()
         return
     end
     if tRigSimulationOptions.clipIndex > #clipNames then tRigSimulationOptions.clipIndex = 1 end
-    local isRunning = tRigSimulation ~= nil
-    if isRunning then tImGui.BeginDisabled(true) end
-    local changed,clipIndex = tImGui.Combo(tLang.L('rig_simulation_clip'),
-        tRigSimulationOptions.clipIndex,clipNames,-1)
-    if changed then tRigSimulationOptions.clipIndex = clipIndex end
-
-    if isRunning then tImGui.EndDisabled() end
 
     local configuredCount = 0
     for _,definition in ipairs(tRigPhysics.colliders or {}) do
@@ -3642,6 +3728,7 @@ function showBox2dRig2d5Worktree()
             return
         end
     end
+    showRigSimulationAnimationControls()
     tImGui.Separator()
     if tImGui.Button(tLang.L('rig_simulation_run_preview') .. '##rigSimulationRunPreview') then
         runRigPhysicsPreview()

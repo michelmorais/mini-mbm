@@ -1,6 +1,6 @@
 # Plano de física vinculada a rig e limites de renderização
 
-Status: **bounds de renderização, editor de rig physics, persistência binária de `PHYSICS_RIG` no MSH, migração do editor e base nativa `attachRigPhysics`/solver Box2D implementados; identidade detalhada de callbacks, validação com fixtures reais e writeback da mesh dinâmica ainda são pendências da v1**.
+Status: **bounds de renderização, editor de rig physics, persistência binária de `PHYSICS_RIG` no MSH, migração do editor, base nativa `attachRigPhysics`/solver Box2D e preview externo C++ validados; identidade detalhada de callbacks, fixtures adicionais e writeback da mesh dinâmica ainda são pendências da v1**.
 
 O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua), com worktree integrado ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua). Ele valida definições backend-neutral e persiste o rig na seção `PHYSICS_RIG` do MSH; sidecars `.rigphysics.lua` antigos são lidos apenas como fallback de migração. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua). O [`physic_editor.lua`](../editor/physic_editor.lua) oferece uma prévia Box2D para meshes esqueléticas: carrega um clip e usa o mapeamento direto XY.
 
@@ -442,6 +442,9 @@ real de fixtures Box2D, que devem ser medidos posteriormente em uma cena de inte
       instância do `mini-mbm` a partir de um arquivo Lua temporário;
 - [x] permitir salvar esse preview como uma cena Lua reproduzível, contendo mesh, clip, transform,
       facing e rotação selecionados no WorkTree;
+- [x] validar no preview externo o caminho C++ de `attachRigPhysics`, incluindo as orientações
+      `front/left/right/back` e a rotação Z explícita sem aplicação duplicada;
+- [x] validar a criação de objetos temporários e o arraste por mouse joint no mesmo mundo Box2D;
 - [ ] validar `bone`, `part` e `socket` com fixtures locais pelo preview externo, sem alterar o TitanWork;
 - [ ] executar a cena de integração Box2D real, cobrindo criação, atualização, contato, identidade e destruição;
 - futura: validar o mapeamento direto XY no personagem de teste do TitanWork quando essa integração entrar na roadmap;
@@ -866,8 +869,11 @@ uma capacidade que o usuário espera encontrar.
 - [x] permitir adicionar um cubo projetado a partir do botão direito, usando dimensões editáveis
       ou as dimensões do collider selecionado;
 - [x] permitir arrastar objetos temporários no editor e no preview externo com mouse joint;
+- [x] permitir trocar o clip esquelético e executar, pausar ou resetar sua animação enquanto a
+      simulação Box2D está em execução, sem recriar o mundo nem reanexar o rig;
 - [x] explicitar no preview os valores padrão da interface `attachRigPhysics` e adicionar
       deslocamento simples da câmera por `A/D/W/S`;
+- [x] aprovar o preview externo como validação da simulação nativa C++ do plugin Box2D;
 - [ ] validar o preview externo com fixtures de bone, parte articulada e socket;
 - [x] adicionar controles temporários de posição visual, rotação Z e orientação `left/right`;
 - [ ] validar poses esqueléticas e rotações locais somente quando produzirem dados incompatíveis com o contrato direto XY;
