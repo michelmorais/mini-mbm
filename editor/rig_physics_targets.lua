@@ -40,6 +40,17 @@ local function add(a, b)
     return {x=a.x+b.x, y=a.y+b.y, z=a.z+b.z}
 end
 
+local function matrixPoint(matrix, point)
+    return {
+        x=point.x*(matrix[1] or 1) + point.y*(matrix[5] or 0) +
+            point.z*(matrix[9] or 0) + (matrix[13] or 0),
+        y=point.x*(matrix[2] or 0) + point.y*(matrix[6] or 1) +
+            point.z*(matrix[10] or 0) + (matrix[14] or 0),
+        z=point.x*(matrix[3] or 0) + point.y*(matrix[7] or 0) +
+            point.z*(matrix[11] or 0) + (matrix[15] or 0),
+    }
+end
+
 local function boneEndpoints(bone)
     if not bone then return nil, nil end
     local head = vector(bone.x, bone.y, bone.z)
@@ -102,13 +113,28 @@ local function socketTarget(socket, bonesByName)
     local matrix=socket.localBindMatrix or {}
     local bone=bonesByName[socket.boneName or '']
     local fallback=bone and boneEndpoints(bone) or nil
-    local head=vector(matrix[13],matrix[14],matrix[15])
-    if not matrix[13] and fallback then head=fallback end
+    local localHead=matrixPoint(matrix,{x=0,y=0,z=0})
+    local localTail=matrixPoint(matrix,{x=0,y=1,z=0})
+    local head=bone and matrixPoint(bone.globalMatrix or {},localHead) or localHead
+    local tail=bone and matrixPoint(bone.globalMatrix or {},localTail) or localTail
+    if not matrix[13] and fallback then
+        head=fallback[1]
+        tail=fallback[2]
+    end
     local radius=math.max((bone and tonumber(bone.radius) or 0)*0.75,0.02)
     local length=math.max(radius*2,0.05)
+    local tailVector={x=tail.x-head.x,y=tail.y-head.y,z=tail.z-head.z}
+    local tailLength=math.sqrt(tailVector.x*tailVector.x+tailVector.y*tailVector.y+
+        tailVector.z*tailVector.z)
+    if tailLength <= 0.000001 then
+        tail=add(head,{x=0,y=length,z=0})
+    else
+        local factor=length/tailLength
+        tail=add(head,{x=tailVector.x*factor,y=tailVector.y*factor,z=tailVector.z*factor})
+    end
     return {kind='socket',id=socket.socketId,label=(socket.name and socket.name~='' and socket.name or
         'socket_'..tostring(socket.socketId)),name=socket.name,boneName=socket.boneName,
-        boneId=socket.boneId,head=head,tail=add(head,{x=0,y=length,z=0}),radius=radius,length=length,
+        boneId=socket.boneId,head=head,tail=tail,radius=radius,length=length,
         rotation={x=socket.rotationX or 0,y=socket.rotationY or 0,z=socket.rotationZ or 0,
             w=socket.rotationW or 1},scale={x=socket.scaleX or 1,y=socket.scaleY or 1,z=socket.scaleZ or 1}}
 end

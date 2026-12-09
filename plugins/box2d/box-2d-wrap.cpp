@@ -125,7 +125,7 @@ namespace mbm
             if (target.kind == util::PHYSICS_RIG_TARGET_PART)
             {
                 const uint32_t count = mesh->getTotalArticulatedParts();
-                for (uint32_t index = 1; index <= count; ++index)
+                for (uint32_t index = 0; index < count; ++index)
                 {
                     uint64_t partId = 0;
                     uint32_t frameIndex = 0;
@@ -151,7 +151,7 @@ namespace mbm
             if (target.kind == util::PHYSICS_RIG_TARGET_SOCKET)
             {
                 const uint32_t count = mesh->getSkeletalSocketCount();
-                for (uint32_t index = 1; index <= count; ++index)
+                for (uint32_t index = 0; index < count; ++index)
                 {
                     uint64_t socketId = 0;
                     uint64_t boneId = 0;

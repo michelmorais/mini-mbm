@@ -303,6 +303,8 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     end
     imgui.TextDisabled(lang.L('swl_rig_physics_mapping_xy'))
     imgui.TextDisabled(lang.L('swl_rig_physics_storage'))
+    authoring.alwaysOnTop = imgui.Checkbox(lang.L('swl_rig_physics_always_on_top') ..
+        '##rigPhysicsAlwaysOnTop', authoring.alwaysOnTop)
     if totalTargets == 0 then
         imgui.TextWrapped(lang.L('swl_rig_physics_requires_skeleton'))
         return
@@ -340,8 +342,10 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     local draft = authoring.draft
     local kindNames = {lang.L('swl_rig_physics_target_bone'),lang.L('swl_rig_physics_target_part'),
         lang.L('swl_rig_physics_target_socket')}
+    imgui.PushItemWidth(280)
     local kindChanged, kindIndex = imgui.Combo(lang.L('swl_rig_physics_target_kind') ..
         '##rigPhysicsTargetKind',optionIndex(TARGET_KINDS,draft.targetKind),kindNames,-1)
+    imgui.PopItemWidth()
     if kindChanged and TARGET_KINDS[kindIndex] then
         finishLiveEdit(authoring,callbacks)
         draft.targetKind=TARGET_KINDS[kindIndex]
@@ -477,9 +481,6 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         imgui.TextDisabled(lang.L('swl_rig_physics_motion_help_dynamic'))
     end
     draft.sensor = imgui.Checkbox(lang.L('swl_rig_physics_sensor') .. '##rigPhysicsSensor', draft.sensor)
-    authoring.alwaysOnTop = imgui.Checkbox(lang.L('swl_rig_physics_always_on_top') ..
-        '##rigPhysicsAlwaysOnTop', authoring.alwaysOnTop)
-
     local definition, definitionError = makeDefinition(draft, targets)
     if definition then
         local editing = authoring.selectedId ~= nil
