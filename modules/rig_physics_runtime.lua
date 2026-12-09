@@ -37,6 +37,26 @@ local function key(value)
     return type(value) == 'string' and value or tostring(value)
 end
 
+-- Part ids are read from two Lua APIs with different representations. The
+-- mesh API exposes the uint64 id as a fixed-width hexadecimal string, while
+-- PHYSICS_RIG targets expose the same id as an integer. Keep the lookup
+-- representation independent from that API detail.
+local function partKey(value)
+    if type(value) == 'number' then
+        local integer = math.tointeger(value)
+        return integer and string.format('%016x', integer) or tostring(value)
+    end
+    local text = tostring(value):lower()
+    if text:match('^%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x$') then
+        return text
+    end
+    local integer = tonumber(text)
+    if integer and math.tointeger(integer) then
+        return string.format('%016x', math.tointeger(integer))
+    end
+    return text
+end
+
 local function motionProfile(definition)
     local motion = definition.motion or 'follow_pose'
     local authority = definition.authority or
@@ -188,7 +208,7 @@ local function readParts(mesh)
     for index=1,total do
         local info = mesh:getArticulatedPartInfo(index)
         if type(info) == 'table' and info.partId ~= nil and info.name and info.name ~= '' then
-            result[key(info.partId)] = info.name
+            result[partKey(info.partId)] = info.name
         end
     end
     return result
@@ -325,20 +345,19 @@ local function targetTransform(runtime, target, bones, parts, sockets)
     if type(target) ~= 'table' or not target.kind or target.id == nil then
         return nil, 'rig_physics_invalid_target'
     end
-    local targetId = key(target.id)
     if target.kind == 'bone' then
-        local pose = bones[targetId]
+        local pose = bones[key(target.id)]
         if not pose then return nil, 'rig_physics_bone_not_evaluated' end
         return {matrix=pose.globalMatrix, position=matrixPoint(pose.globalMatrix, {x=0,y=0,z=0}),
             parentIndex=pose.parentIndex, poseIndex=pose.poseIndex}
     elseif target.kind == 'part' then
-        local name = parts[targetId]
+        local name = parts[partKey(target.id)]
         if not name then return nil, 'rig_physics_part_not_found' end
         local pose = runtime.mesh:getArticulatedPartTransform(name, 'model')
         if not pose then return nil, 'rig_physics_part_not_evaluated' end
         return {matrix=pose.matrix, position=vector(pose.position)}
     elseif target.kind == 'socket' then
-        local name = sockets[targetId]
+        local name = sockets[key(target.id)]
         if not name then return nil, 'rig_physics_socket_not_found' end
         local pose = runtime.mesh:getSkeletalSocketTransform(name, 'model')
         if not pose then return nil, 'rig_physics_socket_not_evaluated' end

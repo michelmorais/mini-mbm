@@ -125,7 +125,7 @@ local socketTransform = {matrix=matrix(50, 60, 8), position={x=50, y=60, z=8}}
 local articulatedMesh = {
     getSkeletalAnimationPose=function() return {} end,
     getTotalArticulatedParts=function() return 1 end,
-    getArticulatedPartInfo=function() return {partId=7, name='arm_part'} end,
+    getArticulatedPartInfo=function() return {partId='0000000000000007', name='arm_part'} end,
     getArticulatedPartTransform=function(_, name) assert(name == 'arm_part'); return partTransform end,
     getSkeletalSocketReport=function() return {{socketId=9, name='head_socket'}} end,
     getSkeletalSocketTransform=function(_, name) assert(name == 'head_socket'); return socketTransform end,
