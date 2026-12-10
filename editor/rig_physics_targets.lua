@@ -75,6 +75,8 @@ local function boneEndpoints(bone)
     return head, tail
 end
 
+M.boneEndpoints = boneEndpoints
+
 local function partBounds(meshD, frame, subset)
     local ok, total = safeCall(function() return meshD:getTotalVertex(frame, subset) end)
     if not ok then return nil end
@@ -159,6 +161,126 @@ local function socketTarget(socket, bonesByName)
         boneId=socket.boneId,head=head,tail=tail,radius=radius,length=length,
         rotation={x=socket.rotationX or 0,y=socket.rotationY or 0,z=socket.rotationZ or 0,
             w=socket.rotationW or 1},scale={x=socket.scaleX or 1,y=socket.scaleY or 1,z=socket.scaleZ or 1}}
+end
+
+function M.bonesFromBindReport(report)
+    if type(report) ~= 'table' or report.canonical ~= true or type(report.bones) ~= 'table' then
+        return {}
+    end
+    local bones = {}
+    for index, bone in ipairs(report.bones) do
+        local matrix = bone.globalBindMatrix or {}
+        local parentIndex = bone.parentIndex or 0
+        local parent = parentIndex > 0 and report.bones[parentIndex] or nil
+        bones[#bones + 1] = {
+            kind='bone',
+            id=bone.boneId,
+            boneId=bone.boneId,
+            name=bone.name,
+            label=bone.name,
+            index=index,
+            parentIndex=parentIndex,
+            parentName=parent and parent.name or nil,
+            x=matrix[13] or 0,
+            y=matrix[14] or 0,
+            z=matrix[15] or 0,
+            radius=bone.radius or 0,
+            length=bone.length or 0,
+            tailOffset=bone.tailOffset,
+            globalMatrix=matrix,
+        }
+    end
+    return bones
+end
+
+local function transformedPoint(point, options)
+    local position=options.position or {}
+    local angle=options.angle or {}
+    local scale=options.scale or {}
+    local x,y,z=point.x*(tonumber(scale.x) or 1),point.y*(tonumber(scale.y) or 1),
+        point.z*(tonumber(scale.z) or 1)
+    local rx,ry,rz=tonumber(angle.x) or 0,tonumber(angle.y) or 0,tonumber(angle.z) or 0
+    if rx~=0 then
+        local c,s=math.cos(rx),math.sin(rx)
+        y,z=y*c-z*s,y*s+z*c
+    end
+    if ry~=0 then
+        local c,s=math.cos(ry),math.sin(ry)
+        x,z=x*c+z*s,-x*s+z*c
+    end
+    if rz~=0 then
+        local c,s=math.cos(rz),math.sin(rz)
+        x,y=x*c-y*s,x*s+y*c
+    end
+    return {x=x+(position.x or 0),y=y+(position.y or 0),z=z+(position.z or 0)}
+end
+
+local function raySphereDistance(origin,direction,center,radius)
+    local ox,oy,oz=origin.x-center.x,origin.y-center.y,origin.z-center.z
+    local projection=ox*direction.x+oy*direction.y+oz*direction.z
+    local discriminant=projection*projection-(ox*ox+oy*oy+oz*oz-radius*radius)
+    if discriminant<0 then return nil end
+    local distance=-projection-math.sqrt(discriminant)
+    if distance<0 then distance=-projection+math.sqrt(discriminant) end
+    return distance>=0 and distance or nil
+end
+
+local function raySegmentDistance(origin,direction,startPoint,endPoint,radius)
+    local vx,vy,vz=endPoint.x-startPoint.x,endPoint.y-startPoint.y,endPoint.z-startPoint.z
+    local lengthSquared=vx*vx+vy*vy+vz*vz
+    if lengthSquared<1e-12 then
+        return raySphereDistance(origin,direction,startPoint,radius)
+    end
+    local wx,wy,wz=origin.x-startPoint.x,origin.y-startPoint.y,origin.z-startPoint.z
+    local uv=direction.x*vx+direction.y*vy+direction.z*vz
+    local uw=direction.x*wx+direction.y*wy+direction.z*wz
+    local vw=vx*wx+vy*wy+vz*wz
+    local denominator=lengthSquared-uv*uv
+    local segmentT=math.abs(denominator)<1e-12 and -vw/lengthSquared or
+        (vw-uv*uw)/denominator
+    segmentT=math.max(0,math.min(1,segmentT))
+    local px,py,pz=startPoint.x+vx*segmentT,startPoint.y+vy*segmentT,
+        startPoint.z+vz*segmentT
+    local rayT=(px-origin.x)*direction.x+(py-origin.y)*direction.y+(pz-origin.z)*direction.z
+    if rayT<0 then return nil end
+    local dx,dy,dz=origin.x+direction.x*rayT-px,origin.y+direction.y*rayT-py,
+        origin.z+direction.z*rayT-pz
+    return dx*dx+dy*dy+dz*dz<=radius*radius and rayT or nil
+end
+
+function M.pickBone(bones, origin, direction, options)
+    if type(bones)~='table' or type(origin)~='table' or type(direction)~='table' then
+        return nil
+    end
+    options=options or {}
+    local radius=math.max(tonumber(options.radius) or 0.002,0.0001)
+    local byIndex={}
+    local transformedHeads={}
+    for index,bone in ipairs(bones) do
+        byIndex[bone.index or index]=bone
+        local head=transformedPoint({x=tonumber(bone.x) or 0,y=tonumber(bone.y) or 0,
+            z=tonumber(bone.z) or 0},options)
+        transformedHeads[bone.index or index]=head
+    end
+    local bestIndex,bestDistance=nil,math.huge
+    for index,bone in ipairs(bones) do
+        local boneIndex=bone.index or index
+        local head=transformedHeads[boneIndex]
+        local jointRadius=radius
+        if options.jointRadius then
+            jointRadius=math.max(jointRadius,tonumber(options.jointRadius(bone)) or 0)
+        end
+        local distance=raySphereDistance(origin,direction,head,jointRadius)
+        if distance and distance<bestDistance then bestIndex,bestDistance=boneIndex,distance end
+        local parent=bone.parentIndex and byIndex[bone.parentIndex] or nil
+        local parentHead=parent and transformedHeads[parent.index] or nil
+        if parentHead then
+            distance=raySegmentDistance(origin,direction,parentHead,head,radius)
+            if distance and distance<bestDistance then bestIndex,bestDistance=boneIndex,distance end
+        end
+    end
+    if not bestIndex then return nil end
+    return {index=bestIndex,distance=bestDistance,bone=byIndex[bestIndex]}
 end
 
 function M.collect(meshD, bones)

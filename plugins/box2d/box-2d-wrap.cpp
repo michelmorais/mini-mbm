@@ -67,6 +67,44 @@ namespace mbm
                 value.x * matrix.p[2] + value.y * matrix.p[6] + value.z * matrix.p[10]);
         }
 
+        VEC3 rigNormalize(const VEC3 &value) noexcept
+        {
+            const float length = std::sqrt(value.x * value.x + value.y * value.y + value.z * value.z);
+            if (length <= 0.000001f)
+                return VEC3();
+            const float inverseLength = 1.0f / length;
+            return VEC3(value.x * inverseLength, value.y * inverseLength, value.z * inverseLength);
+        }
+
+        VEC3 rigColliderOffset(const VEC3 &start, const VEC3 &finish,
+                               const VEC3 &offset) noexcept
+        {
+            // Match the skeletal editor's collider frame: local Y follows the
+            // endpoint segment, local X is its transverse width, and local Z is depth.
+            // Applying the offset through each target bone's matrix makes two-bone
+            // colliders diverge when the bones have different orientations.
+            VEC3 axis = rigNormalize(VEC3(finish.x - start.x, finish.y - start.y,
+                                          finish.z - start.z));
+            if (axis.x * axis.x + axis.y * axis.y + axis.z * axis.z <= 0.000001f)
+                axis = VEC3(0.0f, 1.0f, 0.0f);
+
+            float dot = axis.z;
+            VEC3 forward = rigNormalize(VEC3(-axis.x * dot, -axis.y * dot,
+                                             1.0f - axis.z * dot));
+            if (forward.x * forward.x + forward.y * forward.y + forward.z * forward.z <= 0.000001f)
+            {
+                dot = axis.y;
+                forward = rigNormalize(VEC3(-axis.x * dot, 1.0f - axis.y * dot,
+                                            -axis.z * dot));
+            }
+            const VEC3 right = rigNormalize(VEC3(axis.y * forward.z - axis.z * forward.y,
+                                                 axis.z * forward.x - axis.x * forward.z,
+                                                 axis.x * forward.y - axis.y * forward.x));
+            return VEC3(right.x * offset.x + axis.x * offset.y + forward.x * offset.z,
+                        right.y * offset.x + axis.y * offset.y + forward.y * offset.z,
+                        right.z * offset.x + axis.z * offset.y + forward.z * offset.z);
+        }
+
         bool rigError(char *errorOut, const int errorOutLen, const char *message) noexcept
         {
             if (errorOut && errorOutLen > 0)
@@ -296,9 +334,9 @@ namespace mbm
                                    localStart.y + axisOffset.y,
                                    localStart.z + axisOffset.z);
             }
-            const VEC3 localOffset = rigMatrixVector(startTarget.matrix,
-                                                     VEC3(definition.offset.x, definition.offset.y,
-                                                          definition.offset.z));
+            const VEC3 localOffset = rigColliderOffset(
+                localStart, localFinish,
+                VEC3(definition.offset.x, definition.offset.y, definition.offset.z));
             localStart = VEC3(localStart.x + localOffset.x, localStart.y + localOffset.y,
                               localStart.z + localOffset.z);
             localFinish = VEC3(localFinish.x + localOffset.x, localFinish.y + localOffset.y,

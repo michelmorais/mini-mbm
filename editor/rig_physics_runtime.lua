@@ -109,6 +109,35 @@ local function matrixVector(matrix, value)
     }
 end
 
+local function normalize(value)
+    local length = math.sqrt(value.x * value.x + value.y * value.y + value.z * value.z)
+    if length <= 0.000001 then return nil end
+    return scale(value, 1 / length)
+end
+
+local function colliderOffsetVector(start, finish, offset)
+    -- Keep runtime visuals aligned with the editor: local Y follows the segment,
+    -- local X is transverse width, and local Z is depth.
+    local axis = normalize({x=finish.x-start.x,y=finish.y-start.y,z=finish.z-start.z}) or
+        {x=0,y=1,z=0}
+    local dot = axis.z
+    local forward = normalize({x=-axis.x*dot,y=-axis.y*dot,z=1-axis.z*dot})
+    if not forward then
+        dot = axis.y
+        forward = normalize({x=-axis.x*dot,y=1-axis.y*dot,z=-axis.z*dot})
+    end
+    local right = normalize({
+        x=axis.y*forward.z-axis.z*forward.y,
+        y=axis.z*forward.x-axis.x*forward.z,
+        z=axis.x*forward.y-axis.y*forward.x,
+    })
+    return {
+        x=right.x*offset.x+axis.x*offset.y+forward.x*offset.z,
+        y=right.y*offset.x+axis.y*offset.y+forward.y*offset.z,
+        z=right.z*offset.x+axis.z*offset.y+forward.z*offset.z,
+    }
+end
+
 local function targetAxisAngleZ(target)
     if not target or type(target.matrix) ~= 'table' then return 0 end
     -- Bones are authored along their local +Y axis. A single-target collider has no
@@ -432,8 +461,9 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
         finish = singleTargetFinish(definition, definition.target, startTransform, bones) or finish
     end
     local offset = vector(definition.offset)
-    start = add(start.position, matrixVector(start.matrix, offset))
-    finish = add(finish.position, matrixVector(finish.matrix, offset))
+    local offsetVector = colliderOffsetVector(start.position, finish.position, offset)
+    start = add(start.position, offsetVector)
+    finish = add(finish.position, offsetVector)
     local startProjected = facingPoint(runtime, start)
     local finishProjected = facingPoint(runtime, finish)
     local dimensions = definition.dimensions or {}

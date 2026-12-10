@@ -34,6 +34,7 @@ tConvexPreview =    require "convex_polyhedron_preview"
 tRigPhysicsModel =  require "rig_physics_model"
 tRigPhysicsEditor =  require "skeletal_rig_physics_editor"
 tRigPhysicsTargets = require "rig_physics_targets"
+tSkeletalVisual = require "skeletal_animation_visual"
 require "box2d"
 
 -- pcall wrapper used by the editor's protected engine calls. Keep diagnostics visible while
@@ -67,6 +68,182 @@ function destroyRigPhysicsViewportHandles()
     end
     tRigPhysicsViewportGeometry = nil
     tRigPhysicsViewportEdit = nil
+end
+
+function stopPhysicsEditorAssetAnimations(meshObject)
+    if not meshObject then return end
+    if type(meshObject.stopSkeletalAnimationAbsoluteLayer) == 'function' then
+        pcall(function() meshObject:stopSkeletalAnimationAbsoluteLayer() end)
+    end
+    if type(meshObject.stopSkeletalAnimation) == 'function' then
+        pcall(function() meshObject:stopSkeletalAnimation() end)
+    end
+    if type(meshObject.getTotalArticulatedAnimations) == 'function' and
+        type(meshObject.getArticulatedAnimationName) == 'function' and
+        type(meshObject.disableArticulatedAnimation) == 'function' then
+        local ok,count=pcall(function() return meshObject:getTotalArticulatedAnimations() end)
+        if ok then
+            for index=1,tonumber(count) or 0 do
+                local okName,name=pcall(function()
+                    return meshObject:getArticulatedAnimationName(index)
+                end)
+                if okName and type(name) == 'string' and name ~= '' then
+                    pcall(function() meshObject:disableArticulatedAnimation(name) end)
+                end
+            end
+        end
+    end
+    if type(meshObject.getIndexFrame) == 'function' and
+        type(meshObject.setIndexFrame) == 'function' then
+        local ok,frame=pcall(function() return meshObject:getIndexFrame() end)
+        frame=ok and math.tointeger(tonumber(frame) or 0) or 0
+        if frame and frame>0 then
+            pcall(function() meshObject:setIndexFrame(frame) end)
+        end
+    end
+end
+
+function destroyRigPhysicsSkeletonVisuals()
+    for _, object in ipairs((tRigPhysicsSkeletonVisuals or {}).joints or {}) do
+        pcall(function() object:destroy() end)
+    end
+    for _, object in ipairs((tRigPhysicsSkeletonVisuals or {}).links or {}) do
+        pcall(function() object:destroy() end)
+    end
+    tRigPhysicsSkeletonVisuals = {joints={},links={},transform=nil}
+end
+
+function setRigPhysicsSkeletonVisualVisibility(visible)
+    for _, object in ipairs((tRigPhysicsSkeletonVisuals or {}).joints or {}) do
+        object.visible = visible == true
+    end
+    for _, object in ipairs((tRigPhysicsSkeletonVisuals or {}).links or {}) do
+        object.visible = visible == true
+    end
+end
+
+function rigPhysicsSkeletonExtent(targets)
+    if targets and tonumber(targets.meshExtent) and targets.meshExtent > 0 then
+        return targets.meshExtent
+    end
+    local bounds = {minX=math.huge,minY=math.huge,minZ=math.huge,
+        maxX=-math.huge,maxY=-math.huge,maxZ=-math.huge}
+    for _, bone in ipairs(targets and targets.bones or {}) do
+        local head,tail=tRigPhysicsTargets.boneEndpoints(bone)
+        if head and tail then
+            for _, point in ipairs({head,tail}) do
+                bounds.minX=math.min(bounds.minX,point.x); bounds.maxX=math.max(bounds.maxX,point.x)
+                bounds.minY=math.min(bounds.minY,point.y); bounds.maxY=math.max(bounds.maxY,point.y)
+                bounds.minZ=math.min(bounds.minZ,point.z); bounds.maxZ=math.max(bounds.maxZ,point.z)
+            end
+        end
+    end
+    if bounds.minX == math.huge then return 1 end
+    return math.max(bounds.maxX-bounds.minX,bounds.maxY-bounds.minY,
+        bounds.maxZ-bounds.minZ,0.001)
+end
+
+function rigPhysicsSkeletonTranslatedVertices(vertices, x, y, z, radius)
+    local result={}
+    for index=1,#vertices,3 do
+        result[#result+1]=x+vertices[index]*(radius or 1)
+        result[#result+1]=y+vertices[index+1]*(radius or 1)
+        result[#result+1]=z+vertices[index+2]*(radius or 1)
+    end
+    return result
+end
+
+function createRigPhysicsSkeletonVisual(vertices, r, g, b, a, prefix)
+    if type(vertices) ~= 'table' or #vertices == 0 then return nil end
+    tRigPhysicsSkeletonVisualGeneration=(tRigPhysicsSkeletonVisualGeneration or 0)+1
+    local object=shape:new('3d',0,0,0)
+    local ok=pcall(function()
+        object:create(vertices,nil,prefix..tRigPhysicsSkeletonVisualGeneration)
+        object:setColor(r,g,b,a)
+        object.alwaysOnTop=true
+        object.alwaysOnTopPriority=1
+        object.alwaysRender=true
+        object.visible=true
+    end)
+    if not ok then
+        pcall(function() object:destroy() end)
+        return nil
+    end
+    return object
+end
+
+function rebuildRigPhysicsSkeletonVisuals(targets)
+    destroyRigPhysicsSkeletonVisuals()
+    local bones=targets and targets.bones or {}
+    if #bones == 0 then
+        tRigPhysicsSkeletonVisualsDirty=false
+        return
+    end
+    local extent=rigPhysicsSkeletonExtent(targets)
+    local byIndex={}
+    local unitSphere=tSkeletalVisual.unitSphereVertices()
+    for _, bone in ipairs(bones) do byIndex[bone.index]=bone end
+    for _, bone in ipairs(bones) do
+        local head,tail=tRigPhysicsTargets.boneEndpoints(bone)
+        if head and tail then
+            local radius=tSkeletalVisual.getJointDisplayRadius(bone.radius,extent)
+            local jointVertices=rigPhysicsSkeletonTranslatedVertices(unitSphere,
+                head.x,head.y,head.z,radius)
+            local joint=createRigPhysicsSkeletonVisual(jointVertices,1,0,1,0.85,
+                'physics_editor_skeleton_joint_')
+            if joint then
+                tRigPhysicsSkeletonVisuals.joints[#tRigPhysicsSkeletonVisuals.joints+1]=joint
+            end
+            local parent=bone.parentIndex and byIndex[bone.parentIndex] or nil
+            if parent then
+                local parentHead=tRigPhysicsTargets.boneEndpoints(parent)
+                local dx,dy,dz=head.x-parentHead.x,head.y-parentHead.y,head.z-parentHead.z
+                if dx*dx+dy*dy+dz*dz>0.000001 then
+                    local parentRadius=tSkeletalVisual.getJointDisplayRadius(parent.radius,extent)
+                    local linkVertices=tSkeletalVisual.orientedCylinderVertices(dx,dy,dz,
+                        radius*0.5,parentRadius*0.5,8)
+                    linkVertices=rigPhysicsSkeletonTranslatedVertices(linkVertices,
+                        parentHead.x,parentHead.y,parentHead.z,1)
+                    local link=createRigPhysicsSkeletonVisual(linkVertices,1,0,1,0.75,
+                        'physics_editor_skeleton_link_')
+                    if link then
+                        tRigPhysicsSkeletonVisuals.links[#tRigPhysicsSkeletonVisuals.links+1]=link
+                    end
+                end
+            end
+        end
+    end
+    tRigPhysicsSkeletonVisualsDirty=false
+    tRigPhysicsSkeletonVisualsTransform=nil
+end
+
+function syncRigPhysicsSkeletonVisualTransform()
+    if not tMesh then return end
+    local position=tMesh:getPos() or {}
+    local angle=tMesh:getAngle() or {}
+    local scaleValue=tMesh:getScale() or {}
+    local nextTransform={x=position.x or 0,y=position.y or 0,z=position.z or 0,
+        rx=angle.x or 0,ry=angle.y or 0,rz=angle.z or 0,
+        sx=scaleValue.x or 1,sy=scaleValue.y or 1,sz=scaleValue.z or 1}
+    local previous=tRigPhysicsSkeletonVisualsTransform
+    if previous and previous.x==nextTransform.x and previous.y==nextTransform.y and
+        previous.z==nextTransform.z and previous.rx==nextTransform.rx and
+        previous.ry==nextTransform.ry and previous.rz==nextTransform.rz and
+        previous.sx==nextTransform.sx and previous.sy==nextTransform.sy and
+        previous.sz==nextTransform.sz then
+        return
+    end
+    for _, object in ipairs((tRigPhysicsSkeletonVisuals or {}).joints or {}) do
+        object:setPos(nextTransform.x,nextTransform.y,nextTransform.z)
+        object:setAngle(nextTransform.rx,nextTransform.ry,nextTransform.rz)
+        object:setScale(nextTransform.sx,nextTransform.sy,nextTransform.sz)
+    end
+    for _, object in ipairs((tRigPhysicsSkeletonVisuals or {}).links or {}) do
+        object:setPos(nextTransform.x,nextTransform.y,nextTransform.z)
+        object:setAngle(nextTransform.rx,nextTransform.ry,nextTransform.rz)
+        object:setScale(nextTransform.sx,nextTransform.sy,nextTransform.sz)
+    end
+    tRigPhysicsSkeletonVisualsTransform=nextTransform
 end
 
 local function rigPhysicsViewportWorldPoint(point)
@@ -415,6 +592,38 @@ local function updateArticulatedMeshPartHighlight(targets)
     syncArticulatedMeshPartHighlightTransform()
 end
 
+function updateSkeletalRigPhysicsTargetHighlight(targets)
+    if not tHighLightPoint then return end
+    if ensurePhysicsEditorState().activeWorktree ~= 'rig_physics_skeletal_mesh' or
+        not tRigPhysicsAuthoring or tRigPhysicsAuthoring.highlightTarget == false then
+        tHighLightPoint.visible = false
+        return
+    end
+    local draft = tRigPhysicsAuthoring.draft
+    local targetList = draft and targets and targets[draft.targetKind] or nil
+    local target = targetList and targetList[draft.targetIndex] or nil
+    if not target then
+        tHighLightPoint.visible = false
+        tRigPhysicsTargetHighlightSignature = nil
+        return
+    end
+    local point = target.head or {x=target.x or 0,y=target.y or 0,z=target.z or 0}
+    local meshPosition = tMesh and tMesh:getPos() or {}
+    local position = {
+        x=(point.x or 0)+(meshPosition.x or 0),
+        y=(point.y or 0)+(meshPosition.y or 0),
+        z=(point.z or 0)+(meshPosition.z or 0),
+    }
+    local signature = table.concat({tostring(draft.targetKind),tostring(target.id or target.boneId or ''),
+        string.format('%.7g',position.x),string.format('%.7g',position.y),
+        string.format('%.7g',position.z)},'|')
+    if signature ~= tRigPhysicsTargetHighlightSignature then
+        tHighLightPoint:setPos(position.x,position.y,position.z)
+        tRigPhysicsTargetHighlightSignature = signature
+    end
+    tHighLightPoint.visible = true
+end
+
 function alphaPatternVisible()
     return tex_alpha_pattern ~= nil and tex_alpha_pattern.visible == true
 end
@@ -460,12 +669,13 @@ function physicsEditorRefreshCapabilities()
     local hasAsset = tMesh ~= nil and path ~= ''
     local skeletalCount = isSprite and 0 or physicsEditorSafeCount('getTotalSkeletalAnimations')
     local articulatedCount = physicsEditorSafeCount('getTotalArticulatedParts')
+    local boneCount = tRigPhysicsTargetCatalog and #(tRigPhysicsTargetCatalog.bones or {}) or 0
 
     state.assetKind = 'unknown'
     if hasAsset and isSprite then
         state.assetKind = articulatedCount > 0 and 'articulated_sprite' or 'sprite'
     elseif hasAsset then
-        state.assetKind = skeletalCount > 0 and 'skeletal_mesh' or
+        state.assetKind = (skeletalCount > 0 or boneCount > 0) and 'skeletal_mesh' or
             (articulatedCount > 0 and 'articulated_mesh' or 'mesh')
     end
 
@@ -476,6 +686,7 @@ function physicsEditorRefreshCapabilities()
         render_bounds = hasAsset and (lowerPath:match('%.spt$') ~= nil or lowerPath:match('%.msh$') ~= nil),
         box2d_simulation = hasAsset and isSprite and type(tInfoPhysics) == 'table'
             and #tInfoPhysics > 0,
+        rig_physics_skeletal_mesh = hasAsset and not isSprite and tRigPhysics ~= nil and boneCount > 0,
         rig_physics_articulated_mesh = hasAsset and not isSprite and tRigPhysics ~= nil and articulatedCount > 0,
         rig_physics_articulated_sprite = hasAsset and isSprite and tRigPhysics ~= nil and articulatedCount > 0,
         box2d_rig_2_5d = hasAsset and not isSprite and tRigPhysics ~= nil and
@@ -494,6 +705,7 @@ function physicsEditorWorktreeDefinitions()
         {key='legacy_physics', label=tLang.L('physics_worktree_physics_edit'), capability='legacy_physics', ready=true},
         {key='render_bounds', label=tLang.L('physics_worktree_render_bounds'), capability='render_bounds', ready=true},
         {key='box2d_simulation', label=tLang.L('physics_worktree_box2d_simulation'), capability='box2d_simulation', ready=true},
+        {key='rig_physics_skeletal_mesh', label=tLang.L('physics_worktree_rig_physics_skeletal_mesh'), capability='rig_physics_skeletal_mesh', ready=true},
         {key='rig_physics_articulated_mesh', label=tLang.L('physics_worktree_rig_physics_articulated_mesh'), capability='rig_physics_articulated_mesh', ready=true},
         {key='rig_physics_articulated_sprite', label=tLang.L('physics_worktree_rig_physics_articulated_sprite'), capability='rig_physics_articulated_sprite', ready=true},
         {key='box2d_rig_2_5d', label=tLang.L('physics_worktree_box2d_rig_2_5d'), capability='box2d_rig_2_5d', ready=true},
@@ -550,10 +762,15 @@ function setPhysicsEditorWorktree(key)
     if tPhysicSimulate or tRigPhysicsRuntime then
         stopPhysicsSimulation()
     end
+    if key == 'rig_physics_skeletal_mesh' or key == 'rig_physics_articulated_mesh' or
+        key == 'rig_physics_articulated_sprite' then
+        stopPhysicsEditorAssetAnimations(tMesh)
+    end
     setPhysicsEditorVisualVisibility(false)
     if tRigPhysicsAuthoring then
         tRigPhysicsEditor.setVisualVisibility(tRigPhysicsAuthoring,false)
     end
+    setRigPhysicsSkeletonVisualVisibility(false)
     if key ~= 'rig_physics_articulated_mesh' and key ~= 'rig_physics_articulated_sprite' then
         destroyArticulatedMeshPartHighlight()
     end
@@ -564,9 +781,13 @@ function setPhysicsEditorWorktree(key)
     if tRenderBoundsVisual then tRenderBoundsVisual.visible = false end
     for _,handle in ipairs(tRenderBoundsHandles or {}) do handle.visible = false end
     state.activeWorktree = key
-    if (key == 'rig_physics_articulated_mesh' or key == 'rig_physics_articulated_sprite') and
+    if (key == 'rig_physics_skeletal_mesh' or key == 'rig_physics_articulated_mesh' or
+        key == 'rig_physics_articulated_sprite') and
         tRigPhysicsAuthoring then
         tRigPhysicsAuthoring.visualsDirty = true
+    end
+    if key == 'rig_physics_skeletal_mesh' then
+        tRigPhysicsSkeletonVisualsDirty = true
     end
     if key == 'legacy_physics' then
         setPhysicsEditorVisualVisibility(true)
@@ -575,6 +796,9 @@ function setPhysicsEditorWorktree(key)
         updateRenderBoundsVisual()
     elseif key == 'box2d_simulation' then
         startBox2dSimulation()
+    elseif key == 'rig_physics_skeletal_mesh' then
+        tRigPhysicsEditor.setVisualVisibility(tRigPhysicsAuthoring,true)
+        setRigPhysicsSkeletonVisualVisibility(true)
     elseif key == 'rig_physics_articulated_mesh' then
         tRigPhysicsEditor.setVisualVisibility(tRigPhysicsAuthoring,true)
     elseif key == 'rig_physics_articulated_sprite' then
@@ -609,6 +833,8 @@ function showPhysicsEditorWorktreeShell(content)
                     showRenderBoundsWorktree()
                 elseif definition.key == 'box2d_simulation' then
                     showBox2dSimulationWorktree()
+                elseif definition.key == 'rig_physics_skeletal_mesh' then
+                    showSkeletalRigPhysicsWorktree()
                 elseif definition.key == 'rig_physics_articulated_mesh' then
                     showArticulatedMeshRigPhysicsWorktree(false)
                 elseif definition.key == 'rig_physics_articulated_sprite' then
@@ -687,6 +913,12 @@ function onInitScene()
     tRigPhysicsViewportEdit = nil
     tRigPhysicsTargetMeshDebug = nil
     tRigPhysicsTargetCatalog = nil
+    tRigPhysicsSkeletonVisuals = {joints={},links={},transform=nil}
+    tRigPhysicsSkeletonVisualsDirty = true
+    tRigPhysicsSkeletonVisualsTransform = nil
+    tRigPhysicsSkeletonVisualGeneration = 0
+    tRigPhysicsBonePickPressed = false
+    keyShiftPressed = false
     tRigPhysicsRuntime   = nil
     tRigSimulationValidationIssues = {}
     tRigSimulation       = nil
@@ -833,8 +1065,25 @@ function loadRigPhysicsTargetCatalog(path)
     end)
     if ok and debugMesh then
         tRigPhysicsTargetMeshDebug = debugMesh
-        tRigPhysicsTargetCatalog = tRigPhysicsTargets.collect(debugMesh,{})
+        local okBounds, renderBounds = dpCall(function()
+            return debugMesh:getRenderBounds()
+        end)
+        if okBounds and type(renderBounds) == 'table' and type(renderBounds.min) == 'table' and
+            type(renderBounds.max) == 'table' then
+            tRigPhysicsTargetCatalog = {meshExtent=math.max(
+                (renderBounds.max.x or 0)-(renderBounds.min.x or 0),
+                (renderBounds.max.y or 0)-(renderBounds.min.y or 0),
+                (renderBounds.max.z or 0)-(renderBounds.min.z or 0),0.001)}
+        end
+        local okBindReport, bindReport = dpCall(function()
+            return debugMesh:getSkeletonBindReport(false)
+        end)
+        local bones = okBindReport and tRigPhysicsTargets.bonesFromBindReport(bindReport) or {}
+        local targets = tRigPhysicsTargets.collect(debugMesh,bones)
+        if tRigPhysicsTargetCatalog then targets.meshExtent=tRigPhysicsTargetCatalog.meshExtent end
+        tRigPhysicsTargetCatalog = targets
         tRigPhysicsTargets.updatePartTransforms(tRigPhysicsTargetCatalog,tMesh)
+        tRigPhysicsSkeletonVisualsDirty = true
     end
 end
 
@@ -2343,7 +2592,8 @@ end
 
 function onSaveMesh()
     local activeWorktree = ensurePhysicsEditorState().activeWorktree
-    if activeWorktree == 'rig_physics_articulated_mesh' or
+    if activeWorktree == 'rig_physics_skeletal_mesh' or
+        activeWorktree == 'rig_physics_articulated_mesh' or
         activeWorktree == 'rig_physics_articulated_sprite' then
         saveRigPhysicsDefinition()
         return
@@ -2915,6 +3165,27 @@ end
 function physicsEditorMouseCaptured()
     return tImGui.GetWantCaptureMouse() or tImGui.IsAnyWindowHovered()
         or (tImGui.IsAnyItemActive and tImGui.IsAnyItemActive())
+end
+
+function pickSkeletalRigPhysicsBone(x,y)
+    local targets=tRigPhysicsTargetCatalog
+    local bones=targets and targets.bones or {}
+    if #bones==0 or not tMesh then return nil end
+    local ok,ox,oy,oz,dx,dy,dz=pcall(mbm.getPickRay,x,y)
+    if not ok then return nil end
+    local position=tMesh:getPos() or {}
+    local angle=tMesh:getAngle() or {}
+    local scaleValue=tMesh:getScale() or {}
+    local extent=rigPhysicsSkeletonExtent(targets)
+    local maximumScale=math.max(math.abs(scaleValue.x or 1),math.abs(scaleValue.y or 1),
+        math.abs(scaleValue.z or 1))
+    local pickRadius=math.max(extent*0.012,0.002)*maximumScale
+    return tRigPhysicsTargets.pickBone(bones,{x=ox,y=oy,z=oz},{x=dx,y=dy,z=dz},{
+        position=position,angle=angle,scale=scaleValue,radius=pickRadius,
+        jointRadius=function(bone)
+            return tSkeletalVisual.getJointDisplayRadius(bone.radius,extent)*maximumScale
+        end,
+    })
 end
 
 
@@ -4045,10 +4316,14 @@ function onLoadMesh()
     local file_name = mbm.openFile(sLastEditorFileName,'*.spt','*.msh')
     if file_name then
         destroyArticulatedMeshPartHighlight()
+        destroyRigPhysicsSkeletonVisuals()
+        tRigPhysicsSkeletonVisualsDirty = true
+        tRigPhysicsSkeletonVisualsTransform = nil
         stopPhysicsSimulation()
         if tRigPhysicsAuthoring then
             tRigPhysicsEditor.destroyVisuals(tRigPhysicsAuthoring)
         end
+        tRigPhysicsTargetHighlightSignature = nil
         tRigPhysics = nil
         tRigPhysicsLoadError = nil
         tRigPhysicsBoneMetadata = {}
@@ -4123,6 +4398,7 @@ function onLoadMesh()
         if tMesh:load(file_name) then
             bShowEditPhysics = true
             sLastEditorFileName = file_name
+            stopPhysicsEditorAssetAnimations(tMesh)
             syncRigSimulationTransformOptionsFromMesh()
             tInfoPhysics = tMesh:getPhysics()
             local discardedSpritePhysics = discardUnsupportedSpritePhysics()
@@ -4495,6 +4771,61 @@ function redoArticulatedRigPhysics()
     return true
 end
 
+function physicsEditorSkeletalRigTargetKinds(targets)
+    local kinds = {}
+    if targets and #(targets.bones or {}) > 0 then kinds[#kinds + 1] = 'bone' end
+    if targets and #(targets.sockets or {}) > 0 then kinds[#kinds + 1] = 'socket' end
+    return kinds
+end
+
+function showSkeletalRigPhysicsWorktree()
+    if not tRigPhysics then
+        tImGui.TextDisabled(tLang.L('physics_rig_skeletal_requires_target'))
+        return
+    end
+    local targets = tRigPhysicsTargetCatalog or {bones={},parts={},sockets={}}
+    if tRigPhysicsSkeletonVisualsDirty then
+        rebuildRigPhysicsSkeletonVisuals(targets)
+    end
+    syncRigPhysicsSkeletonVisualTransform()
+    setRigPhysicsSkeletonVisualVisibility(true)
+    local targetKinds = physicsEditorSkeletalRigTargetKinds(targets)
+    if tRigPhysicsAuthoring.visualsDirty then
+        tRigPhysicsTargets.updatePartTransforms(targets,tMesh)
+        tRigPhysicsEditor.rebuildVisuals(tRigPhysicsAuthoring,targets,
+            {coordinateSystem='3d',targetKinds=targetKinds})
+        tRigPhysicsAuthoring.visualsDirty = false
+    end
+    tRigPhysicsEditor.draw(tRigPhysicsAuthoring,targets,tImGui,tLang,{
+        targetKinds=targetKinds,
+        showAuthoringPose=false,
+        helpKey='physics_rig_skeletal_help',
+        viewportHintKey='physics_rig_skeletal_hint',
+        storageKey='swl_rig_physics_storage',
+        requiresTargetKey='physics_rig_skeletal_requires_target',
+        targetLabelKeys={bone='swl_rig_physics_target',socket='physics_rig_target_start'},
+        targetEndLabelKeys={bone='swl_rig_physics_target_end',socket='physics_rig_target_end'},
+        mutate=mutateArticulatedRigPhysics,
+        commitLive=commitArticulatedRigPhysicsLiveEdit,
+        changed=physicsEditorRefreshCapabilities,
+        undo=undoArticulatedRigPhysics,
+        redo=redoArticulatedRigPhysics,
+        canUndo=#tRigPhysicsAuthoring.undo > 0,
+        canRedo=#tRigPhysicsAuthoring.redo > 0,
+    })
+    tRigPhysicsEditor.setVisualVisibility(tRigPhysicsAuthoring,true)
+    if tMesh and tRigPhysicsEditor.setVisualTransform then
+        tRigPhysicsEditor.setVisualTransform(tRigPhysicsAuthoring,tMesh:getPos() or {},
+            tMesh:getAngle() or {},tMesh:getScale() or {})
+    end
+    updateArticulatedMeshPartHighlight(targets)
+    updateSkeletalRigPhysicsTargetHighlight(targets)
+    tImGui.Separator()
+    if tImGui.Button(tLang.L('physics_rig_save') .. '##skeletalRigPhysicsSave') then
+        saveRigPhysicsDefinition()
+    end
+end
+
 function showArticulatedMeshRigPhysicsWorktree(isSprite)
     if not tRigPhysics then
         if tRigPhysicsLoadError then
@@ -4509,11 +4840,12 @@ function showArticulatedMeshRigPhysicsWorktree(isSprite)
     if tRigPhysicsAuthoring.visualsDirty then
         tRigPhysicsTargets.updatePartTransforms(targets,tMesh)
         tRigPhysicsEditor.rebuildVisuals(tRigPhysicsAuthoring,targets,
-            {coordinateSystem=isSprite and '2dw' or '3d'})
+            {coordinateSystem=isSprite and '2dw' or '3d',targetKinds={'part'}})
         tRigPhysicsAuthoring.visualsDirty = false
     end
     tRigPhysicsEditor.draw(tRigPhysicsAuthoring,targets,tImGui,tLang,{
         targetKinds={'part'},
+        showAuthoringPose=false,
         helpKey='physics_rig_articulated_help',
         viewportHintKey='physics_rig_articulated_hint',
         storageKey='physics_rig_articulated_storage',
@@ -5307,6 +5639,8 @@ end
 function onKeyDown(key)
     if key == mbm.getKeyCode('control') then
         keyControlPressed = true
+    elseif key == mbm.getKeyCode('shift') then
+        keyShiftPressed = true
     elseif key == mbm.getKeyCode('F5') then
         if physicsEditorRigSimulationActive() then
             runRigPhysicsPreview()
@@ -5349,6 +5683,8 @@ end
 function onKeyUp(key)
     if key == mbm.getKeyCode('control') then
         keyControlPressed = false
+    elseif key == mbm.getKeyCode('shift') then
+        keyShiftPressed = false
     elseif key == mbm.getKeyCode('W') or key == mbm.getKeyCode('S') then
         cameraMove.forward = 0
     elseif key == mbm.getKeyCode('A') or key == mbm.getKeyCode('D') then
@@ -5459,6 +5795,22 @@ function onTouchDown(key,x,y)
     camera2d.my = y
     lastMouse3d.x = x
     lastMouse3d.y = y
+
+    if key == 0 and ensurePhysicsEditorState().activeWorktree ==
+        'rig_physics_skeletal_mesh' then
+        local picked=pickSkeletalRigPhysicsBone(x,y)
+        if picked then
+            if tRigPhysicsAuthoring and tRigPhysicsAuthoring.selectedId == nil then
+                tRigPhysicsEditor.selectBone(tRigPhysicsAuthoring,
+                    tRigPhysicsTargetCatalog.bones,picked.index,
+                    keyShiftPressed and 'end' or 'start')
+            end
+            tRigPhysicsBonePickPressed=true
+            isClickedMouseLeft=false
+            bEnableMoveWorld=false
+        end
+        return
+    end
 
     if ensurePhysicsEditorState().activeWorktree == 'render_bounds' then
         if key == 0 and not bIs3d then
@@ -5583,6 +5935,10 @@ end
 function onTouchMove(key,x,y)
     local IsAnyWindowHovered = tImGui.IsAnyWindowHovered()
     if physicsEditorMouseCaptured() then return end
+    if tRigPhysicsBonePickPressed then
+        lastMouse3d.x,lastMouse3d.y=x,y
+        return
+    end
 
     if bIs3d then
         ensureCam3dState()
@@ -5801,6 +6157,13 @@ function onTouchMove(key,x,y)
 end
 
 function onTouchUp(key,x,y)
+    if key == 0 and ensurePhysicsEditorState().activeWorktree ==
+        'rig_physics_skeletal_mesh' then
+        tRigPhysicsBonePickPressed=false
+        isClickedMouseLeft=false
+        bEnableMoveWorld=true
+        return
+    end
     if key == 1 and (bIs3d or physicsEditorRigSimulationActive()) then
         if not cameraMousePan then return end
         local addPrimitive = tRigSimulationPointer.active and

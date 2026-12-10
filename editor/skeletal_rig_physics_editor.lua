@@ -40,6 +40,21 @@ local function targetList(targets, kind)
     return kind == 'bone' and (targets or {}) or {}
 end
 
+local function targetKindAllowed(kind, targetKinds)
+    if not targetKinds then return true end
+    for _, allowedKind in ipairs(targetKinds) do
+        if allowedKind == kind then return true end
+    end
+    return false
+end
+
+local function colliderAllowed(collider, targetKinds)
+    local target = collider and collider.target
+    local targetEnd = collider and collider.targetEnd
+    return target and targetKindAllowed(target.kind, targetKinds) and
+        (not targetEnd or targetKindAllowed(targetEnd.kind, targetKinds)) or false
+end
+
 local function targetLabel(target)
     return target and (target.name or target.label) or '<unnamed>'
 end
@@ -284,7 +299,8 @@ local function applyLiveDefinition(authoring, bones, callbacks)
 end
 
 function M.selectBone(authoring, bones, index, endpoint)
-    if not authoring or type(bones) ~= 'table' or not bones[index] then return false end
+    if not authoring or authoring.selectedId ~= nil or type(bones) ~= 'table' or
+        not bones[index] then return false end
     local targets={bones=bones,parts={},sockets={}}
     local draft=authoring.draft or defaultDraft()
     authoring.draft=draft
@@ -313,6 +329,17 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     local allowedTargetKinds = callbacks.targetKinds or DEFAULT_TARGET_KINDS
     local totalTargets=0
     for _, kind in ipairs(allowedTargetKinds) do totalTargets=totalTargets+#targetList(targets,kind) end
+    if authoring.selectedId then
+        local selectedCollider
+        for _, collider in ipairs(authoring.data.colliders) do
+            if collider.id == authoring.selectedId then selectedCollider = collider; break end
+        end
+        if not colliderAllowed(selectedCollider, allowedTargetKinds) then
+            finishLiveEdit(authoring, callbacks)
+            authoring.selectedId = nil
+            authoring.draftSignature = nil
+        end
+    end
     local helpKey=callbacks.helpKey or 'swl_rig_physics_help'
     local viewportHintKey=callbacks.viewportHintKey or 'swl_rig_physics_viewport_hint'
     local storageKey=callbacks.storageKey or 'swl_rig_physics_storage'
@@ -322,14 +349,18 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     local comboWidth=callbacks.comboWidth or 168
     imgui.TextWrapped(lang.L(helpKey))
     imgui.TextDisabled(lang.L(viewportHintKey))
-    local useAuthoringPose=imgui.Checkbox(lang.L('swl_rig_physics_use_pose')..
-        '##rigPhysicsUsePose',authoring.useAuthoringPose)
-    if useAuthoringPose~=authoring.useAuthoringPose then
-        authoring.useAuthoringPose=useAuthoringPose
-        authoring.visualsDirty=true
-        if callbacks and callbacks.poseChanged then callbacks.poseChanged() end
+    if callbacks.showAuthoringPose ~= false then
+        local useAuthoringPose=imgui.Checkbox(lang.L('swl_rig_physics_use_pose')..
+            '##rigPhysicsUsePose',authoring.useAuthoringPose)
+        if useAuthoringPose~=authoring.useAuthoringPose then
+            authoring.useAuthoringPose=useAuthoringPose
+            authoring.visualsDirty=true
+            if callbacks and callbacks.poseChanged then callbacks.poseChanged() end
+        end
     end
-    imgui.TextDisabled(lang.L('swl_rig_physics_mapping_xy'))
+    if callbacks.showMappingHint ~= false then
+        imgui.TextDisabled(lang.L('swl_rig_physics_mapping_xy'))
+    end
     imgui.TextDisabled(lang.L(storageKey))
     authoring.alwaysOnTop = imgui.Checkbox(lang.L('swl_rig_physics_always_on_top') ..
         '##rigPhysicsAlwaysOnTop', authoring.alwaysOnTop)
@@ -346,10 +377,17 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
 
     syncDraft(authoring, targets, allowedTargetKinds)
     local entries = {lang.L('swl_rig_physics_new')}
+    local visibleColliders = {}
     for _, collider in ipairs(authoring.data.colliders) do
-        entries[#entries + 1] = collider.id .. ' - ' .. collider.shape
+        if colliderAllowed(collider, allowedTargetKinds) then
+            visibleColliders[#visibleColliders + 1] = collider
+            entries[#entries + 1] = collider.id .. ' - ' .. collider.shape
+        end
     end
-    local current = selectedIndex(authoring) + 1
+    local current = 1
+    for index, collider in ipairs(visibleColliders) do
+        if collider.id == authoring.selectedId then current = index + 1; break end
+    end
     imgui.PushItemWidth(comboWidth)
     local changed, selected = imgui.Combo(lang.L('swl_rig_physics_select') .. '##rigPhysicsSelect',
         current, entries, -1)
@@ -357,7 +395,7 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     if changed and selected then
         finishLiveEdit(authoring, callbacks)
         local colliderIndex=tonumber(selected) and math.tointeger(selected-1) or nil
-        local collider=colliderIndex and authoring.data.colliders[colliderIndex] or nil
+        local collider=colliderIndex and visibleColliders[colliderIndex] or nil
         authoring.selectedId = selected == 1 and nil or collider and collider.id or nil
         authoring.draftSignature = nil
         syncDraft(authoring, targets, allowedTargetKinds)
@@ -395,7 +433,9 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     local targetOptions = {}
     for _, target in ipairs(targetOptionsList) do targetOptions[#targetOptions + 1] = targetLabel(target) end
     imgui.PushItemWidth(comboWidth)
-    local targetChanged, target = imgui.Combo(lang.L(targetLabelKey) .. '##rigPhysicsTarget',
+    local selectedTargetLabelKey = callbacks.targetLabelKeys and
+        callbacks.targetLabelKeys[draft.targetKind] or targetLabelKey
+    local targetChanged, target = imgui.Combo(lang.L(selectedTargetLabelKey) .. '##rigPhysicsTarget',
         math.max(1, math.min(draft.targetIndex, #targetOptions)), targetOptions, -1)
     imgui.PopItemWidth()
     if targetChanged and targetOptionsList[target] then
@@ -421,7 +461,9 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     end
     if draft.useEnd then
         imgui.PushItemWidth(comboWidth)
-        local endChanged, targetEnd = imgui.Combo(lang.L(targetEndLabelKey) .. '##rigPhysicsTargetEnd',
+        local selectedTargetEndLabelKey = callbacks.targetEndLabelKeys and
+            callbacks.targetEndLabelKeys[draft.targetKind] or targetEndLabelKey
+        local endChanged, targetEnd = imgui.Combo(lang.L(selectedTargetEndLabelKey) .. '##rigPhysicsTargetEnd',
             math.max(1, math.min(draft.targetEndIndex > 0 and draft.targetEndIndex or draft.targetIndex, #targetOptions)),
             targetOptions, -1)
         imgui.PopItemWidth()
@@ -578,7 +620,7 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         imgui.TextColored({r=1,g=0.35,b=0.25,a=1}, tostring(definitionError))
     end
     imgui.Separator()
-    imgui.Text(string.format(lang.L('swl_rig_physics_count'), #authoring.data.colliders))
+    imgui.Text(string.format(lang.L('swl_rig_physics_count'), #visibleColliders))
     if callbacks and (callbacks.undo or callbacks.redo) then
         imgui.BeginDisabled(callbacks.canUndo ~= true)
         if imgui.Button(lang.L('swl_rig_physics_undo') .. '##rigPhysicsUndo') then callbacks.undo() end
@@ -1009,6 +1051,7 @@ end
 function M.rebuildVisuals(authoring, targets, options)
     if not authoring or not authoring.data then return end
     options = options or {}
+    local targetKinds = options.targetKinds
     authoring.visualCoordinateSystem = options.coordinateSystem or authoring.visualCoordinateSystem or '3d'
     authoring.visualScale = nil
     authoring.visualPosition = nil
@@ -1016,7 +1059,7 @@ function M.rebuildVisuals(authoring, targets, options)
     M.destroyVisuals(authoring)
     authoring.visuals={}
     for _, collider in ipairs(authoring.data.colliders) do
-        if collider.enabled ~= false then
+        if collider.enabled ~= false and colliderAllowed(collider, targetKinds) then
             local object=createVisual(collider,targets or {bones={},parts={},sockets={}},
                 authoring.visualCoordinateSystem)
             if object then authoring.visuals[collider.id]={object=object,collider=collider} end
