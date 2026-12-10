@@ -166,6 +166,25 @@ function applyRigPhysicsViewportEdit(x,y)
     if geometry.kind == 'circle' then
         local radius = math.sqrt(deltaX*deltaX + deltaY*deltaY) / scaleX
         dimensions.radius = math.max(radius,0.001)
+    elseif geometry.kind == 'capsule' then
+        local determinant = (right.x or 0)*(axis.y or 0) - (right.y or 0)*(axis.x or 0)
+        if math.abs(determinant) < 0.000001 then return false end
+        local localX = (deltaX*(axis.y or 0) - deltaY*(axis.x or 0)) / determinant
+        local localY = ((right.x or 0)*deltaY - (right.y or 0)*deltaX) / determinant
+        if edit.handleIndex == 1 then
+            local oldLength = math.max(tonumber(dimensions.length) or 1,0.001)
+            local radius = tonumber(geometry.radius) or
+                (tonumber(dimensions.radius) or 0.1)*scaleX
+            if definition.targetEnd then
+                dimensions.length = math.max((localY-radius)*2/scaleY,0.001)
+            else
+                dimensions.length = math.max((2*localY+oldLength-2*radius)/(1+scaleY),0.001)
+            end
+        elseif edit.handleIndex == 2 then
+            dimensions.radius = math.max(math.abs(localX)/scaleX,0.001)
+        else
+            return false
+        end
     elseif geometry.kind == 'rectangle' then
         dimensions.x = math.max(math.abs(projectedRight) * 2 / scaleX,0.001)
         dimensions.y = math.max(math.abs(projectedAxis) * 2 / scaleY,0.001)

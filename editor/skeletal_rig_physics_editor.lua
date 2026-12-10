@@ -928,6 +928,14 @@ function M.getViewportGeometry(authoring, targets)
         geometry.kind='circle'
         geometry.radius=math.max((dimensions.radius or 0.1)*math.abs(scale.x or 1),0.001)
         geometry.radiusPoint=offsetPoint(center,right,axis,forward,geometry.radius,0,0)
+    elseif collider.shape == 'capsule' then
+        geometry.kind='capsule'
+        geometry.length=math.max((dimensions.length or 1)*math.abs(scale.y or 1),0.001)
+        geometry.radius=math.max((dimensions.radius or 0.1)*math.abs(scale.x or 1),0.001)
+        geometry.points={
+            offsetPoint(center,right,axis,forward,0,geometry.length*0.5+geometry.radius,0),
+            offsetPoint(center,right,axis,forward,geometry.radius,0,0),
+        }
     elseif collider.shape == 'triangle' then
         geometry.kind='triangle'
         local authored=dimensions.points

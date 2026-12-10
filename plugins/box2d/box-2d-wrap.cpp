@@ -722,7 +722,7 @@ namespace mbm
             }
             else if (definition.shape == util::PHYSICS_RIG_SHAPE_CAPSULE)
             {
-                if (segmentLength <= 0.0f || radius <= 0.0f)
+                if (radius <= 0.0f)
                 {
                     this->world->DestroyBody(collider->body);
                     collider->body = nullptr;
@@ -730,17 +730,29 @@ namespace mbm
                     this->destroyRigPhysics(instance);
                     return rigError(errorOut, errorOutLen, "invalid PHYSICS_RIG Box2D dimensions");
                 }
-                const float halfSegment = segmentLength * 0.5f;
-                polygon.SetAsBox(halfSegment, radius);
-                fixture.shape = &polygon;
-                collider->body->CreateFixture(&fixture);
+                if (segmentLength <= b2_linearSlop)
+                {
+                    // A capsule whose axis points through the projection plane becomes
+                    // a circle in Box2D. Avoid creating a zero-width polygon for its body.
+                    circle.m_radius = radius;
+                    circle.m_p.Set(0.0f, 0.0f);
+                    fixture.shape = &circle;
+                    collider->body->CreateFixture(&fixture);
+                }
+                else
+                {
+                    const float halfSegment = segmentLength * 0.5f;
+                    polygon.SetAsBox(halfSegment, radius);
+                    fixture.shape = &polygon;
+                    collider->body->CreateFixture(&fixture);
 
-                circle.m_radius = radius;
-                circle.m_p.Set(-halfSegment, 0.0f);
-                fixture.shape = &circle;
-                collider->body->CreateFixture(&fixture);
-                circle.m_p.Set(halfSegment, 0.0f);
-                collider->body->CreateFixture(&fixture);
+                    circle.m_radius = radius;
+                    circle.m_p.Set(-halfSegment, 0.0f);
+                    fixture.shape = &circle;
+                    collider->body->CreateFixture(&fixture);
+                    circle.m_p.Set(halfSegment, 0.0f);
+                    collider->body->CreateFixture(&fixture);
+                }
             }
             else
             {
