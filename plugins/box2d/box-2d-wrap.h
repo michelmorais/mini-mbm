@@ -41,7 +41,7 @@ class RENDERIZABLE;
 class STEERED_PARTICLE;
 #endif
 class SCENE;
-struct PHYSICS_COLLIDERS;
+class PHYSICS_COLLIDERS;
 struct VEC2;
 struct VEC3;
 

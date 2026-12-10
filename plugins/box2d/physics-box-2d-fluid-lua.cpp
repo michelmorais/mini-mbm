@@ -38,8 +38,8 @@ namespace mbm
 {
     namespace
     {
-        template <typename CALLBACK>
-        void visitPhysicsColliderShapes2D(const PHYSICS_COLLIDERS &colliders, const float scale, CALLBACK &&callback)
+        template <typename VISITOR>
+        void visitPhysicsColliderShapes2D(const PHYSICS_COLLIDERS &colliders, const float scale, VISITOR &&callback)
         {
             for (uint32_t index = 0; index < colliders.getTotal(); ++index)
             {
