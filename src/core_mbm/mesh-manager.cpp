@@ -1983,7 +1983,7 @@ namespace
         }
         if (out.hasLegacyPhysics && !out.hasRenderBounds)
         {
-            VEC3 legacyMin, legacyMax;
+            mbm::VEC3 legacyMin, legacyMax;
             if (out.legacyPhysicsColliders.getBoundsMinMax(legacyMin, legacyMax))
             {
                 out.renderBoundsMin = legacyMin;
