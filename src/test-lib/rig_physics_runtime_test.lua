@@ -20,11 +20,11 @@
 
 local source = debug.getinfo(1, 'S').source
 local directory = source:sub(1, 1) == '@' and source:sub(2):match('^(.*[/\\])') or ''
-package.path = directory .. '../../modules/?.lua;' .. directory .. '../../editor/?.lua;' .. package.path
+package.path = directory .. '../../editor/?.lua;' .. directory .. '../../modules/?.lua;' .. package.path
 
 local runtimeModule = require 'rig_physics_runtime'
 local box2dBackend = require 'rig_physics_box2d'
-local projectionModule = require 'rig_physics_projection'
+local projectionModule = require 'rig_physics_runtime_projection'
 local modelModule = require 'rig_physics_model'
 
 local contractRig = modelModule.new()

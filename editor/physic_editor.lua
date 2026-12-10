@@ -415,21 +415,6 @@ local function updateArticulatedMeshPartHighlight(targets)
     syncArticulatedMeshPartHighlightTransform()
 end
 
-function ensureRigPhysicsModulePath()
-    local source = debug.getinfo(1, 'S').source or ''
-    if source:sub(1, 1) ~= '@' then return nil end
-    local editorFile = source:sub(2):gsub('\\', '/')
-    local editorDirectory = editorFile:match('^(.*)/[^/]*$')
-    if not editorDirectory then return nil end
-
-    local modulesDirectory = editorDirectory .. '/../modules'
-    local luaPattern = modulesDirectory .. '/?.lua'
-    if not package.path:find(luaPattern, 1, true) then
-        package.path = luaPattern .. ';' .. package.path
-    end
-    return modulesDirectory
-end
-
 function alphaPatternVisible()
     return tex_alpha_pattern ~= nil and tex_alpha_pattern.visible == true
 end
@@ -647,10 +632,6 @@ function showPhysicsEditorWorktreeShell(content)
 end
 
 function onInitScene()
-    -- Resolve modules relative to this editor file. A relative mbm.addPath('modules') depends on
-    -- the process working directory and fails when the editor is launched from an asset folder.
-    local modulesDirectory = ensureRigPhysicsModulePath()
-    if modulesDirectory then mbm.addPath(modulesDirectory) end
     tRigPhysicsRuntimeModule = nil
     tRigPhysicsProjectionModule = nil
     tRigPhysicsModuleLoadError = nil
@@ -660,7 +641,7 @@ function onInitScene()
     else
         tRigPhysicsModuleLoadError = runtimeModule
     end
-    local okProjection, projectionModule = dpCall(function() return require "rig_physics_projection" end)
+    local okProjection, projectionModule = dpCall(function() return require "rig_physics_runtime_projection" end)
     if okProjection then
         tRigPhysicsProjectionModule = projectionModule
     elseif not tRigPhysicsModuleLoadError then

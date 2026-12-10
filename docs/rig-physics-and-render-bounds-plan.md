@@ -2,7 +2,7 @@
 
 Status: **bounds de renderização, editor de rig physics, persistência binária de `PHYSICS_RIG` no MSH, migração do editor, base nativa `attachRigPhysics`/solver Box2D, sockets e preview externo C++ validados; troca de animação articulada, callbacks de contato, fixtures adicionais e writeback da mesh dinâmica ainda são pendências da v1**.
 
-O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua). A autoria de bones e sockets fica integrada ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua), enquanto a autoria de partes articuladas e sprites articulados pertence ao [`physic_editor.lua`](../editor/physic_editor.lua). Todos usam o mesmo modelo backend-neutral e persistem o rig na seção `PHYSICS_RIG` do asset correspondente. O runtime opcional está em [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua), e o primeiro adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua).
+O primeiro protótipo editor-side da Fase 0 está em [`rig_physics_model.lua`](../editor/rig_physics_model.lua). A autoria de bones e sockets fica integrada ao [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua), enquanto a autoria de partes articuladas e sprites articulados pertence ao [`physic_editor.lua`](../editor/physic_editor.lua). Todos usam o mesmo modelo backend-neutral e persistem o rig na seção `PHYSICS_RIG` do asset correspondente. O runtime opcional está em [`rig_physics_runtime.lua`](../editor/rig_physics_runtime.lua), seu validador de projeção Box2D em [`rig_physics_runtime_projection.lua`](../editor/rig_physics_runtime_projection.lua), e o adaptador concreto em [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua).
 
 O estado acima ainda é um protótipo editor-side. A integração real não deve começar pelo teste do
 TitanWork: primeiro é necessário congelar o contrato de alvos, autoridade da transformação,
@@ -178,14 +178,15 @@ de rig e handles/identidades de colliders para callbacks, sem expor `b2Body` per
 
 Os arquivos têm responsabilidades diferentes:
 
-- `editor/rig_physics_model.lua`, `editor/rig_physics_targets.lua` e
-  `editor/skeletal_rig_physics_editor.lua` pertencem à autoria e à UI;
-- `modules/rig_physics_runtime.lua` e `modules/rig_physics_box2d.lua` são o protótipo Lua
-  runtime-neutral usado pelo editor e pelos testes;
+- `editor/rig_physics_model.lua`, `editor/rig_physics_targets.lua`,
+  `editor/skeletal_rig_physics_editor.lua`, `editor/rig_physics_runtime.lua` e
+  `editor/rig_physics_runtime_projection.lua` pertencem à autoria e ao protótipo runtime-neutral
+  usado pelo editor e pelos testes;
+- `modules/rig_physics_box2d.lua` é o adaptador Box2D reutilizável usado pelos testes;
 - a integração definitiva ficará em uma classe nativa do plugin Box2D, criada pelo caminho
   `newBox2dLua`, com `world:attachRigPhysics(mesh, options)` lendo `PHYSICS_RIG`, criando fixtures,
   resolvendo targets e atualizando o solver em C++;
-- `modules/rig_physics_runtime.lua` e `modules/rig_physics_box2d.lua` permanecem como referência
+- `editor/rig_physics_runtime.lua` e `modules/rig_physics_box2d.lua` permanecem como referência
   de comportamento e testes de contrato, mas não podem ser carregados nem executados pelo plugin
   durante o loop físico.
 
@@ -418,8 +419,9 @@ melhoria opcional, não um bloqueador desta v1.
 - [ ] implementar e testar `categoryBits`, `maskBits` e `groupIndex`, além dos overrides físicos;
 - [ ] validar o round-trip de `PHYSICS_RIG` e sua resolução após exportação/importação FBX via Blender.
 
-O módulo [`rig_physics_runtime.lua`](../modules/rig_physics_runtime.lua) entrega a primeira ponte
-runtime-neutral. O adaptador [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua) cria um
+O módulo [`rig_physics_runtime.lua`](../editor/rig_physics_runtime.lua) entrega a primeira ponte
+runtime-neutral. O validador [`rig_physics_runtime_projection.lua`](../editor/rig_physics_runtime_projection.lua)
+define o contrato de projeção Box2D. O adaptador [`rig_physics_box2d.lua`](../modules/rig_physics_box2d.lua) cria um
 renderizável proxy oculto por collider, registra-o como corpo cinemático ou dinâmico conforme a
 autoridade e sincroniza somente os colliders `pose` com a pose. Ele suporta projeções `xy`, `xz` e
 `zy`, caixas e esferas diretamente, e aproxima cápsulas/cilindros por retângulos 2D. O adaptador
