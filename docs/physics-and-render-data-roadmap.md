@@ -1,8 +1,7 @@
 # Physics and render data roadmap
 
-This document lists open work for legacy physics, render bounds, and rig physics. It excludes
-completed milestones and discussion history. Current behavior is described in [Physics and render
-data architecture](physics-and-render-data.md).
+This document tracks migration milestones and remaining work for legacy physics, render bounds, and
+rig physics. Current behavior is described in [Physics and render data architecture](physics-and-render-data.md).
 
 ## 1. Migrate persisted section-20 physics data
 
@@ -62,24 +61,25 @@ Preserve every shape during conversion; do not infer its origin.
 ### Implementation and verification status
 
 The section-20 migration, section-51 model and codec, API and backend migration, editor updates and
-format documentation are implemented. Verification remains pending; no build or automated tests
-were run during this implementation pass.
-
-Before closing this migration, verify that old section-20 fixtures load through both readers, that a
-save converts legacy shapes and render bounds without writing section 20, that section-51 data wins
-when both physics sections exist, and that changing colliders leaves visual bounds unchanged. Run
-backend and Lua coverage for the new API during the verification pass.
+format documentation are implemented. The project developer reports successful Linux and Windows
+builds, successful loading of legacy section-20 meshes through both runtime and authoring readers,
+and successful saves that convert the data without writing section 20. The broader section-51,
+render-bounds invariance, backend and Lua checks remain part of integration validation in item 6.
 
 ## 2. Make render-bound calculation explicit in the editor
 
-The Physics Editor currently scans every frame, subset, and vertex when its `Render Bounds`
-worktree opens an asset without persisted bounds. Change this workflow to report that bounds are
-missing and calculate them only after an explicit user action or save option. Ordinary asset
-loading must remain free of geometry scans.
+**Implementation complete; editor interaction verification remains.** The Physics Editor's `Render
+Bounds` worktree reads persisted section-49 bounds when opening an asset. If they are absent, the
+worktree reports that state without scanning frames, subsets, or vertices. `Calculate from geometry`
+performs that scan only after an explicit user action. Ordinary asset loading and opening this
+worktree do not calculate geometry bounds.
 
-Review save controls in editors that can change rendered geometry. The `Recalculate render bounds
-on save` option is optional and off by default; preserve explicit bounds when geometry has not
-changed and allow recalculation on demand.
+Mesh Debug, Mesh Frame Editor, Image Mesh Editor, Font Maker, Sprite Maker and Particle Editor use
+the shared `Recalculate render bounds on save` control. Skeletal Animation Editor has its equivalent
+control. These options are off by default. Unmodified assets preserve their stored bounds. Modified
+assets do not preserve potentially stale explicit bounds; the writer can still generate
+static-geometry bounds when none are preserved. Enabling the option requests supported render-bound
+calculation during the save, including skeletal sampling.
 
 ## 3. Decide dynamic authority and mesh writeback
 
@@ -106,6 +106,8 @@ before enabling it.
 
 ## 6. Integration and persistence validation
 
+- Complete the remaining section-51 precedence, render-bounds invariance, backend and Lua checks
+  after the reported section-20 compatibility validation.
 - Add Box2D integration fixtures for supported rig targets and shapes before merging the feature
   into master. The editor preview exercises the native plugin, but it does not replace a repeatable
   fixture suite.

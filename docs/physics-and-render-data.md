@@ -57,11 +57,15 @@ calculate bounds when requested; the writer also generates them on save for non-
 do not have them yet. Skeletal animation sampling is controlled by the explicit
 `calculateRenderBounds` save option, which is off by default in the editors' general save controls.
 
-There is one current exception to the intended explicit-cost workflow: entering the Physics
-Editor's `Render Bounds` worktree loads the debug mesh and scans its frames, subsets, and vertices
-if the asset has no persisted bounds. The worktree displays those derived bounds. This scan does not
-occur during ordinary renderable loading, but opening the worktree can be slow for large assets. The
-roadmap tracks the planned correction.
+The Physics Editor's `Render Bounds` worktree reads persisted bounds without scanning mesh geometry.
+If an asset has no stored bounds, the worktree reports that state. Its `Calculate from geometry`
+action explicitly scans frames, subsets, and vertices and makes the result available for editing and
+saving. Mesh Debug, Mesh Frame Editor, Image Mesh Editor, Font Maker, Sprite Maker and Particle
+Editor offer an optional `Recalculate render bounds on save` setting; Skeletal Animation Editor has
+the equivalent setting. They are off by default. Unmodified assets preserve stored bounds. Modified
+assets do not preserve potentially stale explicit bounds; the writer can still generate
+static-geometry bounds when none are preserved. Enabling the option requests supported bound
+calculation during save, including skeletal sampling.
 
 ### Rig physics
 
