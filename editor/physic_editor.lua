@@ -61,6 +61,10 @@ function destroyRigPhysicsViewportHandles()
         pcall(function() handle:destroy() end)
     end
     tRigPhysicsViewportHandles = {}
+    if tRigPhysicsViewportCenterHandle then
+        pcall(function() tRigPhysicsViewportCenterHandle:destroy() end)
+        tRigPhysicsViewportCenterHandle = nil
+    end
     tRigPhysicsViewportGeometry = nil
     tRigPhysicsViewportEdit = nil
 end
@@ -103,12 +107,24 @@ function updateRigPhysicsViewportHandles()
             tRigPhysicsViewportHandles[index] = handle
         end
     end
+    if not tRigPhysicsViewportCenterHandle then
+        local handle = shape:new('2dw')
+        handle:create('circle',16,16,16,false,'rigPhysicsViewportCenterHandle_' .. tostring(os.time()))
+        handle:setColor(1,0.85,0.05,1)
+        handle.alwaysRender = true
+        handle.alwaysOnTop = true
+        handle.alwaysOnTopPriority = 5
+        tRigPhysicsViewportCenterHandle = handle
+    end
     for index, point in ipairs(points) do
         local x,y = rigPhysicsViewportWorldPoint(point)
         local handle = tRigPhysicsViewportHandles[index]
         handle:setPos(x,y,0)
         handle.visible = true
     end
+    local centerX,centerY = rigPhysicsViewportWorldPoint(geometry.center)
+    tRigPhysicsViewportCenterHandle:setPos(centerX,centerY,0)
+    tRigPhysicsViewportCenterHandle.visible = true
     tRigPhysicsViewportGeometry = geometry
     return geometry
 end
@@ -116,10 +132,22 @@ end
 function beginRigPhysicsViewportEdit(x,y)
     local geometry = updateRigPhysicsViewportHandles()
     if not geometry then return false end
+    if tRigPhysicsViewportCenterHandle and tRigPhysicsViewportCenterHandle.visible and
+        tRigPhysicsViewportCenterHandle:isOver(x,y) then
+        tRigPhysicsViewportEdit = {
+            geometry=geometry,
+            handleKind='center',
+            before=tRigPhysicsModel.copy(tRigPhysicsAuthoring.data),
+            moved=false,
+        }
+        bEnableMoveWorld = false
+        return true
+    end
     for index, handle in ipairs(tRigPhysicsViewportHandles) do
         if handle.visible and handle:isOver(x,y) then
             tRigPhysicsViewportEdit = {
                 geometry=geometry,
+                handleKind='resize',
                 handleIndex=index,
                 before=tRigPhysicsModel.copy(tRigPhysicsAuthoring.data),
                 moved=false,
@@ -163,7 +191,16 @@ function applyRigPhysicsViewportEdit(x,y)
     local shapeScale = definition.scale or {x=1,y=1,z=1}
     local scaleX = math.max(math.abs(tonumber(shapeScale.x) or 1),0.0001)
     local scaleY = math.max(math.abs(tonumber(shapeScale.y) or 1),0.0001)
-    if geometry.kind == 'circle' then
+    if edit.handleKind == 'center' then
+        local determinant = (right.x or 0)*(axis.y or 0) - (right.y or 0)*(axis.x or 0)
+        if math.abs(determinant) < 0.000001 then return false end
+        local localX = (deltaX*(axis.y or 0) - deltaY*(axis.x or 0)) / determinant
+        local localY = ((right.x or 0)*deltaY - (right.y or 0)*deltaX) / determinant
+        local offset = definition.offset or {x=0,y=0,z=0}
+        offset.x = (tonumber(offset.x) or 0) + localX
+        offset.y = (tonumber(offset.y) or 0) + localY
+        definition.offset = offset
+    elseif geometry.kind == 'circle' then
         local radius = math.sqrt(deltaX*deltaX + deltaY*deltaY) / scaleX
         dimensions.radius = math.max(radius,0.001)
     elseif geometry.kind == 'capsule' then
