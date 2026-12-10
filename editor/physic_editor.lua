@@ -4680,20 +4680,6 @@ function main_menu_physic_editor()
             end
 
             tImGui.Separator()
-
-            local pressed,checked = tImGui.MenuItem(tLang.L("add_shader"), nil, false)
-            if pressed then
-                local file_name = mbm.openFile(nil,"lua")
-                if file_name then
-                    if mbm.include(file_name) then
-                        tUtil.showMessage(tLang.L("file_added_ok"))
-                    else
-                        tUtil.showMessageWarn(string.format(tLang.L("failed_to_add_file_fmt"), file_name))
-                    end
-                end
-            end
-
-            tImGui.Separator()
             local pressed,checked = tImGui.MenuItem(tLang.L("menu_quit"), "Alt+F4", false)
             if pressed then
                 mbm.quit()
