@@ -38,7 +38,7 @@ extern "C"
 
 namespace mbm
 {
-    struct PHYSICS_COLLIDERS;
+    class PHYSICS_COLLIDERS;
     
     
     LINE_MESH *getLineMeshFromRawTable(lua_State *lua, const int rawi, const int indexTable)
