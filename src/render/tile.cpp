@@ -29,6 +29,29 @@
 
 namespace mbm
 {
+    namespace
+    {
+        bool getTileMapRenderBounds(const util::BTILE_INFO *tileInfo, VEC3 &renderMin, VEC3 &renderMax)
+        {
+            if (!tileInfo)
+                return false;
+
+            const float widthTile = static_cast<float>(tileInfo->map.size_width_tile);
+            const float heightTile = static_cast<float>(tileInfo->map.size_height_tile);
+            const float widthMap = widthTile * tileInfo->map.count_width_tile;
+            const float heightMap = heightTile * tileInfo->map.count_height_tile;
+            renderMin = VEC3(-widthMap * 0.5f, -heightMap * 0.5f, 0.0f);
+            renderMax = VEC3(widthMap * 0.5f, heightMap * 0.5f, 0.0f);
+            if (tileInfo->map.typeMap == util::BTILE_TYPE_ORIENTATION_ISOMETRIC)
+            {
+                renderMin.x = 0.0f;
+                renderMax.x = widthMap;
+                renderMin.y -= heightTile * 0.5f;
+                renderMax.y += heightTile * 0.5f;
+            }
+            return true;
+        }
+    }
 
     TILE::TILE(const SCENE *scene, const bool _is3d, const bool _is2dScreen)
         : RENDERIZABLE(scene->getIdScene(), TYPE_CLASS_TILE, _is3d && _is2dScreen == false, _is2dScreen)
@@ -142,19 +165,9 @@ namespace mbm
         const auto *ptr_TileInfo = this->mesh->getInfoTile();
         if (ptr_TileInfo)
         {
-            const float width_tile = static_cast<float>(ptr_TileInfo->map.size_width_tile);
-            const float height_tile = static_cast<float>(ptr_TileInfo->map.size_height_tile);
-            const float width_map = width_tile * ptr_TileInfo->map.count_width_tile;
-            const float height_map = height_tile * ptr_TileInfo->map.count_height_tile;
-            VEC3 renderMin(-width_map * 0.5f, -height_map * 0.5f, 0.0f);
-            VEC3 renderMax(width_map * 0.5f, height_map * 0.5f, 0.0f);
-            if (ptr_TileInfo->map.typeMap == util::BTILE_TYPE_ORIENTATION_ISOMETRIC)
-            {
-                renderMin.x = 0.0f;
-                renderMax.x = width_map;
-                renderMin.y -= height_tile * 0.5f;
-                renderMax.y += height_tile * 0.5f;
-            }
+            VEC3 renderMin;
+            VEC3 renderMax;
+            getTileMapRenderBounds(ptr_TileInfo, renderMin, renderMax);
             this->setRenderBounds(renderMin, renderMax, RENDER_BOUNDS_SOURCE::GEOMETRY);
             if (ptr_TileInfo->map.background_texture[0])
             {
@@ -1012,8 +1025,8 @@ namespace mbm
     {
         VEC3 renderBoundsMin;
         VEC3 renderBoundsMax;
-        if (parent->getRenderBounds(renderBoundsMin, renderBoundsMax))
-            this->setRenderBounds(renderBoundsMin, renderBoundsMax, parent->getRenderBoundsSource());
+        if (getTileMapRenderBounds(parent->getTileInfo(), renderBoundsMin, renderBoundsMax))
+            this->setRenderBounds(renderBoundsMin, renderBoundsMax, RENDER_BOUNDS_SOURCE::GEOMETRY);
 
         // Use the layer's z offset if non-zero; otherwise leave at 0 so
         // DEVICE::addRenderizable auto-assigns a decreasing z value.

@@ -47,12 +47,8 @@ namespace mbm
                 return;
             }
 
-            const RENDER_BOUNDS_SOURCE source =
-                mesh->getTotalSkeletalAnimations() > 0 ||
-                mesh->getTotalSkeletalWeightProfiles() > 0
-                ? RENDER_BOUNDS_SOURCE::POSE
-                : RENDER_BOUNDS_SOURCE::GEOMETRY;
-            renderizable.setRenderBounds(renderBoundsMin, renderBoundsMax, source);
+            renderizable.setRenderBounds(renderBoundsMin, renderBoundsMax,
+                                         RENDER_BOUNDS_SOURCE::GEOMETRY);
         }
 
         bool updateBackgroundMeshBounds(CUBE &bound, const MESH_MBM *mesh)
