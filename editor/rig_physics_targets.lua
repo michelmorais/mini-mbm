@@ -51,6 +51,14 @@ local function matrixPoint(matrix, point)
     }
 end
 
+local function matrixVector(matrix, value)
+    return {
+        x=value.x*(matrix[1] or 1) + value.y*(matrix[5] or 0) + value.z*(matrix[9] or 0),
+        y=value.x*(matrix[2] or 0) + value.y*(matrix[6] or 1) + value.z*(matrix[10] or 0),
+        z=value.x*(matrix[3] or 0) + value.y*(matrix[7] or 0) + value.z*(matrix[11] or 1),
+    }
+end
+
 local function boneEndpoints(bone)
     if not bone then return nil, nil end
     local head = vector(bone.x, bone.y, bone.z)
@@ -112,11 +120,13 @@ local function partTarget(meshD, index)
         head=vector((pose.pivotPosition or pose.position or {}).x,
             (pose.pivotPosition or pose.position or {}).y,
             (pose.pivotPosition or pose.position or {}).z)
-        tail=matrixPoint(pose.matrix,{x=0,y=length,z=0})
+        local axisOffset=matrixVector(pose.matrix,{x=0,y=length,z=0})
+        tail=add(head,axisOffset)
     end
     return {kind='part',id=partId,label=(name and name~='' and name or 'part_'..tostring(partId)),
         name=name,frame=frame,subset=subset,parentId=parentId,pivot=head,head=head,tail=tail,
         radius=radius,length=length,size={x=sizeX,y=sizeY,z=sizeZ},
+        matrix=poseOk and type(pose) == 'table' and pose.matrix or nil,
         rotation={x=qx or 0,y=qy or 0,z=qz or 0,w=qw or 1},bounds=bounds}
 end
 
@@ -179,6 +189,45 @@ end
 function M.updateBones(catalog, bones)
     if catalog then catalog.bones=bones or {} end
     return catalog
+end
+
+function M.updatePartTransforms(catalog, source)
+    if not catalog or type(catalog.parts) ~= 'table' or not source or
+        type(source.getArticulatedPartTransformById) ~= 'function' then
+        return false
+    end
+    local changed = false
+    for _, target in ipairs(catalog.parts) do
+        local ok, pose = safeCall(function()
+            return source:getArticulatedPartTransformById(target.id, 'model')
+        end)
+        if ok and type(pose) == 'table' and type(pose.matrix) == 'table' then
+            local pivot = pose.pivotPosition or pose.position or {}
+            local head = vector(pivot.x, pivot.y, pivot.z)
+            local axisOffset = matrixVector(pose.matrix,
+                {x=0,y=target.length or 0.001,z=0})
+            local tail = add(head,axisOffset)
+            local matrixChanged = type(target.matrix) ~= 'table'
+            if not matrixChanged then
+                for index=1,16 do
+                    if math.abs((tonumber(target.matrix[index]) or 0) -
+                        (tonumber(pose.matrix[index]) or 0)) > 0.000001 then
+                        matrixChanged = true
+                        break
+                    end
+                end
+            end
+            if matrixChanged or math.abs(target.head.x-head.x) > 0.000001 or
+                math.abs(target.head.y-head.y) > 0.000001 or
+                math.abs(target.head.z-head.z) > 0.000001 then
+                changed = true
+            end
+            target.head,target.pivot,target.tail = head,head,tail
+            target.matrix = pose.matrix
+            target.rotation = pose.rotation or target.rotation
+        end
+    end
+    return changed
 end
 
 return M

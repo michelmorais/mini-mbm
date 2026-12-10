@@ -138,8 +138,9 @@ local function rigPhysicsViewportLocalPoint(x,y)
     local scaleValue = tMesh and tMesh:getScale() or {}
     local dx,dy = worldX-(position.x or 0),worldY-(position.y or 0)
     local cosine,sine = math.cos(angle.z or 0),math.sin(angle.z or 0)
-    local sx,sy = math.max(math.abs(tonumber(scaleValue.x) or 1),0.0001),
-        math.max(math.abs(tonumber(scaleValue.y) or 1),0.0001)
+    local sx,sy = tonumber(scaleValue.x) or 1,tonumber(scaleValue.y) or 1
+    if math.abs(sx) < 0.0001 then sx = sx < 0 and -0.0001 or 0.0001 end
+    if math.abs(sy) < 0.0001 then sy = sy < 0 and -0.0001 or 0.0001 end
     return {
         x=(dx*cosine + dy*sine)/sx,
         y=(-dx*sine + dy*cosine)/sy,
@@ -176,18 +177,26 @@ function applyRigPhysicsViewportEdit(x,y)
             points={{x=-halfWidth,y=-halfHeight,z=0},{x=halfWidth,y=-halfHeight,z=0},
                 {x=0,y=halfHeight,z=0}}
         end
+        -- The handles are projected from the part's 3D basis into the sprite's
+        -- XY plane. Inverting that projected basis keeps the edited vertex under
+        -- the cursor even when the subset is angled in depth.
+        local determinant = (right.x or 0)*(axis.y or 0) - (right.y or 0)*(axis.x or 0)
+        if math.abs(determinant) < 0.000001 then return false end
+        local localX = (deltaX*(axis.y or 0) - deltaY*(axis.x or 0)) / determinant
+        local localY = ((right.x or 0)*deltaY - (right.y or 0)*deltaX) / determinant
         local edited = edit.handleIndex
         points[edited] = {
-            x=projectedRight/scaleX,y=projectedAxis/scaleY,z=0,
+            x=localX/scaleX,y=localY/scaleY,z=0,
         }
-        local minX,maxX,minY,maxY = math.huge,-math.huge,math.huge,-math.huge
+        local minX,maxX = math.huge,-math.huge
         for _, item in ipairs(points) do
             minX,maxX = math.min(minX,item.x),math.max(maxX,item.x)
-            minY,maxY = math.min(minY,item.y),math.max(maxY,item.y)
         end
         dimensions.points=points
         dimensions.x=math.max(maxX-minX,0.001)
-        dimensions.y=math.max(maxY-minY,0.001)
+        -- dimensions.y is also the part-axis length used to place the collider
+        -- center. The authored points already define the triangle height; changing
+        -- this value here would move every handle while it is being dragged.
     else
         return false
     end
@@ -514,6 +523,10 @@ function setPhysicsEditorWorktree(key)
     if tRenderBoundsVisual then tRenderBoundsVisual.visible = false end
     for _,handle in ipairs(tRenderBoundsHandles or {}) do handle.visible = false end
     state.activeWorktree = key
+    if (key == 'rig_physics_articulated_mesh' or key == 'rig_physics_articulated_sprite') and
+        tRigPhysicsAuthoring then
+        tRigPhysicsAuthoring.visualsDirty = true
+    end
     if key == 'legacy_physics' then
         setPhysicsEditorVisualVisibility(true)
         setPhysicsEditorReferenceMarkersVisible(true)
@@ -784,6 +797,7 @@ function loadRigPhysicsTargetCatalog(path)
     if ok and debugMesh then
         tRigPhysicsTargetMeshDebug = debugMesh
         tRigPhysicsTargetCatalog = tRigPhysicsTargets.collect(debugMesh,{})
+        tRigPhysicsTargets.updatePartTransforms(tRigPhysicsTargetCatalog,tMesh)
     end
 end
 
@@ -2103,6 +2117,7 @@ function onInitScene()
     assert(world, 'Could not create Box2D preview world')
     local width,height,depth = meshObject:getSize()
     local centerX,centerY,centerZ = meshObject:getAABBCenter(true)
+    centerX,centerY,centerZ = centerX or 0,centerY or 0,centerZ or 0
     local groundHeight = assetType == 'sprite' and math.max((height or 300) * 0.12,30) or
         math.max((height or 300) * 0.08,20)
     local groundWidth = assetType == 'sprite' and math.max((width or 300) * 3,1500) or
@@ -4455,6 +4470,7 @@ function showArticulatedMeshRigPhysicsWorktree(isSprite)
     end
     local targets = tRigPhysicsTargetCatalog or {bones={},parts={},sockets={}}
     if tRigPhysicsAuthoring.visualsDirty then
+        tRigPhysicsTargets.updatePartTransforms(targets,tMesh)
         tRigPhysicsEditor.rebuildVisuals(tRigPhysicsAuthoring,targets,
             {coordinateSystem=isSprite and '2dw' or '3d'})
         tRigPhysicsAuthoring.visualsDirty = false
@@ -4477,8 +4493,9 @@ function showArticulatedMeshRigPhysicsWorktree(isSprite)
         canRedo=#tRigPhysicsAuthoring.redo > 0,
     })
     tRigPhysicsEditor.setVisualVisibility(tRigPhysicsAuthoring,true)
-    if bSpriteBackedObject and tMesh and tRigPhysicsEditor.setVisualScale then
-        tRigPhysicsEditor.setVisualScale(tRigPhysicsAuthoring,tMesh:getScale() or {})
+    if tMesh and tRigPhysicsEditor.setVisualTransform then
+        tRigPhysicsEditor.setVisualTransform(tRigPhysicsAuthoring,tMesh:getPos() or {},
+            tMesh:getAngle() or {},tMesh:getScale() or {})
     end
     updateRigPhysicsViewportHandles()
     updateArticulatedMeshPartHighlight(targets)

@@ -644,6 +644,25 @@ local function colliderAxis(collider, targets)
         local endTarget = findTarget(targets,collider.targetEnd.kind,collider.targetEnd.id)
         local endHead = endTarget and select(1,targetEndpoints(endTarget)) or nil
         if endHead then finish = endHead end
+    elseif startTarget.kind == 'part' and type(startTarget.matrix) == 'table' then
+        -- Match runtime single-target resolution: the collider's own axis length
+        -- starts at the evaluated pivot. The subset bounds are only a suggestion
+        -- for authoring dimensions and are not the runtime collider endpoint.
+        local dimensions = collider.dimensions or {}
+        local axisLength
+        if collider.shape == 'cube' or collider.shape == 'triangle' then
+            axisLength = tonumber(dimensions.y)
+        elseif collider.shape == 'capsule' or collider.shape == 'cylinder' then
+            axisLength = tonumber(dimensions.length)
+        end
+        if axisLength and axisLength > 0 then
+            local matrix = startTarget.matrix
+            finish = {
+                x=start.x + (matrix[5] or 0) * axisLength,
+                y=start.y + (matrix[6] or 1) * axisLength,
+                z=start.z + (matrix[7] or 0) * axisLength,
+            }
+        end
     end
     local dx, dy, dz = finish.x - start.x, finish.y - start.y, finish.z - start.z
     local axis = normalize(dx, dy, dz) or {x=0, y=1, z=0}
@@ -984,6 +1003,8 @@ function M.rebuildVisuals(authoring, targets, options)
     options = options or {}
     authoring.visualCoordinateSystem = options.coordinateSystem or authoring.visualCoordinateSystem or '3d'
     authoring.visualScale = nil
+    authoring.visualPosition = nil
+    authoring.visualAngle = nil
     M.destroyVisuals(authoring)
     authoring.visuals={}
     for _, collider in ipairs(authoring.data.colliders) do
@@ -1016,6 +1037,41 @@ function M.setVisualScale(authoring, scale)
             end
         end
     end
+end
+
+function M.setVisualTransform(authoring, position, angle, scale)
+    if not authoring or not authoring.visuals then return end
+    position = position or {}
+    angle = angle or {}
+    local nextPosition = {x=tonumber(position.x) or 0,y=tonumber(position.y) or 0,
+        z=tonumber(position.z) or 0}
+    local nextAngle = {x=tonumber(angle.x) or 0,y=tonumber(angle.y) or 0,
+        z=tonumber(angle.z) or 0}
+    local previousPosition,previousAngle=authoring.visualPosition,authoring.visualAngle
+    local positionChanged = not previousPosition or previousPosition.x ~= nextPosition.x or
+        previousPosition.y ~= nextPosition.y or previousPosition.z ~= nextPosition.z
+    local angleChanged = not previousAngle or previousAngle.x ~= nextAngle.x or
+        previousAngle.y ~= nextAngle.y or previousAngle.z ~= nextAngle.z
+    if positionChanged or angleChanged then
+        for _, visual in pairs(authoring.visuals) do
+            local object=visual.object
+            if object then
+                if positionChanged then
+                    object:setPos(nextPosition.x,nextPosition.y,nextPosition.z)
+                end
+                if angleChanged then
+                    if authoring.visualCoordinateSystem == '2dw' then
+                        object:setAngle(0,0,nextAngle.z)
+                    else
+                        object:setAngle(nextAngle.x,nextAngle.y,nextAngle.z)
+                    end
+                end
+            end
+        end
+        authoring.visualPosition=nextPosition
+        authoring.visualAngle=nextAngle
+    end
+    M.setVisualScale(authoring,scale)
 end
 
 function M.setVisualVisibility(authoring, visible)
