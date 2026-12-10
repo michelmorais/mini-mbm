@@ -27,6 +27,7 @@
 #include "shape-info-bullet-3d.h"
 #include <core_mbm/renderizable.h>
 #include <core_mbm/util.h>
+#include <core_mbm/util-interface.h>
 #include <core_mbm/scene.h>
 #include <core_mbm/device.h>
 #include <core_mbm/primitives.h>

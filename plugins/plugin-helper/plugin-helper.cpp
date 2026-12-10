@@ -85,7 +85,7 @@ namespace mbm
                         {
                             VEC3 value;
                             if (!colliders.getPoint(index, point, value)) { delete polyhedron; return false; }
-                            polyhedron->p[point] = value;
+                            polyhedron->p[point].set(value);
                         }
                         lsCubeComplex.push_back(polyhedron);
                     }

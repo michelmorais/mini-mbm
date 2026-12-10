@@ -856,12 +856,17 @@ namespace mbm
         if (mesh)
         {
             this->setRenderBounds(vMin, vMax, RENDER_BOUNDS_SOURCE::GEOMETRY);
-            anim->setNameAnimation("unic-anim");
-            FX &fx = anim->getFx();
-            fx.defaultShaderMode = getDefaultShaderModeForRenderizable(this);
-            fx.shader.setUseReservedLightDefault(fx.defaultShaderMode == DEFAULT_SHADER_MODE_LIT);
-            if (!fx.shader.compileShader(nullptr, nullptr, mesh->getBuffer(0)->getRenderBuffer()->fvf))
-                return false;
+            if (this->getTotalAnimation() == 0)
+            {
+                auto *anim = new ANIMATION();
+                this->appendAnimation(anim);
+                anim->setNameAnimation("unic-anim");
+                FX &fx = anim->getFx();
+                fx.defaultShaderMode = getDefaultShaderModeForRenderizable(this);
+                fx.shader.setUseReservedLightDefault(fx.defaultShaderMode == DEFAULT_SHADER_MODE_LIT);
+                if (!fx.shader.compileShader(nullptr, nullptr, mesh->getBuffer(0)->getRenderBuffer()->fvf))
+                    return false;
+            }
             this->setInternalFileName(nickName);
             this->updateAABB();
             return true;
@@ -958,11 +963,17 @@ namespace mbm
         if (mesh)
         {
             this->setRenderBounds(vMin, vMax, RENDER_BOUNDS_SOURCE::GEOMETRY);
-            FX &fx = anim->getFx();
-            fx.defaultShaderMode = getDefaultShaderModeForRenderizable(this);
-            fx.shader.setUseReservedLightDefault(fx.defaultShaderMode == DEFAULT_SHADER_MODE_LIT);
-            if (!fx.shader.compileShader(nullptr, nullptr, mesh->getBuffer(0)->getRenderBuffer()->fvf))
-                return false;
+            if (this->getTotalAnimation() == 0)
+            {
+                auto *anim = new ANIMATION();
+                this->appendAnimation(anim);
+                anim->setNameAnimation("unic-anim");
+                FX &fx = anim->getFx();
+                fx.defaultShaderMode = getDefaultShaderModeForRenderizable(this);
+                fx.shader.setUseReservedLightDefault(fx.defaultShaderMode == DEFAULT_SHADER_MODE_LIT);
+                if (!fx.shader.compileShader(nullptr, nullptr, mesh->getBuffer(0)->getRenderBuffer()->fvf))
+                    return false;
+            }
             this->setInternalFileName(nickName);
             this->updateAABB();
             return true;
