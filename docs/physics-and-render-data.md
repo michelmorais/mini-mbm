@@ -1,8 +1,7 @@
 # Physics and render data architecture
 
-This document describes the MSH v11 format, runtime behavior and editor workflow for local-space
-colliders, render bounds and rig-bound colliders. The migration status and remaining work are tracked
-in the [physics and render data roadmap](physics-and-render-data-roadmap.md).
+This document describes the current MSH v11 storage, runtime behavior and editor workflow for
+local-space colliders, render bounds and rig-bound colliders.
 
 ## Data persisted in assets
 
@@ -20,25 +19,22 @@ and triangles. It stores shape geometry only. Runtime/body settings such as dens
 restitution, solver authority and body identifiers remain in the physics API. Section 50 remains
 independent and stores rig targets and rig collider settings.
 
-New saves never write section 20 and never synthesize a collision cube from visual geometry. If an
-old file has section 20 but no section 49, its legacy shape bounds can supply the visual envelope for
-that load. Saving writes that fallback as section 49. Section 51 colliders never affect the render
-bounds. Engine versions predating section 51 are not part of the supported distribution boundary;
-new-session assets are not expected to load in those engines.
+The writer stores an unbound collider session in section 51 when one is present. It does not write
+section 20 or synthesize a collision cube from render geometry. If an asset has section 20 but no
+section 49, its legacy shape bounds can supply the visual envelope for that load; saving writes that
+fallback as section 49. Section 51 colliders do not affect render bounds.
 
 ### Collider APIs and conversion
 
-`PHYSICS_COLLIDERS` owns its records behind a PIMPL. Authoring code adds validated shape values;
-runtime code reads shapes through an immutable indexed view. No public API exposes the former
-`INFO_PHYSICS` lists or writes the legacy representation.
+`PHYSICS_COLLIDERS` is the in-memory model for unbound collider shapes. Authoring code adds
+validated shape values; runtime code reads them through an immutable indexed view.
 
 The mesh authoring API `MESH_MBM_DEBUG::setPhysicsColliders()` writes section 51. The Lua API is
 `meshDebug:setPhysicsColliders(shapeTable)`. An empty table clears the collider values and saves an
 empty section 51, preserving that choice if an old section 20 is also present. Renderable Lua
-objects expose `getPhysicsColliders()` for reads; `getPhysics()` remains a read-only alias. The
-former `meshDebug:setPhysics()` writer is removed. A line mesh can use
-`line:setPhysicsColliders(shapeTable, drawOutline?)` for transient runtime-only colliders; those
-shapes are not persisted to MSH assets.
+objects expose `getPhysicsColliders()` for reads; `getPhysics()` remains a read-only alias. A line
+mesh can use `line:setPhysicsColliders(shapeTable, drawOutline?)` for transient runtime-only
+colliders; those shapes are not persisted to MSH assets.
 
 When section 51 is present, it is authoritative even if it contains no colliders. Otherwise, the
 section-20 reader converts every supported old shape into `PHYSICS_COLLIDERS`. Section 20 is decoded

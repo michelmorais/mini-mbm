@@ -82,7 +82,7 @@ enum SECTION_TYPE : uint16_t
     SECTION_ARTICULATED_ANIMATION = 13, // optional rigid/articulated animation clips and tracks
     SECTION_NORMAL_MAP_TANGENTS = 14, // optional prepared tangent batches, one section per frame
     SECTION_NORMAL_MAP_MATERIALS = 15, // optional per-frame/subset convention and strength
-    SECTION_DETAIL_PHYSICS     = 20,  // cube / sphere / convex polyhedra / triangle bounding volumes
+    SECTION_DETAIL_PHYSICS     = 20,  // legacy read-only collider input
     SECTION_DETAIL_FONT        = 21,
     SECTION_DETAIL_PARTICLE    = 22,
     SECTION_DETAIL_TILE        = 23,
@@ -122,10 +122,11 @@ frames recover `sizeVertexBuffer` from the single global `BUFFER_GL` vertex coun
 sum per-subset maximum indices because subsets may share the same global vertices. The automated
 DX11 fixture compares the extracted Crate frame byte-for-byte with `MESH_MBM_DEBUG::loadV11()`.
 
-`SECTION_DETAIL_PHYSICS` (20) is a read-only compatibility section. New saves never emit it and
-never synthesize a physics cube from mesh geometry. Old files may contain it; both readers convert
-its shapes into the in-memory collider session on load. If section 49 is absent, its old bounds may
-also supply the visual render envelope for that load. Saving migrates that envelope to section 49.
+`SECTION_DETAIL_PHYSICS` (20) is a read-only section accepted by both readers. The writer stores an
+unbound collider session in section 51 when one is present and does not synthesize a physics cube
+from mesh geometry. When section 20 is present, its shapes are converted into the in-memory collider
+session on load. If section 49 is absent, the legacy shape bounds may also supply the visual render
+envelope for that load; saving writes that envelope to section 49.
 Only `SECTION_DETAIL_FONT`/`_PARTICLE`/`_TILE` presence is implied by `typeMesh` (a font mesh has
 `SECTION_DETAIL_FONT`, a particle mesh has `SECTION_DETAIL_PARTICLE`, a tile map has
 `SECTION_DETAIL_TILE`, and no other mesh type has any of the three). FONT/PARTICLE/TILE detail data
@@ -415,7 +416,7 @@ runtime loaders and the authoring loader use the same material payload parser.
 
 ## 6a. Legacy `SECTION_DETAIL_PHYSICS` payload (read-only)
 
-The section-20 decoder remains for existing files. It uses the legacy `DETAIL_MESH` header for each
+The reader accepts section 20 using the legacy `DETAIL_MESH` header for each
 shape family. The outer header has `type == 'P'` and `totalBounding` equal to the total number of
 shapes. Each following header has `type` set to one of the detail constants below and
 `totalBounding` equal to the number of shapes of that family.
@@ -431,12 +432,11 @@ struct LEGACY_CONVEX_POLYHEDRON_V11
 };
 ```
 
-Both runtime and authoring readers convert every supported old shape to the new collider model.
-Section 20 is never written again. Old engines are not expected to read files containing section
-51; distribution does not include cross-reading new sessions from engine binaries that predate this
-format change.
+Both runtime and authoring readers convert every supported section-20 shape to the collider model
+used by the engine. The writer stores unbound collider sessions in section 51; section 20 is not a
+write format.
 
-### New `SECTION_PHYSICS_COLLIDERS = 51`, version 1
+### `SECTION_PHYSICS_COLLIDERS = 51`, version 1
 
 This optional section stores unbound local-space collider definitions. Its payload starts with a
 `uint32_t colliderCount`; each collider then stores a one-byte shape type and the corresponding
@@ -453,8 +453,8 @@ little-endian `float32` values:
 The section count is capped at 1,000,000 colliders. Both real readers validate each record and reject
 unknown shape types, malformed point counts, non-finite values, repeated section 51 entries, and
 trailing payload bytes. When both sections 20 and 51 exist, section 51 is authoritative, including
-when its collider count is zero. The legacy data is still decoded to support a section-49 fallback
-for old files, but it does not replace the section-51 session.
+when its collider count is zero. Section-20 data also supplies section-49 render bounds when needed;
+it does not replace the section-51 collider data.
 
 `meshDebug:setPhysicsColliders(shapeTable)` authors this section. A mesh with no authored collider
 session omits section 51; explicitly clearing a session writes an empty section so it remains

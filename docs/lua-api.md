@@ -604,7 +604,8 @@ Collision queries do not change the object's position.
 
 `convex_polyhedron` is a 3D shape and requires 4 to 4096 points. Points are local to the
 renderizable; optional `x`, `y`, `z` or `center` fields can offset the complete point list.
-Collider reads return the new collider session or values converted from legacy section 20.
+Collider reads return section-51 data when present; otherwise, supported section-20 shapes are
+converted during mesh loading.
 Runtime renderables do not expose a collider setter.
 
 ### 6.6 Animation & Shaders
@@ -1657,8 +1658,8 @@ collinear edges and near-degenerate contours are rejected (cross-product toleran
 is `1e-7` times the squared coordinate extent). This does not compute a convex hull
 from an unordered point cloud. Holes and concave contours are not supported.
 
-The parser normalizes winding and stores a triangle fan in the new collider session; no
-additional shape record is needed. It is also available to other consumers of the shared parser,
+The parser normalizes winding and stores a triangle fan in `PHYSICS_COLLIDERS`; no additional
+shape record is needed. It is also available to other consumers of the shared parser,
 including `line:setPhysicsColliders(contour, true)` (the second argument draws the outline). This is
 physics geometry, not a new `shape:create` mode.
 
@@ -2417,8 +2418,8 @@ source or indices are invalid. Passing only one index is a Lua argument error.
 The editor-only `meshDebug` object exposes Mesh V11 authoring operations. Unbound collider authoring
 uses `meshDebug:setPhysicsColliders(shapeTable)`, which writes `SECTION_PHYSICS_COLLIDERS` (51).
 An empty table clears the collider values and writes an empty section 51, so that choice remains
-authoritative if the loaded mesh also contained section 20. The former `meshDebug:setPhysics()`
-writer is removed; old section-20 shapes remain readable through the converted collider list.
+authoritative if the loaded mesh also contains section 20. Section-20 shapes are converted during
+mesh loading and are available through the collider list.
 
 ```lua
 local asset = meshDebug:new() -- or an asset already loaded for editing
