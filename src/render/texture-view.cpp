@@ -32,7 +32,6 @@ namespace mbm
 {
     struct TEXTURE_VIEW::Impl
     {
-        INFO_PHYSICS infoPhysics;
         TEXTURE *texture;
         BUFFER_GL bufferGL;
 
@@ -70,6 +69,7 @@ namespace mbm
     {
         this->impl->texture = nullptr;
         this->impl->bufferGL.release();
+        this->clearRenderBounds();
     }
     
     bool TEXTURE_VIEW::createAnimationAndShader2Texture()
@@ -152,16 +152,10 @@ namespace mbm
         }
         else
             return false;
-        mbm::CUBE *cube = nullptr;
-        if (this->impl->infoPhysics.lsCube.size())
-            cube = this->impl->infoPhysics.lsCube[0];
-        else
-        {
-            cube = new mbm::CUBE();
-            this->impl->infoPhysics.lsCube.push_back(cube);
-        }
-        cube->halfDim.x = diameter * 0.5f;
-        cube->halfDim.y = diameter * 0.5f;
+        const float effectiveDiameter = diameter <= 0.0f ? 100.0f : diameter;
+        this->setRenderBounds(VEC3(-effectiveDiameter * 0.5f, -effectiveDiameter * 0.5f, -0.5f),
+                              VEC3(effectiveDiameter * 0.5f, effectiveDiameter * 0.5f, 0.5f),
+                              RENDER_BOUNDS_SOURCE::GEOMETRY);
         this->updateRestoreTexture(diameter, diameter);
         return true;
     }
@@ -185,16 +179,11 @@ namespace mbm
         }
         else
             return false;
-        mbm::CUBE *cube = nullptr;
-        if (this->impl->infoPhysics.lsCube.size())
-            cube = this->impl->infoPhysics.lsCube[0];
-        else
-        {
-            cube = new mbm::CUBE();
-            this->impl->infoPhysics.lsCube.push_back(cube);
-        }
-        cube->halfDim.x = width * 0.5f;
-        cube->halfDim.y = height * 0.5f;
+        const float effectiveWidth = width <= 0.0f ? 100.0f : width;
+        const float effectiveHeight = height <= 0.0f ? 100.0f : height;
+        this->setRenderBounds(VEC3(-effectiveWidth * 0.5f, -effectiveHeight * 0.5f, -0.5f),
+                              VEC3(effectiveWidth * 0.5f, effectiveHeight * 0.5f, 0.5f),
+                              RENDER_BOUNDS_SOURCE::GEOMETRY);
         this->updateRestoreTexture(width, height);
         return true;
     }
@@ -361,9 +350,9 @@ namespace mbm
         }
     }
     
-    const mbm::INFO_PHYSICS * TEXTURE_VIEW::getInfoPhysics() const
+    const mbm::PHYSICS_COLLIDERS * TEXTURE_VIEW::getPhysicsColliders() const
     {
-        return &this->impl->infoPhysics;
+        return nullptr;
     }
     
     const MESH_MBM * TEXTURE_VIEW::getMesh() const

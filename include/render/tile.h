@@ -46,7 +46,7 @@ namespace mbm
         API_IMPL TILE_OBJ(TILE* tileMap,MESH_MBM * pMesh, const uint32_t tileID,const uint32_t indexLayer);
         FVF_PROVIDE_BY_ENGINE getFvfFromBuffer() const noexcept override;
         API_IMPL virtual~TILE_OBJ();
-        API_IMPL virtual const INFO_PHYSICS *getInfoPhysics() const override;
+        API_IMPL virtual const PHYSICS_COLLIDERS *getPhysicsColliders() const override;
         API_IMPL virtual const MESH_MBM *    getMesh() const override;
         API_IMPL virtual bool                isLoaded() const override;
         API_IMPL FX*                         getFx() const override;
@@ -59,7 +59,7 @@ namespace mbm
         virtual bool isOnFrustum() override;
         virtual bool render() override;
         virtual bool onRestoreDevice() override;
-        INFO_PHYSICS infoPhysics;
+        PHYSICS_COLLIDERS infoPhysics;
         TILE *      ptr_tileMap;
         MESH_MBM *  ptr_Mesh;
     };
@@ -71,9 +71,13 @@ namespace mbm
         API_IMPL TILE_LAYER(TILE* parent, uint32_t layerIndex);
         API_IMPL virtual ~TILE_LAYER();
         FVF_PROVIDE_BY_ENGINE getFvfFromBuffer() const noexcept override;
-        API_IMPL virtual const INFO_PHYSICS*  getInfoPhysics() const override;
+        API_IMPL virtual const PHYSICS_COLLIDERS*  getPhysicsColliders() const override;
         API_IMPL virtual const MESH_MBM*      getMesh()        const override;
         API_IMPL virtual bool                 isLoaded()       const override;
+        API_IMPL bool                         getWidthHeight(float *w, float *h,
+                                                             const bool consider_scale = true) const override;
+        API_IMPL bool                         getWidthHeight(float *w, float *h, float *d,
+                                                             const bool consider_scale = true) const override;
         API_IMPL FX*                          getFx()          const override;
         API_IMPL ANIMATION_MANAGER*           getAnimationManager() override;
         API_IMPL uint32_t                     getLayerIndex()  const noexcept;
@@ -122,7 +126,7 @@ namespace mbm
         bool                    render() override;
         bool                    renderLayer(const uint32_t index_layer, const float z_value);
         bool                    onRestoreDevice() override;
-        const INFO_PHYSICS *	getInfoPhysics() const override;
+        const PHYSICS_COLLIDERS *	getPhysicsColliders() const override;
         const MESH_MBM *        getMesh() const override;
         bool                    isLoaded() const override;
         inline bool             renderBrick(const util::BTILE_INFO * ptr_TileInfo, 

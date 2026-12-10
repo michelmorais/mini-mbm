@@ -338,17 +338,6 @@ namespace mbm
         float w, h;
         if (this->getWidthHeight(&w, &h))
         {
-            INFO_PHYSICS &physicsInfo = this->mesh->getPhysicsInfo();
-            mbm::CUBE *cube = nullptr;
-            if (physicsInfo.lsCube.size() == 0)
-            {
-                cube = new mbm::CUBE();
-                physicsInfo.lsCube.push_back(cube);
-            }
-            else
-            {
-                cube = physicsInfo.lsCube[0];
-            }
             const VEC3 &position = this->getPosition();
             VEC3 &boundingAABB = this->getBoundingAABB();
             if (this->is2dScreenObject())
@@ -361,9 +350,6 @@ namespace mbm
                 device->transformeWorld2dToScreen2d_scaled(endText.x,   endText.y,   pt1);
                 const float sw = std::abs(pt1.x - pt0.x);
                 const float sh = std::abs(pt1.y - pt0.y);
-                cube->halfDim.x       = sw * 0.5f;
-                cube->halfDim.y       = sh * 0.5f;
-                cube->halfDim.z       = 1.0f;
                 boundingAABB.x        = sw;
                 boundingAABB.y        = sh;
                 // position is the top-left corner in screen coords (Y-down)
@@ -372,9 +358,6 @@ namespace mbm
             }
             else
             {
-                cube->halfDim.x       = w * 0.5f;
-                cube->halfDim.y       = h * 0.5f;
-                cube->halfDim.z       = 1.0f;
                 boundingAABB.x        = w;
                 boundingAABB.y        = h;
                 // position is the top-origin corner in world coords (Y-up); text extends right and down
@@ -498,17 +481,6 @@ namespace mbm
             float h = 0.0f;
             if (this->getWidthHeight(&w, &h))
             {
-                INFO_PHYSICS &physicsInfo = this->mesh->getPhysicsInfo();
-                mbm::CUBE *cube = nullptr;
-                if (physicsInfo.lsCube.size() == 0)
-                {
-                    cube = new mbm::CUBE();
-                    physicsInfo.lsCube.push_back(cube);
-                }
-                else
-                {
-                    cube = physicsInfo.lsCube[0];
-                }
                 if (is2dScreen)
                 {
                     // Convert to screen pixels so frustum test uses the correct space
@@ -518,9 +490,6 @@ namespace mbm
                     device->transformeWorld2dToScreen2d_scaled(endText.x,   endText.y,   pt1);
                     const float sw = std::abs(pt1.x - pt0.x);
                     const float sh = std::abs(pt1.y - pt0.y);
-                    cube->halfDim.x       = sw * 0.5f;
-                    cube->halfDim.y       = sh * 0.5f;
-                    cube->halfDim.z       = 1.0f;
                     VEC3 &boundingAABB    = this->getBoundingAABB();
                     boundingAABB.x        = sw;
                     boundingAABB.y        = sh;
@@ -528,9 +497,6 @@ namespace mbm
                 }
                 else
                 {
-                    cube->halfDim.x       = w * 0.5f;
-                    cube->halfDim.y       = h * 0.5f;
-                    cube->halfDim.z       = 1.0f;
                     VEC3 &boundingAABB    = this->getBoundingAABB();
                     boundingAABB.x        = w;
                     boundingAABB.y        = h;
@@ -928,10 +894,8 @@ namespace mbm
         return this->onRestoreFont(this->parentFONT_DRAW, this);
     }
     
-    const mbm::INFO_PHYSICS * TEXT_DRAW::getInfoPhysics() const
+    const mbm::PHYSICS_COLLIDERS * TEXT_DRAW::getPhysicsColliders() const
     {
-        if (this->mesh)
-            return &this->mesh->getPhysicsInfo();
         return nullptr;
     }
     

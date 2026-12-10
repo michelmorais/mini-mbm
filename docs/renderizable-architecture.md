@@ -29,7 +29,9 @@ Remove it with `DEVICE::removeRenderizable(this)` — call this in your destruct
 | `getPosition()` / `setPosition()` | World position. **Position Z is the depth-sort key.** |
 | `getScale()` / `setScale()` and `getAngle()` / `setAngle()` | Transform |
 | `getBoundingAABB()` / `setBoundingAABB()` | AABB **size only**, populated by `updateAABB()`, used for frustum culling. Does NOT imply the box is centered at `getPosition()` — see the next row. |
-| `getBoundingAABBCenterOffset()` / `setBoundingAABBCenterOffset()` | World-space offset from `getPosition()` to the AABB's true geometric center (MBM_VERSION 6.9.0). `(0,0,0)` when the geometry is centered on its own pivot (the common case); non-zero otherwise (e.g. a mesh anchored at its base). Also populated by `updateAABB()`. Virtual — override it directly (bypassing the `INFO_PHYSICS`-derived computation) if a subclass's visual box isn't physics-derived; `TEXT_DRAW` does this from its own `aabbMin`/`aabbMax` (font alignment offset). |
+| `getBoundingAABBCenterOffset()` / `setBoundingAABBCenterOffset()` | World-space offset from `getPosition()` to the AABB's true geometric center. `(0,0,0)` when geometry is centered on its pivot; non-zero for an offset mesh. Populated by `updateAABB()` from render bounds. `TEXT_DRAW` overrides it from its own `aabbMin`/`aabbMax` (font alignment offset). |
+| `setRenderBounds()` / `clearRenderBounds()` | Set or clear the object's explicit local-space visual envelope. Render bounds drive size, AABB, frustum, and bounding-box selection. Legacy mesh section 20 is used only as a load-time fallback when section 49 is absent. |
+| `getPhysicsColliders()` | Return an immutable physics collider view, or `nullptr`. Collider definitions do not drive render bounds. |
 | `isRenderEnabled()` / `setEnableRender()` | Hide without removing from the render list |
 | `isAlwaysRenderizeEnabled()` / `setAlwaysRenderize()` | Skip frustum culling when enabled |
 | `getBlend()` / `setBlendState()` | Blend state for this object |
@@ -42,7 +44,6 @@ Remove it with `DEVICE::removeRenderizable(this)` — call this in your destruct
 | `isOnFrustum()` | Returns `true` if the object is visible. When `false`, the engine does **not** call `render()`. If animation needs to keep ticking off-screen, update it here. |
 | `onRestoreDevice()` | Reload GPU resources after a context loss. Call `load()` internally. The engine calls `onRestoreAnimationsState()` afterward (do **not** call it yourself). |
 | `getFvfFromBuffer()` | Return the FVF of this object's primary GPU buffer, or `FVF_NONE`. |
-| `getInfoPhysics()` | Return physics bounds, or `nullptr`. |
 | `getMesh()` | Return the underlying `MESH_MBM`, or `nullptr`. |
 | `isLoaded()` | Return `true` when GPU resources are ready. Used by `updateAABB()`. |
 | `getFx()` | Return the active `FX` (shader effect), or `nullptr`. |
@@ -109,7 +110,7 @@ public:
     MY_TYPE(const SCENE* scene);
     virtual ~MY_TYPE();
     FVF_PROVIDE_BY_ENGINE getFvfFromBuffer() const noexcept override;
-    const INFO_PHYSICS*  getInfoPhysics()   const override;
+    const PHYSICS_COLLIDERS* getPhysicsColliders() const override;
     const MESH_MBM*      getMesh()          const override;
     bool                 isLoaded()         const override;
     FX*                  getFx()            const override;
@@ -159,7 +160,7 @@ Pattern:
 
 1. Store a `PARENT_TYPE* ptr_parent` member.
 2. Delegate `getFvfFromBuffer`, `getMesh`, `isLoaded`, `getFx`,
-   `getAnimationManager`, `getInfoPhysics` to `ptr_parent`.
+   `getAnimationManager`, and `getPhysicsColliders` to `ptr_parent` when collider behavior should be shared.
 3. Implement `isOnFrustum()` using `IS_ON_FRUSTUM verify(ptr_parent)` so the parent's
    bounding box drives culling. Update the sub-object's specific animation when
    off-frustum.

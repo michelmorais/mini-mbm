@@ -622,10 +622,16 @@ namespace mbm
         return 1;
     }
 
-    int onSetPhysicsMeshDebugLua(lua_State *lua)
+    int onSetPhysicsCollidersMeshDebugLua(lua_State *lua)
     {
-        MESH_DEBUG_LUA *meshDebug   = getMeshDebugFromRawTable(lua, 1, 1);
-        return onSetPhysicsFromTableLuaToLineMesh(lua,&meshDebug->mesh.getPhysicsInfo(),nullptr);
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        PHYSICS_COLLIDERS colliders;
+        if (onSetPhysicsFromTableLuaToLineMesh(lua, &colliders, nullptr) != 0)
+            return lua_error_debug(lua, "Could not parse physics colliders");
+        if (!meshDebug->mesh.setPhysicsColliders(colliders))
+            return lua_error_debug(lua, "Could not store physics colliders");
+        lua_pushboolean(lua, 1);
+        return 1;
     }
 
     static bool readRenderBoundsVector(lua_State *lua, const int index, VEC3 &out)
@@ -1096,159 +1102,94 @@ namespace mbm
         return 1;
     }
 
-    int onGetPhysicsMeshDebugLua(lua_State *lua)
+    int onGetPhysicsCollidersMeshDebugLua(lua_State *lua)
     {
         MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
-        lua_settop(lua,0);
-        lua_newtable(lua); // array
-        const unsigned int sCube = static_cast<unsigned int>(meshDebug->mesh.getPhysicsInfo().lsCube.size());
-        const unsigned int sTria = static_cast<unsigned int>(meshDebug->mesh.getPhysicsInfo().lsTriangle.size());
-        const unsigned int sSphe = static_cast<unsigned int>(meshDebug->mesh.getPhysicsInfo().lsSphere.size());
-        const unsigned int sComp = static_cast<unsigned int>(meshDebug->mesh.getPhysicsInfo().lsCubeComplex.size());
-        const unsigned int sPoly = static_cast<unsigned int>(meshDebug->mesh.getPhysicsInfo().lsConvexPolyhedron.size());
-        int index_array = 1;
-
-        if (sCube)
+        const PHYSICS_COLLIDERS &colliders = meshDebug->mesh.getPhysicsColliders();
+        lua_settop(lua, 0);
+        lua_newtable(lua);
+        for (uint32_t i = 0; i < colliders.getTotal(); ++i)
         {
-            for (unsigned int i = 0; i < sCube; ++i)
+            PHYSICS_COLLIDER_INFO info;
+            if (!colliders.getInfo(i, info))
+                continue;
+            lua_newtable(lua);
+            if (info.type == PHYSICS_COLLIDER_CUBE)
             {
-                CUBE *base = meshDebug->mesh.getPhysicsInfo().lsCube[i];
-                lua_newtable(lua); // cube
-                lua_pushstring(lua, "cube");
-                lua_setfield(lua, -2, "type");
-                lua_newtable(lua); // center
-                lua_pushnumber(lua, base->absCenter.x);
-                lua_setfield(lua, -2, "x");
-
-                lua_pushnumber(lua, base->absCenter.y);
-                lua_setfield(lua, -2, "y");
-
-                lua_pushnumber(lua, base->absCenter.z);
-                lua_setfield(lua, -2, "z");
-
+                lua_pushstring(lua, "cube"); lua_setfield(lua, -2, "type");
+                lua_newtable(lua);
+                lua_pushnumber(lua, info.center.x); lua_setfield(lua, -2, "x");
+                lua_pushnumber(lua, info.center.y); lua_setfield(lua, -2, "y");
+                lua_pushnumber(lua, info.center.z); lua_setfield(lua, -2, "z");
                 lua_setfield(lua, -2, "center");
-
-                lua_newtable(lua); // half
-                lua_pushnumber(lua, base->halfDim.x);
-                lua_setfield(lua, -2, "x");
-
-                lua_pushnumber(lua, base->halfDim.y);
-                lua_setfield(lua, -2, "y");
-
-                lua_pushnumber(lua, base->halfDim.z);
-                lua_setfield(lua, -2, "z");
-
+                lua_newtable(lua);
+                lua_pushnumber(lua, info.halfDimensions.x); lua_setfield(lua, -2, "x");
+                lua_pushnumber(lua, info.halfDimensions.y); lua_setfield(lua, -2, "y");
+                lua_pushnumber(lua, info.halfDimensions.z); lua_setfield(lua, -2, "z");
                 lua_setfield(lua, -2, "half");
-
-                lua_rawseti(lua,-2, index_array++);//array
             }
-        }
-        if(sTria)
-        {
-            for (unsigned int i = 0; i < sTria; ++i)
+            else if (info.type == PHYSICS_COLLIDER_SPHERE)
             {
-                lua_newtable(lua); // raw
-                lua_pushstring(lua, "triangle");
-                lua_setfield(lua, -2, "type");
-                TRIANGLE *triangle = meshDebug->mesh.getPhysicsInfo().lsTriangle[i];
-                for (unsigned int j = 0; j < 3; ++j)
-                {
-                    char c[2] = "a";
-                    c[0] += (char)(j);
-                    c[1] = 0;
-                    lua_newtable(lua);
-                    lua_pushnumber(lua, triangle->point[j].x);
-                    lua_setfield(lua, -2, "x");
-
-                    lua_pushnumber(lua, triangle->point[j].y);
-                    lua_setfield(lua, -2, "y");
-
-                    lua_pushnumber(lua, triangle->point[j].z);
-                    lua_setfield(lua, -2, "z");
-
-                    lua_setfield(lua, -2, c);
-                }
-                lua_rawseti(lua,-2, index_array++);//array
-            }
-        }
-        if(sSphe)
-        {
-            for (unsigned int i = 0; i < sSphe; ++i)
-            {
-                SPHERE *sphere = meshDebug->mesh.getPhysicsInfo().lsSphere[i];
-                lua_newtable(lua); // raw
-                lua_pushstring(lua, "sphere");
-                lua_setfield(lua, -2, "type");
-                lua_newtable(lua); // center
-                lua_pushnumber(lua, sphere->absCenter[0]);
-                lua_setfield(lua, -2, "x");
-
-                lua_pushnumber(lua, sphere->absCenter[1]);
-                lua_setfield(lua, -2, "y");
-
-                lua_pushnumber(lua, sphere->absCenter[2]);
-                lua_setfield(lua, -2, "z");
-
+                lua_pushstring(lua, "sphere"); lua_setfield(lua, -2, "type");
+                lua_newtable(lua);
+                lua_pushnumber(lua, info.center.x); lua_setfield(lua, -2, "x");
+                lua_pushnumber(lua, info.center.y); lua_setfield(lua, -2, "y");
+                lua_pushnumber(lua, info.center.z); lua_setfield(lua, -2, "z");
                 lua_setfield(lua, -2, "center");
-
-                lua_pushnumber(lua, sphere->ray);
-                lua_setfield(lua, -2, "ray");
-
-                lua_rawseti(lua,-2, index_array++);//array
+                lua_pushnumber(lua, info.radius); lua_setfield(lua, -2, "ray");
             }
-        }
-        if(sComp)
-        {
-            for (unsigned int i = 0; i < sComp; ++i)
+            else if (info.type == PHYSICS_COLLIDER_CONVEX_POLYHEDRON_8)
             {
-                lua_newtable(lua); // raw
-                lua_pushstring(lua, "convex_polyhedron_8");
-                lua_setfield(lua, -2, "type");
-                CONVEX_POLYHEDRON_8 *polyhedron = meshDebug->mesh.getPhysicsInfo().lsCubeComplex[i];
-                for (unsigned int j = 0; j < 8; ++j)
+                lua_pushstring(lua, "convex_polyhedron_8"); lua_setfield(lua, -2, "type");
+                for (uint32_t j = 0; j < 8; ++j)
                 {
-                    char c[2] = "a";
-                    c[0] += (char)(j);
-                    c[1] = 0;
-                    lua_newtable(lua); // a,b,c,d,e,f,g,h
-                    lua_pushnumber(lua, polyhedron->p[j].x);
-                    lua_setfield(lua, -2, "x");
-
-                    lua_pushnumber(lua, polyhedron->p[j].y);
-                    lua_setfield(lua, -2, "y");
-
-                    lua_pushnumber(lua, polyhedron->p[j].z);
-                    lua_setfield(lua, -2, "z");
-
-                    lua_setfield(lua, -2, c);
-                }
-                lua_rawseti(lua,-2, index_array++);//array
-            }
-        }
-        if (sPoly)
-        {
-            for (unsigned int i = 0; i < sPoly; ++i)
-            {
-                lua_newtable(lua);
-                lua_pushstring(lua, "convex_polyhedron");
-                lua_setfield(lua, -2, "type");
-                const CONVEX_POLYHEDRON *polyhedron = meshDebug->mesh.getPhysicsInfo().lsConvexPolyhedron[i];
-                lua_newtable(lua);
-                for (size_t j = 0; j < polyhedron->points.size(); ++j)
-                {
-                    const VEC3 &point = polyhedron->points[j];
+                    VEC3 point;
+                    if (!colliders.getPoint(i, j, point))
+                        continue;
+                    char field[2] = {static_cast<char>('a' + j), 0};
                     lua_newtable(lua);
-                    lua_pushnumber(lua, point.x);
-                    lua_setfield(lua, -2, "x");
-                    lua_pushnumber(lua, point.y);
-                    lua_setfield(lua, -2, "y");
-                    lua_pushnumber(lua, point.z);
-                    lua_setfield(lua, -2, "z");
+                    lua_pushnumber(lua, point.x); lua_setfield(lua, -2, "x");
+                    lua_pushnumber(lua, point.y); lua_setfield(lua, -2, "y");
+                    lua_pushnumber(lua, point.z); lua_setfield(lua, -2, "z");
+                    lua_setfield(lua, -2, field);
+                }
+            }
+            else if (info.type == PHYSICS_COLLIDER_TRIANGLE)
+            {
+                lua_pushstring(lua, "triangle"); lua_setfield(lua, -2, "type");
+                lua_pushnumber(lua, info.position.x); lua_setfield(lua, -2, "x");
+                lua_pushnumber(lua, info.position.y); lua_setfield(lua, -2, "y");
+                for (uint32_t j = 0; j < 3; ++j)
+                {
+                    VEC3 point;
+                    if (!colliders.getPoint(i, j, point))
+                        continue;
+                    char field[2] = {static_cast<char>('a' + j), 0};
+                    lua_newtable(lua);
+                    lua_pushnumber(lua, point.x); lua_setfield(lua, -2, "x");
+                    lua_pushnumber(lua, point.y); lua_setfield(lua, -2, "y");
+                    lua_pushnumber(lua, point.z); lua_setfield(lua, -2, "z");
+                    lua_setfield(lua, -2, field);
+                }
+            }
+            else if (info.type == PHYSICS_COLLIDER_CONVEX_POLYHEDRON)
+            {
+                lua_pushstring(lua, "convex_polyhedron"); lua_setfield(lua, -2, "type");
+                lua_newtable(lua);
+                for (uint32_t j = 0; j < info.pointCount; ++j)
+                {
+                    VEC3 point;
+                    if (!colliders.getPoint(i, j, point))
+                        continue;
+                    lua_newtable(lua);
+                    lua_pushnumber(lua, point.x); lua_setfield(lua, -2, "x");
+                    lua_pushnumber(lua, point.y); lua_setfield(lua, -2, "y");
+                    lua_pushnumber(lua, point.z); lua_setfield(lua, -2, "z");
                     lua_rawseti(lua, -2, static_cast<lua_Integer>(j + 1));
                 }
                 lua_setfield(lua, -2, "points");
-                lua_rawseti(lua, -2, index_array++);
             }
+            lua_rawseti(lua, -2, static_cast<lua_Integer>(i + 1));
         }
         return 1;
     }
@@ -4837,8 +4778,9 @@ namespace mbm
                                           {"setAutoplayAnimation", onSetAutoplayAnimationMeshDebugLua},
                                           {"getMaterial", onGetMaterialMeshDebugLua},
                                           {"setMaterial", onSetMaterialMeshDebugLua},
-                                          {"setPhysics", onSetPhysicsMeshDebugLua},
-                                          {"getPhysics", onGetPhysicsMeshDebugLua},
+                                          {"setPhysicsColliders", onSetPhysicsCollidersMeshDebugLua},
+                                          {"getPhysicsColliders", onGetPhysicsCollidersMeshDebugLua},
+                                          {"getPhysics", onGetPhysicsCollidersMeshDebugLua},
                                           {"getPhysicsRig", onGetPhysicsRigMeshDebugLua},
                                           {"setPhysicsRig", onSetPhysicsRigMeshDebugLua},
                                           {"clearPhysicsRig", onClearPhysicsRigMeshDebugLua},

@@ -103,7 +103,8 @@ namespace mbm
         VEC3 positionOffset_deprecated;
         VEC3 angleDefault_deprecated;
         util::MATERIAL material;
-        INFO_PHYSICS infoPhysics;
+        PHYSICS_COLLIDERS physicsColliders;
+        bool hasPhysicsColliders = false;
         VEC3 renderBoundsMin;
         VEC3 renderBoundsMax;
         bool hasRenderBounds;
@@ -151,7 +152,10 @@ namespace mbm
         int32_t  backBufferHeight = 0;
         uint16_t formatVersion    = MBM_V11_FORMAT_VERSION; // default for not-yet-saved/in-memory meshes
         util::HEADER_MESH headerMesh;
-        INFO_PHYSICS infoPhysics;
+        PHYSICS_COLLIDERS physicsColliders;
+        PHYSICS_COLLIDERS legacyPhysicsColliders;
+        bool hasPhysicsColliders = false;
+        bool hasLegacyPhysics = false;
         util::INFO_ANIMATION infoAnimation;
         util::AUTOPLAY_ANIMATION_V11 autoplayAnimation;
         util::INFO_DRAW_MODE info_mode;

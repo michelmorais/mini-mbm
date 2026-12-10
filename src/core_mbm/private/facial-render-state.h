@@ -37,7 +37,7 @@ namespace mbm::facial
     struct RENDER_STATE
     {
         BUFFER_MESH buffer;
-        INFO_PHYSICS bounds;
+        CUBE bounds;
         std::vector<float> weights, sampledWeights, palette;
         std::vector<uint8_t> manualOverrides;
         std::vector<VEC3> morphPositions, morphNormals, positions, normals;
@@ -60,7 +60,6 @@ namespace mbm::facial
         SKELETAL_SHADER_METHOD skinningMethod = SKELETAL_SHADER_METHOD::NONE;
         SKELETAL_SHADER_METHOD gpuMorphShaderMethod = SKELETAL_SHADER_METHOD::NONE;
         bool poseAdvancedForRender = false;
-        RENDER_STATE() { bounds.lsCube.push_back(new CUBE()); }
     };
 }
 #endif

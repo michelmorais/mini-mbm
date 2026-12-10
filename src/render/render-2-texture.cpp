@@ -36,7 +36,8 @@ namespace mbm
         CAMERA_TARGET               camera3d;
         TEXTURE *                    texture;
         BUFFER_GL                    bufferGL;
-        INFO_PHYSICS                 infoPhysics;
+        float                        widthFrame = 0.0f;
+        float                        heightFrame = 0.0f;
         std::vector<RENDERIZABLE *> lsObjects2dRender;
         std::vector<RENDERIZABLE *> lsObjects3dRender;
         bool                        modeTextureOnly;
@@ -268,6 +269,9 @@ namespace mbm
         this->clear();
         this->clearInternalFileName();
         this->getRenderTargetBuffer().release();
+        this->impl->widthFrame = 0.0f;
+        this->impl->heightFrame = 0.0f;
+        this->clearRenderBounds();
     }
     
     TEXTURE* RENDER_2_TEXTURE::load(const uint32_t widthFrame, const uint32_t heightFrame, const uint32_t _widthTexture,const uint32_t _heightTexture, const char *nickName, const bool hasAlpha)
@@ -332,18 +336,13 @@ namespace mbm
                     this->getRenderTargetWidth(),
                     this->getRenderTargetHeight(),
                     hasAlpha ? "true" : "false");
-                INFO_PHYSICS &infoPhysics = this->getRenderTargetInfoPhysics();
-                mbm::CUBE *cube = nullptr;
-                if (infoPhysics.lsCube.size())
-                    cube = infoPhysics.lsCube[0];
-                else
-                {
-                    cube = new mbm::CUBE();
-                    infoPhysics.lsCube.push_back(cube);
-                }
-                cube->halfDim.x               = widthFrame * 0.5f;
-                cube->halfDim.y               = heightFrame * 0.5f;
-                cube->halfDim.z               = 1;
+                this->impl->widthFrame = static_cast<float>(widthFrame);
+                this->impl->heightFrame = static_cast<float>(heightFrame);
+                this->setRenderBounds(VEC3(-this->impl->widthFrame * 0.5f,
+                                           -this->impl->heightFrame * 0.5f, -0.5f),
+                                      VEC3(this->impl->widthFrame * 0.5f,
+                                           this->impl->heightFrame * 0.5f, 0.5f),
+                                      RENDER_BOUNDS_SOURCE::GEOMETRY);
                 this->setInternalFileName(strTemp);
                 this->updateAABB();
             }
@@ -526,12 +525,8 @@ namespace mbm
         if (objects3d.size())
         {
             mbm::DEVICE* device     = mbm::DEVICE::getInstance();
-            const INFO_PHYSICS &infoPhysics = this->getRenderTargetInfoPhysics();
-            const CUBE *cube        = infoPhysics.lsCube[0];
-            const float widthFrame  = cube->halfDim.x * 2.0f;
-            const float heightFrame = cube->halfDim.y * 2.0f;
             CAMERA_TARGET &camera3dTarget = this->getCamera3d();
-            camera3dTarget.enableMode3D(device, widthFrame, heightFrame);
+            camera3dTarget.enableMode3D(device, this->impl->widthFrame, this->impl->heightFrame);
             renderCamera.matrixView = camera3dTarget.getViewMatrix();
             device->setLightTargetForRender(LIGHT_TARGET_3D);
             const VEC3 &camera3dPosition = camera3dTarget.getPosition();
@@ -665,14 +660,12 @@ namespace mbm
             const char *fileNameTexture = result[1].c_str();
             if (result[1].size() == 0)
                 return false;
+            const auto widthFrame = static_cast<const unsigned int>(std::atoi(result[2].c_str()));
+            const auto heightFrame = static_cast<const unsigned int>(std::atoi(result[3].c_str()));
             const auto width  = static_cast<const unsigned int>(std::atoi(result[4].c_str()));
             const auto height = static_cast<const unsigned int>(std::atoi(result[5].c_str()));
             bool     hasAlpha = result[6].compare("true") == 0 ? true : false;
-            float widthFrame  = 0;
-            float heightFrame = 0;
-            const INFO_PHYSICS &infoPhysics = this->getRenderTargetInfoPhysics();
-            infoPhysics.getBounds(&widthFrame, &heightFrame);
-            if (this->load(static_cast<const unsigned int>(widthFrame), static_cast<const unsigned int>(heightFrame), width, height, fileNameTexture, hasAlpha) == nullptr)
+            if (this->load(widthFrame, heightFrame, width, height, fileNameTexture, hasAlpha) == nullptr)
                 return false;
 #if defined DEBUG
             PRINT_INFO_IF_DEBUG("rende2texture [%s] successfully restored", log_util::basename(fileNameTexture));
@@ -721,9 +714,9 @@ namespace mbm
         return true;
     }
     
-    const mbm::INFO_PHYSICS * RENDER_2_TEXTURE::getInfoPhysics() const
+    const mbm::PHYSICS_COLLIDERS * RENDER_2_TEXTURE::getPhysicsColliders() const
     {
-        return &this->getRenderTargetInfoPhysics();
+        return nullptr;
     }
     
     const MESH_MBM * RENDER_2_TEXTURE::getMesh() const
@@ -769,14 +762,4 @@ namespace mbm
         return this->impl->bufferGL;
     }
 
-    INFO_PHYSICS & RENDER_2_TEXTURE::getRenderTargetInfoPhysics() noexcept
-    {
-        return this->impl->infoPhysics;
-    }
-
-    const INFO_PHYSICS & RENDER_2_TEXTURE::getRenderTargetInfoPhysics() const noexcept
-    {
-        return this->impl->infoPhysics;
-    }
-    
 };

@@ -689,147 +689,89 @@ namespace mbm
         return 0;
     }
 
-    int onGetPhysicsFromRenderizable(lua_State *lua)
+    int onGetPhysicsCollidersFromRenderizable(lua_State *lua)
     {
-        RENDERIZABLE * ptr                = getRenderizableFromRawTable(lua, 1, 1);
-        const mbm::INFO_PHYSICS * physics = ptr->getInfoPhysics();
+        RENDERIZABLE *ptr = getRenderizableFromRawTable(lua, 1, 1);
+        const PHYSICS_COLLIDERS *physics = ptr->getPhysicsColliders();
         lua_newtable(lua);
-        if(physics)
+        if (!physics)
+            return 1;
+        for (uint32_t i = 0; i < physics->getTotal(); ++i)
         {
-            int index_main_table = 1;   
-            for(uint32_t i =0; i < physics->lsCube.size(); ++i)
+            PHYSICS_COLLIDER_INFO info;
+            if (!physics->getInfo(i, info))
+                continue;
+            lua_newtable(lua);
+            if (info.type == PHYSICS_COLLIDER_CUBE)
             {
-                const CUBE * cube = physics->lsCube[i];
-                lua_newtable(lua);
-                lua_pushstring(lua,"cube");
-                lua_setfield(lua,-2,"type");
-
-                lua_pushnumber(lua,cube->absCenter.x);
-                lua_setfield(lua,-2,"x");
-
-                lua_pushnumber(lua,cube->absCenter.y);
-                lua_setfield(lua,-2,"y");
-
-                lua_pushnumber(lua,cube->absCenter.z);
-                lua_setfield(lua,-2,"z");
-
-                lua_pushnumber(lua,cube->halfDim.x * 2.0f);
-                lua_setfield(lua,-2,"width");
-
-                lua_pushnumber(lua,cube->halfDim.y * 2.0f);
-                lua_setfield(lua,-2,"height");
-
-                lua_pushnumber(lua,cube->halfDim.z * 2.0f);
-                lua_setfield(lua,-2,"depth");
-
-                lua_rawseti(lua, -2, index_main_table++);
+                lua_pushstring(lua, "cube"); lua_setfield(lua, -2, "type");
+                lua_pushnumber(lua, info.center.x); lua_setfield(lua, -2, "x");
+                lua_pushnumber(lua, info.center.y); lua_setfield(lua, -2, "y");
+                lua_pushnumber(lua, info.center.z); lua_setfield(lua, -2, "z");
+                lua_pushnumber(lua, info.halfDimensions.x * 2.0f); lua_setfield(lua, -2, "width");
+                lua_pushnumber(lua, info.halfDimensions.y * 2.0f); lua_setfield(lua, -2, "height");
+                lua_pushnumber(lua, info.halfDimensions.z * 2.0f); lua_setfield(lua, -2, "depth");
             }
-
-            for(uint32_t i =0; i < physics->lsSphere.size(); ++i)
+            else if (info.type == PHYSICS_COLLIDER_SPHERE)
             {
-                const SPHERE * sphere = physics->lsSphere[i];
-                lua_newtable(lua);
-                lua_pushstring(lua,"sphere");
-                lua_setfield(lua,-2,"type");
-
-                lua_pushnumber(lua,sphere->absCenter[0]);
-                lua_setfield(lua,-2,"x");
-
-                lua_pushnumber(lua,sphere->absCenter[1]);
-                lua_setfield(lua,-2,"y");
-
-                lua_pushnumber(lua,sphere->absCenter[2]);
-                lua_setfield(lua,-2,"z");
-
-                lua_pushnumber(lua,sphere->ray);
-                lua_setfield(lua,-2,"ray");
-
-                lua_rawseti(lua, -2, index_main_table++);
+                lua_pushstring(lua, "sphere"); lua_setfield(lua, -2, "type");
+                lua_pushnumber(lua, info.center.x); lua_setfield(lua, -2, "x");
+                lua_pushnumber(lua, info.center.y); lua_setfield(lua, -2, "y");
+                lua_pushnumber(lua, info.center.z); lua_setfield(lua, -2, "z");
+                lua_pushnumber(lua, info.radius); lua_setfield(lua, -2, "ray");
             }
-
-            for(uint32_t i =0; i < physics->lsTriangle.size(); ++i)
+            else if (info.type == PHYSICS_COLLIDER_TRIANGLE)
             {
-                const TRIANGLE * triangle = physics->lsTriangle[i];
-                lua_newtable(lua);
-                lua_pushstring(lua,"triangle");
-                lua_setfield(lua,-2,"type");
-
-                lua_pushnumber(lua,triangle->position.x);
-                lua_setfield(lua,-2,"x");
-
-                lua_pushnumber(lua,triangle->position.y);
-                lua_setfield(lua,-2,"y");
-
-                for (int j=0; j < 3; ++j)
+                lua_pushstring(lua, "triangle"); lua_setfield(lua, -2, "type");
+                lua_pushnumber(lua, info.position.x); lua_setfield(lua, -2, "x");
+                lua_pushnumber(lua, info.position.y); lua_setfield(lua, -2, "y");
+                for (uint32_t j = 0; j < 3; ++j)
                 {
+                    VEC3 point;
+                    if (!physics->getPoint(i, j, point))
+                        continue;
+                    char field[2] = {static_cast<char>('a' + j), 0};
                     lua_newtable(lua);
-                    lua_pushnumber(lua,triangle->point[j].x);
-                    lua_setfield(lua,-2,"x");
-
-                    lua_pushnumber(lua,triangle->point[j].y);
-                    lua_setfield(lua,-2,"y");
-
-                    lua_pushnumber(lua,triangle->point[j].z);
-                    lua_setfield(lua,-2,"z");
-
-                    const char l = 'a' + static_cast<char>(j);
-					const char letter[2] = {l,0};
-                    lua_setfield(lua,-2,letter);
+                    lua_pushnumber(lua, point.x); lua_setfield(lua, -2, "x");
+                    lua_pushnumber(lua, point.y); lua_setfield(lua, -2, "y");
+                    lua_pushnumber(lua, point.z); lua_setfield(lua, -2, "z");
+                    lua_setfield(lua, -2, field);
                 }
-
-                lua_rawseti(lua, -2, index_main_table++);
             }
-
-            for(uint32_t i =0; i < physics->lsCubeComplex.size(); ++i)
+            else if (info.type == PHYSICS_COLLIDER_CONVEX_POLYHEDRON_8)
             {
-                const CONVEX_POLYHEDRON_8 * polyhedron = physics->lsCubeComplex[i];
-                lua_newtable(lua);
-                lua_pushstring(lua,"convex_polyhedron_8");
-                lua_setfield(lua,-2,"type");
-
-                for(int j=0; j< 8; ++j)
+                lua_pushstring(lua, "convex_polyhedron_8"); lua_setfield(lua, -2, "type");
+                for (uint32_t j = 0; j < 8; ++j)
                 {
+                    VEC3 point;
+                    if (!physics->getPoint(i, j, point))
+                        continue;
+                    char field[2] = {static_cast<char>('a' + j), 0};
                     lua_newtable(lua);
-                    
-                    lua_pushnumber(lua,polyhedron->p[j].x);
-                    lua_setfield(lua,-2,"x");
-
-                    lua_pushnumber(lua,polyhedron->p[j].y);
-                    lua_setfield(lua,-2,"y");
-
-                    lua_pushnumber(lua,polyhedron->p[j].z);
-                    lua_setfield(lua,-2,"z");
-
-                    const char l = 'a' + static_cast<char>(j);
-					const char letter[2] = {l,0};
-                    lua_setfield(lua,-2,letter);
+                    lua_pushnumber(lua, point.x); lua_setfield(lua, -2, "x");
+                    lua_pushnumber(lua, point.y); lua_setfield(lua, -2, "y");
+                    lua_pushnumber(lua, point.z); lua_setfield(lua, -2, "z");
+                    lua_setfield(lua, -2, field);
                 }
-
-                lua_rawseti(lua, -2, index_main_table++);
             }
-
-            for (const CONVEX_POLYHEDRON *polyhedron : physics->lsConvexPolyhedron)
+            else if (info.type == PHYSICS_COLLIDER_CONVEX_POLYHEDRON)
             {
+                lua_pushstring(lua, "convex_polyhedron"); lua_setfield(lua, -2, "type");
                 lua_newtable(lua);
-                lua_pushstring(lua, "convex_polyhedron");
-                lua_setfield(lua, -2, "type");
-                lua_newtable(lua);
-                for (size_t i = 0; i < polyhedron->points.size(); ++i)
+                for (uint32_t j = 0; j < info.pointCount; ++j)
                 {
-                    const VEC3 &point = polyhedron->points[i];
+                    VEC3 point;
+                    if (!physics->getPoint(i, j, point))
+                        continue;
                     lua_newtable(lua);
-                    lua_pushnumber(lua, point.x);
-                    lua_setfield(lua, -2, "x");
-                    lua_pushnumber(lua, point.y);
-                    lua_setfield(lua, -2, "y");
-                    lua_pushnumber(lua, point.z);
-                    lua_setfield(lua, -2, "z");
-                    lua_rawseti(lua, -2, static_cast<lua_Integer>(i + 1));
+                    lua_pushnumber(lua, point.x); lua_setfield(lua, -2, "x");
+                    lua_pushnumber(lua, point.y); lua_setfield(lua, -2, "y");
+                    lua_pushnumber(lua, point.z); lua_setfield(lua, -2, "z");
+                    lua_rawseti(lua, -2, static_cast<lua_Integer>(j + 1));
                 }
                 lua_setfield(lua, -2, "points");
-                lua_rawseti(lua, -2, index_main_table++);
             }
-            
+            lua_rawseti(lua, -2, static_cast<lua_Integer>(i + 1));
         }
         return 1;
     }
@@ -1113,7 +1055,8 @@ namespace mbm
                                                     {"getShader", onGetShaderTableRenderizableLuaNoGC},
 													{"forceEndAnimFx", onForceEndAnimFxRenderizable },
                                                     // physics
-                                                    {"getPhysics", onGetPhysicsFromRenderizable},
+                                                    {"getPhysicsColliders", onGetPhysicsCollidersFromRenderizable},
+                                                    {"getPhysics", onGetPhysicsCollidersFromRenderizable},
                                                     {nullptr, nullptr}};
 
         const unsigned int mysize    = (sizeof(regAnimationsMethods) / sizeof(luaL_Reg)) - 1;

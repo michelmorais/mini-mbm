@@ -159,7 +159,7 @@ local function test()
   assert(simplifyRestoreBackup(scopedEntry,#tLoadedMeshes))
   local remeshMesh=helper.grid('flat');remeshMesh:setTexture(1,1,'#6080FFFF')
   remeshMesh:setMaterialTexture(1,1,'normal','#8080FFFF')
-    remeshMesh:setPhysics({{type='cube',center={x=0,y=0,z=0},half={x=.5,y=.5,z=.1}}})
+    remeshMesh:setPhysicsColliders({{type='cube',center={x=0,y=0,z=0},half={x=.5,y=.5,z=.1}}})
   local remesh=assert(Cgal.startRemesh(remeshMesh,nil,1,.15,2,45,65535,true))
   local remeshStatus
   repeat remeshStatus=remesh:getSimplifyStatus();coroutine.yield() until remeshStatus.state~='running'
@@ -168,7 +168,7 @@ local function test()
   assert(remeshMesh:check() and remeshMesh:getTotalIndex(1,1)>0)
   assert(remeshMesh:getTexture(1,1)=='#6080FFFF')
   assert(remeshMesh:getMaterialTexture(1,1,'normal')=='#8080FFFF')
-    local physics=remeshMesh:getPhysics();assert(#physics==1 and physics[1].type=='cube')
+    local physics=remeshMesh:getPhysicsColliders();assert(#physics==1 and physics[1].type=='cube')
  end
  if os.getenv('MBM_CGAL_AUDIT_EXECUTABLE') then
   local AuditUI=require 'mesh_audit_ui'

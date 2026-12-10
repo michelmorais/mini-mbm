@@ -60,7 +60,7 @@ namespace mbm
         bool onRestoreDevice() override;
         void updateRestoreTexture(const float w, const float h);
         FVF_PROVIDE_BY_ENGINE getFvfFromBuffer() const noexcept override;
-        const mbm::INFO_PHYSICS *getInfoPhysics() const override;
+        const mbm::PHYSICS_COLLIDERS *getPhysicsColliders() const override;
         const MESH_MBM *getMesh() const override;
         bool isLoaded() const override;
 

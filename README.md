@@ -637,7 +637,7 @@ This works because the engine's `__newindex`/`__index` metamethods intercept pro
 | `:setColor(r, g, b, a)` | Set color / tint |
 | `:setBlend(src, dst)` | Set blend mode |
 | `:getShader()` | Get shader table for FX control |
-| `:getPhysics()` | Get physics info table |
+| `:getPhysicsColliders()` | Read the collider list (`:getPhysics()` remains a read-only alias) |
 
 ### The `mbm` Namespace
 
@@ -1586,7 +1586,7 @@ Isso funciona porque os metamétodos `__newindex`/`__index` do motor interceptam
 
 **Métodos (notação dois pontos `:`) — comuns a todos os tipos renderizáveis:**
 
-`:load()`, `:destroy()`, `:setPos()`, `:getPos()`, `:setAngle()`, `:getAngle()`, `:setScale()`, `:getScale()`, `:move()`, `:rotate()`, `:getSize()`, `:getAABB()`, `:isOver()`, `:collide()`, `:isOnScreen()`, `:isLoaded()`, `:setAnim()`, `:getAnim()`, `:isEndedAnim()`, `:onEndAnim()`, `:setTypeAnim()`, `:setColor()`, `:setBlend()`, `:getShader()`, `:getPhysics()`, e mais.
+`:load()`, `:destroy()`, `:setPos()`, `:getPos()`, `:setAngle()`, `:getAngle()`, `:setScale()`, `:getScale()`, `:move()`, `:rotate()`, `:getSize()`, `:getAABB()`, `:isOver()`, `:collide()`, `:isOnScreen()`, `:isLoaded()`, `:setAnim()`, `:getAnim()`, `:isEndedAnim()`, `:onEndAnim()`, `:setTypeAnim()`, `:setColor()`, `:setBlend()`, `:getShader()`, `:getPhysicsColliders()` (leitura; `:getPhysics()` é alias somente de leitura), e mais.
 
 ### O Namespace `mbm`
 

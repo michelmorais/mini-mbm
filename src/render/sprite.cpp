@@ -27,6 +27,23 @@
 namespace mbm
 {
 
+    namespace
+    {
+        void applyMeshRenderBounds(RENDERIZABLE &renderizable, const MESH_MBM *mesh)
+        {
+            VEC3 renderBoundsMin;
+            VEC3 renderBoundsMax;
+            if (!mesh || !mesh->getRenderBounds(renderBoundsMin, renderBoundsMax))
+            {
+                renderizable.clearRenderBounds();
+                return;
+            }
+
+            renderizable.setRenderBounds(renderBoundsMin, renderBoundsMax,
+                                         RENDER_BOUNDS_SOURCE::GEOMETRY);
+        }
+    }
+
     SPRITE::SPRITE(const SCENE *scene, const bool _is3d, const bool _is2dScreen)
         : RENDERIZABLE(scene->getIdScene(), TYPE_CLASS_SPRITE, _is3d && _is2dScreen == false, _is2dScreen)
     {
@@ -46,6 +63,7 @@ namespace mbm
     {
         this->releaseAnimation();
         this->mesh                  = nullptr;
+        this->clearRenderBounds();
         this->setIndexAnimation(0);
         this->resetArticulatedAnimationPlayer();
         this->editorPreviewMesh.reset();
@@ -69,6 +87,7 @@ namespace mbm
             return false;
         }
         sprite.setInternalFileName(fileName);
+        applyMeshRenderBounds(sprite, sprite.mesh);
         sprite.restartAnimation();
         sprite.startAutoplayAnimation();
         sprite.updateAABB();
@@ -92,6 +111,7 @@ namespace mbm
             else if (result != MeshLoadFinishResult::OK)
                 return false;
             this->setInternalFileName(fileName);
+            applyMeshRenderBounds(*this, this->mesh);
             this->restartAnimation();
             this->startAutoplayAnimation();
             this->updateAABB();
@@ -140,6 +160,7 @@ namespace mbm
                 return;
             }
             this->setInternalFileName(fileNameCopy.c_str());
+            applyMeshRenderBounds(*this, this->mesh);
             this->restartAnimation();
             this->startAutoplayAnimation();
             this->updateAABB();
@@ -385,10 +406,10 @@ namespace mbm
         }
     }
     
-    const mbm::INFO_PHYSICS * SPRITE::getInfoPhysics() const
+    const mbm::PHYSICS_COLLIDERS * SPRITE::getPhysicsColliders() const
     {
         if(this->mesh)
-            return &this->mesh->getPhysicsInfo();
+            return &this->mesh->getPhysicsColliders();
         return nullptr;
     }
     

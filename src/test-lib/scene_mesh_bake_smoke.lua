@@ -131,7 +131,7 @@ local function run()
     for mode=1,3 do panel.normalMethod=mode;panel.apply(entry,'normals',false) end
     local d=read(path)
     for v=1,3 do local p=d:getVertex(1,1,v);near(p.nx*p.nx+p.ny*p.ny+p.nz*p.nz,1) end
-    local bounds=math3d.bounds(d);local physics=d:getPhysics();assert(#physics==1)
+    local bounds=math3d.bounds(d);local physics=d:getPhysicsColliders();assert(#physics==1)
     -- Engine AABB at identity must use the rebuilt physics, including off-center geometry.
     local m=mesh:new('3d');assert(m:load(path));m:setAngle(0,0,0);m:setScale(1,1,1)
     local w,h,depth=m:getAABB(true);near(w,bounds.width);near(h,bounds.height);near(depth,bounds.depth);m:destroy()

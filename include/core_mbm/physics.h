@@ -22,7 +22,7 @@
 
 #include "core-exports.h"
 #include "shapes.h"
-#include <vector>
+#include <memory>
 
 namespace mbm
 {
@@ -48,33 +48,57 @@ namespace mbm
         int idScene;
     };
 
-    struct INFO_PHYSICS
+    enum PHYSICS_COLLIDER_SHAPE : uint8_t
     {
-        std::vector<CUBE *>         lsCube;
-        // Legacy member name retained for source and binary layout compatibility.
-        std::vector<CONVEX_POLYHEDRON_8 *> lsCubeComplex;
-        std::vector<CONVEX_POLYHEDRON *>   lsConvexPolyhedron;
-        std::vector<SPHERE *>       lsSphere;
-        std::vector<TRIANGLE *>     lsTriangle;
-        
-        API_IMPL INFO_PHYSICS()noexcept;
-        API_IMPL ~INFO_PHYSICS()noexcept;
-        API_IMPL void release();
-        API_IMPL bool clone(const INFO_PHYSICS* const other);
-        // Total size only (derived from getBoundsMinMax() below: max-min on each axis). Prior to
-        // MBM_VERSION 6.9.0 this instead assumed CUBE/SPHERE shapes were centered at local origin
-        // (wrong whenever absCenter != 0 -- see getBoundsMinMax's own comment) and did not union
-        // bounds across shape kinds when more than one was present on the same mesh; both are
-        // fixed now that this derives from the same true min/max getBoundsMinMax computes.
-        API_IMPL bool getBounds(float *w, float *h) const ;
-        API_IMPL bool getBounds(float *w, float *h, float *d) const ;
-        // True accumulated min/max across every shape kind present (cube, sphere, convex polyhedron,
-        // triangle), properly unioned. Unlike getBounds() above, this also exposes the min/max
-        // themselves, not just their difference -- letting a caller derive the AABB's true CENTER,
-        // not just its size (see RENDERIZABLE::getBoundingAABBCenterOffset(), MBM_VERSION 6.9.0).
-        // Returns false if there are no physics shapes at all.
-        API_IMPL bool getBoundsMinMax(VEC2 &vmin, VEC2 &vmax) const ;
-        API_IMPL bool getBoundsMinMax(VEC3 &vmin, VEC3 &vmax) const ;
+        PHYSICS_COLLIDER_CUBE = 1,
+        PHYSICS_COLLIDER_SPHERE = 2,
+        PHYSICS_COLLIDER_CONVEX_POLYHEDRON_8 = 3,
+        PHYSICS_COLLIDER_CONVEX_POLYHEDRON = 4,
+        PHYSICS_COLLIDER_TRIANGLE = 5,
+    };
+
+    // Value returned by the collider set's indexed read API. Variable-length point data is read
+    // separately, so engine-owned STL containers never cross the public API boundary.
+    struct PHYSICS_COLLIDER_INFO
+    {
+        PHYSICS_COLLIDER_SHAPE type = PHYSICS_COLLIDER_CUBE;
+        VEC3 center;
+        VEC3 halfDimensions;
+        VEC2 position;
+        float radius = 0.0f;
+        uint32_t pointCount = 0;
+    };
+
+    // Backend-neutral collider definitions. The PIMPL keeps storage private; callers can build a
+    // set with validated shape operations and runtime consumers only need the const indexed API.
+    class PHYSICS_COLLIDERS
+    {
+      public:
+        API_IMPL PHYSICS_COLLIDERS();
+        API_IMPL PHYSICS_COLLIDERS(const PHYSICS_COLLIDERS &other);
+        API_IMPL PHYSICS_COLLIDERS(PHYSICS_COLLIDERS &&other) noexcept;
+        API_IMPL PHYSICS_COLLIDERS &operator=(const PHYSICS_COLLIDERS &other);
+        API_IMPL PHYSICS_COLLIDERS &operator=(PHYSICS_COLLIDERS &&other) noexcept;
+        API_IMPL ~PHYSICS_COLLIDERS() noexcept;
+
+        API_IMPL uint32_t getTotal() const noexcept;
+        API_IMPL bool getInfo(uint32_t index, PHYSICS_COLLIDER_INFO &out) const noexcept;
+        API_IMPL bool getPoint(uint32_t index, uint32_t pointIndex, VEC3 &out) const noexcept;
+        API_IMPL bool addCube(const CUBE &cube);
+        API_IMPL bool addSphere(const SPHERE &sphere);
+        API_IMPL bool addConvexPolyhedron8(const CONVEX_POLYHEDRON_8 &polyhedron);
+        API_IMPL bool addConvexPolyhedron(const VEC3 *points, uint32_t pointCount);
+        API_IMPL bool addTriangle(const TRIANGLE &triangle);
+        API_IMPL bool scale(float factor);
+        API_IMPL void clear() noexcept;
+        API_IMPL bool getBounds(float *width, float *height) const noexcept;
+        API_IMPL bool getBounds(float *width, float *height, float *depth) const noexcept;
+        API_IMPL bool getBoundsMinMax(VEC2 &minimum, VEC2 &maximum) const noexcept;
+        API_IMPL bool getBoundsMinMax(VEC3 &minimum, VEC3 &maximum) const noexcept;
+
+      private:
+        struct Impl;
+        std::unique_ptr<Impl> impl;
     };
 
 }

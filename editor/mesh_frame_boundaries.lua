@@ -154,7 +154,7 @@ function M.ensureState(project)
 end
 
 function M.fetch(asset, dpCall)
-    local ok, shapes = dpCall(function() return asset:getPhysics() end)
+    local ok, shapes = dpCall(function() return asset:getPhysicsColliders() end)
     if not ok or type(shapes) ~= 'table' then return nil end
     return M.copyShapes(shapes)
 end

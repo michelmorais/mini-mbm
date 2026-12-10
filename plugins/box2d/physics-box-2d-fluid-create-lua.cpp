@@ -195,19 +195,16 @@ namespace mbm
             lua_pop(lua, 1);
 
         }
-        INFO_PHYSICS  info_physics;
-        INFO_PHYSICS*  local_info_physics = &info_physics;
+        PHYSICS_COLLIDERS  info_physics;
+        PHYSICS_COLLIDERS*  local_info_physics = &info_physics;
         if(the_ptr != nullptr)
         {
-            const INFO_PHYSICS*  const_info_physics = the_ptr->getInfoPhysics();
+            const PHYSICS_COLLIDERS*  const_info_physics = the_ptr->getPhysicsColliders();
             if(const_info_physics == nullptr)
             {
                 return lua_error_debug(lua, "object [%s] has no physics!", the_ptr->getTypeClassName());
             }
-            if(local_info_physics->clone(const_info_physics) == false)
-            {
-                return lua_error_debug(lua, "Failed to clone phisics from [%s]", the_ptr->getTypeClassName());
-            }
+            *local_info_physics = *const_info_physics;
         }
         else if(onSetPhysicsFromTableLua(lua,2,local_info_physics) != 0)
         {

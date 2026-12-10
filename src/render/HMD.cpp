@@ -92,6 +92,11 @@ namespace mbm
                 return false;
             }
             this->setRenderTargetSize(_widthTexture, _heightTexture);  // 400x600 default
+            this->setRenderBounds(VEC3(-static_cast<float>(widthFrame) * 0.5f,
+                                       -static_cast<float>(heightFrame) * 0.5f, -0.5f),
+                                  VEC3(static_cast<float>(widthFrame) * 0.5f,
+                                       static_cast<float>(heightFrame) * 0.5f, 0.5f),
+                                  RENDER_BOUNDS_SOURCE::GEOMETRY);
             renderTargetTexture = TEXTURE_MANAGER::getInstance()->createTextureRenderTarget(this, nickName, hasAlpha);
             this->setRenderTargetTexture(renderTargetTexture);
             if (renderTargetTexture)
@@ -222,7 +227,7 @@ namespace mbm
         return false;
     }
     
-    const INFO_PHYSICS * HMD::getInfoPhysics() const
+    const PHYSICS_COLLIDERS * HMD::getPhysicsColliders() const
     {
         return nullptr;
     }

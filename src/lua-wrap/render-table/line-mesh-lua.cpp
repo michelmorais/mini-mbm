@@ -38,7 +38,7 @@ extern "C"
 
 namespace mbm
 {
-    struct INFO_PHYSICS;
+    class PHYSICS_COLLIDERS;
     
     
     LINE_MESH *getLineMeshFromRawTable(lua_State *lua, const int rawi, const int indexTable)
@@ -187,28 +187,24 @@ namespace mbm
         return 0;
     }
 
-    int onSetPhysicsLua(lua_State *lua)
+    int onSetPhysicsCollidersLua(lua_State *lua)
     {
-        LINE_MESH * lineMesh       = getLineMeshFromRawTable(lua, 1, 1);
-        INFO_PHYSICS* infoPhysics  = lineMesh->getNotConstInfoPhysics();
-		const int     top          = lua_gettop(lua);
-		const int     type         = top > 2 ? lua_type(lua, 3) : LUA_TNIL;
-		LINE_MESH * pLineMesh      = nullptr;
-		if (top >= 3)
-		{
-			if (type == LUA_TBOOLEAN)
-			{
-				if(lua_toboolean(lua,3))
-					pLineMesh = lineMesh;
-			}
-			lua_settop(lua,2);
-		}
-		onSetPhysicsFromTableLuaToLineMesh(lua,infoPhysics,pLineMesh);
-        if(infoPhysics->lsCube.size() || infoPhysics->lsSphere.size() || infoPhysics->lsTriangle.size() ||
-           infoPhysics->lsCubeComplex.size() || infoPhysics->lsConvexPolyhedron.size())
-            lua_pushboolean(lua,1);
-        else
-            lua_pushboolean(lua,0);
+        LINE_MESH *lineMesh = getLineMeshFromRawTable(lua, 1, 1);
+        PHYSICS_COLLIDERS colliders;
+        const int top = lua_gettop(lua);
+        const int type = top > 2 ? lua_type(lua, 3) : LUA_TNIL;
+        LINE_MESH *pLineMesh = nullptr;
+        if (top >= 3)
+        {
+            if (type == LUA_TBOOLEAN && lua_toboolean(lua, 3))
+                pLineMesh = lineMesh;
+            lua_settop(lua, 2);
+        }
+        if (onSetPhysicsFromTableLuaToLineMesh(lua, &colliders, pLineMesh) != 0)
+            return lua_error_debug(lua, "Could not parse physics colliders");
+        const bool hasColliders = colliders.getTotal() > 0;
+        lineMesh->setPhysicsColliders(std::move(colliders));
+        lua_pushboolean(lua, hasColliders);
         return 1;
     }
 
@@ -236,7 +232,7 @@ namespace mbm
             {"add", onAddLineMeshLua},
             {"set", onSetLineMeshLua},
             {"size", onGetSizeLineMeshLua},
-            {"setPhysics", onSetPhysicsLua},
+            {"setPhysicsColliders", onSetPhysicsCollidersLua},
 			{"drawBounding", onDrawBoundingLua},
             {nullptr, nullptr}};
 

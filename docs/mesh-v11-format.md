@@ -82,7 +82,7 @@ enum SECTION_TYPE : uint16_t
     SECTION_ARTICULATED_ANIMATION = 13, // optional rigid/articulated animation clips and tracks
     SECTION_NORMAL_MAP_TANGENTS = 14, // optional prepared tangent batches, one section per frame
     SECTION_NORMAL_MAP_MATERIALS = 15, // optional per-frame/subset convention and strength
-    SECTION_DETAIL_PHYSICS     = 20,  // cube / sphere / convex polyhedra / triangle bounding volumes
+    SECTION_DETAIL_PHYSICS     = 20,  // legacy read-only collider input
     SECTION_DETAIL_FONT        = 21,
     SECTION_DETAIL_PARTICLE    = 22,
     SECTION_DETAIL_TILE        = 23,
@@ -122,14 +122,15 @@ frames recover `sizeVertexBuffer` from the single global `BUFFER_GL` vertex coun
 sum per-subset maximum indices because subsets may share the same global vertices. The automated
 DX11 fixture compares the extracted Crate frame byte-for-byte with `MESH_MBM_DEBUG::loadV11()`.
 
-`SECTION_DETAIL_PHYSICS` is the one section every mesh type gets — the writer always emits it (a
-mesh with no explicit bounding shapes gets one synthesized so the section is never missing), *not*
-conditioned on `typeMesh`. Only `SECTION_DETAIL_FONT`/`_PARTICLE`/`_TILE` presence is implied by
-`typeMesh` (a font mesh has `SECTION_DETAIL_FONT`, a particle mesh has `SECTION_DETAIL_PARTICLE`,
-a tile map has `SECTION_DETAIL_TILE`, and no other mesh type has any of the three) — the same
-`DETAIL_MESH.type` dispatch this replaces (`read_detail_mesh_section`, `mesh-manager.cpp`) only ever
-carries physics bounding volumes now; FONT/PARTICLE/TILE detail data moved to their own top-level
-sections, it's never nested inside `SECTION_DETAIL_PHYSICS`.
+`SECTION_DETAIL_PHYSICS` (20) is a read-only section accepted by both readers. The writer stores an
+unbound collider session in section 51 when one is present and does not synthesize a physics cube
+from mesh geometry. When section 20 is present, its shapes are converted into the in-memory collider
+session on load. If section 49 is absent, the legacy shape bounds may also supply the visual render
+envelope for that load; saving writes that envelope to section 49.
+Only `SECTION_DETAIL_FONT`/`_PARTICLE`/`_TILE` presence is implied by `typeMesh` (a font mesh has
+`SECTION_DETAIL_FONT`, a particle mesh has `SECTION_DETAIL_PARTICLE`, a tile map has
+`SECTION_DETAIL_TILE`, and no other mesh type has any of the three). FONT/PARTICLE/TILE detail data
+lives in its own top-level sections.
 
 Numeric section types 11 and 40 are unsupported and rejected. Runtime skeletal
 animation uses canonical sections 41–43; type 42 is the supported skeletal-weight
@@ -138,7 +139,7 @@ representation.
 ### Canonical skeletal-runtime and render-bound section types
 
 The following values are present in `SECTION_TYPE`; all listed values have explicit read/validate support
-in both real loaders and `MESH_MBM_DEBUG::saveV11` round-trips them. The FBX importer produces the
+in both real loaders and are emitted by `MESH_MBM_DEBUG::saveV11` where authoring data is present. The FBX importer produces the
 first four canonical sections; profiles are authored from the validated type-42 weights through the
 Mesh Debug API:
 
@@ -150,6 +151,7 @@ SECTION_SKELETAL_SOCKETS         = 47,
 SECTION_SKELETAL_WEIGHT_PROFILES = 48,
 SECTION_RENDER_BOUNDS            = 49,
 SECTION_PHYSICS_RIG              = 50,
+SECTION_PHYSICS_COLLIDERS        = 51,
 ```
 
 The skeleton section currently writes version 3 (versions 1 and 2 remain explicitly readable);
@@ -170,12 +172,13 @@ min.x, min.y, min.z, max.x, max.y, max.z
 ```
 
 The runtime only reads these values; it must not calculate animated render bounds while loading a
-mesh. Files without this section retain the legacy `INFO_PHYSICS` fallback for frustum culling.
+mesh. For old files only, a missing section 49 may use section-20 shape bounds as a render fallback.
+New collider definitions in section 51 never supply render bounds.
 
 ### `SECTION_PHYSICS_RIG = 50`, version 1
 
 This optional section stores authoring-time rig colliders. It is independent of
-`SECTION_DETAIL_PHYSICS`: it never stores Box2D/Bullet body identifiers or solver state. The
+`SECTION_PHYSICS_COLLIDERS`: it never stores Box2D/Bullet body identifiers or solver state. The
 section payload starts with:
 
 ```text
@@ -411,27 +414,52 @@ the detail. These settings do not affect the existing 2dw lighting equations.
 Storage and validated serialization live in `private/normal-map-asset.*`; both
 runtime loaders and the authoring loader use the same material payload parser.
 
-## 6a. `SECTION_DETAIL_PHYSICS` payload
+## 6a. Legacy `SECTION_DETAIL_PHYSICS` payload (read-only)
 
-The section uses the legacy `DETAIL_MESH` header for each shape family. The outer header has
-`type == 'P'` and `totalBounding` equal to the total number of shapes. Each following header has
-`type` set to one of the detail constants below and `totalBounding` equal to the number of shapes
-of that family.
+The reader accepts section 20 using the legacy `DETAIL_MESH` header for each
+shape family. The outer header has `type == 'P'` and `totalBounding` equal to the total number of
+shapes. Each following header has `type` set to one of the detail constants below and
+`totalBounding` equal to the number of shapes of that family.
 
-The existing `MBM_DETAIL_TYPE_CONVEX_POLYHEDRON_8 == 3` record remains eight fixed `VEC3` points
-per shape. The new `MBM_DETAIL_TYPE_CONVEX_POLYHEDRON == 8` record is variable length:
+The fixed `MBM_DETAIL_TYPE_CONVEX_POLYHEDRON_8 == 3` record stores eight `VEC3` points per shape.
+The variable `MBM_DETAIL_TYPE_CONVEX_POLYHEDRON == 8` record stores:
 
 ```cpp
-struct CONVEX_POLYHEDRON_V11
+struct LEGACY_CONVEX_POLYHEDRON_V11
 {
     uint32_t vertexCount;       // 4..4096
     // followed by vertexCount * VEC3, each VEC3 written as x, y, z f32 little-endian
 };
 ```
 
-The points are local to the renderizable. The runtime validates the count before allocating and
-Bullet constructs a convex hull from the points. The old fixed eight-point record remains readable
-and writable so existing `.msh` files are unchanged.
+Both runtime and authoring readers convert every supported section-20 shape to the collider model
+used by the engine. The writer stores unbound collider sessions in section 51; section 20 is not a
+write format.
+
+### `SECTION_PHYSICS_COLLIDERS = 51`, version 1
+
+This optional section stores unbound local-space collider definitions. Its payload starts with a
+`uint32_t colliderCount`; each collider then stores a one-byte shape type and the corresponding
+little-endian `float32` values:
+
+| Shape type | Record |
+|---:|---|
+| 1 - cube | center `x,y,z`, then half-dimensions `x,y,z` |
+| 2 - sphere | center `x,y,z`, then radius |
+| 3 - fixed convex polyhedron | eight `VEC3` points |
+| 4 - variable convex polyhedron | `uint32_t pointCount` (4..4096), then that many `VEC3` points |
+| 5 - triangle | three `VEC3` points, then the triangle's 2D position `x,y` |
+
+The section count is capped at 1,000,000 colliders. Both real readers validate each record and reject
+unknown shape types, malformed point counts, non-finite values, repeated section 51 entries, and
+trailing payload bytes. When both sections 20 and 51 exist, section 51 is authoritative, including
+when its collider count is zero. Section-20 data also supplies section-49 render bounds when needed;
+it does not replace the section-51 collider data.
+
+`meshDebug:setPhysicsColliders(shapeTable)` authors this section. A mesh with no authored collider
+session omits section 51; explicitly clearing a session writes an empty section so it remains
+authoritative if a legacy section 20 is also present. Runtime body settings such as density,
+friction, restitution and solver state are not persisted here.
 
 ## 6b. `SECTION_ANIMATION` payload
 
@@ -484,11 +512,11 @@ than silently dropping it if a future file ever does.
 ## 6c. `SECTION_DETAIL_PARTICLE` / `SECTION_DETAIL_FONT` payloads
 
 One section of each, present only when the file's `typeMesh` matches (a particle mesh has exactly one
-`SECTION_DETAIL_PARTICLE`, a font mesh exactly one `SECTION_DETAIL_FONT`) - unlike `SECTION_ANIMATION`,
-these are not repeated per-item; all stages/letters are bundled into the single section, the same way
-`SECTION_DETAIL_PHYSICS` already bundles multiple bounding shapes. Both keep today's v8 field layout
-verbatim (per §8 below) aside from the name string, which uses the standard length-prefixed encoding
-(§5) instead of the old fixed/length-prefixed-byte-buffer scheme.
+`SECTION_DETAIL_PARTICLE`, a font mesh exactly one `SECTION_DETAIL_FONT`) - unlike
+`SECTION_ANIMATION`, these are not repeated per-item; all stages/letters are bundled into the single
+section. Both keep today's v8 field layout verbatim (per §8 below) aside from the name string, which
+uses the standard length-prefixed encoding (§5) instead of the old fixed/length-prefixed-byte-buffer
+scheme.
 
 ```cpp
 // SECTION_DETAIL_PARTICLE payload

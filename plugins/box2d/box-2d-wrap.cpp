@@ -1520,129 +1520,114 @@ namespace mbm
         }
     }
     
-    SHAPE_INFO * PHYSICS_BOX2D::completeStaticBody( RENDERIZABLE* controller,
+    SHAPE_INFO * PHYSICS_BOX2D::completeStaticBody(RENDERIZABLE *controller,
                                     const float density,
                                     const float friction,
                                     const float reduceX,
                                     const float reduceY,
-                                    const bool  isSensor)
+                                    const bool isSensor)
     {
-        b2FixtureDef    fd;
-        fd.density      = density;
-        fd.friction     = friction;
-        fd.isSensor     = isSensor;
-        
-        auto  info = new SHAPE_INFO(controller,b2_staticBody);
-        const mbm::INFO_PHYSICS* infoPhysics = controller->getInfoPhysics();
-        if(infoPhysics == nullptr)
+        b2FixtureDef fixture;
+        fixture.density = density;
+        fixture.friction = friction;
+        fixture.isSensor = isSensor;
+
+        auto *info = new SHAPE_INFO(controller, b2_staticBody);
+        const PHYSICS_COLLIDERS *colliders = controller->getPhysicsColliders();
+        if (colliders == nullptr)
         {
             delete info;
             return nullptr;
         }
         const VEC3 &controllerScale = controller->getScale();
-        if(infoPhysics->lsCube.size())
+        auto createFixture = [&](b2Shape *shape)
         {
-            const std::vector<CUBE*>::size_type sizeSubset = infoPhysics->lsCube.size();
-            for(std::vector<CUBE*>::size_type i = 0; i < sizeSubset; ++i)
+            fixture.shape = shape;
+            if (info->body)
             {
-                b2PolygonShape  groundBox;
-                b2BodyDef       groundBodyDef;
-                fd.shape        = &groundBox; //-V506
-                const CUBE* cube =  infoPhysics->lsCube[i];
-                groundBodyDef.type = b2_staticBody;
-                
-                b2Vec2 center(cube->absCenter.x * this->scalePercentage,cube->absCenter.y * this->scalePercentage);
-                groundBox.SetAsBox( cube->halfDim.x * controllerScale.x * this->scalePercentage * reduceX,
-                                    cube->halfDim.y * controllerScale.y * this->scalePercentage * reduceY,
-                                    center ,0);
-                if(info->body)
-                {
-                    info->body->CreateFixture(&fd);
-                    continue;
-                }
-                info->body = world->CreateBody(&groundBodyDef);
-                info->body->CreateFixture(&fd);
-                interference(info);
+                info->body->CreateFixture(&fixture);
+                return;
             }
-        }
-        if(infoPhysics->lsSphere.size())
+            b2BodyDef bodyDefinition;
+            bodyDefinition.type = b2_staticBody;
+            info->body = world->CreateBody(&bodyDefinition);
+            info->body->CreateFixture(&fixture);
+            interference(info);
+        };
+
+        for (uint32_t index = 0; index < colliders->getTotal(); ++index)
         {
-            const std::vector<SPHERE*>::size_type sizeSubset = infoPhysics->lsSphere.size();
-            for(std::vector<SPHERE*>::size_type i = 0; i < sizeSubset; ++i)
+            PHYSICS_COLLIDER_INFO collider;
+            if (!colliders->getInfo(index, collider))
+                continue;
+            if (collider.type == PHYSICS_COLLIDER_CUBE)
             {
-                const SPHERE* sphere =  infoPhysics->lsSphere[i];
-                b2CircleShape   shape;
-                fd.shape        = &shape; //-V506
-                shape.m_radius  = sphere->ray * controllerScale.x * this->scalePercentage * reduceX;
-                shape.m_p.Set(  sphere->absCenter[0] * controllerScale.x * this->scalePercentage,
-                                sphere->absCenter[1] * controllerScale.y * this->scalePercentage);
-                if(info->body)
-                {
-                    info->body->CreateFixture(&fd);
-                    continue;
-                }
-                        
-                b2BodyDef       bodyDef;
-                bodyDef.type    = b2_staticBody;
-                info->body = world->CreateBody(&bodyDef);
-                info->body->CreateFixture(&fd);
-                interference(info);
+                b2PolygonShape shape;
+                const b2Vec2 center(collider.center.x * this->scalePercentage,
+                                    collider.center.y * this->scalePercentage);
+                shape.SetAsBox(collider.halfDimensions.x * controllerScale.x * this->scalePercentage * reduceX,
+                               collider.halfDimensions.y * controllerScale.y * this->scalePercentage * reduceY,
+                               center, 0.0f);
+                createFixture(&shape);
             }
-        }
-        if(infoPhysics->lsCubeComplex.size())
-        {
-            const std::vector<CONVEX_POLYHEDRON_8*>::size_type sizeSubset = infoPhysics->lsCubeComplex.size();
-            for(std::vector<CONVEX_POLYHEDRON_8*>::size_type i = 0; i < sizeSubset; ++i)
+            else if (collider.type == PHYSICS_COLLIDER_SPHERE)
             {
-                const CONVEX_POLYHEDRON_8* polyhedron = infoPhysics->lsCubeComplex[i];
-                b2PolygonShape  groundPolygn;
+                b2CircleShape shape;
+                shape.m_radius = collider.radius * controllerScale.x * this->scalePercentage * reduceX;
+                shape.m_p.Set(collider.center.x * controllerScale.x * this->scalePercentage,
+                              collider.center.y * controllerScale.y * this->scalePercentage);
+                createFixture(&shape);
+            }
+            else if (collider.type == PHYSICS_COLLIDER_CONVEX_POLYHEDRON_8 ||
+                     collider.type == PHYSICS_COLLIDER_TRIANGLE)
+            {
+                const uint32_t pointCount = collider.type == PHYSICS_COLLIDER_TRIANGLE ? 3u : 4u;
                 b2Vec2 vertices[4];
-                vertices[0].Set(polyhedron->a.x * this->scalePercentage * reduceX * controllerScale.x,polyhedron->a.y * this->scalePercentage * reduceY * controllerScale.y);
-                vertices[1].Set(polyhedron->b.x * this->scalePercentage * reduceX * controllerScale.x,polyhedron->b.y * this->scalePercentage * reduceY * controllerScale.y);
-                vertices[2].Set(polyhedron->c.x * this->scalePercentage * reduceX * controllerScale.x,polyhedron->c.y * this->scalePercentage * reduceY * controllerScale.y);
-                vertices[3].Set(polyhedron->d.x * this->scalePercentage * reduceX * controllerScale.x,polyhedron->d.y * this->scalePercentage * reduceY * controllerScale.y);
-                groundPolygn.Set(vertices, 4);
-                                
-                b2BodyDef       groundBodyDef;
-                fd.shape = &groundPolygn; //-V506
-                groundBodyDef.type = b2_staticBody;
-                if(info->body)
+                bool valid = true;
+                for (uint32_t pointIndex = 0; pointIndex < pointCount; ++pointIndex)
                 {
-                    info->body->CreateFixture(&fd);
-                    continue;
+                    VEC3 point;
+                    if (!colliders->getPoint(index, pointIndex, point))
+                    {
+                        valid = false;
+                        break;
+                    }
+                    vertices[pointIndex].Set(point.x * this->scalePercentage * reduceX * controllerScale.x,
+                                             point.y * this->scalePercentage * reduceY * controllerScale.y);
                 }
-                info->body = world->CreateBody(&groundBodyDef);
-                info->body->CreateFixture(&fd);
-                interference(info);
+                if (valid)
+                {
+                    b2PolygonShape shape;
+                    shape.Set(vertices, static_cast<int32>(pointCount));
+                    createFixture(&shape);
+                }
             }
-        }
-        if(infoPhysics->lsTriangle.size())
-        {
-            const std::vector<TRIANGLE*>::size_type sizeSubset = infoPhysics->lsTriangle.size();
-            for(std::vector<TRIANGLE*>::size_type i = 0; i < sizeSubset; ++i)
+            else if (collider.type == PHYSICS_COLLIDER_CONVEX_POLYHEDRON && collider.pointCount >= 3)
             {
-                const TRIANGLE* triangle = infoPhysics->lsTriangle[i];
-                b2PolygonShape  groundTriangle;
-                b2Vec2 vertices[3];
-                vertices[0].Set(triangle->point[0].x * this->scalePercentage  * reduceX * controllerScale.x,triangle->point[0].y * this->scalePercentage * reduceY* controllerScale.y);
-                vertices[1].Set(triangle->point[1].x * this->scalePercentage  * reduceX * controllerScale.x,triangle->point[1].y * this->scalePercentage * reduceY* controllerScale.y);
-                vertices[2].Set(triangle->point[2].x * this->scalePercentage  * reduceX * controllerScale.x,triangle->point[2].y * this->scalePercentage * reduceY* controllerScale.y);
-                groundTriangle.Set(vertices, 3);
-                        
-                b2BodyDef       groundBodyDef;
-                fd.shape = &groundTriangle; //-V506
-                groundBodyDef.type = b2_staticBody;
-                if(info->body)
-                {
-                    info->body->CreateFixture(&fd);
+                // Box2D limits polygon vertices, so split larger convex contours into a triangle fan.
+                VEC3 first;
+                if (!colliders->getPoint(index, 0, first))
                     continue;
+                for (uint32_t pointIndex = 1; pointIndex + 1 < collider.pointCount; ++pointIndex)
+                {
+                    VEC3 second, third;
+                    if (!colliders->getPoint(index, pointIndex, second) ||
+                        !colliders->getPoint(index, pointIndex + 1, third))
+                        break;
+                    b2Vec2 vertices[3] = {
+                        b2Vec2(first.x * this->scalePercentage * reduceX * controllerScale.x,
+                               first.y * this->scalePercentage * reduceY * controllerScale.y),
+                        b2Vec2(second.x * this->scalePercentage * reduceX * controllerScale.x,
+                               second.y * this->scalePercentage * reduceY * controllerScale.y),
+                        b2Vec2(third.x * this->scalePercentage * reduceX * controllerScale.x,
+                               third.y * this->scalePercentage * reduceY * controllerScale.y)};
+                    b2PolygonShape shape;
+                    shape.Set(vertices, 3);
+                    createFixture(&shape);
                 }
-                info->body = world->CreateBody(&groundBodyDef);
-                info->body->CreateFixture(&fd);
-                interference(info);
             }
         }
-        if(info->body == nullptr)
+        if (info->body == nullptr)
         {
             delete info;
             return nullptr;
@@ -1651,141 +1636,122 @@ namespace mbm
         info->body->SetUserData(info);
         return info;
     }
-    
-    SHAPE_INFO * PHYSICS_BOX2D::completeDynamicBody(RENDERIZABLE* controller,
+
+    SHAPE_INFO * PHYSICS_BOX2D::completeDynamicBody(RENDERIZABLE *controller,
                                     const float density,
                                     const float friction,
                                     const float restitution,
                                     const float reduceX,
                                     const float reduceY,
-                                    const bool  isSensor,
+                                    const bool isSensor,
                                     const bool iskinematicBody,
                                     const bool isBullet)
     {
-        b2FixtureDef    fd;
-        fd.density      =   density;
-        fd.friction     =   friction;
-        fd.restitution  =   restitution;
-        fd.isSensor     =   isSensor;
-        auto  info = new SHAPE_INFO(controller, iskinematicBody ? b2_kinematicBody : b2_dynamicBody);
-        const mbm::INFO_PHYSICS* infoPhysics = controller->getInfoPhysics();
-        if(infoPhysics == nullptr)
+        b2FixtureDef fixture;
+        fixture.density = density;
+        fixture.friction = friction;
+        fixture.restitution = restitution;
+        fixture.isSensor = isSensor;
+        const b2BodyType bodyType = iskinematicBody ? b2_kinematicBody : b2_dynamicBody;
+        auto *info = new SHAPE_INFO(controller, bodyType);
+        const PHYSICS_COLLIDERS *colliders = controller->getPhysicsColliders();
+        if (colliders == nullptr)
         {
             delete info;
             return nullptr;
         }
         const VEC3 &controllerScale = controller->getScale();
-        if(infoPhysics->lsCube.size())
+        auto createFixture = [&](b2Shape *shape)
         {
-            const std::vector<CUBE*>::size_type sizeSubset = infoPhysics->lsCube.size();
-            for(std::vector<CUBE*>::size_type i = 0; i < sizeSubset; ++i)
+            fixture.shape = shape;
+            if (info->body)
             {
-                const CUBE* cube = infoPhysics->lsCube[i];
-                b2PolygonShape  dynamicBox;
-                fd.shape        = &dynamicBox; //-V506
-                b2Vec2 center(  cube->absCenter.x * controllerScale.x * this->scalePercentage,
-                                cube->absCenter.y * controllerScale.y * this->scalePercentage);
-                dynamicBox.SetAsBox(cube->halfDim.x * controllerScale.x * this->scalePercentage * reduceX,
-                                    cube->halfDim.y * controllerScale.y * this->scalePercentage * reduceY,
-                    center,0);
-                if(info->body)
-                {
-                    info->body->CreateFixture(&fd);
-                    continue;
-                }
-                b2BodyDef       bodyDef;
-                bodyDef.bullet = isBullet;
-                bodyDef.type = iskinematicBody ? b2_kinematicBody : b2_dynamicBody;
-                const VEC3 &renderPosition = info->ptr->getPosition();
-                bodyDef.position.Set(renderPosition.x * this->scalePercentage,renderPosition.y * this->scalePercentage);
-                info->body = world->CreateBody(&bodyDef);
-                info->body->CreateFixture(&fd);
-                interference(info);
+                info->body->CreateFixture(&fixture);
+                return;
             }
-        }
-        if(infoPhysics->lsSphere.size())
-        {
-            const std::vector<SPHERE*>::size_type sizeSubset = infoPhysics->lsSphere.size();
-            for(std::vector<SPHERE*>::size_type i = 0; i < sizeSubset; ++i)
-            {
-                const mbm::SPHERE* sphere = infoPhysics->lsSphere[i];
-                b2CircleShape   shape;
-                fd.shape        = &shape; //-V506
-                shape.m_radius  = sphere->ray * controllerScale.x * this->scalePercentage  * reduceX;
-                shape.m_p.Set(  sphere->absCenter[0] * controllerScale.x * this->scalePercentage,
-                                sphere->absCenter[1] * controllerScale.y * this->scalePercentage);
-                if(info->body)
-                {
-                    info->body->CreateFixture(&fd);
-                    continue;
-                }
-                b2BodyDef       bodyDef;
-                bodyDef.bullet = isBullet;
-                bodyDef.type = iskinematicBody ? b2_kinematicBody : b2_dynamicBody;
-                const VEC3 &renderPosition = info->ptr->getPosition();
-                bodyDef.position.Set(   renderPosition.x * this->scalePercentage,
+            b2BodyDef bodyDefinition;
+            bodyDefinition.bullet = isBullet;
+            bodyDefinition.type = bodyType;
+            const VEC3 &renderPosition = info->ptr->getPosition();
+            bodyDefinition.position.Set(renderPosition.x * this->scalePercentage,
                                         renderPosition.y * this->scalePercentage);
-                info->body = world->CreateBody(&bodyDef);
-                info->body->CreateFixture(&fd);
-                interference(info);
-            }
-        }
-        if(infoPhysics->lsCubeComplex.size())
+            info->body = world->CreateBody(&bodyDefinition);
+            info->body->CreateFixture(&fixture);
+            interference(info);
+        };
+
+        for (uint32_t index = 0; index < colliders->getTotal(); ++index)
         {
-            const std::vector<CONVEX_POLYHEDRON_8*>::size_type sizeSubset = infoPhysics->lsCubeComplex.size();
-            for(std::vector<CONVEX_POLYHEDRON_8*>::size_type i = 0; i < sizeSubset; ++i)
+            PHYSICS_COLLIDER_INFO collider;
+            if (!colliders->getInfo(index, collider))
+                continue;
+            if (collider.type == PHYSICS_COLLIDER_CUBE)
             {
-                const CONVEX_POLYHEDRON_8* polyhedron = infoPhysics->lsCubeComplex[i];
-                b2PolygonShape  groundPolygn;
+                b2PolygonShape shape;
+                const b2Vec2 center(collider.center.x * controllerScale.x * this->scalePercentage,
+                                    collider.center.y * controllerScale.y * this->scalePercentage);
+                shape.SetAsBox(collider.halfDimensions.x * controllerScale.x * this->scalePercentage * reduceX,
+                               collider.halfDimensions.y * controllerScale.y * this->scalePercentage * reduceY,
+                               center, 0.0f);
+                createFixture(&shape);
+            }
+            else if (collider.type == PHYSICS_COLLIDER_SPHERE)
+            {
+                b2CircleShape shape;
+                shape.m_radius = collider.radius * controllerScale.x * this->scalePercentage * reduceX;
+                shape.m_p.Set(collider.center.x * controllerScale.x * this->scalePercentage,
+                              collider.center.y * controllerScale.y * this->scalePercentage);
+                createFixture(&shape);
+            }
+            else if (collider.type == PHYSICS_COLLIDER_CONVEX_POLYHEDRON_8 ||
+                     collider.type == PHYSICS_COLLIDER_TRIANGLE)
+            {
+                const uint32_t pointCount = collider.type == PHYSICS_COLLIDER_TRIANGLE ? 3u : 4u;
                 b2Vec2 vertices[4];
-                vertices[0].Set(polyhedron->a.x * this->scalePercentage * reduceX * controllerScale.x,polyhedron->a.y * this->scalePercentage * reduceY * controllerScale.y);
-                vertices[1].Set(polyhedron->b.x * this->scalePercentage * reduceX * controllerScale.x,polyhedron->b.y * this->scalePercentage * reduceY * controllerScale.y);
-                vertices[2].Set(polyhedron->c.x * this->scalePercentage * reduceX * controllerScale.x,polyhedron->c.y * this->scalePercentage * reduceY * controllerScale.y);
-                vertices[3].Set(polyhedron->d.x * this->scalePercentage * reduceX * controllerScale.x,polyhedron->d.y * this->scalePercentage * reduceY * controllerScale.y);
-                groundPolygn.Set(vertices, 4);
-                                
-                b2BodyDef       groundBodyDef;
-                groundBodyDef.bullet = isBullet;
-                fd.shape = &groundPolygn; //-V506
-                groundBodyDef.type = iskinematicBody ? b2_kinematicBody : b2_dynamicBody;
-                if(info->body)
+                bool valid = true;
+                for (uint32_t pointIndex = 0; pointIndex < pointCount; ++pointIndex)
                 {
-                    info->body->CreateFixture(&fd);
-                    continue;
+                    VEC3 point;
+                    if (!colliders->getPoint(index, pointIndex, point))
+                    {
+                        valid = false;
+                        break;
+                    }
+                    vertices[pointIndex].Set(point.x * this->scalePercentage * reduceX * controllerScale.x,
+                                             point.y * this->scalePercentage * reduceY * controllerScale.y);
                 }
-                info->body = world->CreateBody(&groundBodyDef);
-                info->body->CreateFixture(&fd);
-                interference(info);
+                if (valid)
+                {
+                    b2PolygonShape shape;
+                    shape.Set(vertices, static_cast<int32>(pointCount));
+                    createFixture(&shape);
+                }
             }
-        }
-        if(infoPhysics->lsTriangle.size())
-        {
-            const std::vector<TRIANGLE*>::size_type sizeSubset = infoPhysics->lsTriangle.size();
-            for(std::vector<TRIANGLE*>::size_type i = 0; i < sizeSubset; ++i)
+            else if (collider.type == PHYSICS_COLLIDER_CONVEX_POLYHEDRON && collider.pointCount >= 3)
             {
-                const TRIANGLE* triangle = infoPhysics->lsTriangle[i];
-                b2PolygonShape  groundTriangle;
-                b2Vec2 vertices[3];
-                vertices[0].Set(triangle->point[0].x* this->scalePercentage * reduceX * controllerScale.x,triangle->point[0].y* this->scalePercentage * reduceY * controllerScale.y);
-                vertices[1].Set(triangle->point[1].x* this->scalePercentage * reduceX * controllerScale.x,triangle->point[1].y* this->scalePercentage * reduceY * controllerScale.y);
-                vertices[2].Set(triangle->point[2].x* this->scalePercentage * reduceX * controllerScale.x,triangle->point[2].y* this->scalePercentage * reduceY * controllerScale.y);
-                groundTriangle.Set(vertices, 3);
-            
-                b2BodyDef       groundBodyDef;
-                groundBodyDef.bullet = isBullet;
-                fd.shape = &groundTriangle; //-V506
-                groundBodyDef.type = iskinematicBody ? b2_kinematicBody : b2_dynamicBody;
-                if(info->body)
-                {
-                    info->body->CreateFixture(&fd);
+                VEC3 first;
+                if (!colliders->getPoint(index, 0, first))
                     continue;
+                for (uint32_t pointIndex = 1; pointIndex + 1 < collider.pointCount; ++pointIndex)
+                {
+                    VEC3 second, third;
+                    if (!colliders->getPoint(index, pointIndex, second) ||
+                        !colliders->getPoint(index, pointIndex + 1, third))
+                        break;
+                    b2Vec2 vertices[3] = {
+                        b2Vec2(first.x * this->scalePercentage * reduceX * controllerScale.x,
+                               first.y * this->scalePercentage * reduceY * controllerScale.y),
+                        b2Vec2(second.x * this->scalePercentage * reduceX * controllerScale.x,
+                               second.y * this->scalePercentage * reduceY * controllerScale.y),
+                        b2Vec2(third.x * this->scalePercentage * reduceX * controllerScale.x,
+                               third.y * this->scalePercentage * reduceY * controllerScale.y)};
+                    b2PolygonShape shape;
+                    shape.Set(vertices, 3);
+                    createFixture(&shape);
                 }
-                info->body = world->CreateBody(&groundBodyDef);
-                info->body->CreateFixture(&fd);
-                interference(info);
             }
         }
-        if(info->body == nullptr)
+        if (info->body == nullptr)
         {
             delete info;
             return nullptr;
@@ -1797,7 +1763,7 @@ namespace mbm
 #if defined(MBM_BOX2D_PARTICLES) && MBM_BOX2D_PARTICLES
 
 
-    INFO_FLUID * PHYSICS_BOX2D::createRenderizableFluid(const INFO_PHYSICS* const physics,
+    INFO_FLUID * PHYSICS_BOX2D::createRenderizableFluid(const PHYSICS_COLLIDERS* const physics,
                                         const VEC3 &position,
                                         const VEC3 &scale,
                                         const VEC2 &linearVelocity,
@@ -1831,7 +1797,7 @@ namespace mbm
         }
         if(position.z != 0.0)
             p_steered_particle->getPosition().z = position.z;
-        auto infoPhysics = p_steered_particle->getInfoPhysics();
+        auto infoPhysics = p_steered_particle->getPhysicsColliders();
 
         const b2ParticleSystemDef particleSystemDef;
 
@@ -1883,14 +1849,14 @@ namespace mbm
                (fixture->GetFilterData().categoryBits & info->fixtureMaskBits) != 0;
     }
 
-    int32 PHYSICS_BOX2D::addParticleToFluid(INFO_FLUID* info,const INFO_PHYSICS* const infoPhysics, const VEC3 &position, const VEC3 &scale,const float scaleEngine, const bool gradual)
+    int32 PHYSICS_BOX2D::addParticleToFluid(INFO_FLUID *info, const PHYSICS_COLLIDERS *colliders,
+                                            const VEC3 &position, const VEC3 &scale,
+                                            const float scaleEngine, const bool gradual)
     {
         info->uvDirty = true;
         int32 initialParticleCount = 0;
-        if(info->pd.group != nullptr)
-        {
-            initialParticleCount     = info->pd.group->GetParticleCount();
-        }
+        if (info->pd.group != nullptr)
+            initialParticleCount = info->pd.group->GetParticleCount();
         int32 scheduled = 0;
         auto createGroup = [&]()
         {
@@ -1905,8 +1871,8 @@ namespace mbm
             emission.definition.shapes = nullptr;
             emission.definition.shapeCount = 0;
             emission.definition.group = nullptr;
-            // Match LiquidFun's filled-shape lattice without creating live particles.
-            const float stride = info->pd.stride > 0 ? info->pd.stride : b2_particleStride * (2.0f * info->particleSystem->GetRadius());
+            const float stride = info->pd.stride > 0 ? info->pd.stride :
+                b2_particleStride * (2.0f * info->particleSystem->GetRadius());
             b2Transform identity;
             identity.SetIdentity();
             b2AABB bounds;
@@ -1925,58 +1891,117 @@ namespace mbm
             for (float y = floorf(bounds.lowerBound.y / stride) * stride; y < bounds.upperBound.y; y += stride)
                 for (float x = floorf(bounds.lowerBound.x / stride) * stride; x < bounds.upperBound.x; x += stride)
                 {
-                    const b2Vec2 p(x, y);
-                    bool inside = info->pd.shape && info->pd.shape->TestPoint(identity, p);
+                    const b2Vec2 point(x, y);
+                    bool inside = info->pd.shape && info->pd.shape->TestPoint(identity, point);
                     for (int32 i = 0; !inside && i < info->pd.shapeCount; ++i)
-                        inside = info->pd.shapes[i]->TestPoint(identity, p);
-                    if (inside) emission.positions.push_back(p);
+                        inside = info->pd.shapes[i]->TestPoint(identity, point);
+                    if (inside)
+                        emission.positions.push_back(point);
                 }
             scheduled += static_cast<int32>(emission.positions.size());
             if (!emission.positions.empty())
                 info->pendingEmission.push_back(std::move(emission));
         };
+
         const float scalePercentage = scaleEngine != 0 ? 1.0f / scaleEngine : 1.0f;
-        for(const CUBE* cube : infoPhysics->lsCube)
+        std::vector<FLUID_POLYGON_SHAPE> triangles;
+        for (uint32_t index = 0; index < colliders->getTotal(); ++index)
         {
-            b2PolygonShape  dynamicBox;
-            b2Vec2 center(  cube->absCenter.x * scale.x * scalePercentage,
-                            cube->absCenter.y * scale.y * scalePercentage);
-            dynamicBox.SetAsBox(cube->halfDim.x * scale.x * scalePercentage,
-                                cube->halfDim.y * scale.y * scalePercentage,center,0);
-            info->pd.shape            = &dynamicBox;
-            info->pd.position.Set(center.x + (position.x * scalePercentage),center.y + (position.y * scalePercentage));
-            createGroup();
-        }
-
-        for(const SPHERE * sphere : infoPhysics->lsSphere)
-        {
-            b2CircleShape   shape;
-            b2Vec2 center(  sphere->absCenter[0] * scale.x * scalePercentage,
-                            sphere->absCenter[1] * scale.y * scalePercentage);
-            shape.m_radius  = sphere->ray * scale.x * scalePercentage;
-            shape.m_p.Set(  sphere->absCenter[0] * scale.x * scalePercentage,
-                            sphere->absCenter[1] * scale.y * scalePercentage);
-            info->pd.shape = &shape;
-            info->pd.position.Set(center.x + (position.x * scalePercentage),center.y + (position.y * scalePercentage));
-            createGroup();
-        }
-
-        // Fill the union once, so internal triangulation edges do not duplicate particles.
-        if (!infoPhysics->lsTriangle.empty())
-        {
-            std::vector<FLUID_POLYGON_SHAPE> triangles(infoPhysics->lsTriangle.size());
-            std::vector<const b2Shape*> shapes(triangles.size());
-            for (size_t i = 0; i < triangles.size(); ++i)
+            PHYSICS_COLLIDER_INFO collider;
+            if (!colliders->getInfo(index, collider))
+                continue;
+            if (collider.type == PHYSICS_COLLIDER_CUBE)
+            {
+                b2PolygonShape shape;
+                const b2Vec2 center(collider.center.x * scale.x * scalePercentage,
+                                    collider.center.y * scale.y * scalePercentage);
+                shape.SetAsBox(collider.halfDimensions.x * scale.x * scalePercentage,
+                               collider.halfDimensions.y * scale.y * scalePercentage, center, 0.0f);
+                info->pd.shape = &shape;
+                info->pd.position.Set(center.x + position.x * scalePercentage,
+                                      center.y + position.y * scalePercentage);
+                createGroup();
+            }
+            else if (collider.type == PHYSICS_COLLIDER_SPHERE)
+            {
+                b2CircleShape shape;
+                const b2Vec2 center(collider.center.x * scale.x * scalePercentage,
+                                    collider.center.y * scale.y * scalePercentage);
+                shape.m_radius = collider.radius * scale.x * scalePercentage;
+                shape.m_p = center;
+                info->pd.shape = &shape;
+                info->pd.position.Set(center.x + position.x * scalePercentage,
+                                      center.y + position.y * scalePercentage);
+                createGroup();
+            }
+            else if (collider.type == PHYSICS_COLLIDER_TRIANGLE)
             {
                 b2Vec2 vertices[3];
-                for (size_t j = 0; j < 3; ++j)
+                bool valid = true;
+                for (uint32_t j = 0; j < 3; ++j)
                 {
-                    const auto& p = infoPhysics->lsTriangle[i]->point[j];
-                    vertices[j].Set(p.x * scalePercentage * scale.x, p.y * scalePercentage * scale.y);
+                    VEC3 point;
+                    if (!colliders->getPoint(index, j, point))
+                    {
+                        valid = false;
+                        break;
+                    }
+                    vertices[j].Set(point.x * scalePercentage * scale.x,
+                                    point.y * scalePercentage * scale.y);
                 }
-                triangles[i].Set(vertices, 3);
-                shapes[i] = &triangles[i];
+                if (valid)
+                    triangles.emplace_back(), triangles.back().Set(vertices, 3);
             }
+            else if (collider.type == PHYSICS_COLLIDER_CONVEX_POLYHEDRON_8)
+            {
+                b2Vec2 vertices[4];
+                bool valid = true;
+                for (uint32_t j = 0; j < 4; ++j)
+                {
+                    VEC3 point;
+                    if (!colliders->getPoint(index, j, point))
+                    {
+                        valid = false;
+                        break;
+                    }
+                    vertices[j].Set(point.x * scalePercentage * scale.x,
+                                    point.y * scalePercentage * scale.y);
+                }
+                if (valid)
+                {
+                    b2PolygonShape shape;
+                    shape.Set(vertices, 4);
+                    info->pd.shape = &shape;
+                    info->pd.position.Set(position.x * scalePercentage, position.y * scalePercentage);
+                    createGroup();
+                }
+            }
+            else if (collider.type == PHYSICS_COLLIDER_CONVEX_POLYHEDRON && collider.pointCount >= 3)
+            {
+                VEC3 first;
+                if (!colliders->getPoint(index, 0, first))
+                    continue;
+                for (uint32_t j = 1; j + 1 < collider.pointCount; ++j)
+                {
+                    VEC3 second, third;
+                    if (!colliders->getPoint(index, j, second) || !colliders->getPoint(index, j + 1, third))
+                        break;
+                    b2Vec2 vertices[3] = {
+                        b2Vec2(first.x * scalePercentage * scale.x, first.y * scalePercentage * scale.y),
+                        b2Vec2(second.x * scalePercentage * scale.x, second.y * scalePercentage * scale.y),
+                        b2Vec2(third.x * scalePercentage * scale.x, third.y * scalePercentage * scale.y)};
+                    triangles.emplace_back();
+                    triangles.back().Set(vertices, 3);
+                }
+            }
+        }
+
+        // Fill a triangulated collider union once, avoiding duplicate particles on internal edges.
+        if (!triangles.empty())
+        {
+            std::vector<const b2Shape *> shapes(triangles.size());
+            for (size_t i = 0; i < triangles.size(); ++i)
+                shapes[i] = &triangles[i];
             info->pd.shape = nullptr;
             info->pd.shapes = shapes.data();
             info->pd.shapeCount = static_cast<int32>(shapes.size());
@@ -1986,29 +2011,11 @@ namespace mbm
             info->pd.shapeCount = 0;
         }
 
-        for(const CONVEX_POLYHEDRON_8 * polyhedron : infoPhysics->lsCubeComplex)
-        {
-            b2PolygonShape  groundPolygn;
-            b2Vec2 vertices[4];
-            vertices[0].Set(polyhedron->a.x * scalePercentage * scale.x,polyhedron->a.y * scalePercentage * scale.y);
-            vertices[1].Set(polyhedron->b.x * scalePercentage * scale.x,polyhedron->b.y * scalePercentage * scale.y);
-            vertices[2].Set(polyhedron->c.x * scalePercentage * scale.x,polyhedron->c.y * scalePercentage * scale.y);
-            vertices[3].Set(polyhedron->d.x * scalePercentage * scale.x,polyhedron->d.y * scalePercentage * scale.y);
-            groundPolygn.Set(vertices, 4);
-            info->pd.shape = &groundPolygn;
-            info->pd.position.Set(position.x * scalePercentage,position.y * scalePercentage);
-            createGroup();
-        }
-
         info->pd.shape = nullptr;
         if (gradual)
             return scheduled;
-        if(info->pd.group != nullptr)
-        {
-            const int32 particleCount       = info->pd.group->GetParticleCount();
-            const int32 iTotalParticleAdded = particleCount - initialParticleCount;
-            return iTotalParticleAdded;
-        }
+        if (info->pd.group != nullptr)
+            return info->pd.group->GetParticleCount() - initialParticleCount;
         return 0;
     }
 

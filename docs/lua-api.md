@@ -600,21 +600,13 @@ Collision queries do not change the object's position.
 
 | Method | Signature | Returns | Description |
 |---|---|---|---|
-| `obj:getPhysics` | `()` | table | Physics collision shapes. Types: `"cube"`, `"sphere"`, `"triangle"`, `"convex_polyhedron_8"`, and `"convex_polyhedron"`. The variable polyhedron uses `points={{x=...,y=...,z=...},...}`. Legacy input `"complex"` is also accepted for the fixed eight-point type. |
-
-```lua
-obj:setPhysics({
-    {type = "convex_polyhedron", points = {
-        {x = -1, y = -1, z = -1},
-        {x =  1, y = -1, z = -1},
-        {x =  0, y =  1, z = -1},
-        {x =  0, y =  0, z =  1},
-    }},
-})
-```
+| `obj:getPhysicsColliders` | `()` | table | Read-only collider list. Types: `"cube"`, `"sphere"`, `"triangle"`, `"convex_polyhedron_8"`, and `"convex_polyhedron"`. The variable polyhedron uses `points={{x=...,y=...,z=...},...}`. `obj:getPhysics()` remains a read-only alias. |
 
 `convex_polyhedron` is a 3D shape and requires 4 to 4096 points. Points are local to the
 renderizable; optional `x`, `y`, `z` or `center` fields can offset the complete point list.
+Collider reads return section-51 data when present; otherwise, supported section-20 shapes are
+converted during mesh loading.
+Runtime renderables do not expose a collider setter.
 
 ### 6.6 Animation & Shaders
 
@@ -1148,7 +1140,7 @@ ln:add({x1,y1, x2,y2, x3,y3})   -- add line strip vertices
 ln:set({x1,y1, x2,y2}, idx)     -- update a specific segment (table FIRST, then index -- confirmed against line-mesh-lua.cpp)
 ln:size()                         -- number of line segments
 ln:setColor(r, g, b, a?)         -- line color (0.0-1.0 each channel, not 0-255)
-ln:setPhysics(physicsTable)       -- attach a physics silhouette
+ln:setPhysicsColliders(physicsTable, drawOutline?) -- runtime-only physics silhouette
 ln:drawBounding(bool)             -- show bounding box
 ```
 
@@ -1593,7 +1585,7 @@ released; access raises an error after the queued destruction is processed.
 ### 11.2 Fluid construction and options
 
 `world:createFluid(shapeOrRenderizable, options?)` returns a fluid table; errors are
-raised on failure. A physics table uses the same shape format as `setPhysics`, e.g.
+raised on failure. A physics table uses the same shape format as `setPhysicsColliders`, e.g.
 `{type="rectangle", width=200, height=100, center={x=0,y=0,z=0}}`.
 A renderizable supplies its collision geometry. Place the fluid using `options.position`.
 
@@ -1666,10 +1658,10 @@ collinear edges and near-degenerate contours are rejected (cross-product toleran
 is `1e-7` times the squared coordinate extent). This does not compute a convex hull
 from an unordered point cloud. Holes and concave contours are not supported.
 
-The parser normalizes winding and stores a triangle fan using the existing physics
-representation; no new mesh-file shape is introduced. It is also available to other
-consumers of the shared parser, including `line:setPhysics(contour, true)` (the second
-argument draws the outline). This is physics geometry, not a new `shape:create` mode.
+The parser normalizes winding and stores a triangle fan in `PHYSICS_COLLIDERS`; no additional
+shape record is needed. It is also available to other consumers of the shared parser,
+including `line:setPhysicsColliders(contour, true)` (the second argument draws the outline). This is
+physics geometry, not a new `shape:create` mode.
 
 `triangleList` is an explicit alias for the legacy `polygon`/`polyline` triplet
 interpretation. Supply a multiple of three points, one independent triangle per
@@ -2423,7 +2415,19 @@ asset remains authoritative for those data. The function returns `false` when th
 source or indices are invalid. Passing only one index is a Lua argument error.
 
 
-The editor-only `meshDebug` object exposes Mesh V11 authoring operations.
+The editor-only `meshDebug` object exposes Mesh V11 authoring operations. Unbound collider authoring
+uses `meshDebug:setPhysicsColliders(shapeTable)`, which writes `SECTION_PHYSICS_COLLIDERS` (51).
+An empty table clears the collider values and writes an empty section 51, so that choice remains
+authoritative if the loaded mesh also contains section 20. Section-20 shapes are converted during
+mesh loading and are available through the collider list.
+
+```lua
+local asset = meshDebug:new() -- or an asset already loaded for editing
+assert(asset:setPhysicsColliders({
+    {type="cube", center={x=0, y=0, z=0}, half={x=1, y=1, z=0.25}},
+    {type="sphere", center={x=0, y=0, z=0}, ray=0.5},
+}))
+```
 
 The following compatibility and low-level operations are also registered on `meshDebug`. They
 are kept here because editor scripts and import tools use them directly; the newer transactional
@@ -2433,7 +2437,7 @@ operations below document their stronger validation contracts in detail.
 |---|---|
 | File/type state | `fakeRelease(path)`, `setType(type)`, `getType()`, `getVersion()`, `check()` |
 | Draw state | `setModeDraw(mode)`, `getModeDraw()`, `setModeCullFace(mode)`, `getModeCullFace()`, `setModeFrontFace(mode)`, `getModeFrontFace()` |
-| Material/physics | `getMaterial()`, `setMaterial(table)`, `setPhysics(table)`, `getPhysics()`, `getPhysicsRig()`, `setPhysicsRig(table)`, `clearPhysicsRig()` |
+| Material/physics | `getMaterial()`, `setMaterial(table)`, `setPhysicsColliders(table)`, `getPhysicsColliders()`, read-only alias `getPhysics()`, `getPhysicsRig()`, `setPhysicsRig(table)`, `clearPhysicsRig()` |
 | Render bounds | `getRenderBounds()`, `setRenderBounds(min, max)`, `clearRenderBounds()` |
 | Geometry counts and data | `getTotalFrame()`, `getTotalSubset(frame)`, `getTotalVertex(frame, subset)`, `getTotalIndex(frame, subset)`, `isIndexBuffer()`, `getVertex([frame, subset, index, count])`, `setVertex(frame, subset, index, vertex)`, `getIndex(frame, subset)`, `addIndex(frame, subset, indices)`, `addVertex(frame, subset, vertices)` |
 | Texture state | `getTexture(frame, subset)`, `setTexture(frame, subset, name)`, `getMaterialTexture(frame, subset, slot)`, `setMaterialTexture(frame, subset, slot, name)`, `getFxTexture(animation)`, `setFxTexture(animation, name)` |
@@ -4094,8 +4098,8 @@ saving with this flag; solid `#RRGGBBAA` references remain unchanged.
 
 When `calculateRenderBounds` is false, an existing persisted render envelope is reused only when
 `preserveRenderBounds` is true. An animated mesh without persisted bounds does not perform pose
-sampling during an ordinary save and continues to use the legacy `INFO_PHYSICS` fallback at
-runtime. Set `calculateRenderBounds` to true for an explicit editor save that samples the skeletal
+sampling during an ordinary save. An old mesh can still use section 20 as a read-time render-bounds
+fallback when section 49 is absent; saves migrate that envelope to section 49. Set `calculateRenderBounds` to true for an explicit editor save that samples the skeletal
 clips and writes `SECTION_RENDER_BOUNDS`. A modified editor asset can set `preserveRenderBounds`
 to false to discard an obsolete envelope without paying the sampling cost.
 

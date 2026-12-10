@@ -179,8 +179,10 @@ function M.new(world, options)
         end
         -- Procedural shape objects install their matching physics geometry in
         -- create (rectangle -> cube, circle -> sphere). Other factories may
-        -- expose setPhysics instead, so keep that optional extension point.
-        if type(proxy.setPhysics) == 'function' then proxy:setPhysics(spec.physics) end
+        -- expose the collider-specific setter as an optional extension point.
+        if type(proxy.setPhysicsColliders) == 'function' then
+            proxy:setPhysicsColliders(spec.physics)
+        end
         local physicsPosition = state.physicsPosition or state.position or {}
         proxy:setPos(physicsPosition.x or 0, physicsPosition.y or 0, 0)
         proxy:setAngle(0, 0, state.angle or 0)

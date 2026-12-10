@@ -632,9 +632,11 @@ int setVariable(lua_State *lua, RENDERIZABLE *ptr, const char *what);
 
 ### Physics helpers
 ```cpp
-int onSetPhysicsFromTableLua(lua_State *lua, int indexTable, INFO_PHYSICS *infoPhysicsOut);
-int onSetPhysicsFromTableLuaToLineMesh(lua_State *lua, INFO_PHYSICS *infoPhysics, LINE_MESH *lineMesh);
+int onSetPhysicsFromTableLua(lua_State *lua, int indexTable, PHYSICS_COLLIDERS *physicsOut);
+int onSetPhysicsFromTableLuaToLineMesh(lua_State *lua, PHYSICS_COLLIDERS *physicsOut, LINE_MESH *lineMesh);
 ```
+
+Both helpers parse Lua collider tables into the current `PHYSICS_COLLIDERS` model.
 
 **Include path:** `#include <plugin-helper/plugin-helper.h>`
 **Link:** Variable `${PLUGIN_HELPER_LIBRARY}` (resolves to `plugin_helper`)

@@ -187,7 +187,7 @@ assert(facingPartState and math.abs(facingPartState.angle - math.pi * 0.25) < 0.
     'part angle must use the facing-projected endpoints')
 facingPartRuntime:destroy()
 
-local proxyEvents = {create=0, setPhysics=0, destroy=0}
+local proxyEvents = {create=0, setPhysicsColliders=0, destroy=0}
 local world = {added=0, dynamicAdded=0, transforms=0, destroyed=0}
 function world:addKinematicBody() self.added=self.added+1; return true end
 function world:addDynamicBody() self.dynamicAdded=self.dynamicAdded+1; return true end
@@ -201,7 +201,7 @@ local backend = box2dBackend.new(world, {
             proxyEvents.width=width
             proxyEvents.height=height
         end
-        function proxy:setPhysics() proxyEvents.setPhysics=proxyEvents.setPhysics+1 end
+        function proxy:setPhysicsColliders() proxyEvents.setPhysicsColliders=proxyEvents.setPhysicsColliders+1 end
         function proxy:setPos() end
         function proxy:setAngle() end
         function proxy:destroy() proxyEvents.destroy=proxyEvents.destroy+1 end
@@ -213,7 +213,7 @@ local definition = {id='arm', shape='cube', dimensions={x=4, y=2, z=2}, projecti
 local state = {projection='xy', start={x=0, y=0, z=0}, finish={x=4, y=0, z=0},
     center={x=2, y=0, z=0}, position={x=2, y=0, z=0}, angle=0, scale=definition.scale}
 local handle = backend.create(definition, state)
-assert(world.added == 1 and proxyEvents.create == 1 and proxyEvents.setPhysics == 1)
+assert(world.added == 1 and proxyEvents.create == 1 and proxyEvents.setPhysicsColliders == 1)
 backend.update(handle, state, definition)
 assert(world.transforms == 2)
 

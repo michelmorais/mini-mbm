@@ -30,7 +30,7 @@ local function init()
  local hex={{x=-10,y=0},{x=-5,y=-8},{x=5,y=-8},{x=10,y=0},{x=5,y=8},{x=-5,y=8}}
  assert(make(hex):getParticleCount()>0,'Hexagon empty')
  local outline=line:new('2dw',0,-40)
- outline:setPhysics({type='convexPolygon',points=hex},true)
+ outline:setPhysicsColliders({type='convexPolygon',points=hex},true)
  objects[#objects+1]=outline
  assert(world:addStaticBody(outline),'Shared shape parser did not create body')
  local invalid={

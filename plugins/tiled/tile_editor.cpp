@@ -115,7 +115,7 @@ namespace mbm
         iTilesToRender      = 0;
     }
 
-    const INFO_PHYSICS *TILE_EDITOR::getInfoPhysics() const
+    const PHYSICS_COLLIDERS *TILE_EDITOR::getPhysicsColliders() const
     {
         return nullptr;
     }

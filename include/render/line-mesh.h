@@ -59,7 +59,7 @@ namespace mbm
         API_IMPL uint32_t add(std::vector<VEC3> && arrayLines);
         API_IMPL uint32_t getTotalLines() const;
         API_IMPL uint32_t getTotalPoints(const uint32_t idLine) const;
-        API_IMPL mbm::INFO_PHYSICS *getNotConstInfoPhysics();
+        API_IMPL void setPhysicsColliders(mbm::PHYSICS_COLLIDERS &&colliders) noexcept;
         API_IMPL void drawBounding(RENDERIZABLE* ptr,const bool useAABB)noexcept;
 		API_IMPL FX*  getFx() const override;
 		API_IMPL ANIMATION_MANAGER*  getAnimationManager() override;
@@ -69,14 +69,15 @@ namespace mbm
         bool isOnFrustum() override;
         bool render() override;
         bool onRestoreDevice() override;
+        void updateRenderBounds() noexcept;
         bool loadShaderDefault();
         bool createAnimationAndShader2Line();
-        const mbm::INFO_PHYSICS *getInfoPhysics() const override;
+        const mbm::PHYSICS_COLLIDERS *getPhysicsColliders() const override;
         const MESH_MBM *getMesh() const override;
         bool isLoaded() const override;
 
         std::vector<MY_LINES *> lsLines;
-        mbm::INFO_PHYSICS       infoPhysics;
+        mbm::PHYSICS_COLLIDERS       physicsColliders;
     };
 }
 

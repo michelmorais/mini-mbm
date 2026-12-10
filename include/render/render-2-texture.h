@@ -104,7 +104,7 @@ namespace mbm
         void fillvertexQuad(VEC3 *_position, VEC3 *normal, VEC2 *uv, const float width, const float height);
         FVF_PROVIDE_BY_ENGINE getFvfFromBuffer() const noexcept override;
         bool createAnimationAndShader2Render2Texture();
-        const mbm::INFO_PHYSICS *getInfoPhysics() const override;
+        const mbm::PHYSICS_COLLIDERS *getPhysicsColliders() const override;
         const MESH_MBM *getMesh() const override;
         bool isLoaded() const override;
         void clearRenderObjectLists() noexcept;
@@ -112,8 +112,6 @@ namespace mbm
         void setRenderTargetTexture(mbm::TEXTURE *renderTargetTexture) noexcept;
         BUFFER_GL & getRenderTargetBuffer() noexcept;
         const BUFFER_GL & getRenderTargetBuffer() const noexcept;
-        INFO_PHYSICS & getRenderTargetInfoPhysics() noexcept;
-        const INFO_PHYSICS & getRenderTargetInfoPhysics() const noexcept;
 
       private:
         struct Impl;

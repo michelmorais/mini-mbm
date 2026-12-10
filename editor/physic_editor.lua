@@ -922,7 +922,6 @@ function onInitScene()
     tRenderBounds        = nil
     tRenderBoundsPath    = nil
     tRenderBoundsDirty   = false
-    tRenderBoundsGeometry = nil
     tRenderBoundsSource  = nil
     tRenderBoundsVisual  = nil
     tRenderBoundsHandles = {}
@@ -1227,7 +1226,7 @@ end
 function createBox2dSimulationSprite(x,y,initialScale)
     local meshDebugObject = meshDebug:new()
     if not meshDebugObject:load(sLastEditorFileName) then return nil end
-    meshDebugObject:setPhysics(tInfoPhysics)
+    meshDebugObject:setPhysicsColliders(tInfoPhysics)
     local temporaryPath = tUtil.getTemporaryFilePath('.xxx')
     if not meshDebugObject:save(temporaryPath) then return nil end
     local simulationSprite = sprite:new('2dw',x,y)
@@ -2641,7 +2640,7 @@ function onSaveMesh()
         if #tInfoPhysics > 0 then
             local tMeshDebug = meshDebug:new()
             if tMeshDebug:load(sLastEditorFileName) then
-                tMeshDebug:setPhysics(tInfoPhysics)
+                tMeshDebug:setPhysicsColliders(tInfoPhysics)
                 if tMeshDebug:save(sLastEditorFileName) then
                     tUtil.showMessage(tLang.L("physics_saved_ok"))
                 else
@@ -2992,22 +2991,24 @@ end
 
 function loadRenderBoundsEditor()
     if not tMesh or not sLastEditorFileName or sLastEditorFileName == '' then return false end
-    if tRenderBoundsDebug and tRenderBoundsPath == sLastEditorFileName and tRenderBounds then
-        if not tRenderBoundsVisual then updateRenderBoundsVisual() end
-        tRenderBoundsVisual.visible = ensurePhysicsEditorState().activeWorktree == 'render_bounds'
+    if tRenderBoundsDebug and tRenderBoundsPath == sLastEditorFileName then
+        if tRenderBounds and not tRenderBoundsVisual then updateRenderBoundsVisual() end
+        if tRenderBoundsVisual then
+            tRenderBoundsVisual.visible = ensurePhysicsEditorState().activeWorktree == 'render_bounds'
+        end
         return true
     end
     destroyRenderBoundsVisual()
+    tRenderBounds = nil
+    tRenderBoundsPath = nil
+    tRenderBoundsSource = nil
     tRenderBoundsDebug = meshDebug:new()
     if not tRenderBoundsDebug:load(sLastEditorFileName) then
         tRenderBoundsDebug = nil
-        tRenderBoundsPath = nil
-        tRenderBounds = nil
         tUtil.showMessageWarn(tLang.L('physics_render_bounds_load_failed'))
         return false
     end
     local persisted = tRenderBoundsDebug:getRenderBounds()
-    local geometryBounds = computeRenderBoundsFromGeometry(tRenderBoundsDebug)
     if persisted then
         tRenderBounds = {
             minX=persisted.min.x,minY=persisted.min.y,minZ=persisted.min.z,
@@ -3015,16 +3016,8 @@ function loadRenderBoundsEditor()
         }
         tRenderBoundsSource = 'explicit'
     else
-        tRenderBounds = geometryBounds
-        tRenderBoundsSource = 'geometry'
+        tRenderBoundsSource = 'missing'
     end
-    if not tRenderBounds then
-        tRenderBoundsDebug = nil
-        tRenderBoundsPath = nil
-        tUtil.showMessageWarn(tLang.L('physics_render_bounds_calculate_failed'))
-        return false
-    end
-    tRenderBoundsGeometry = geometryBounds
     tRenderBoundsPath = sLastEditorFileName
     tRenderBoundsDirty = false
     updateRenderBoundsVisual()
@@ -3033,7 +3026,8 @@ end
 
 function saveRenderBoundsMesh()
     if not tRenderBoundsDebug or not tRenderBounds then
-        tUtil.showMessageWarn(tLang.L('physics_render_bounds_load_first'))
+        tUtil.showMessageWarn(tLang.L(tRenderBoundsDebug and
+            'physics_render_bounds_save_requires_bounds' or 'physics_render_bounds_load_first'))
         return
     end
     local minZ = bIs3d and tRenderBounds.minZ or 0
@@ -3044,7 +3038,7 @@ function saveRenderBoundsMesh()
         tUtil.showMessageWarn(tLang.L('physics_render_bounds_invalid'))
         return
     end
-    if tRenderBoundsDebug:save(sLastEditorFileName,false,false,false,false,true,true) then
+    if tRenderBoundsDebug:save(sLastEditorFileName,false,false,false,false,false,true) then
         tRenderBoundsDirty = false
         tRenderBoundsSource = 'explicit'
         tUtil.showMessage(tLang.L('physics_render_bounds_saved'))
@@ -3061,7 +3055,6 @@ function resetRenderBoundsToGeometry()
         geometryBounds.minZ = 0
         geometryBounds.maxZ = 0
     end
-    tRenderBoundsGeometry = geometryBounds
     tRenderBounds = {
         minX=geometryBounds.minX,
         minY=geometryBounds.minY,
@@ -3078,17 +3071,37 @@ end
 
 function showRenderBoundsWorktree()
     if not loadRenderBoundsEditor() then return end
+    tImGui.Text(tLang.L('physics_render_bounds_envelope'))
+    if not tRenderBounds then
+        tImGui.TextDisabled(string.format(tLang.L('physics_render_bounds_source_fmt'),
+            tostring(tRenderBoundsSource or 'missing')))
+        tImGui.TextWrapped(tLang.L('physics_render_bounds_missing'))
+        if tImGui.Button(tLang.L('physics_render_bounds_calculate_geometry') .. '##renderBoundsCalculate') then
+            if resetRenderBoundsToGeometry() then
+                tUtil.showMessage(tLang.L('physics_render_bounds_derived'))
+            else
+                tUtil.showMessageWarn(tLang.L('physics_render_bounds_calculate_failed'))
+            end
+        end
+        tImGui.SameLine()
+        tImGui.BeginDisabled(true)
+        tImGui.Button(tLang.L('save_mesh') .. '##renderBoundsSave')
+        tImGui.EndDisabled()
+        tImGui.SameLine()
+        if tImGui.Button(tLang.L('physics_render_bounds_reload') .. '##renderBoundsReload') then
+            tRenderBoundsPath = nil
+            loadRenderBoundsEditor()
+        end
+        tImGui.TextDisabled(tLang.L('physics_render_bounds_changes'))
+        return
+    end
     local bounds = tRenderBounds
     local extentX = math.max(bounds.maxX - bounds.minX,0.001)
     local extentY = math.max(bounds.maxY - bounds.minY,0.001)
     local extentZ = math.max(bounds.maxZ - bounds.minZ,0.001)
     local step = math.max(math.max(extentX,math.max(extentY,extentZ)) * 0.01,0.001)
-    tImGui.Text(tLang.L('physics_render_bounds_envelope'))
     tImGui.TextDisabled(string.format(tLang.L('physics_render_bounds_source_fmt'),
         tostring(tRenderBoundsSource or 'unknown')))
-    tImGui.BeginDisabled(true)
-    tImGui.Checkbox(tLang.L('recalculate_render_bounds_on_save'), true)
-    tImGui.EndDisabled()
     tImGui.TextDisabled(tLang.L('physics_render_bounds_validity'))
     local changed = false
     local minChanged,newMinX = tImGui.DragFloat('Min X##renderBoundsMinX',bounds.minX,step,0,0,'%.3f')
@@ -4369,7 +4382,6 @@ function onLoadMesh()
         tRenderBoundsDebug = nil
         tRenderBounds = nil
         tRenderBoundsPath = nil
-        tRenderBoundsGeometry = nil
         tRenderBoundsSource = nil
         tRenderBoundsDirty = false
         if tInfoPhysics then
@@ -4432,7 +4444,7 @@ function onLoadMesh()
             sLastEditorFileName = file_name
             stopPhysicsEditorAssetAnimations(tMesh)
             syncRigSimulationTransformOptionsFromMesh()
-            tInfoPhysics = tMesh:getPhysics()
+            tInfoPhysics = tMesh:getPhysicsColliders()
             local discardedSpritePhysics = discardUnsupportedSpritePhysics()
             if discardedSpritePhysics > 0 then
                 tUtil.showMessageWarn('Unsupported 3D physics entries were skipped for this 2D sprite.')

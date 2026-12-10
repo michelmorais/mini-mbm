@@ -41,7 +41,7 @@ class RENDERIZABLE;
 class STEERED_PARTICLE;
 #endif
 class SCENE;
-struct INFO_PHYSICS;
+class PHYSICS_COLLIDERS;
 struct VEC2;
 struct VEC3;
 
@@ -202,7 +202,7 @@ struct VEC3;
                                           float velocityX, float velocityY,
                                           char *errorOut, int errorOutLen) noexcept;
 #if defined(MBM_BOX2D_PARTICLES) && MBM_BOX2D_PARTICLES
-        INFO_FLUID* createRenderizableFluid(const INFO_PHYSICS* const physics,
+        INFO_FLUID* createRenderizableFluid(const PHYSICS_COLLIDERS* const physics,
                                         const VEC3 &position,
                                         const VEC3 &scale,
                                         const VEC2 &linearVelocity,
@@ -223,7 +223,7 @@ struct VEC3;
                                         const float radiusScale,
                                         const uint16 fixtureMaskBits = 0xffff,
                                         const float riseTime = 0);
-        static int32 addParticleToFluid(INFO_FLUID* info,const INFO_PHYSICS* const infoPhysics, const VEC3 &position, const VEC3 &scale,const float scaleEngine, const bool gradual = false);
+        static int32 addParticleToFluid(INFO_FLUID* info,const PHYSICS_COLLIDERS* const infoPhysics, const VEC3 &position, const VEC3 &scale,const float scaleEngine, const bool gradual = false);
 #endif
         void applyForce(SHAPE_INFO* info,const float x,const float y,const float wx,const float wy);
         void applyTorque(SHAPE_INFO* info,const float torque,bool awake);
