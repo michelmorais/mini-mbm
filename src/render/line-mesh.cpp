@@ -24,6 +24,9 @@
 #include <core_mbm/scene.h>
 #include <shader-resource.h>
 #include <shader-var-cfg.h>
+#include <algorithm>
+#include <limits>
+#include <utility>
 
 
 namespace mbm
@@ -126,6 +129,40 @@ namespace mbm
             delete line;
         }
         this->lsLines.clear();
+        this->physicsColliders.clear();
+        this->clearRenderBounds();
+    }
+
+    void LINE_MESH::updateRenderBounds() noexcept
+    {
+        if (this->lsLines.empty())
+        {
+            this->clearRenderBounds();
+            return;
+        }
+        const float maximum = (std::numeric_limits<float>::max)();
+        VEC3 minimum(maximum, maximum, maximum);
+        VEC3 maximumPoint(-maximum, -maximum, -maximum);
+        bool hasPoint = false;
+        for (const MY_LINES *line : this->lsLines)
+        {
+            if (!line)
+                continue;
+            for (const VEC3 &point : line->arrayLinesVec3)
+            {
+                minimum.x = (std::min)(minimum.x, point.x);
+                minimum.y = (std::min)(minimum.y, point.y);
+                minimum.z = (std::min)(minimum.z, point.z);
+                maximumPoint.x = (std::max)(maximumPoint.x, point.x);
+                maximumPoint.y = (std::max)(maximumPoint.y, point.y);
+                maximumPoint.z = (std::max)(maximumPoint.z, point.z);
+                hasPoint = true;
+            }
+        }
+        if (hasPoint)
+            this->setRenderBounds(minimum, maximumPoint);
+        else
+            this->clearRenderBounds();
     }
     
     unsigned int LINE_MESH::set(std::vector<VEC3> && arrayLines, unsigned int index)
@@ -136,6 +173,7 @@ namespace mbm
             const bool is2dScreen = this->is2dScreenObject();
             if (myLine && myLine->setLines(std::move(arrayLines), is2dScreen))
             {
+                this->updateRenderBounds();
                 return index;
             }
         }
@@ -152,6 +190,7 @@ namespace mbm
             return 0xffffffff;
         }
         this->lsLines.push_back(myLine);
+        this->updateRenderBounds();
         if (this->lsLines.size() == 1)
         {
             if (this->createAnimationAndShader2Line() == false)
@@ -174,9 +213,9 @@ namespace mbm
         return 0;
     }
     
-    mbm::INFO_PHYSICS * LINE_MESH::getNotConstInfoPhysics()
+    void LINE_MESH::setPhysicsColliders(mbm::PHYSICS_COLLIDERS &&colliders) noexcept
     {
-        return &infoPhysics;
+        physicsColliders = std::move(colliders);
     }
 
     void LINE_MESH::drawBounding(RENDERIZABLE* ptr,const bool useAABB)noexcept
@@ -429,9 +468,9 @@ namespace mbm
         return this;
     }
     
-    const mbm::INFO_PHYSICS * LINE_MESH::getInfoPhysics() const
+    const mbm::PHYSICS_COLLIDERS * LINE_MESH::getPhysicsColliders() const
     {
-        return &infoPhysics;
+        return &physicsColliders;
     }
     
     const MESH_MBM * LINE_MESH::getMesh() const

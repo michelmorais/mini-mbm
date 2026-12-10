@@ -674,7 +674,7 @@ namespace mbm
         return fx.shader.renderParticle(&this->bufferGl, &this->control);
     }
     
-    const INFO_PHYSICS * PARTICLE::getInfoPhysics() const
+    const PHYSICS_COLLIDERS * PARTICLE::getPhysicsColliders() const
     {
         return nullptr;
     }

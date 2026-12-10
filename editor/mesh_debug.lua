@@ -4018,14 +4018,9 @@ fitCam3dToMesh = function(tEntry)
     return true
 end
 
--- Physics-only bounding extent, unioned across every shape kind in a meshD:getPhysics() list --
--- the Lua-side equivalent of INFO_PHYSICS::getBoundsMinMax() (src/core_mbm/physics.cpp), which
--- meshDebug has no direct binding for (getAABB/getSize/getWidthHeight only exist on a loaded
--- RENDERIZABLE, and those are themselves physics-driven -- see scene_editor3d.lua's
--- computeMeshTrueVertexExtentFrame1 comment for the underlying bug this mirrors). Used to compare
--- against computeMeshVertexBoundsFrame1() so the Physics node can warn when a hand-authored shape
--- is left much smaller than the mesh's real geometry. Returns width,height,depth or nil if the
--- shape list is empty / has no usable fields.
+-- Estimates the combined physics extent from the read-only collider table. This is kept separate
+-- from visual bounds and is used only to warn when authored collider geometry is much smaller than
+-- the mesh's vertices. Returns width,height,depth or nil for an empty/unusable collider list.
 function computePhysicsExtent(tPhysics)
     if not tPhysics or #tPhysics == 0 then return nil end
     local minX,maxX,minY,maxY,minZ,maxZ = math.huge,-math.huge,math.huge,-math.huge,math.huge,-math.huge
@@ -5396,7 +5391,7 @@ end
 -- Raw vertex AABB helper with optional frame/subset scope.
 -- ---------------------------------------------------------------------------
 
--- Reads raw vertex data -- not meshD:getPhysics(), whose configured bounds can be absent/stale.
+-- Reads raw vertex data -- not meshD:getPhysicsColliders(), whose configured bounds can be absent/stale.
 -- targetFrame defaults to frame 1; targetSubset defaults to every subset.
 local function computeMeshAABB(meshD, targetFrame, targetSubset)
     targetFrame = targetFrame or 1
@@ -8585,7 +8580,7 @@ function showMeshOptions(tEntry, index)
     -- actually editing/authoring individual shapes stays in physic_editor.lua's own "Edit Physics"
     -- window, which is the only place with the primitive-by-primitive editing UI.
     if openNode(tEntry, 'physics', tLang.L("physics_label"), 0, 'physics-' .. index) then
-        -- getPhysics() may materialize tens of thousands of triangle tables, while the true mesh
+        -- getPhysicsColliders() may materialize tens of thousands of triangle tables, while the true mesh
         -- bounds walk every vertex. Neither value changes merely because this node stays open.
         if tEntry.bPhysicsVizDirty then
             tEntry.tPhysicsCache = nil
@@ -8594,7 +8589,7 @@ function showMeshOptions(tEntry, index)
             tEntry.tPhysicsExtentCache = nil
         end
         if not tEntry.tPhysicsCache then
-            tEntry.tPhysicsCache = meshD:getPhysics() or {}
+            tEntry.tPhysicsCache = meshD:getPhysicsColliders() or {}
             local counts = {}
             for _, shape in ipairs(tEntry.tPhysicsCache) do
                 counts[shape.type] = (counts[shape.type] or 0) + 1
@@ -10340,7 +10335,7 @@ local function addSphereWireframe3d(ln, cx, cy, cz, r, nSeg)
     end
 end
 
--- Appends one meshD:getPhysics() shape to `ln`, in whichever coord space `ln` was created with.
+-- Appends one meshD:getPhysicsColliders() shape to `ln`, in whichever coord space `ln` was created with.
 -- 3D: cube draws as an axis-aligned wireframe box, sphere as a 3-great-circle wireframe (see
 -- addSphereWireframe3d), triangle/complex draw their own exact edges since both already have real
 -- vertex data. 2D: cube/complex flatten to their xy bounding rectangle (z dropped), sphere draws a
@@ -10424,7 +10419,7 @@ function rebuildPhysicsVisualization(tEntry, meshD, cachedPhysics)
     tEntry.iPhysicsPreviewShapes = 0
     local tPhysics = cachedPhysics
     if not tPhysics then
-        local okP, loaded = dpCall(function() return meshD:getPhysics() end)
+        local okP, loaded = dpCall(function() return meshD:getPhysicsColliders() end)
         if not okP then return end
         tPhysics = loaded
     end
@@ -10527,10 +10522,9 @@ local function buildPhysicsFromBounds(kind, bounds, triCountRect, triCountCircle
     return tList
 end
 
--- Replaces each mesh's physics with one primitive computed from that mesh's own
--- frame-1 vertex bounds (not mesh:getSize()). setPhysics() fully releases the prior
--- INFO_PHYSICS before rebuilding (plugins/plugin-helper/plugin-helper.cpp), so this is
--- a true reset.
+-- Replaces each mesh's collider session with one primitive computed from its own
+-- frame-1 vertex bounds (not mesh:getSize()). setPhysicsColliders() replaces the prior
+-- collider values in one call, so this is a true reset.
 local function applyAllResetPhysics(sType)
     local opt = tApplyAllWin.physics
     return runApplyAllOperation(sType, tLang.L('reset_physics_to'), function(tEntry)
@@ -10543,7 +10537,7 @@ local function applyAllResetPhysics(sType)
         if #tPhysics == 0 then
             return 'skipped', tLang.L('apply_all_no_matching_targets')
         end
-        local ok = dpCall(function() meshD:setPhysics(tPhysics) end)
+        local ok = dpCall(function() meshD:setPhysicsColliders(tPhysics) end)
         if not ok then
             return 'failed', tLang.L('an_error_occurred')
         end
@@ -10567,7 +10561,7 @@ function resetSingleMeshPhysics(tEntry, primitiveType, triCountRect, triCountCir
     if #tPhysics == 0 then
         return false, tLang.L('apply_all_no_matching_targets')
     end
-    local ok = dpCall(function() meshD:setPhysics(tPhysics) end)
+    local ok = dpCall(function() meshD:setPhysicsColliders(tPhysics) end)
     if not ok then
         return false, tLang.L('an_error_occurred')
     end

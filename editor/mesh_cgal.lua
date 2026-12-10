@@ -236,7 +236,7 @@ local function import(job,data)
         if source.texture then result:setTexture(1,i,source.texture) end
         for role,texture in pairs(source.roles) do if texture and texture~='' then result:setMaterialTexture(1,i,role,texture) end end
     end
-    if job.physics and #job.physics>0 then result:setPhysics(job.physics) end
+    if job.physics and #job.physics>0 then result:setPhysicsColliders(job.physics) end
     if not job.normals then result:removeNormals() end
     assert(result:check(),'Invalid CGAL geometry')
     -- Caller owns a disposable working mesh; the visible asset is committed only on success.
@@ -267,7 +267,7 @@ function M.start(asset,subset,frame,angle,distance,maxVertices,hasNormals,deferN
         assert(asset:getTotalFrame()==1 and (not frame or frame==0 or frame==1) and asset:getModeDraw()=='TRIANGLES'
             and not asset:hasSkeletalVertexWeights() and ((asset:getSkeletonBindReport(false) or {}).boneCount or 0)==0 and asset:getTotalArticulatedParts()==0,tLang.L('cgal_static_only'))
         job.sourceVertices,job.sourceTriangles=totals(asset)
-        job.physics=asset:getPhysics()
+        job.physics=asset:getPhysicsColliders()
         for s=1,asset:getTotalSubset(1) do
             if not subset or s==subset then
                 local source={count=asset:getTotalVertex(1,s),normals=hasNormals~=false,texture=asset:getTexture(1,s),roles={}}

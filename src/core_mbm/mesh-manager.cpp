@@ -130,7 +130,10 @@ namespace mbm
         VEC3                     positionOffset_deprecated;
         VEC3                     angleDefault_deprecated;
         util::INFO_DRAW_MODE     info_mode;
-        mbm::INFO_PHYSICS        infoPhysics;
+        mbm::PHYSICS_COLLIDERS  physicsColliders;
+        mbm::PHYSICS_COLLIDERS  legacyPhysicsColliders;
+        bool                   hasPhysicsColliders = false;
+        bool                   hasLegacyPhysics = false;
         VEC3                     renderBoundsMin;
         VEC3                     renderBoundsMax;
         bool                     hasRenderBounds = false;
@@ -152,7 +155,7 @@ namespace mbm
         normal_map::MATERIAL_SETTINGS_MAP normalMapMaterials;
         // FONT (INFO_BOUND_FONT*) or PARTICLE (std::vector<util::STAGE_PARTICLE*>*) detail data,
         // tagged by `typeMe` - same opaque-by-type shape as MESH_MBM_DEBUG/MESH_MBM's impl->extraInfo.
-        // A trivial void* (no destructor pitfall like infoPhysics/infoAnimation above), but still
+        // A trivial void* (no destructor pitfall like infoAnimation above), but still
         // needs explicit cleanup here if a load is abandoned before finishLoadFromIntermediate moves
         // it out, otherwise it leaks.
         void *extraInfo = nullptr;
@@ -174,17 +177,15 @@ namespace mbm
             else if (typeMe == util::TYPE_MESH_TILE_MAP)
                 delete static_cast<util::BTILE_INFO*>(extraInfo);
         }
-        // mbm::INFO_PHYSICS/util::INFO_ANIMATION both have user-declared destructors, so neither has
-        // an implicit move ctor/assignment (only the implicit copy ops, which would shallow-copy
-        // their owning raw-pointer vectors and double-free on destruction) - move their vectors
-        // individually instead of letting the compiler fall back to copying them, which would also
-        // force every container holding this struct (e.g. the worker-pool completion queue) to copy
-        // rather than move the whole thing, and that fails outright since IntermediateFrameV11 holds
-        // unique_ptr's and genuinely can't be copied.
+        // INFO_ANIMATION has a user-declared destructor and owning raw-pointer vectors, so move its
+        // vector explicitly. PHYSICS_COLLIDERS owns its data behind a movable PIMPL.
         MESH_LOAD_INTERMEDIATE_V11(MESH_LOAD_INTERMEDIATE_V11 &&other) noexcept
             : typeMe(other.typeMe), material(other.material),
               positionOffset_deprecated(other.positionOffset_deprecated),
               angleDefault_deprecated(other.angleDefault_deprecated), info_mode(other.info_mode),
+              physicsColliders(std::move(other.physicsColliders)),
+              legacyPhysicsColliders(std::move(other.legacyPhysicsColliders)),
+              hasPhysicsColliders(other.hasPhysicsColliders), hasLegacyPhysics(other.hasLegacyPhysics),
               renderBoundsMin(other.renderBoundsMin), renderBoundsMax(other.renderBoundsMax),
               hasRenderBounds(other.hasRenderBounds),
               physicsRig(std::move(other.physicsRig)), hasPhysicsRig(other.hasPhysicsRig),
@@ -201,11 +202,6 @@ namespace mbm
               normalMapFrames(std::move(other.normalMapFrames)),
               normalMapMaterials(std::move(other.normalMapMaterials))
         {
-            infoPhysics.lsCube        = std::move(other.infoPhysics.lsCube);
-            infoPhysics.lsCubeComplex = std::move(other.infoPhysics.lsCubeComplex);
-            infoPhysics.lsConvexPolyhedron = std::move(other.infoPhysics.lsConvexPolyhedron);
-            infoPhysics.lsSphere      = std::move(other.infoPhysics.lsSphere);
-            infoPhysics.lsTriangle    = std::move(other.infoPhysics.lsTriangle);
             infoAnimation.lsHeaderAnim = std::move(other.infoAnimation.lsHeaderAnim);
             extraInfo       = other.extraInfo;
             other.extraInfo = nullptr;
@@ -219,6 +215,10 @@ namespace mbm
             positionOffset_deprecated = other.positionOffset_deprecated;
             angleDefault_deprecated   = other.angleDefault_deprecated;
             info_mode      = other.info_mode;
+            physicsColliders = std::move(other.physicsColliders);
+            legacyPhysicsColliders = std::move(other.legacyPhysicsColliders);
+            hasPhysicsColliders = other.hasPhysicsColliders;
+            hasLegacyPhysics = other.hasLegacyPhysics;
             extraPaths     = std::move(other.extraPaths);
             frames         = std::move(other.frames);
             articulatedParts = std::move(other.articulatedParts);
@@ -236,11 +236,6 @@ namespace mbm
             hasRenderBounds = other.hasRenderBounds;
             physicsRig = std::move(other.physicsRig);
             hasPhysicsRig = other.hasPhysicsRig;
-            infoPhysics.lsCube        = std::move(other.infoPhysics.lsCube);
-            infoPhysics.lsCubeComplex = std::move(other.infoPhysics.lsCubeComplex);
-            infoPhysics.lsConvexPolyhedron = std::move(other.infoPhysics.lsConvexPolyhedron);
-            infoPhysics.lsSphere      = std::move(other.infoPhysics.lsSphere);
-            infoPhysics.lsTriangle    = std::move(other.infoPhysics.lsTriangle);
             infoAnimation.lsHeaderAnim = std::move(other.infoAnimation.lsHeaderAnim);
             autoplayAnimation = std::move(other.autoplayAnimation);
             extraInfo       = other.extraInfo;
@@ -277,7 +272,7 @@ namespace
     template <typename TriangleReader>
     bool read_detail_mesh_section(util::MEM_CURSOR_V11 &fp,
                                   const char *fileNamePath,
-                                  mbm::INFO_PHYSICS &infoPhysics,
+                                  mbm::PHYSICS_COLLIDERS &physicsColliders,
                                   TriangleReader readTriangleDetail)
     {
         util::DETAIL_MESH detailInfo;
@@ -296,10 +291,11 @@ namespace
                 {
                     for(int j=0; j< detail.totalBounding; j++)
                     {
-                        auto cube = new mbm::CUBE();
-                        infoPhysics.lsCube.push_back(cube);
-                        if (!util::readCubeV8(fp, *cube))
+                        mbm::CUBE cube;
+                        if (!util::readCubeV8(fp, cube))
                             return log_util::onFailed(nullptr,__FILE__, __LINE__, "failed to read bounding box [%s]", fileNamePath);
+                        if (!physicsColliders.addCube(cube))
+                            return log_util::onFailed(nullptr,__FILE__, __LINE__, "invalid legacy cube collider [%s]", fileNamePath);
                     }
                     i += detail.totalBounding;
                 }
@@ -308,10 +304,11 @@ namespace
                 {
                     for(int j=0; j< detail.totalBounding; j++)
                     {
-                        auto base = new mbm::SPHERE();
-                        infoPhysics.lsSphere.push_back(base);
-                        if (!util::readSphereV8(fp, *base))
+                        mbm::SPHERE base;
+                        if (!util::readSphereV8(fp, base))
                             return log_util::onFailed(nullptr,__FILE__, __LINE__, "failed to read bounding box [%s]", fileNamePath);
+                        if (!physicsColliders.addSphere(base))
+                            return log_util::onFailed(nullptr,__FILE__, __LINE__, "invalid legacy sphere collider [%s]", fileNamePath);
                     }
                     i += detail.totalBounding;
                 }
@@ -320,10 +317,11 @@ namespace
                 {
                     for(int j=0; j< detail.totalBounding; j++)
                     {
-                        auto complex = new mbm::CONVEX_POLYHEDRON_8();
-                        infoPhysics.lsCubeComplex.push_back(complex);
-                        if (!util::readCubeComplexV8(fp, *complex))
+                        mbm::CONVEX_POLYHEDRON_8 complex;
+                        if (!util::readCubeComplexV8(fp, complex))
                             return log_util::onFailed(nullptr,__FILE__, __LINE__, "failed to read bounding box [%s]", fileNamePath);
+                        if (!physicsColliders.addConvexPolyhedron8(complex))
+                            return log_util::onFailed(nullptr,__FILE__, __LINE__, "invalid legacy convex collider [%s]", fileNamePath);
                     }
                     i += detail.totalBounding;
                 }
@@ -332,13 +330,12 @@ namespace
                 {
                     for (int j = 0; j < detail.totalBounding; ++j)
                     {
-                        auto polyhedron = new mbm::CONVEX_POLYHEDRON();
-                        if (!util::readConvexPolyhedronV8(fp, *polyhedron))
-                        {
-                            delete polyhedron;
+                        mbm::CONVEX_POLYHEDRON polyhedron;
+                        if (!util::readConvexPolyhedronV8(fp, polyhedron))
                             return log_util::onFailed(nullptr, __FILE__, __LINE__, "failed to read convex polyhedron [%s]", fileNamePath);
-                        }
-                        infoPhysics.lsConvexPolyhedron.push_back(polyhedron);
+                        if (!physicsColliders.addConvexPolyhedron(polyhedron.points.data(),
+                                                                  static_cast<uint32_t>(polyhedron.points.size())))
+                            return log_util::onFailed(nullptr, __FILE__, __LINE__, "invalid legacy convex polyhedron [%s]", fileNamePath);
                     }
                     i += detail.totalBounding;
                 }
@@ -350,11 +347,9 @@ namespace
                     i += detail.totalBounding;
                 }
                 break;
-                // MBM_DETAIL_TYPE_FONT/PARTICLE/TILE never appear here: SECTION_DETAIL_PHYSICS is
-                // written for every mesh type (including FONT/PARTICLE/TILE_MAP), but its own
-                // DETAIL_MESH.type sub-dispatch only ever carries physics bounding volumes.
-                // FONT/PARTICLE/TILE_MAP detail data lives in its own top-level
-                // SECTION_DETAIL_FONT/PARTICLE/TILE section instead (docs/mesh-v11-format.md §6c/§6d).
+                // MBM_DETAIL_TYPE_FONT/PARTICLE/TILE never appear here. Legacy section 20 only
+                // carries physics bounding volumes; FONT/PARTICLE/TILE_MAP data lives in its own
+                // top-level sections instead (docs/mesh-v11-format.md §6c/§6d).
                 default:
                 {
                     return log_util::onFailed(nullptr,__FILE__, __LINE__, "unknown type bounding box [%d] [%s]", detail.type, fileNamePath);
@@ -444,7 +439,7 @@ namespace
 
     // Wraps an in-memory v11 section payload (as returned by util::readSectionV11) in a
     // MEM_CURSOR_V11, so loadV11 can reuse the project's existing payload-level readers
-    // (util::readXxxV11, and - for SECTION_DETAIL_PHYSICS - the real read_detail_mesh_section
+    // (util::readXxxV11, and - for legacy SECTION_DETAIL_PHYSICS - the read_detail_mesh_section
     // template) without duplicating any parsing logic, and without copying the payload through a
     // real OS temp file first (superseded an earlier tmpfile()-per-section design, which had a real
     // per-section syscall cost and a Windows risk, since MSVC's tmpfile() defaults to a root
@@ -690,6 +685,154 @@ namespace
                     !util::le_io::writeF32LE(file, point.y) ||
                     !util::le_io::writeF32LE(file, point.z))
                     return false;
+        }
+        return true;
+    }
+
+    constexpr uint32_t MAX_PHYSICS_COLLIDERS_V11 = 1000000u;
+
+    bool readPhysicsCollidersSectionV11(util::MEM_CURSOR_V11 &cursor, const uint16_t sectionVersion,
+                                        mbm::PHYSICS_COLLIDERS &out)
+    {
+        if (sectionVersion != 1)
+            return false;
+        uint32_t colliderCount = 0;
+        if (!util::le_io::readU32LE(cursor, colliderCount) || colliderCount > MAX_PHYSICS_COLLIDERS_V11)
+            return false;
+
+        mbm::PHYSICS_COLLIDERS candidate;
+        for (uint32_t index = 0; index < colliderCount; ++index)
+        {
+            uint8_t shapeType = 0;
+            if (!util::le_io::readBytes(cursor, &shapeType, sizeof(shapeType)))
+                return false;
+            if (shapeType == mbm::PHYSICS_COLLIDER_CUBE)
+            {
+                mbm::CUBE cube;
+                if (!util::le_io::readF32LE(cursor, cube.absCenter.x) ||
+                    !util::le_io::readF32LE(cursor, cube.absCenter.y) ||
+                    !util::le_io::readF32LE(cursor, cube.absCenter.z) ||
+                    !util::le_io::readF32LE(cursor, cube.halfDim.x) ||
+                    !util::le_io::readF32LE(cursor, cube.halfDim.y) ||
+                    !util::le_io::readF32LE(cursor, cube.halfDim.z) || !candidate.addCube(cube))
+                    return false;
+            }
+            else if (shapeType == mbm::PHYSICS_COLLIDER_SPHERE)
+            {
+                mbm::SPHERE sphere;
+                if (!util::le_io::readF32LE(cursor, sphere.absCenter[0]) ||
+                    !util::le_io::readF32LE(cursor, sphere.absCenter[1]) ||
+                    !util::le_io::readF32LE(cursor, sphere.absCenter[2]) ||
+                    !util::le_io::readF32LE(cursor, sphere.ray) || !candidate.addSphere(sphere))
+                    return false;
+            }
+            else if (shapeType == mbm::PHYSICS_COLLIDER_CONVEX_POLYHEDRON_8)
+            {
+                mbm::CONVEX_POLYHEDRON_8 polyhedron;
+                for (uint32_t point = 0; point < 8; ++point)
+                    if (!util::le_io::readF32LE(cursor, polyhedron.p[point].x) ||
+                        !util::le_io::readF32LE(cursor, polyhedron.p[point].y) ||
+                        !util::le_io::readF32LE(cursor, polyhedron.p[point].z))
+                        return false;
+                if (!candidate.addConvexPolyhedron8(polyhedron))
+                    return false;
+            }
+            else if (shapeType == mbm::PHYSICS_COLLIDER_CONVEX_POLYHEDRON)
+            {
+                uint32_t pointCount = 0;
+                if (!util::le_io::readU32LE(cursor, pointCount) || pointCount < 4 ||
+                    pointCount > 4096u)
+                    return false;
+                std::vector<mbm::VEC3> points(pointCount);
+                for (auto &point : points)
+                    if (!util::le_io::readF32LE(cursor, point.x) ||
+                        !util::le_io::readF32LE(cursor, point.y) ||
+                        !util::le_io::readF32LE(cursor, point.z))
+                        return false;
+                if (!candidate.addConvexPolyhedron(points.data(), pointCount))
+                    return false;
+            }
+            else if (shapeType == mbm::PHYSICS_COLLIDER_TRIANGLE)
+            {
+                mbm::TRIANGLE triangle;
+                for (auto &point : triangle.point)
+                    if (!util::le_io::readF32LE(cursor, point.x) ||
+                        !util::le_io::readF32LE(cursor, point.y) ||
+                        !util::le_io::readF32LE(cursor, point.z))
+                        return false;
+                if (!util::le_io::readF32LE(cursor, triangle.position.x) ||
+                    !util::le_io::readF32LE(cursor, triangle.position.y) ||
+                    !candidate.addTriangle(triangle))
+                    return false;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        if (cursor.pos != cursor.size)
+            return false;
+        out = std::move(candidate);
+        return true;
+    }
+
+    bool writePhysicsCollidersSectionV11(FILE *file, const mbm::PHYSICS_COLLIDERS &colliders)
+    {
+        const uint32_t count = colliders.getTotal();
+        if (count > MAX_PHYSICS_COLLIDERS_V11 || !util::le_io::writeU32LE(file, count))
+            return false;
+        for (uint32_t index = 0; index < count; ++index)
+        {
+            mbm::PHYSICS_COLLIDER_INFO info;
+            if (!colliders.getInfo(index, info))
+                return false;
+            const uint8_t shapeType = static_cast<uint8_t>(info.type);
+            if (!util::le_io::writeBytes(file, &shapeType, sizeof(shapeType)))
+                return false;
+            if (info.type == mbm::PHYSICS_COLLIDER_CUBE)
+            {
+                if (!util::le_io::writeF32LE(file, info.center.x) ||
+                    !util::le_io::writeF32LE(file, info.center.y) ||
+                    !util::le_io::writeF32LE(file, info.center.z) ||
+                    !util::le_io::writeF32LE(file, info.halfDimensions.x) ||
+                    !util::le_io::writeF32LE(file, info.halfDimensions.y) ||
+                    !util::le_io::writeF32LE(file, info.halfDimensions.z))
+                    return false;
+            }
+            else if (info.type == mbm::PHYSICS_COLLIDER_SPHERE)
+            {
+                if (!util::le_io::writeF32LE(file, info.center.x) ||
+                    !util::le_io::writeF32LE(file, info.center.y) ||
+                    !util::le_io::writeF32LE(file, info.center.z) ||
+                    !util::le_io::writeF32LE(file, info.radius))
+                    return false;
+            }
+            else if (info.type == mbm::PHYSICS_COLLIDER_CONVEX_POLYHEDRON_8 ||
+                     info.type == mbm::PHYSICS_COLLIDER_TRIANGLE ||
+                     info.type == mbm::PHYSICS_COLLIDER_CONVEX_POLYHEDRON)
+            {
+                if (info.type == mbm::PHYSICS_COLLIDER_CONVEX_POLYHEDRON &&
+                    !util::le_io::writeU32LE(file, info.pointCount))
+                    return false;
+                const uint32_t pointCount = info.pointCount;
+                for (uint32_t pointIndex = 0; pointIndex < pointCount; ++pointIndex)
+                {
+                    mbm::VEC3 point;
+                    if (!colliders.getPoint(index, pointIndex, point) ||
+                        !util::le_io::writeF32LE(file, point.x) ||
+                        !util::le_io::writeF32LE(file, point.y) ||
+                        !util::le_io::writeF32LE(file, point.z))
+                        return false;
+                }
+                if (info.type == mbm::PHYSICS_COLLIDER_TRIANGLE &&
+                    (!util::le_io::writeF32LE(file, info.position.x) ||
+                     !util::le_io::writeF32LE(file, info.position.y)))
+                    return false;
+            }
+            else
+            {
+                return false;
+            }
         }
         return true;
     }
@@ -997,18 +1140,17 @@ namespace
         return tileInfo;
     }
 
-    // Worker-thread-safe equivalent of MESH_MBM_DEBUG::readDebugTriangleDetailCompat - same logic,
-    // takes INFO_PHYSICS directly instead of going through `this->impl` (parse_v11_intermediate has
-    // no MESH_MBM_DEBUG instance).
+    // Worker-thread-safe equivalent of MESH_MBM_DEBUG::readDebugTriangleDetailCompat.
     bool read_triangle_detail_v11(util::MEM_CURSOR_V11 &fp, const char *fileNamePath, const int totalBounding,
-                                  mbm::INFO_PHYSICS &infoPhysics)
+                                  mbm::PHYSICS_COLLIDERS &physicsColliders)
     {
         for (int j = 0; j < totalBounding; j++)
         {
-            auto triangle = new mbm::TRIANGLE();
-            infoPhysics.lsTriangle.push_back(triangle);
-            if (!util::readTriangleV8(fp, *triangle))
+            mbm::TRIANGLE triangle;
+            if (!util::readTriangleV8(fp, triangle))
                 return log_util::onFailed(nullptr, __FILE__, __LINE__, "failed to read bounding box [%s]", fileNamePath);
+            if (!physicsColliders.addTriangle(triangle))
+                return log_util::onFailed(nullptr, __FILE__, __LINE__, "invalid legacy triangle collider [%s]", fileNamePath);
         }
         return true;
     }
@@ -1645,16 +1787,28 @@ namespace
             }
             else if (staged.header.type == util::SECTION_DETAIL_PHYSICS)
             {
-                const bool ok = read_detail_mesh_section(tmp, fileNamePath, out.infoPhysics,
+                const bool ok = !out.hasLegacyPhysics &&
+                                read_detail_mesh_section(tmp, fileNamePath, out.legacyPhysicsColliders,
                                                          [&out](util::MEM_CURSOR_V11 &f, const char *n, const int tb)
                                                          {
-                                                             return read_triangle_detail_v11(f, n, tb, out.infoPhysics);
+                                                             return read_triangle_detail_v11(f, n, tb, out.legacyPhysicsColliders);
                                                          });
                 if (!ok)
                 {
                     errorOut = "failed to parse SECTION_DETAIL_PHYSICS";
                     return false;
                 }
+                out.hasLegacyPhysics = true;
+            }
+            else if (staged.header.type == util::SECTION_PHYSICS_COLLIDERS)
+            {
+                if (out.hasPhysicsColliders ||
+                    !readPhysicsCollidersSectionV11(tmp, staged.header.sectionVersion, out.physicsColliders))
+                {
+                    errorOut = "failed to parse SECTION_PHYSICS_COLLIDERS";
+                    return false;
+                }
+                out.hasPhysicsColliders = true;
             }
             else if (staged.header.type == util::SECTION_RENDER_BOUNDS)
             {
@@ -1827,6 +1981,18 @@ namespace
                 return false;
             }
         }
+        if (out.hasLegacyPhysics && !out.hasRenderBounds)
+        {
+            VEC3 legacyMin, legacyMax;
+            if (out.legacyPhysicsColliders.getBoundsMinMax(legacyMin, legacyMax))
+            {
+                out.renderBoundsMin = legacyMin;
+                out.renderBoundsMax = legacyMax;
+                out.hasRenderBounds = true;
+            }
+        }
+        if (!out.hasPhysicsColliders)
+            out.physicsColliders = std::move(out.legacyPhysicsColliders);
         if (!readFacialSections(sections, out.facialAsset, errorOut)) return false;
         if (out.facialAsset.meshId)
         {
@@ -2086,9 +2252,9 @@ namespace mbm
     {
         for (int j = 0; j < totalBounding; j++)
         {
-            auto triangle = new TRIANGLE();
-            this->impl->infoPhysics.lsTriangle.push_back(triangle);
-            if (!util::readTriangleV8(fp, *triangle))
+            TRIANGLE triangle;
+            if (!util::readTriangleV8(fp, triangle) ||
+                !this->impl->legacyPhysicsColliders.addTriangle(triangle))
                 return log_util::onFailed(nullptr,__FILE__, __LINE__, "failed to read bounding box [%s]", fileNamePath);
         }
         return true;
@@ -2456,14 +2622,22 @@ namespace mbm
     }
 
 
-    INFO_PHYSICS & MESH_MBM_DEBUG::getPhysicsInfo() noexcept
+    const PHYSICS_COLLIDERS & MESH_MBM_DEBUG::getPhysicsColliders() const noexcept
     {
-        return impl->infoPhysics;
+        return impl->physicsColliders;
     }
 
-    const INFO_PHYSICS & MESH_MBM_DEBUG::getPhysicsInfo() const noexcept
+    bool MESH_MBM_DEBUG::setPhysicsColliders(const PHYSICS_COLLIDERS &colliders)
     {
-        return impl->infoPhysics;
+        impl->physicsColliders = colliders;
+        impl->hasPhysicsColliders = true;
+        return true;
+    }
+
+    void MESH_MBM_DEBUG::clearPhysicsColliders() noexcept
+    {
+        impl->physicsColliders.clear();
+        impl->hasPhysicsColliders = true;
     }
 
     bool MESH_MBM_DEBUG::getPhysicsRig(util::PHYSICS_RIG_V11 &out) const
@@ -4999,14 +5173,6 @@ namespace mbm
 
         std::vector<std::string> ls_paths = this->getKnowPathsToExtraHeader();
 
-        int totalBounding = static_cast<int>(this->impl->infoPhysics.lsCube.size())
-                           + static_cast<int>(this->impl->infoPhysics.lsSphere.size())
-                           + static_cast<int>(this->impl->infoPhysics.lsCubeComplex.size())
-                           + static_cast<int>(this->impl->infoPhysics.lsConvexPolyhedron.size())
-                           + static_cast<int>(this->impl->infoPhysics.lsTriangle.size());
-        if (totalBounding == 0)
-            this->fillAtLeastOneBound();
-
         VEC3 renderBoundsMin = impl->renderBoundsMin;
         VEC3 renderBoundsMax = impl->renderBoundsMax;
         bool hasRenderBounds = preserveRenderBounds && impl->hasRenderBounds;
@@ -5082,7 +5248,7 @@ namespace mbm
         fileHeader.backBufferHeight = impl->backBufferHeight;
         fileHeader.sectionCount     = static_cast<uint32_t>(preparedFrames.size())
                                      + (impl->normalMapMaterials.empty() ? 0u : 1u)
-                                     + 1u /*material*/ + 1u /*physics*/ + (ls_paths.empty() ? 0u : 1u)
+                                     + 1u /*material*/ + (ls_paths.empty() ? 0u : 1u)
                                      + (hasCanonicalSkeleton ? 1u : 0u)
                                      + (hasCanonicalWeights ? 1u : 0u)
                                      + (hasCanonicalWeightProfiles ? 1u : 0u)
@@ -5099,7 +5265,8 @@ namespace mbm
                                      + ((impl->typeMe == util::TYPE_MESH_PARTICLE) ? 1u : 0u)
                                      + ((impl->typeMe == util::TYPE_MESH_FONT) ? 1u : 0u)
                                      + ((impl->typeMe == util::TYPE_MESH_TILE_MAP) ? 1u : 0u)
-                                     + (impl->hasPhysicsRig ? 1u : 0u);
+                                     + (impl->hasPhysicsRig ? 1u : 0u)
+                                     + ((impl->hasPhysicsColliders || impl->physicsColliders.getTotal() > 0) ? 1u : 0u);
         if (!util::writeFileHeaderV11(file, fileHeader))
             return log_util::onFailed(file,__FILE__, __LINE__, "failed to write v11 file header [%s]", fileOut);
 
@@ -5179,83 +5346,18 @@ namespace mbm
                 return log_util::onFailed(file,__FILE__, __LINE__, "failed to write SECTION_EXTRA_PATHS [%s]", fileOut);
         }
 
-        // SECTION_DETAIL_PHYSICS - keeps v8's field layout verbatim, just moved into the TLV envelope ------
+        if (impl->hasPhysicsColliders || impl->physicsColliders.getTotal() > 0)
         {
             util::SECTION_HEADER_V11 sectionHeader;
-            sectionHeader.type = util::SECTION_DETAIL_PHYSICS;
+            sectionHeader.type = util::SECTION_PHYSICS_COLLIDERS;
             sectionHeader.sectionVersion = 1;
             const bool ok = util::writeSectionV11Streamed(file, sectionHeader, [this](FILE *fp)
             {
-                const int totalBoundingLocal = static_cast<int>(this->impl->infoPhysics.lsCube.size())
-                                              + static_cast<int>(this->impl->infoPhysics.lsSphere.size())
-                                              + static_cast<int>(this->impl->infoPhysics.lsCubeComplex.size())
-                                              + static_cast<int>(this->impl->infoPhysics.lsConvexPolyhedron.size())
-                                              + static_cast<int>(this->impl->infoPhysics.lsTriangle.size());
-                util::DETAIL_MESH detailHeader;
-                detailHeader.totalBounding = totalBoundingLocal;
-                detailHeader.type          = 'P';
-                if (!util::writeDetailMeshV8(fp, detailHeader))
-                    return false;
-
-                if (!this->impl->infoPhysics.lsCube.empty())
-                {
-                    util::DETAIL_MESH detail;
-                    detail.totalBounding = static_cast<int>(this->impl->infoPhysics.lsCube.size());
-                    detail.type          = 1;
-                    if (!util::writeDetailMeshV8(fp, detail))
-                        return false;
-                    for (auto *cube : this->impl->infoPhysics.lsCube)
-                        if (!util::writeCubeV8(fp, *cube))
-                            return false;
-                }
-                if (!this->impl->infoPhysics.lsSphere.empty())
-                {
-                    util::DETAIL_MESH detail;
-                    detail.totalBounding = static_cast<int>(this->impl->infoPhysics.lsSphere.size());
-                    detail.type          = 2;
-                    if (!util::writeDetailMeshV8(fp, detail))
-                        return false;
-                    for (auto *sphere : this->impl->infoPhysics.lsSphere)
-                        if (!util::writeSphereV8(fp, *sphere))
-                            return false;
-                }
-                if (!this->impl->infoPhysics.lsCubeComplex.empty())
-                {
-                    util::DETAIL_MESH detail;
-                    detail.totalBounding = static_cast<int>(this->impl->infoPhysics.lsCubeComplex.size());
-                    detail.type          = 3;
-                    if (!util::writeDetailMeshV8(fp, detail))
-                        return false;
-                    for (auto *complex : this->impl->infoPhysics.lsCubeComplex)
-                        if (!util::writeCubeComplexV8(fp, *complex))
-                            return false;
-                }
-                if (!this->impl->infoPhysics.lsConvexPolyhedron.empty())
-                {
-                    util::DETAIL_MESH detail;
-                    detail.totalBounding = static_cast<int>(this->impl->infoPhysics.lsConvexPolyhedron.size());
-                    detail.type = MBM_DETAIL_TYPE_CONVEX_POLYHEDRON;
-                    if (!util::writeDetailMeshV8(fp, detail))
-                        return false;
-                    for (auto *polyhedron : this->impl->infoPhysics.lsConvexPolyhedron)
-                        if (!util::writeConvexPolyhedronV8(fp, *polyhedron))
-                            return false;
-                }
-                if (!this->impl->infoPhysics.lsTriangle.empty())
-                {
-                    util::DETAIL_MESH detail;
-                    detail.totalBounding = static_cast<int>(this->impl->infoPhysics.lsTriangle.size());
-                    detail.type          = 4;
-                    if (!util::writeDetailMeshV8(fp, detail))
-                        return false;
-                    for (auto *triangle : this->impl->infoPhysics.lsTriangle)
-                        if (!util::writeTriangleV8(fp, *triangle))
-                            return false;
-                }
-                return true;
+                return writePhysicsCollidersSectionV11(fp, this->impl->physicsColliders);
             });
             if (!ok)
-                return log_util::onFailed(file,__FILE__, __LINE__, "failed to write SECTION_DETAIL_PHYSICS [%s]", fileOut);
+                return log_util::onFailed(file, __FILE__, __LINE__,
+                                          "failed to write SECTION_PHYSICS_COLLIDERS [%s]", fileOut);
         }
 
         // Canonical skeletal sections are emitted only from canonical data already loaded/imported.
@@ -6226,13 +6328,24 @@ namespace mbm
             else if (sectionHeader.type == util::SECTION_DETAIL_PHYSICS)
             {
                 util::MEM_CURSOR_V11 tmp = stage_payload_as_cursor(payload);
-                const bool ok = read_detail_mesh_section(tmp, fileNamePath, this->impl->infoPhysics,
+                const bool ok = !impl->hasLegacyPhysics &&
+                                read_detail_mesh_section(tmp, fileNamePath, this->impl->legacyPhysicsColliders,
                                                          [this](util::MEM_CURSOR_V11 &f, const char *n, const int tb)
                                                          {
                                                              return this->readDebugTriangleDetailCompat(f, n, tb);
                                                          });
                 if (!ok)
                     return log_util::onFailed(fp, __FILE__, __LINE__, "failed to parse SECTION_DETAIL_PHYSICS [%s]", fileNamePath);
+                impl->hasLegacyPhysics = true;
+            }
+            else if (sectionHeader.type == util::SECTION_PHYSICS_COLLIDERS)
+            {
+                util::MEM_CURSOR_V11 tmp = stage_payload_as_cursor(payload);
+                if (impl->hasPhysicsColliders ||
+                    !readPhysicsCollidersSectionV11(tmp, sectionHeader.sectionVersion, impl->physicsColliders))
+                    return log_util::onFailed(fp, __FILE__, __LINE__,
+                                              "failed to parse SECTION_PHYSICS_COLLIDERS [%s]", fileNamePath);
+                impl->hasPhysicsColliders = true;
             }
             else if (sectionHeader.type == util::SECTION_RENDER_BOUNDS)
             {
@@ -6399,6 +6512,22 @@ namespace mbm
                                           "loadV11 does not support section type %u [%s]",
                                           sectionHeader.type, fileNamePath);
             }
+        }
+
+        if (impl->hasLegacyPhysics && !impl->hasRenderBounds)
+        {
+            VEC3 legacyMin, legacyMax;
+            if (impl->legacyPhysicsColliders.getBoundsMinMax(legacyMin, legacyMax))
+            {
+                impl->renderBoundsMin = legacyMin;
+                impl->renderBoundsMax = legacyMax;
+                impl->hasRenderBounds = true;
+            }
+        }
+        if (!impl->hasPhysicsColliders)
+        {
+            impl->physicsColliders = std::move(impl->legacyPhysicsColliders);
+            impl->hasPhysicsColliders = impl->hasLegacyPhysics;
         }
 
         std::string facialError;
@@ -7036,35 +7165,9 @@ namespace mbm
                 }
             }
         }
-        for (const CUBE *cube : impl->infoPhysics.lsCube)
-        {
-            if (!validProduct(cube->halfDim.x) || !validProduct(cube->halfDim.y) ||
-                !validProduct(cube->halfDim.z) || !validProduct(cube->absCenter.x) ||
-                !validProduct(cube->absCenter.y) || !validProduct(cube->absCenter.z))
-                return fail("scaled cube bounds would not be finite");
-        }
-        for (const SPHERE *sphere : impl->infoPhysics.lsSphere)
-        {
-            if (!validProduct(sphere->ray) || !validProduct(sphere->absCenter[0]) ||
-                !validProduct(sphere->absCenter[1]) || !validProduct(sphere->absCenter[2]))
-                return fail("scaled sphere bounds would not be finite");
-        }
-        for (const CONVEX_POLYHEDRON_8 *cube : impl->infoPhysics.lsCubeComplex)
-            for (const _VEC3_POINT &point : cube->p)
-                if (!validProduct(point.x) || !validProduct(point.y) || !validProduct(point.z))
-                    return fail("scaled complex-cube bounds would not be finite");
-        for (const CONVEX_POLYHEDRON *polyhedron : impl->infoPhysics.lsConvexPolyhedron)
-            for (const VEC3 &point : polyhedron->points)
-                if (!validProduct(point.x) || !validProduct(point.y) || !validProduct(point.z))
-                    return fail("scaled convex polyhedron bounds would not be finite");
-        for (const TRIANGLE *triangle : impl->infoPhysics.lsTriangle)
-        {
-            for (const VEC3 &point : triangle->point)
-                if (!validProduct(point.x) || !validProduct(point.y) || !validProduct(point.z))
-                    return fail("scaled triangle bounds would not be finite");
-            if (!validProduct(triangle->position.x) || !validProduct(triangle->position.y))
-                return fail("scaled triangle position would not be finite");
-        }
+        PHYSICS_COLLIDERS scaledPhysicsColliders = impl->physicsColliders;
+        if (!scaledPhysicsColliders.scale(scale))
+            return fail("scaled physics collider would not be finite");
 
         if (hasFacialAsset)
         {
@@ -7074,34 +7177,7 @@ namespace mbm
         }
         else
             scaleFrame(-1, -1, scale, scale, scale);
-        for (CUBE *cube : impl->infoPhysics.lsCube)
-        {
-            cube->halfDim.x *= scale; cube->halfDim.y *= scale; cube->halfDim.z *= scale;
-            cube->absCenter.x *= scale; cube->absCenter.y *= scale; cube->absCenter.z *= scale;
-        }
-        for (SPHERE *sphere : impl->infoPhysics.lsSphere)
-        {
-            sphere->ray *= scale;
-            sphere->absCenter[0] *= scale; sphere->absCenter[1] *= scale; sphere->absCenter[2] *= scale;
-        }
-        for (CONVEX_POLYHEDRON_8 *cube : impl->infoPhysics.lsCubeComplex)
-            for (_VEC3_POINT &point : cube->p)
-            {
-                point.x *= scale; point.y *= scale; point.z *= scale;
-            }
-        for (CONVEX_POLYHEDRON *polyhedron : impl->infoPhysics.lsConvexPolyhedron)
-            for (VEC3 &point : polyhedron->points)
-            {
-                point.x *= scale; point.y *= scale; point.z *= scale;
-            }
-        for (TRIANGLE *triangle : impl->infoPhysics.lsTriangle)
-        {
-            for (VEC3 &point : triangle->point)
-            {
-                point.x *= scale; point.y *= scale; point.z *= scale;
-            }
-            triangle->position.x *= scale; triangle->position.y *= scale;
-        }
+        impl->physicsColliders = std::move(scaledPhysicsColliders);
         if (hasSkeletalAsset)
         {
             impl->canonicalSkeleton = std::move(scaledSkeleton);
@@ -11594,15 +11670,6 @@ namespace mbm
         impl->extraInfo           = nullptr;
     }
 
-    void MESH_MBM_DEBUG::fixDefaultBoud()
-    {
-        if (this->impl->infoPhysics.lsCube.size() == 0)
-        {
-            this->fillAtLeastOneBound();
-            impl->headerMesh.deprecated_typePhysics = 1;
-        }
-    }
-
     void MESH_MBM_DEBUG::release()
     {
         deleteExtraInfo();
@@ -11631,7 +11698,10 @@ namespace mbm
         this->impl->headerMesh.material      = m;
         this->impl->headerMesh.hasNorText[0] = HAS_NOR_NO;
         this->impl->headerMesh.hasNorText[1] = HAS_TEX_EACH_FRAME;
-        this->impl->infoPhysics.release();
+        this->impl->physicsColliders.clear();
+        this->impl->legacyPhysicsColliders.clear();
+        this->impl->hasPhysicsColliders = false;
+        this->impl->hasLegacyPhysics = false;
         impl->renderBoundsMin = VEC3(0, 0, 0);
         impl->renderBoundsMax = VEC3(0, 0, 0);
         impl->hasRenderBounds = false;
@@ -11649,48 +11719,6 @@ namespace mbm
         impl->facialAsset = {};
         impl->normalMapFrames.clear();
         impl->normalMapMaterials.clear();
-    }
-
-    void MESH_MBM_DEBUG::fillAtLeastOneBound()
-    {
-        impl->headerMesh.deprecated_typePhysics = 1;
-        auto base                       = new CUBE();
-        this->impl->infoPhysics.release();
-        this->impl->infoPhysics.lsCube.push_back(base);
-        VEC3 vMax(-FLT_MAX, -FLT_MAX, -FLT_MAX);
-        VEC3 vMin(FLT_MAX, FLT_MAX, FLT_MAX);
-        for (int currentFrame = 0; currentFrame < impl->headerMesh.totalFrames; ++currentFrame)
-        {
-            util::BUFFER_MESH_DEBUG *currentFrameBuffer = this->impl->buffer[std::vector<util::BUFFER_MESH_DEBUG *>::size_type(currentFrame)];
-            auto *                   pPosition          = reinterpret_cast<VEC3 *>(currentFrameBuffer->position);
-            for (auto pSubset : currentFrameBuffer->subset)
-            {
-                const int           t       = pSubset->vertexCount + pSubset->vertexStart;
-                for (int i = pSubset->vertexStart; i < t; ++i)
-                {
-                    VEC3 *p = &pPosition[i];
-                    if (p->x < vMin.x)
-                        vMin.x = p->x;
-                    if (p->y < vMin.y)
-                        vMin.y = p->y;
-                    if (p->z < vMin.z)
-                        vMin.z = p->z;
-
-                    if (p->x > vMax.x)
-                        vMax.x = p->x;
-                    if (p->y > vMax.y)
-                        vMax.y = p->y;
-                    if (p->z > vMax.z)
-                        vMax.z = p->z;
-                }
-            }
-        }
-        base->halfDim.x   = (vMax.x - vMin.x) * 0.5f;
-        base->halfDim.y   = (vMax.y - vMin.y) * 0.5f;
-        base->halfDim.z   = (vMax.z - vMin.z) * 0.5f;
-        base->absCenter.x = vMin.x + (base->halfDim.x);
-        base->absCenter.y = vMin.y + (base->halfDim.y);
-        base->absCenter.z = vMin.z + (base->halfDim.z);
     }
 
     std::vector<std::string> MESH_MBM_DEBUG::getKnowPathsToExtraHeader()
@@ -11822,14 +11850,9 @@ namespace mbm
         return impl->fileName.c_str();
     }
 
-    INFO_PHYSICS & MESH_MBM::getPhysicsInfo() noexcept
+    const PHYSICS_COLLIDERS & MESH_MBM::getPhysicsColliders() const noexcept
     {
-        return this->impl->infoPhysics;
-    }
-
-    const INFO_PHYSICS & MESH_MBM::getPhysicsInfo() const noexcept
-    {
-        return this->impl->infoPhysics;
+        return this->impl->physicsColliders;
     }
 
     const util::PHYSICS_RIG_V11 * MESH_MBM::getPhysicsRig() const noexcept
@@ -11844,46 +11867,6 @@ namespace mbm
         localMin = this->impl->renderBoundsMin;
         localMax = this->impl->renderBoundsMax;
         return true;
-    }
-
-    void MESH_MBM::resetPhysicsInfo()
-    {
-        this->impl->infoPhysics.release();
-    }
-
-    void MESH_MBM::appendPhysicsCube(CUBE *cube) noexcept
-    {
-        if (cube)
-            this->impl->infoPhysics.lsCube.push_back(cube);
-    }
-
-    void MESH_MBM::appendPhysicsSphere(SPHERE *sphere) noexcept
-    {
-        if (sphere)
-            this->impl->infoPhysics.lsSphere.push_back(sphere);
-    }
-
-    void MESH_MBM::appendPhysicsConvexPolyhedron8(CONVEX_POLYHEDRON_8 *polyhedron) noexcept
-    {
-        if (polyhedron)
-            this->impl->infoPhysics.lsCubeComplex.push_back(polyhedron);
-    }
-
-    void MESH_MBM::appendPhysicsConvexPolyhedron(CONVEX_POLYHEDRON *polyhedron) noexcept
-    {
-        if (polyhedron)
-            this->impl->infoPhysics.lsConvexPolyhedron.push_back(polyhedron);
-    }
-
-    void MESH_MBM::appendPhysicsCubeComplex(CUBE_COMPLEX *cubeComplex) noexcept
-    {
-        this->appendPhysicsConvexPolyhedron8(cubeComplex);
-    }
-
-    void MESH_MBM::appendPhysicsTriangle(TRIANGLE *triangle) noexcept
-    {
-        if (triangle)
-            this->impl->infoPhysics.lsTriangle.push_back(triangle);
     }
 
     util::INFO_ANIMATION & MESH_MBM::getAnimationInfo() noexcept
@@ -11990,7 +11973,8 @@ namespace mbm
         if (impl->buffer)
             delete[] impl->buffer;
         impl->buffer = nullptr;
-        this->impl->infoPhysics.release();
+        this->impl->physicsColliders.clear();
+        this->impl->hasPhysicsColliders = false;
         this->impl->renderBoundsMin = VEC3(0, 0, 0);
         this->impl->renderBoundsMax = VEC3(0, 0, 0);
         this->impl->hasRenderBounds = false;
@@ -14623,7 +14607,8 @@ namespace mbm
                     }
                 }
             }
-            state.bounds.lsCube[0]->halfDim = extent;
+            state.bounds.halfDim = extent;
+            state.bounds.absCenter = VEC3(0, 0, 0);
         }
         state.hadSkin = skin;
         state.skinningMethod = method;
@@ -15169,8 +15154,10 @@ namespace mbm
         // A preview is deliberately static. The authoring MeshDebug asset remains the source of
         // truth for skeletal, articulated, facial and frame-animation payloads. MESH::render()
         // still requires one runtime animation to select the mesh buffer, so keep a synthetic
-        // paused animation that points at the only frame in this preview.
-        intermediate.infoPhysics.release();
+        // paused animation that points at the only frame in this preview. Its visual bounds are
+        // calculated from the selected geometry; preview loading must not invent a collider.
+        intermediate.physicsColliders.clear();
+        intermediate.hasPhysicsColliders = false;
         VEC3 minimum(FLT_MAX, FLT_MAX, FLT_MAX);
         VEC3 maximum(-FLT_MAX, -FLT_MAX, -FLT_MAX);
         for (uint32_t vertex = 0; vertex < intermediate.frames[0].vertexCount; ++vertex)
@@ -15183,14 +15170,9 @@ namespace mbm
             maximum.y = std::max(maximum.y, position.y);
             maximum.z = std::max(maximum.z, position.z);
         }
-        auto *previewBounds = new CUBE();
-        previewBounds->halfDim = VEC3((maximum.x - minimum.x) * 0.5f,
-                                      (maximum.y - minimum.y) * 0.5f,
-                                      (maximum.z - minimum.z) * 0.5f);
-        previewBounds->absCenter = VEC3(minimum.x + previewBounds->halfDim.x,
-                                        minimum.y + previewBounds->halfDim.y,
-                                        minimum.z + previewBounds->halfDim.z);
-        intermediate.infoPhysics.lsCube.push_back(previewBounds);
+        intermediate.renderBoundsMin = minimum;
+        intermediate.renderBoundsMax = maximum;
+        intermediate.hasRenderBounds = true;
         intermediate.infoAnimation.release();
         auto *previewAnimation = new util::INFO_ANIMATION::INFO_HEADER_ANIM();
         previewAnimation->headerAnim = new util::HEADER_ANIMATION();
@@ -15384,8 +15366,8 @@ namespace mbm
     bool MESH_MBM::finishLoadFromIntermediate(MESH_LOAD_INTERMEDIATE_V11 &in, const char *fileNamePath)
     {
         this->release();
-        // Render bounds are authored by the editor and persisted in v11. Runtime loading only
-        // consumes them; legacy files intentionally leave this flag false for INFO_PHYSICS fallback.
+        // Render bounds are authored by the editor and persisted in v11. Legacy section-20 bounds
+        // have already been materialized here by the reader when no explicit render bounds exist.
         impl->renderBoundsMin = in.renderBoundsMin;
         impl->renderBoundsMax = in.renderBoundsMax;
         impl->hasRenderBounds = in.hasRenderBounds;
@@ -15397,11 +15379,8 @@ namespace mbm
         impl->positionOffset_deprecated = in.positionOffset_deprecated;
         impl->angleDefault_deprecated   = in.angleDefault_deprecated;
         impl->info_mode      = in.info_mode;
-        impl->infoPhysics.lsCube        = std::move(in.infoPhysics.lsCube);
-        impl->infoPhysics.lsCubeComplex = std::move(in.infoPhysics.lsCubeComplex);
-        impl->infoPhysics.lsConvexPolyhedron = std::move(in.infoPhysics.lsConvexPolyhedron);
-        impl->infoPhysics.lsSphere      = std::move(in.infoPhysics.lsSphere);
-        impl->infoPhysics.lsTriangle    = std::move(in.infoPhysics.lsTriangle);
+        impl->physicsColliders = std::move(in.physicsColliders);
+        impl->hasPhysicsColliders = in.hasPhysicsColliders;
         impl->infoAnimation.lsHeaderAnim = std::move(in.infoAnimation.lsHeaderAnim);
         impl->autoplayAnimation = std::move(in.autoplayAnimation);
         impl->articulatedParts = std::move(in.articulatedParts);
@@ -16270,42 +16249,8 @@ namespace mbm
         impl->hasRenderBounds = meshMemory->getRenderBounds(impl->renderBoundsMin,
                                                             impl->renderBoundsMax);
         // step 2: --------------------------------------------------------------------------------------------------
-        const INFO_PHYSICS &meshPhysics = meshMemory->getPhysicsInfo();
-        for (auto pCube : meshPhysics.lsCube)
-        {
-            auto cube = new CUBE(pCube->halfDim, pCube->absCenter);
-            this->impl->infoPhysics.lsCube.push_back(cube);
-        }
-        for (auto pBase : meshPhysics.lsSphere)
-        {
-            auto base = new SPHERE();
-            base->absCenter[0] = pBase->absCenter[0];
-            base->absCenter[1] = pBase->absCenter[1];
-            base->absCenter[2] = pBase->absCenter[2];
-            base->ray = pBase->ray;
-            this->impl->infoPhysics.lsSphere.push_back(base);
-        }
-        for (auto pComplex : meshPhysics.lsCubeComplex)
-        {
-            auto complex = new CONVEX_POLYHEDRON_8();
-            for (int k = 0; k < 8; k++)
-                complex->p[k] = pComplex->p[k];
-            this->impl->infoPhysics.lsCubeComplex.push_back(complex);
-        }
-        for (auto pPolyhedron : meshPhysics.lsConvexPolyhedron)
-        {
-            auto polyhedron = new CONVEX_POLYHEDRON();
-            polyhedron->points = pPolyhedron->points;
-            this->impl->infoPhysics.lsConvexPolyhedron.push_back(polyhedron);
-        }
-        for (auto pTriangle : meshPhysics.lsTriangle)
-        {
-            auto triangle = new TRIANGLE();
-            triangle->point[0] = pTriangle->point[0];
-            triangle->point[1] = pTriangle->point[1];
-            triangle->point[2] = pTriangle->point[2];
-            this->impl->infoPhysics.lsTriangle.push_back(triangle);
-        }
+        this->impl->physicsColliders = meshMemory->getPhysicsColliders();
+        this->impl->hasPhysicsColliders = meshMemory->impl->hasPhysicsColliders;
         if (meshMemory->getInfoFont() != nullptr)
         {
             const INFO_BOUND_FONT* pMemoryInfoFont = meshMemory->getInfoFont();

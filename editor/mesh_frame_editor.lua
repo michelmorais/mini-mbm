@@ -1708,7 +1708,7 @@ local function reloadPrimitiveOnlyProject()
     applyProjectMaterial(asset)
     local boundaryState = BinaryImport.Boundaries.ensureState(State.project)
     if #boundaryState.shapes > 0 then
-        dpCall(function() asset:setPhysics(BinaryImport.Boundaries.copyShapes(boundaryState.shapes)) end)
+        dpCall(function() asset:setPhysicsColliders(BinaryImport.Boundaries.copyShapes(boundaryState.shapes)) end)
     end
     local loaded, loadError = installPreview('', '', asset, nil, false)
     if not loaded then
@@ -1884,7 +1884,7 @@ local function loadSource(path, resetSelection, resetOperations, fitCamera)
     end
     local boundariesChanged = not BinaryImport.Boundaries.equal(boundaryState.shapes, sourceBoundaries)
     if #boundaryState.shapes > 0 then
-        dpCall(function() asset:setPhysics(BinaryImport.Boundaries.copyShapes(boundaryState.shapes)) end)
+        dpCall(function() asset:setPhysicsColliders(BinaryImport.Boundaries.copyShapes(boundaryState.shapes)) end)
     end
     if resetOperations and sourceMaterialOk and sourceMaterial then
         State.project.material = Material.copy(sourceMaterial)
@@ -2992,7 +2992,7 @@ local function buildPrimitiveOnlyBinary()
         if normalState().mode ~= 'remove' then working:addNormals() end
         working:enableUv(true, false)
         local boundaryShapes = BinaryImport.Boundaries.combined(BinaryImport.Boundaries.ensureState(State.project))
-        if #boundaryShapes > 0 then working:setPhysics(boundaryShapes) end
+        if #boundaryShapes > 0 then working:setPhysicsColliders(boundaryShapes) end
 
         local lastFrame = 0
         for _, instance in ipairs(State.project.instances or {}) do
@@ -3288,7 +3288,7 @@ local function updateBinary()
         local merged, mergeError = applyPendingSubsetMerges(working)
         if not merged then return false, mergeError or L('mfe_merge_binary_failed') end
         local boundaryShapes = BinaryImport.Boundaries.combined(BinaryImport.Boundaries.ensureState(State.project))
-        if #boundaryShapes > 0 then working:setPhysics(boundaryShapes) end
+        if #boundaryShapes > 0 then working:setPhysicsColliders(boundaryShapes) end
         return RenderBoundsSave.save(working, outputPath, {
             compress = true,
             calculateRenderBounds = State.calculateRenderBoundsOnSave,

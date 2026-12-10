@@ -121,7 +121,7 @@ function M.build(project)
     for _,clip in ipairs(project.clips) do
         if clip.frame then d:addAnim(clip.name,clip.frame,clip.frame,1,mbm.PAUSED) end
     end
-    if project.physics and #project.physics>0 then d:setPhysics(project.physics) end
+    if project.physics and #project.physics>0 then d:setPhysicsColliders(project.physics) end
     for fi in ipairs(project.frames) do d:addAnim('__frame_'..fi,fi,fi,1,mbm.PAUSED) end
     for fi,frame in ipairs(project.frames) do
         for si,p in ipairs(frame.parts) do
@@ -171,7 +171,7 @@ function M.import(path)
     local info=meshDebug:getInfo(path)
     project.frameAnimations={}
     for i=1,(info and info.animation or 0) do project.frameAnimations[i]={d:getAnim(i)} end
-    project.physics=d:getPhysics()
+    project.physics=d:getPhysicsColliders()
     local images={}
     local mode=d:getModeDraw()
     assert(mode=='TRIANGLES' or mode=='TRIANGLE_STRIP' or mode=='TRIANGLE_FAN','unsupported_sprite_primitive')

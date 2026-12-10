@@ -843,7 +843,7 @@ function onSaveSprite(fileName)
         table.insert(tPhysics,tPhysicsOptions.tLinesPhysics[i].tPhysic)
     end
     if #tPhysics > 0 then
-        tMesh:setPhysics(tPhysics)
+        tMesh:setPhysicsColliders(tPhysics)
     end
 
     local calcNormal,calcUv = false,false --Instruct to do not calculate normal and UV
@@ -4138,7 +4138,7 @@ function addPhysics(tShape)
             newPhysicsLine(tLines,tPhysic)
         end
     else
-        local tInfoPhysics  = tShape:getPhysics()
+        local tInfoPhysics  = tShape:getPhysicsColliders()
         for i=1, #tInfoPhysics do
             if tInfoPhysics[i].type == 'cube' then
                 local tPhysic = tInfoPhysics[i]
@@ -4297,7 +4297,7 @@ function showEditPhysics()
                 local tInfoPhysicsInner = {}
                 table.insert(tInfoPhysics,tInfoPhysicsInner)
                 tFakeShape.tInfoPhysics = tInfoPhysics
-                tFakeShape.getPhysics = function (self)
+                tFakeShape.getPhysicsColliders = function (self)
                     return self.tInfoPhysics
                 end
                 tInfoPhysicsInner.x      = 0

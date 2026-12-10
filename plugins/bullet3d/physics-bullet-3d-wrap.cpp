@@ -30,26 +30,12 @@
 #include <core_mbm/scene.h>
 #include <core_mbm/device.h>
 #include <core_mbm/primitives.h>
+#include <memory>
+#include <vector>
 
 namespace mbm
 {
 
-    static btCollisionShape *createConvexPolyhedronShape(const CONVEX_POLYHEDRON *polyhedron,
-                                                         const float scale)
-    {
-        if (polyhedron == nullptr || polyhedron->points.size() < 4)
-            return nullptr;
-        std::vector<float> points;
-        points.reserve(polyhedron->points.size() * 3);
-        for (const VEC3 &point : polyhedron->points)
-        {
-            points.push_back(point.x * scale);
-            points.push_back(point.y * scale);
-            points.push_back(point.z * scale);
-        }
-        return new btConvexHullShape(points.data(), static_cast<int>(polyhedron->points.size()), sizeof(float) * 3);
-    }
-    
     INFO_CONSTRAINT_3D::INFO_CONSTRAINT_3D(SHAPE_INFO_3D*   info_a,SHAPE_INFO_3D*   info_b/*,b2Joint* _joint*/)
     {
         this->infoA =   info_a;
@@ -531,327 +517,159 @@ namespace mbm
         }
     }
     
-    btRigidBody * PHYSICS_BULLET::completeBody( RENDERIZABLE* controller,
+    btRigidBody *PHYSICS_BULLET::completeBody(RENDERIZABLE *controller,
                                     const float mass,
                                     const float friction,
                                     const float reduceX,
                                     const float reduceY,
                                     const float reduceZ,
-                                    const bool  isKinematic,
-                                    const bool  isCharacter)
+                                    const bool isKinematic,
+                                    const bool isCharacter)
     {
-        //const float scalePerc = 1.0f;
-        //this->scale = 1.0f;
-        bool isStaticBody = (mass == 0.0f); //-V550
-        const mbm::INFO_PHYSICS* infoPhysics = controller->getInfoPhysics();
-        SHAPE_INFO_3D* infoBullet = nullptr;
-        if(infoPhysics)
-        {
-            const VEC3 &controllerScale = controller->getScale();
-            infoBullet = new SHAPE_INFO_3D(controller,isStaticBody,&this->scale);
-            if(infoPhysics->lsCube.size())
-            {
-                if(infoPhysics->lsCube.size() > 1 )
-                {
-                    infoBullet->compound = new btCompoundShape();
-                    const unsigned int sCube = infoPhysics->lsCube.size();
-                    for(unsigned int i=0; i< sCube; ++i)
-                    {
-                        btCollisionShape* groundShape = nullptr;
-                        CUBE* cube =  infoPhysics->lsCube[i];
-                        const VEC3 halfSizeCube(    cube->halfDim.x * controllerScale.x * this->scale * reduceX,
-                                                    cube->halfDim.y * controllerScale.y * this->scale * reduceY,
-                                                    cube->halfDim.z * controllerScale.z * this->scale * reduceZ);
-                        if(cube->absCenter.x != 0.0f || cube->absCenter.y != 0.0f || cube->absCenter.z != 0.0f) //-V550
-                        {
-                            const VEC3 pa(      (cube->absCenter.x * this->scale)  - halfSizeCube.x,
-                                                (cube->absCenter.y * this->scale)  - halfSizeCube.y,
-                                                (cube->absCenter.z * this->scale)  - halfSizeCube.z);
-                            const VEC3 pb(      (cube->absCenter.x * this->scale)  - halfSizeCube.x,
-                                                (cube->absCenter.y * this->scale)  + halfSizeCube.y,
-                                                (cube->absCenter.z * this->scale)  - halfSizeCube.z);
-                            const VEC3 pc(      (cube->absCenter.x * this->scale)  + halfSizeCube.x,
-                                                (cube->absCenter.y * this->scale)  + halfSizeCube.y,
-                                                (cube->absCenter.z * this->scale)  - halfSizeCube.z);
-                            const VEC3 pd(      (cube->absCenter.x * this->scale)  + halfSizeCube.x,
-                                                (cube->absCenter.y * this->scale)  - halfSizeCube.y,
-                                                (cube->absCenter.z * this->scale)  - halfSizeCube.z);
-                            const VEC3 pe(      (cube->absCenter.x * this->scale)  - halfSizeCube.x,
-                                                (cube->absCenter.y * this->scale)  - halfSizeCube.y,
-                                                (cube->absCenter.z * this->scale)  + halfSizeCube.z);
-                            const VEC3 pf(      (cube->absCenter.x * this->scale)  - halfSizeCube.x,
-                                                (cube->absCenter.y * this->scale)  + halfSizeCube.y,
-                                                (cube->absCenter.z * this->scale)  + halfSizeCube.z);
-                            const VEC3 pg(      (cube->absCenter.x * this->scale)  + halfSizeCube.x,
-                                                (cube->absCenter.y * this->scale)  + halfSizeCube.y,
-                                                (cube->absCenter.z * this->scale)  + halfSizeCube.z);
-                            const VEC3 ph(      (cube->absCenter.x * this->scale)  + halfSizeCube.x,
-                                                (cube->absCenter.y * this->scale)  - halfSizeCube.y,
-                                                (cube->absCenter.z * this->scale)  + halfSizeCube.z);
-                            const VEC3 p[8] = {pa,pb,pc,pd,pe,pf,pg,ph};
-                            auto  btHull = new btConvexHullShape((float*)p,8,sizeof(VEC3));
-                            groundShape = btHull;
-                        }
-                        else
-                        {
-                            const btVector3 btHalfSizeCube(halfSizeCube.x,halfSizeCube.y,halfSizeCube.z);
-                            auto  btBox = new btBoxShape(btHalfSizeCube);
-                            groundShape = btBox;
-                        }
-                        btTransform btTransform;
-                        btTransform.setIdentity();
-                        btTransform.setOrigin(btVector3(0,0,0));
-                        infoBullet->compound->addChildShape(btTransform,groundShape);
-                        infoBullet->lsCollisionShapes.push_back(groundShape);
-                    }
-                    btVector3 localInertia(0,0,0);
-                    if (isStaticBody == false)
-                        infoBullet->compound->calculateLocalInertia(mass,localInertia);
-                    btRigidBody::btRigidBodyConstructionInfo rbInfo(mass,infoBullet, infoBullet->compound,localInertia);
-                    infoBullet->getWorldTransform(rbInfo.m_startWorldTransform);
-                    infoBullet->body = new btRigidBody(rbInfo);
-                    infoBullet->body->setFriction(friction);
-                    this->dynamicsWorld->addRigidBody(infoBullet->body);
-                }
-                else
-                {
-                    CUBE* cube =  infoPhysics->lsCube[0];
-                    btCollisionShape* groundShape = nullptr;
-                    btVector3 localInertia(0,0,0);
-                    const VEC3 halfSizeCube(    cube->halfDim.x * controllerScale.x * this->scale * reduceX,
-                                                cube->halfDim.y * controllerScale.y * this->scale * reduceY,
-                                                cube->halfDim.z * controllerScale.z * this->scale * reduceZ);
-                    if(cube->absCenter.x != 0.0f || cube->absCenter.y != 0.0f || cube->absCenter.z != 0.0f) //-V550
-                    {
-/* 
-                                   f________________g
-                                   /               /|
-                                  /               / |
-                               b /_______________/c |
-                                |   |           |   |
-                                |   |           |   |
-                                |   |   back    |   |
-                                |  e|___________|___|h
-                                |  /            |  /
-                                | /             | /
-                                |/______________|/
-                                a   front       d
+        const bool isStaticBody = mass == 0.0f;
+        const PHYSICS_COLLIDERS *colliders = controller->getPhysicsColliders();
+        if (colliders == nullptr || colliders->getTotal() == 0)
+            return nullptr;
 
-*/
-                            const VEC3 pa(      (cube->absCenter.x * this->scale) - halfSizeCube.x,
-                                                (cube->absCenter.y * this->scale) - halfSizeCube.y,
-                                                (cube->absCenter.z * this->scale) - halfSizeCube.z);
-                            const VEC3 pb(      (cube->absCenter.x * this->scale) - halfSizeCube.x,
-                                                (cube->absCenter.y * this->scale) + halfSizeCube.y,
-                                                (cube->absCenter.z * this->scale) - halfSizeCube.z);
-                            const VEC3 pc(      (cube->absCenter.x * this->scale) + halfSizeCube.x,
-                                                (cube->absCenter.y * this->scale) + halfSizeCube.y,
-                                                (cube->absCenter.z * this->scale) - halfSizeCube.z);
-                            const VEC3 pd(      (cube->absCenter.x * this->scale) + halfSizeCube.x,
-                                                (cube->absCenter.y * this->scale) - halfSizeCube.y,
-                                                (cube->absCenter.z * this->scale) - halfSizeCube.z);
-                            const VEC3 pe(      (cube->absCenter.x * this->scale) - halfSizeCube.x,
-                                                (cube->absCenter.y * this->scale) - halfSizeCube.y,
-                                                (cube->absCenter.z * this->scale) + halfSizeCube.z);
-                            const VEC3 pf(      (cube->absCenter.x * this->scale) - halfSizeCube.x,
-                                                (cube->absCenter.y * this->scale) + halfSizeCube.y,
-                                                (cube->absCenter.z * this->scale) + halfSizeCube.z);
-                            const VEC3 pg(      (cube->absCenter.x * this->scale) + halfSizeCube.x,
-                                                (cube->absCenter.y * this->scale) + halfSizeCube.y,
-                                                (cube->absCenter.z * this->scale) + halfSizeCube.z);
-                            const VEC3 ph(      (cube->absCenter.x * this->scale) + halfSizeCube.x,
-                                                (cube->absCenter.y * this->scale) - halfSizeCube.y,
-                                                (cube->absCenter.z * this->scale) + halfSizeCube.z);
-                        const VEC3 p[8] = {pa,pb,pc,pd,pe,pf,pg,ph};
-                        auto  btHull = new btConvexHullShape((float*)p,8,sizeof(VEC3));
-                        groundShape = btHull;
-                    }
-                    else
-                    {
-                        const btVector3 btHalfSizeCube(halfSizeCube.x,halfSizeCube.y,halfSizeCube.z);
-                        auto  btBox = new btBoxShape(btHalfSizeCube);
-                        groundShape = btBox;
-                    }
-                    if (isStaticBody == false)
-                        groundShape->calculateLocalInertia(mass,localInertia);
-                    btRigidBody::btRigidBodyConstructionInfo rbInfo(mass,infoBullet,groundShape,localInertia);
-                    infoBullet->getWorldTransform(rbInfo.m_startWorldTransform);
-                    infoBullet->body = new btRigidBody(rbInfo);
-                    infoBullet->body->setFriction(friction);
-                    this->dynamicsWorld->addRigidBody(infoBullet->body);
-                    infoBullet->lsCollisionShapes.push_back(groundShape);
-                }
-            }
-            else if(infoPhysics->lsSphere.size())
-            {
-                const unsigned int sSphere = infoPhysics->lsSphere.size();
-                if (sSphere > 1)
-                {
-                    infoBullet->compound = new btCompoundShape();
-                    for (unsigned int i = 0; i < sSphere; ++i)
-                    {
-                        mbm::SPHERE* sphere = infoPhysics->lsSphere[i];
-                        auto  btSphere = new btSphereShape(sphere->ray * this->scale);
-                        btCollisionShape* groundShape = btSphere;
-                        btTransform btTransform;
-                        btTransform.setIdentity();
-                        btTransform.setOrigin(btVector3(sphere->absCenter[0] * this->scale, 
-                                                        sphere->absCenter[1] * this->scale, 
-                                                        sphere->absCenter[2] * this->scale));
-                        infoBullet->compound->addChildShape(btTransform, groundShape);
-                        infoBullet->lsCollisionShapes.push_back(groundShape);
-                    }
-                    btVector3 localInertia(0, 0, 0);
-                    if (isStaticBody == false)
-                        infoBullet->compound->calculateLocalInertia(mass, localInertia);
-                    btRigidBody::btRigidBodyConstructionInfo rbInfo(mass, infoBullet, infoBullet->compound, localInertia);
-                    infoBullet->getWorldTransform(rbInfo.m_startWorldTransform);
-                    infoBullet->body = new btRigidBody(rbInfo);
-                    infoBullet->body->setFriction(friction);
-                    this->dynamicsWorld->addRigidBody(infoBullet->body);
-                }
-                else
-                {
-                    mbm::SPHERE* sphere = infoPhysics->lsSphere[0];
-                    auto  btSphere = new btSphereShape(sphere->ray * this->scale);
-                    btCollisionShape* groundShape = btSphere;
-                    btTransform btTransform;
-                    btTransform.setIdentity();
-                    btTransform.setOrigin(btVector3(sphere->absCenter[0] * this->scale,
-                                                    sphere->absCenter[1] * this->scale, 
-                                                    sphere->absCenter[2] * this->scale));
-                    btVector3 localInertia(0, 0, 0);
-                    if (isStaticBody == false)
-                        groundShape->calculateLocalInertia(mass, localInertia);
-                    btRigidBody::btRigidBodyConstructionInfo rbInfo(mass, infoBullet, groundShape, localInertia);
-                    infoBullet->getWorldTransform(rbInfo.m_startWorldTransform);
-                    infoBullet->body = new btRigidBody(rbInfo);
-                    infoBullet->body->setFriction(friction);
-                    this->dynamicsWorld->addRigidBody(infoBullet->body);
-                    infoBullet->lsCollisionShapes.push_back(groundShape);
-                }
-            }
-            else if (infoPhysics->lsCubeComplex.size())
-            {
-                if (infoPhysics->lsCubeComplex.size() > 1)
-                {
-                    infoBullet->compound = new btCompoundShape();
-                    const unsigned int sCube = infoPhysics->lsCubeComplex.size();
-                    for (unsigned int i = 0; i< sCube; ++i)
-                    {
-                        CONVEX_POLYHEDRON_8* polyhedron = infoPhysics->lsCubeComplex[i];
-                        float p[8 * 3];
-                        for(unsigned int j=0,k = 0; j< 8; j++, k+= 3)
-                        {
-                            p[k]   = polyhedron->p[j].x * this->scale;
-                            p[k+1] = polyhedron->p[j].y * this->scale;
-                            p[k+2] = polyhedron->p[j].z * this->scale;
-                        }
-                        auto  btHull = new btConvexHullShape(p, 8, sizeof(_VEC3_POINT));
-                        btCollisionShape* groundShape = btHull;
-                        btTransform btTransform;
-                        btTransform.setIdentity();
-                        btTransform.setOrigin(btVector3(0, 0, 0));
-                        infoBullet->compound->addChildShape(btTransform, groundShape);
-                        infoBullet->lsCollisionShapes.push_back(groundShape);
-                    }
-                    btVector3 localInertia(0, 0, 0);
-                    if (isStaticBody == false)
-                        infoBullet->compound->calculateLocalInertia(mass, localInertia);
-                    btRigidBody::btRigidBodyConstructionInfo rbInfo(mass, infoBullet, infoBullet->compound, localInertia);
-                    infoBullet->getWorldTransform(rbInfo.m_startWorldTransform);
-                    infoBullet->body = new btRigidBody(rbInfo);
-                    infoBullet->body->setFriction(friction);
-                    this->dynamicsWorld->addRigidBody(infoBullet->body);
-                }
-                else
-                {
-                    CONVEX_POLYHEDRON_8* polyhedron = infoPhysics->lsCubeComplex[0];
-                    btVector3 localInertia(0, 0, 0);
-                    float p[8 * 3];
-                    for(unsigned int j=0,k = 0; j< 8; j++, k+= 3)
-                    {
-                        p[k]   = polyhedron->p[j].x * this->scale;
-                        p[k+1] = polyhedron->p[j].y * this->scale;
-                        p[k+2] = polyhedron->p[j].z * this->scale;
-                    }
-                    auto  btHull = new btConvexHullShape(p, 8, sizeof(_VEC3_POINT));
-                    btCollisionShape* groundShape = btHull;
-                    if (isStaticBody == false)
-                        groundShape->calculateLocalInertia(mass, localInertia);
-                    btRigidBody::btRigidBodyConstructionInfo rbInfo(mass, infoBullet, groundShape, localInertia);
-                    infoBullet->getWorldTransform(rbInfo.m_startWorldTransform);
-                    infoBullet->body = new btRigidBody(rbInfo);
-                    infoBullet->body->setFriction(friction);
-                    this->dynamicsWorld->addRigidBody(infoBullet->body);
-                    infoBullet->lsCollisionShapes.push_back(groundShape);
-                }
-            }
-            else if (infoPhysics->lsConvexPolyhedron.size())
-            {
-                if (infoPhysics->lsConvexPolyhedron.size() > 1)
-                {
-                    infoBullet->compound = new btCompoundShape();
-                    for (const CONVEX_POLYHEDRON *polyhedron : infoPhysics->lsConvexPolyhedron)
-                    {
-                        btCollisionShape *groundShape = createConvexPolyhedronShape(polyhedron, this->scale);
-                        if (groundShape == nullptr)
-                            continue;
-                        btTransform btTransform;
-                        btTransform.setIdentity();
-                        infoBullet->compound->addChildShape(btTransform, groundShape);
-                        infoBullet->lsCollisionShapes.push_back(groundShape);
-                    }
-                    if (infoBullet->compound->getNumChildShapes() > 0)
-                    {
-                        btVector3 localInertia(0, 0, 0);
-                        if (isStaticBody == false)
-                            infoBullet->compound->calculateLocalInertia(mass, localInertia);
-                        btRigidBody::btRigidBodyConstructionInfo rbInfo(mass, infoBullet, infoBullet->compound, localInertia);
-                        infoBullet->getWorldTransform(rbInfo.m_startWorldTransform);
-                        infoBullet->body = new btRigidBody(rbInfo);
-                        infoBullet->body->setFriction(friction);
-                        this->dynamicsWorld->addRigidBody(infoBullet->body);
-                    }
-                }
-                else
-                {
-                    btCollisionShape *groundShape = createConvexPolyhedronShape(infoPhysics->lsConvexPolyhedron[0], this->scale);
-                    if (groundShape != nullptr)
-                    {
-                        btVector3 localInertia(0, 0, 0);
-                        if (isStaticBody == false)
-                            groundShape->calculateLocalInertia(mass, localInertia);
-                        btRigidBody::btRigidBodyConstructionInfo rbInfo(mass, infoBullet, groundShape, localInertia);
-                        infoBullet->getWorldTransform(rbInfo.m_startWorldTransform);
-                        infoBullet->body = new btRigidBody(rbInfo);
-                        infoBullet->body->setFriction(friction);
-                        this->dynamicsWorld->addRigidBody(infoBullet->body);
-                        infoBullet->lsCollisionShapes.push_back(groundShape);
-                    }
-                }
-            }
-        }
-        if(infoBullet == nullptr || infoBullet->body == nullptr)
+        const VEC3 &controllerScale = controller->getScale();
+        auto *infoBullet = new SHAPE_INFO_3D(controller, isStaticBody, &this->scale);
+        std::vector<std::unique_ptr<btCollisionShape>> shapes;
+        std::vector<btTransform> localTransforms;
+        shapes.reserve(colliders->getTotal());
+        localTransforms.reserve(colliders->getTotal());
+
+        for (uint32_t index = 0; index < colliders->getTotal(); ++index)
         {
-            if(infoBullet)
+            PHYSICS_COLLIDER_INFO collider;
+            if (!colliders->getInfo(index, collider))
+                continue;
+
+            std::unique_ptr<btCollisionShape> shape;
+            btTransform localTransform;
+            localTransform.setIdentity();
+            if (collider.type == PHYSICS_COLLIDER_CUBE)
+            {
+                const btVector3 halfSize(collider.halfDimensions.x * controllerScale.x * this->scale * reduceX,
+                                         collider.halfDimensions.y * controllerScale.y * this->scale * reduceY,
+                                         collider.halfDimensions.z * controllerScale.z * this->scale * reduceZ);
+                shape = std::make_unique<btBoxShape>(halfSize);
+                localTransform.setOrigin(btVector3(collider.center.x * this->scale,
+                                                   collider.center.y * this->scale,
+                                                   collider.center.z * this->scale));
+            }
+            else if (collider.type == PHYSICS_COLLIDER_SPHERE)
+            {
+                shape = std::make_unique<btSphereShape>(collider.radius * this->scale);
+                localTransform.setOrigin(btVector3(collider.center.x * this->scale,
+                                                   collider.center.y * this->scale,
+                                                   collider.center.z * this->scale));
+            }
+            else if (collider.type == PHYSICS_COLLIDER_CONVEX_POLYHEDRON_8 ||
+                     collider.type == PHYSICS_COLLIDER_CONVEX_POLYHEDRON ||
+                     collider.type == PHYSICS_COLLIDER_TRIANGLE)
+            {
+                const uint32_t pointCount = collider.type == PHYSICS_COLLIDER_CONVEX_POLYHEDRON_8 ? 8u :
+                                            collider.type == PHYSICS_COLLIDER_TRIANGLE ? 3u : collider.pointCount;
+                if (pointCount < 3)
+                {
+                    ERROR_LOG("Bullet received a collider with too few points");
+                    delete infoBullet;
+                    return nullptr;
+                }
+                std::vector<float> points(static_cast<size_t>(pointCount) * 3u);
+                bool valid = true;
+                for (uint32_t pointIndex = 0; pointIndex < pointCount; ++pointIndex)
+                {
+                    VEC3 point;
+                    if (!colliders->getPoint(index, pointIndex, point))
+                    {
+                        valid = false;
+                        break;
+                    }
+                    points[pointIndex * 3u] = point.x * this->scale;
+                    points[pointIndex * 3u + 1u] = point.y * this->scale;
+                    points[pointIndex * 3u + 2u] = point.z * this->scale;
+                }
+                if (!valid)
+                {
+                    ERROR_LOG("Bullet could not read collider points");
+                    delete infoBullet;
+                    return nullptr;
+                }
+                shape = std::make_unique<btConvexHullShape>(points.data(),
+                    static_cast<int>(pointCount), static_cast<int>(sizeof(float) * 3u));
+                if (collider.type == PHYSICS_COLLIDER_TRIANGLE)
+                    localTransform.setOrigin(btVector3(collider.position.x * this->scale,
+                                                       collider.position.y * this->scale, 0.0f));
+            }
+            else
+            {
+                ERROR_LOG("Bullet received an unsupported physics collider type [%u]",
+                          static_cast<unsigned int>(collider.type));
                 delete infoBullet;
+                return nullptr;
+            }
+
+            shapes.push_back(std::move(shape));
+            localTransforms.push_back(localTransform);
+        }
+
+        if (shapes.empty())
+        {
+            delete infoBullet;
             return nullptr;
         }
-        if(isKinematic)
+
+        bool needsCompound = shapes.size() > 1;
+        for (const btTransform &transform : localTransforms)
+        {
+            const btVector3 &origin = transform.getOrigin();
+            if (origin.x() != 0.0f || origin.y() != 0.0f || origin.z() != 0.0f)
+            {
+                needsCompound = true;
+                break;
+            }
+        }
+
+        btCollisionShape *bodyShape = nullptr;
+        if (needsCompound)
+        {
+            infoBullet->compound = new btCompoundShape();
+            for (size_t index = 0; index < shapes.size(); ++index)
+            {
+                btCollisionShape *childShape = shapes[index].release();
+                infoBullet->compound->addChildShape(localTransforms[index], childShape);
+                infoBullet->lsCollisionShapes.push_back(childShape);
+            }
+            bodyShape = infoBullet->compound;
+        }
+        else
+        {
+            bodyShape = shapes.front().release();
+            infoBullet->lsCollisionShapes.push_back(bodyShape);
+        }
+
+        btVector3 localInertia(0, 0, 0);
+        if (!isStaticBody)
+            bodyShape->calculateLocalInertia(mass, localInertia);
+        btRigidBody::btRigidBodyConstructionInfo bodyInfo(mass, infoBullet, bodyShape, localInertia);
+        infoBullet->getWorldTransform(bodyInfo.m_startWorldTransform);
+        infoBullet->body = new btRigidBody(bodyInfo);
+        infoBullet->body->setFriction(friction);
+        this->dynamicsWorld->addRigidBody(infoBullet->body);
+
+        if (isKinematic)
         {
             infoBullet->body->setCollisionFlags(infoBullet->body->getCollisionFlags() | btCollisionObject::CF_KINEMATIC_OBJECT);
             infoBullet->body->setActivationState(DISABLE_DEACTIVATION);
         }
-        if(isCharacter)
-        {
+        if (isCharacter)
             infoBullet->body->setAngularFactor(0);
-        }
         this->lsShape.push_back(infoBullet);
         infoBullet->body->setUserPointer(infoBullet);
         return infoBullet->body;
     }
-    
+
     void PHYSICS_BULLET::safeDestroyBody(SHAPE_INFO_3D* infoBullet)
     {
         if(infoBullet && infoBullet->body)

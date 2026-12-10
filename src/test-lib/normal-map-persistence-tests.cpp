@@ -139,9 +139,11 @@ namespace
         std::strcpy(frame->headerFrame.typeBuffer, "IB");
         mesh.getSubset(0,0)->vertexCount = 4;
         mesh.getSubset(0,0)->indexCount = 6;
-        auto *triangle = new TRIANGLE();
-        for (uint32_t i = 0; i < 3; ++i) triangle->point[i] = mesh.getPositionArray(0)[i];
-        mesh.getPhysicsInfo().lsTriangle.push_back(triangle);
+        TRIANGLE triangle;
+        for (uint32_t i = 0; i < 3; ++i) triangle.point[i] = mesh.getPositionArray(0)[i];
+        PHYSICS_COLLIDERS colliders;
+        expect(colliders.addTriangle(triangle) && mesh.setPhysicsColliders(colliders),
+               "author physics triangle through collider API");
         FILE_DATA before, after;
         if (!save(mesh,dir/"seam-source.msh",false) || !readFile(dir/"seam-source.msh",before))
         { expect(false,"save seam source"); return; }
@@ -154,11 +156,14 @@ namespace
         expect(mesh.getPositionArray(0) == positions && mesh.getIndexArray(0) == indices &&
                mesh.getSubset(0,0)->vertexCount == 4 && mesh.getSubset(0,0)->indexCount == 6,
                "preparation leaves editor selection arrays and source ranges intact");
-        expect(mesh.getPhysicsInfo().lsTriangle[0] == triangle && triangle->point[1].x == 1,
+        VEC3 physicsPoint;
+        const PHYSICS_COLLIDERS &physicsColliders = mesh.getPhysicsColliders();
+        expect(physicsColliders.getTotal() == 1 &&
+               physicsColliders.getPoint(0, 1, physicsPoint) && physicsPoint.x == 1,
                "preparation leaves physics geometry intact");
         if (!save(mesh,dir/"mirrored-seam.msh",true) || !readFile(dir/"mirrored-seam.msh",after))
         { expect(false,"save prepared seam"); return; }
-        for (uint16_t type : {util::SECTION_FRAME_STATIC,util::SECTION_DETAIL_PHYSICS})
+        for (uint16_t type : {util::SECTION_FRAME_STATIC,util::SECTION_PHYSICS_COLLIDERS})
         {
             const auto find = [type](const FILE_DATA &data) -> const SECTION *
             { for (const auto &s : data.sections) if (s.header.type == type) return &s; return nullptr; };

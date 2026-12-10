@@ -568,7 +568,7 @@ namespace util
         SECTION_ARTICULATED_ANIMATION = 13, // optional rigid/articulated animation clips and tracks
         SECTION_NORMAL_MAP_TANGENTS = 14, // optional prepared tangent batches, one section per frame
         SECTION_NORMAL_MAP_MATERIALS = 15, // optional per-frame/subset convention and strength
-        SECTION_DETAIL_PHYSICS     = 20,
+        SECTION_DETAIL_PHYSICS     = 20, // legacy read-only physics payload
         SECTION_DETAIL_FONT        = 21,
         SECTION_DETAIL_PARTICLE    = 22,
         SECTION_DETAIL_TILE        = 23,
@@ -583,6 +583,7 @@ namespace util
         SECTION_SKELETAL_WEIGHT_PROFILES = 48, // optional alternate per-vertex weight profiles
         SECTION_RENDER_BOUNDS      = 49, // precomputed local-space render bounds
         SECTION_PHYSICS_RIG        = 50, // colliders bound to bones, articulated parts or sockets
+        SECTION_PHYSICS_COLLIDERS  = 51, // unbound local-space collider definitions
     };
 
     enum PHYSICS_RIG_TARGET_KIND_V11 : uint8_t

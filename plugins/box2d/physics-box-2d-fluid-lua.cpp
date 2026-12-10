@@ -36,6 +36,77 @@ extern "C"
 
 namespace mbm
 {
+    namespace
+    {
+        template <typename CALLBACK>
+        void visitPhysicsColliderShapes2D(const PHYSICS_COLLIDERS &colliders, const float scale, CALLBACK &&callback)
+        {
+            for (uint32_t index = 0; index < colliders.getTotal(); ++index)
+            {
+                PHYSICS_COLLIDER_INFO collider;
+                if (!colliders.getInfo(index, collider))
+                    continue;
+                if (collider.type == PHYSICS_COLLIDER_CUBE)
+                {
+                    b2PolygonShape shape;
+                    shape.SetAsBox(collider.halfDimensions.x / scale, collider.halfDimensions.y / scale,
+                                   b2Vec2(collider.center.x / scale, collider.center.y / scale), 0.0f);
+                    callback(shape);
+                }
+                else if (collider.type == PHYSICS_COLLIDER_SPHERE)
+                {
+                    b2CircleShape shape;
+                    shape.m_radius = collider.radius / scale;
+                    shape.m_p.Set(collider.center.x / scale, collider.center.y / scale);
+                    callback(shape);
+                }
+                else if (collider.type == PHYSICS_COLLIDER_TRIANGLE ||
+                         collider.type == PHYSICS_COLLIDER_CONVEX_POLYHEDRON_8)
+                {
+                    const uint32_t pointCount = collider.type == PHYSICS_COLLIDER_TRIANGLE ? 3u : 4u;
+                    b2Vec2 vertices[4];
+                    bool valid = true;
+                    for (uint32_t pointIndex = 0; pointIndex < pointCount; ++pointIndex)
+                    {
+                        VEC3 point;
+                        if (!colliders.getPoint(index, pointIndex, point))
+                        {
+                            valid = false;
+                            break;
+                        }
+                        vertices[pointIndex].Set(point.x / scale, point.y / scale);
+                    }
+                    if (valid)
+                    {
+                        b2PolygonShape shape;
+                        shape.Set(vertices, static_cast<int32>(pointCount));
+                        callback(shape);
+                    }
+                }
+                else if (collider.type == PHYSICS_COLLIDER_CONVEX_POLYHEDRON && collider.pointCount >= 3)
+                {
+                    VEC3 first;
+                    if (!colliders.getPoint(index, 0, first))
+                        continue;
+                    for (uint32_t pointIndex = 1; pointIndex + 1 < collider.pointCount; ++pointIndex)
+                    {
+                        VEC3 second, third;
+                        if (!colliders.getPoint(index, pointIndex, second) ||
+                            !colliders.getPoint(index, pointIndex + 1, third))
+                            break;
+                        b2Vec2 vertices[3] = {
+                            b2Vec2(first.x / scale, first.y / scale),
+                            b2Vec2(second.x / scale, second.y / scale),
+                            b2Vec2(third.x / scale, third.y / scale)};
+                        b2PolygonShape shape;
+                        shape.Set(vertices, 3);
+                        callback(shape);
+                    }
+                }
+            }
+        }
+    }
+
     STEERED_PARTICLE *getRenderizableFluidBox2dFromRawTable(lua_State *lua, const int rawi, const int indexTable)
     {
         auto **ud = static_cast<mbm::STEERED_PARTICLE **>(lua_check_userType(lua,rawi,indexTable,L_USER_TYPE_STEERED_PARTICLE));
@@ -222,7 +293,7 @@ namespace mbm
         b2Transform bTransform;
         if(the_ptr != nullptr)
         {
-            const INFO_PHYSICS*  const_info_physics = the_ptr->getInfoPhysics();
+            const PHYSICS_COLLIDERS*  const_info_physics = the_ptr->getPhysicsColliders();
             if(const_info_physics == nullptr)
             {
                 return lua_error_debug(lua, "object [%s] has no physics!", the_ptr->getTypeClassName());
@@ -232,30 +303,10 @@ namespace mbm
             const b2Vec2 pos(position.x / scale,position.y / scale);
             int32 particles_destroyed = 0;
             bTransform.Set(pos,angle.z);
-            for(const CUBE * cube :const_info_physics->lsCube)
+            visitPhysicsColliderShapes2D(*const_info_physics, scale, [&](const b2Shape &shape)
             {
-                b2PolygonShape  bBox;
-                bBox.SetAsBox(cube->halfDim.x / scale,cube->halfDim.y / scale);
-                particles_destroyed += pSystem->DestroyParticlesInShape(bBox,bTransform);
-            }
-            for(const SPHERE * sphere :const_info_physics->lsSphere)
-            {
-                b2CircleShape   bCircle;
-                bCircle.m_radius  = sphere->ray / scale;
-                particles_destroyed += pSystem->DestroyParticlesInShape(bCircle,bTransform);
-            }
-            for(const TRIANGLE * triangle :const_info_physics->lsTriangle)
-            {
-                b2PolygonShape  bTriangle;
-                b2Vec2 vertices[3];
-                for(int j=0; j< 3; ++j)
-                {
-                    vertices[j].x = triangle->point[j].x / scale;
-                    vertices[j].y = triangle->point[j].y / scale;
-                }
-                bTriangle.Set(vertices, 3);
-                particles_destroyed += pSystem->DestroyParticlesInShape(bTriangle,bTransform);
-            }
+                particles_destroyed += pSystem->DestroyParticlesInShape(shape, bTransform);
+            });
             lua_pushinteger(lua,particles_destroyed);
         }
         else
@@ -572,7 +623,7 @@ namespace mbm
             fluid_query.user_data_fluid_lua.refFunctionLua(lua, 3, &fluid_query.user_data_fluid_lua.ref_CallBack);
             if(the_ptr != nullptr)
             {
-                const INFO_PHYSICS*  const_info_physics = the_ptr->getInfoPhysics();
+                const PHYSICS_COLLIDERS*  const_info_physics = the_ptr->getPhysicsColliders();
                 if(const_info_physics == nullptr)
                 {
                     return lua_error_debug(lua, "object [%s] has no physics!", the_ptr->getTypeClassName());
@@ -581,30 +632,10 @@ namespace mbm
                 const VEC3 &angle    = the_ptr->getAngle();
                 const b2Vec2 pos(position.x / scale,position.y / scale);
                 bTransform.Set(pos,angle.z);
-                for(const CUBE * cube :const_info_physics->lsCube)
+                visitPhysicsColliderShapes2D(*const_info_physics, scale, [&](const b2Shape &shape)
                 {
-                    b2PolygonShape  bBox;
-                    bBox.SetAsBox(cube->halfDim.x / scale,cube->halfDim.y / scale);
-                    pSystem->QueryShapeAABB(&fluid_query,bBox,bTransform);
-                }
-                for(const SPHERE * sphere :const_info_physics->lsSphere)
-                {
-                    b2CircleShape   bCircle;
-                    bCircle.m_radius  = sphere->ray / scale;
-                    pSystem->QueryShapeAABB(&fluid_query,bCircle,bTransform);
-                }
-                for(const TRIANGLE * triangle :const_info_physics->lsTriangle)
-                {
-                    b2PolygonShape  bTriangle;
-                    b2Vec2 vertices[3];
-                    for(int j=0; j< 3; ++j)
-                    {
-                        vertices[j].x = triangle->point[j].x / scale;
-                        vertices[j].y = triangle->point[j].y / scale;
-                    }
-                    bTriangle.Set(vertices, 3);
-                    pSystem->QueryShapeAABB(&fluid_query,bTriangle,bTransform);
-                }
+                    pSystem->QueryShapeAABB(&fluid_query, shape, bTransform);
+                });
             }
             else
             {
@@ -872,19 +903,16 @@ namespace mbm
         const float scalePhysics  = p_steered_particle->getScalePhysicsEngine();
         VEC3 position(p_steered_particle->getPosition());
         VEC3 scale(1,1,1);
-        INFO_PHYSICS  info_physics;
-        INFO_PHYSICS*  local_info_physics = &info_physics;
+        PHYSICS_COLLIDERS  info_physics;
+        PHYSICS_COLLIDERS*  local_info_physics = &info_physics;
         if(the_ptr != nullptr)
         {
-            const INFO_PHYSICS*  const_info_physics = the_ptr->getInfoPhysics();
+            const PHYSICS_COLLIDERS*  const_info_physics = the_ptr->getPhysicsColliders();
             if(const_info_physics == nullptr)
             {
                 return lua_error_debug(lua, "object [%s] has no physics!", the_ptr->getTypeClassName());
             }
-            if(local_info_physics->clone(const_info_physics) == false)
-            {
-                return lua_error_debug(lua, "Failed to clone phisics from [%s]", the_ptr->getTypeClassName());
-            }
+            *local_info_physics = *const_info_physics;
             position = the_ptr->getPosition();
             scale    = the_ptr->getScale();
         }

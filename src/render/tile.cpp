@@ -141,30 +141,20 @@ namespace mbm
         const auto *ptr_TileInfo = this->mesh->getInfoTile();
         if (ptr_TileInfo)
         {
-            INFO_PHYSICS &physicsInfo = this->mesh->getPhysicsInfo();
-            CUBE *cube                = nullptr;
-            const VEC3 &scale         = this->getScale();
-            const float width_tile    = static_cast<float>(ptr_TileInfo->map.size_width_tile  * scale.x);
-            const float height_tile   = static_cast<float>(ptr_TileInfo->map.size_height_tile * scale.y);
-            const float width_map     = static_cast<float>(width_tile  * ptr_TileInfo->map.count_width_tile);
-            const float height_map    = static_cast<float>(height_tile * ptr_TileInfo->map.count_height_tile);
-            if (physicsInfo.lsCube.size() > 0)
-            {
-                cube = physicsInfo.lsCube[0];
-                cube->halfDim.x = width_map  * 0.5f;
-                cube->halfDim.y = height_map * 0.5f;
-                cube->halfDim.z = 0;
-            }
-            else
-            {
-                cube = new CUBE(width_map, height_map, 0);
-                physicsInfo.lsCube.push_back(cube);
-            }
+            const float width_tile = static_cast<float>(ptr_TileInfo->map.size_width_tile);
+            const float height_tile = static_cast<float>(ptr_TileInfo->map.size_height_tile);
+            const float width_map = width_tile * ptr_TileInfo->map.count_width_tile;
+            const float height_map = height_tile * ptr_TileInfo->map.count_height_tile;
+            VEC3 renderMin(-width_map * 0.5f, -height_map * 0.5f, 0.0f);
+            VEC3 renderMax(width_map * 0.5f, height_map * 0.5f, 0.0f);
             if (ptr_TileInfo->map.typeMap == util::BTILE_TYPE_ORIENTATION_ISOMETRIC)
             {
-                cube->halfDim.y   += height_tile * 0.5f;
-                cube->absCenter.x  = width_tile  * 0.5f;
+                renderMin.x = 0.0f;
+                renderMax.x = width_map;
+                renderMin.y -= height_tile * 0.5f;
+                renderMax.y += height_tile * 0.5f;
             }
+            this->setRenderBounds(renderMin, renderMax, RENDER_BOUNDS_SOURCE::GEOMETRY);
             if (ptr_TileInfo->map.background_texture[0])
             {
                 backgroundTextureMap = TEXTURE_MANAGER::getInstance()->load(ptr_TileInfo->map.background_texture, true);
@@ -642,10 +632,10 @@ namespace mbm
         
     }
     
-    const mbm::INFO_PHYSICS * TILE::getInfoPhysics() const
+    const mbm::PHYSICS_COLLIDERS * TILE::getPhysicsColliders() const
     {
         if(this->mesh)
-            return &this->mesh->getPhysicsInfo();
+            return &this->mesh->getPhysicsColliders();
         return nullptr;
     }
     
@@ -1042,9 +1032,9 @@ namespace mbm
         return ptr_tileMap->getFvfFromBuffer();
     }
 
-    const INFO_PHYSICS* TILE_LAYER::getInfoPhysics() const
+    const PHYSICS_COLLIDERS* TILE_LAYER::getPhysicsColliders() const
     {
-        return ptr_tileMap->getInfoPhysics();
+        return ptr_tileMap->getPhysicsColliders();
     }
 
     const MESH_MBM* TILE_LAYER::getMesh() const
@@ -1153,33 +1143,33 @@ namespace mbm
                             {
                                 case util::BTILE_OBJ_TYPE_RECT:
                                 {
-                                    mbm::CUBE *  cube =  new mbm::CUBE();
-                                    cube->absCenter.x = tObj->lsPoints[0]->x * scale.x;
-                                    cube->absCenter.y = tObj->lsPoints[0]->y * scale.y;
-                                    cube->halfDim.x   = tObj->lsPoints[1]->x * 0.5f * scale.x;
-                                    cube->halfDim.y   = tObj->lsPoints[1]->y * 0.5f * scale.y;
-                                    infoPhysics.lsCube.push_back(cube);
+                                    mbm::CUBE cube;
+                                    cube.absCenter.x = tObj->lsPoints[0]->x * scale.x;
+                                    cube.absCenter.y = tObj->lsPoints[0]->y * scale.y;
+                                    cube.halfDim.x   = tObj->lsPoints[1]->x * 0.5f * scale.x;
+                                    cube.halfDim.y   = tObj->lsPoints[1]->y * 0.5f * scale.y;
+                                    infoPhysics.addCube(cube);
                                 }
                                 break;
                                 case util::BTILE_OBJ_TYPE_CIRCLE:
                                 {
-                                    mbm::SPHERE* sphere  = new mbm::SPHERE();
-                                    sphere->absCenter[0] = tObj->lsPoints[0]->x * scale.x;
-                                    sphere->absCenter[1] = tObj->lsPoints[0]->y * scale.y;
-                                    sphere->ray          = tObj->lsPoints[1]->x * scale.x;
-                                    infoPhysics.lsSphere.push_back(sphere);
+                                    mbm::SPHERE sphere;
+                                    sphere.absCenter[0] = tObj->lsPoints[0]->x * scale.x;
+                                    sphere.absCenter[1] = tObj->lsPoints[0]->y * scale.y;
+                                    sphere.ray          = tObj->lsPoints[1]->x * scale.x;
+                                    infoPhysics.addSphere(sphere);
                                 }
                                 break;
                                 case util::BTILE_OBJ_TYPE_TRIANGLE:
                                 {
-                                    mbm::TRIANGLE* triangle = new mbm::TRIANGLE();
-                                    triangle->point[0].x    = tObj->lsPoints[0]->x * scale.x;
-                                    triangle->point[0].y    = tObj->lsPoints[0]->y * scale.y;
-                                    triangle->point[1].x    = tObj->lsPoints[1]->x * scale.x;
-                                    triangle->point[1].y    = tObj->lsPoints[1]->y * scale.y;
-                                    triangle->point[2].x    = tObj->lsPoints[2]->x * scale.x;
-                                    triangle->point[2].y    = tObj->lsPoints[2]->y * scale.y;
-                                    infoPhysics.lsTriangle.push_back(triangle);
+                                    mbm::TRIANGLE triangle;
+                                    triangle.point[0].x    = tObj->lsPoints[0]->x * scale.x;
+                                    triangle.point[0].y    = tObj->lsPoints[0]->y * scale.y;
+                                    triangle.point[1].x    = tObj->lsPoints[1]->x * scale.x;
+                                    triangle.point[1].y    = tObj->lsPoints[1]->y * scale.y;
+                                    triangle.point[2].x    = tObj->lsPoints[2]->x * scale.x;
+                                    triangle.point[2].y    = tObj->lsPoints[2]->y * scale.y;
+                                    infoPhysics.addTriangle(triangle);
                                 }
                                 break;
                                 default:{}
@@ -1191,6 +1181,9 @@ namespace mbm
         }
         auto * device = DEVICE::getInstance();
         device->addRenderizable(this);
+        VEC3 renderMin, renderMax;
+        if (ptr_Mesh && ptr_Mesh->getRenderBounds(renderMin, renderMax))
+            this->setRenderBounds(renderMin, renderMax, RENDER_BOUNDS_SOURCE::GEOMETRY);
         this->updateAABB();
     }
 
@@ -1205,7 +1198,7 @@ namespace mbm
         brickID = _brickID;
     }
 
-    const INFO_PHYSICS * TILE_OBJ::getInfoPhysics() const
+    const PHYSICS_COLLIDERS * TILE_OBJ::getPhysicsColliders() const
     {
         return &this->infoPhysics;
     }

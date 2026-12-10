@@ -328,8 +328,9 @@ namespace mbm
         API_IMPL void setMeshType(const util::TYPE_MESH type) noexcept;
         API_IMPL util::TYPE_MESH getType() noexcept;
         API_IMPL util::TYPE_MESH getType(const char *fileNamePath);
-        API_IMPL INFO_PHYSICS &getPhysicsInfo() noexcept;
-        API_IMPL const INFO_PHYSICS &getPhysicsInfo() const noexcept;
+        API_IMPL const PHYSICS_COLLIDERS &getPhysicsColliders() const noexcept;
+        API_IMPL bool setPhysicsColliders(const PHYSICS_COLLIDERS &colliders);
+        API_IMPL void clearPhysicsColliders() noexcept;
         API_IMPL bool getRenderBounds(VEC3 &localMin, VEC3 &localMax) const noexcept;
         API_IMPL bool setRenderBounds(const VEC3 &localMin, const VEC3 &localMax) noexcept;
         API_IMPL void clearRenderBounds() noexcept;
@@ -823,14 +824,12 @@ namespace mbm
                                            char *errorOut, const int errorOutLen);
         API_IMPL bool removeArticulatedKey(const uint32_t animationIndex, const uint32_t trackIndex,
                                            const uint32_t keyIndex, char *errorOut, const int errorOutLen);
-        API_IMPL void fixDefaultBoud();
         API_IMPL void release();
         API_IMPL void deleteExtraInfo();
       private:
         friend API_IMPL bool skeletal::copyCanonicalParityAsset(
             const MESH_MBM_DEBUG &mesh, skeletal::CANONICAL_PARITY_ASSET &out) noexcept;
         bool loadV11InPlace(const char *fileNamePath);
-        void fillAtLeastOneBound();
         bool fillInSubsetDebug(const MESH_MBM* meshMemory,
                                const int currentFrame,
                                const std::map<int, float>& lsLetterChangedValuesByCurFrameX,
@@ -871,23 +870,14 @@ namespace mbm
         API_IMPL bool setMaterialTexture(const uint32_t indexFrame, const uint32_t indexSubset, const TEXTURE_ROLE role,
                                const char *fileNameTexture, const bool hasAlpha) const;
         API_IMPL const char *getFilenameMesh() const;
-        API_IMPL INFO_PHYSICS &getPhysicsInfo() noexcept;
-        API_IMPL const INFO_PHYSICS &getPhysicsInfo() const noexcept;
+        API_IMPL const PHYSICS_COLLIDERS &getPhysicsColliders() const noexcept;
         // Returns the immutable rig definition embedded in SECTION_PHYSICS_RIG, when present.
         // The definition is authoring data; Box2D/Bullet body state is never stored here.
         API_IMPL const util::PHYSICS_RIG_V11 *getPhysicsRig() const noexcept;
         // Returns explicit local-space geometry bounds when this asset has a safe static source.
         // Rigged, articulated and facial assets deliberately return false until pose-aware bounds
-        // are available; callers must then retain their INFO_PHYSICS fallback.
+        // are available.
         API_IMPL bool getRenderBounds(VEC3 &localMin, VEC3 &localMax) const noexcept;
-        API_IMPL void resetPhysicsInfo();
-        API_IMPL void appendPhysicsCube(CUBE *cube) noexcept;
-        API_IMPL void appendPhysicsSphere(SPHERE *sphere) noexcept;
-        API_IMPL void appendPhysicsConvexPolyhedron8(CONVEX_POLYHEDRON_8 *polyhedron) noexcept;
-        API_IMPL void appendPhysicsConvexPolyhedron(CONVEX_POLYHEDRON *polyhedron) noexcept;
-        // Legacy entry point retained for older plugins and applications.
-        API_IMPL void appendPhysicsCubeComplex(CUBE_COMPLEX *cubeComplex) noexcept;
-        API_IMPL void appendPhysicsTriangle(TRIANGLE *triangle) noexcept;
         API_IMPL util::INFO_ANIMATION &getAnimationInfo() noexcept;
         API_IMPL const util::INFO_ANIMATION &getAnimationInfo() const noexcept;
         API_IMPL uint32_t getTotalAnimations() const noexcept;

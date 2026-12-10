@@ -49,6 +49,8 @@ namespace mbm
         mbm::DEVICE* device = mbm::DEVICE::getInstance();
         this->setIndexAnimation(0);
         this->mesh                  = nullptr;
+        this->physicsColliders.clear();
+        this->clearRenderBounds();
         this->onRenderDynamicBuffer = nullptr;
         device->addRenderizable(this);
     }
@@ -195,54 +197,7 @@ namespace mbm
         {
             if (fileNameOldTexture.size())
                 mesh->setTexture(0, 0, fileNameOldTexture.c_str(), hasOldAlpha);
-            INFO_PHYSICS &physicsInfo = this->mesh->getPhysicsInfo();
-            mbm::CUBE *cube = nullptr;
-            if (physicsInfo.lsCube.size())
-                cube = physicsInfo.lsCube[0];
-            else
-            {
-                cube = new mbm::CUBE();
-                physicsInfo.lsCube.push_back(cube);
-            }
-            cube->halfDim.x   = (vMax.x - vMin.x) * 0.5f;
-            cube->halfDim.y   = (vMax.y - vMin.y) * 0.5f;
-            cube->halfDim.z   = (vMax.z - vMin.z) * 0.5f;
-            const float xAbs1 = fabsf(vMax.x);
-            const float xAbs2 = fabsf(vMin.x);
-            const float yAbs1 = fabsf(vMax.y);
-            const float yAbs2 = fabsf(vMin.y);
-            const float zAbs1 = fabsf(vMax.z);
-            const float zAbs2 = fabsf(vMin.z);
-            if (xAbs1 > xAbs2)
-            {
-                const float diff = xAbs1 - xAbs2;
-                cube->halfDim.x += diff * 0.5f;
-            }
-            else
-            {
-                const float diff = xAbs2 - xAbs1;
-                cube->halfDim.x += diff * 0.5f;
-            }
-            if (yAbs1 > yAbs2)
-            {
-                const float diff = yAbs1 - yAbs2;
-                cube->halfDim.y += diff * 0.5f;
-            }
-            else
-            {
-                const float diff = yAbs2 - yAbs1;
-                cube->halfDim.y += diff * 0.5f;
-            }
-            if (zAbs1 > zAbs2)
-            {
-                const float diff = zAbs1 - zAbs2;
-                cube->halfDim.z += diff * 0.5f;
-            }
-            else
-            {
-                const float diff = zAbs2 - zAbs1;
-                cube->halfDim.z += diff * 0.5f;
-            }
+            this->setRenderBounds(vMin, vMax, RENDER_BOUNDS_SOURCE::GEOMETRY);
             if (this->getTotalAnimation() == 0)
             {
                 auto anim = new ANIMATION();
@@ -351,10 +306,13 @@ namespace mbm
         }
         if (mesh)
         {
-            mesh->resetPhysicsInfo();
-            mbm::SPHERE* sphere = new mbm::SPHERE();
-            sphere->ray = width > height ? width * 0.5f : height * 0.5f;
-            mesh->appendPhysicsSphere(sphere);
+            this->physicsColliders.clear();
+            mbm::SPHERE sphere;
+            sphere.ray = width > height ? width * 0.5f : height * 0.5f;
+            this->physicsColliders.addSphere(sphere);
+            this->setRenderBounds(VEC3(-width * 0.5f, -height * 0.5f, 0.0f),
+                                  VEC3(width * 0.5f, height * 0.5f, 0.0f),
+                                  RENDER_BOUNDS_SOURCE::GEOMETRY);
             auto anim = new ANIMATION();
             this->appendAnimation(anim);
             anim->setNameAnimation("circle");
@@ -519,9 +477,12 @@ namespace mbm
         }
         if (mesh)
         {
-            mesh->resetPhysicsInfo();
-            mbm::CUBE* cube = new mbm::CUBE(width,height,0.0f);
-            mesh->appendPhysicsCube(cube);
+            this->physicsColliders.clear();
+            mbm::CUBE cube(width, height, 0.0f);
+            this->physicsColliders.addCube(cube);
+            this->setRenderBounds(VEC3(-width * 0.5f, -height * 0.5f, 0.0f),
+                                  VEC3(width * 0.5f, height * 0.5f, 0.0f),
+                                  RENDER_BOUNDS_SOURCE::GEOMETRY);
             auto anim = new ANIMATION();
             this->appendAnimation(anim);
             anim->setNameAnimation("rectangle");
@@ -602,22 +563,31 @@ namespace mbm
         }
         if (mesh)
         {
-            mesh->resetPhysicsInfo();
-            mbm::TRIANGLE* triangle = new mbm::TRIANGLE();
+            this->physicsColliders.clear();
+            mbm::TRIANGLE triangle;
 
-            triangle->point[0].x = points[0];
-            triangle->point[0].y = points[1];
-            triangle->point[0].z = 0;
+            triangle.point[0].x = points[0];
+            triangle.point[0].y = points[1];
+            triangle.point[0].z = 0;
 
-            triangle->point[1].x = points[2];
-            triangle->point[1].y = points[3];
-            triangle->point[1].z = 0;
+            triangle.point[1].x = points[2];
+            triangle.point[1].y = points[3];
+            triangle.point[1].z = 0;
 
-            triangle->point[2].x = points[4];
-            triangle->point[2].y = points[5];
-            triangle->point[2].z = 0;
+            triangle.point[2].x = points[4];
+            triangle.point[2].y = points[5];
+            triangle.point[2].z = 0;
             
-            mesh->appendPhysicsTriangle(triangle);
+            this->physicsColliders.addTriangle(triangle);
+            VEC3 renderMin(FLT_MAX, FLT_MAX, 0.0f), renderMax(-FLT_MAX, -FLT_MAX, 0.0f);
+            for (const VEC3 &point : triangle.point)
+            {
+                renderMin.x = std::min(renderMin.x, point.x);
+                renderMin.y = std::min(renderMin.y, point.y);
+                renderMax.x = std::max(renderMax.x, point.x);
+                renderMax.y = std::max(renderMax.y, point.y);
+            }
+            this->setRenderBounds(renderMin, renderMax, RENDER_BOUNDS_SOURCE::GEOMETRY);
             auto anim = new ANIMATION();
             this->appendAnimation(anim);
             anim->setNameAnimation("triangle");
@@ -758,8 +728,8 @@ namespace mbm
         }
         if (mesh)
         {
-            mesh->resetPhysicsInfo();
-            mbm::TRIANGLE* triangle = new mbm::TRIANGLE();
+            this->physicsColliders.clear();
+            mbm::TRIANGLE triangle;
 
             if(width <= 0.0f )
                 width = 1;
@@ -769,19 +739,21 @@ namespace mbm
             const float x  = width * 0.5f;
             const float y  = height * 0.5f;
 
-            triangle->point[0].x = -x;
-            triangle->point[0].y = -y;
-            triangle->point[0].z = 0;
+            triangle.point[0].x = -x;
+            triangle.point[0].y = -y;
+            triangle.point[0].z = 0;
 
-            triangle->point[1].x = 0;
-            triangle->point[1].y = y;
-            triangle->point[1].z = 0;
+            triangle.point[1].x = 0;
+            triangle.point[1].y = y;
+            triangle.point[1].z = 0;
 
-            triangle->point[2].x = x;
-            triangle->point[2].y = -y;
-            triangle->point[2].z = 0;
+            triangle.point[2].x = x;
+            triangle.point[2].y = -y;
+            triangle.point[2].z = 0;
             
-            mesh->appendPhysicsTriangle(triangle);
+            this->physicsColliders.addTriangle(triangle);
+            this->setRenderBounds(VEC3(-x, -y, 0.0f), VEC3(x, y, 0.0f),
+                                  RENDER_BOUNDS_SOURCE::GEOMETRY);
             auto anim = new ANIMATION();
             this->appendAnimation(anim);
             anim->setNameAnimation("triangle");
@@ -883,51 +855,7 @@ namespace mbm
         mesh = mehManager->load(nickName, vertex.ls_xyz, nullptr, vertex.ls_uv, sizeVertexBuffer,info_draw_mode);
         if (mesh)
         {
-            this->mesh->resetPhysicsInfo();
-            auto cube   = new mbm::CUBE();
-            cube->halfDim.x   = (vMax.x - vMin.x) * 0.5f;
-            cube->halfDim.y   = (vMax.y - vMin.y) * 0.5f;
-            cube->halfDim.z   = (vMax.z - vMin.z) * 0.5f;
-            const float xAbs1 = fabsf(vMax.x);
-            const float xAbs2 = fabsf(vMin.x);
-            const float yAbs1 = fabsf(vMax.y);
-            const float yAbs2 = fabsf(vMin.y);
-            const float zAbs1 = fabsf(vMax.z);
-            const float zAbs2 = fabsf(vMin.z);
-            if (xAbs1 > xAbs2)
-            {
-                const float diff = xAbs1 - xAbs2;
-                cube->halfDim.x += diff * 0.5f;
-            }
-            else
-            {
-                const float diff = xAbs2 - xAbs1;
-                cube->halfDim.x += diff * 0.5f;
-            }
-            if (yAbs1 > yAbs2)
-            {
-                const float diff = yAbs1 - yAbs2;
-                cube->halfDim.y += diff * 0.5f;
-            }
-            else
-            {
-                const float diff = yAbs2 - yAbs1;
-                cube->halfDim.y += diff * 0.5f;
-            }
-            if (zAbs1 > zAbs2)
-            {
-                const float diff = zAbs1 - zAbs2;
-                cube->halfDim.z += diff * 0.5f;
-            }
-            else
-            {
-                const float diff = zAbs2 - zAbs1;
-                cube->halfDim.z += diff * 0.5f;
-            }
-
-            auto anim = new ANIMATION();
-            this->appendAnimation(anim);
-            this->mesh->appendPhysicsCube(cube);
+            this->setRenderBounds(vMin, vMax, RENDER_BOUNDS_SOURCE::GEOMETRY);
             anim->setNameAnimation("unic-anim");
             FX &fx = anim->getFx();
             fx.defaultShaderMode = getDefaultShaderModeForRenderizable(this);
@@ -1029,51 +957,7 @@ namespace mbm
         mesh = mehManager->loadIndex(nickName, vertex.ls_xyz, nullptr, vertex.ls_uv, sizeVertexBuffer, index,autoVertex->sizeIndex,info_draw_mode);
         if (mesh)
         {
-            this->mesh->resetPhysicsInfo();
-            auto cube   = new mbm::CUBE();
-            cube->halfDim.x   = (vMax.x - vMin.x) * 0.5f;
-            cube->halfDim.y   = (vMax.y - vMin.y) * 0.5f;
-            cube->halfDim.z   = (vMax.z - vMin.z) * 0.5f;
-            const float xAbs1 = fabsf(vMax.x);
-            const float xAbs2 = fabsf(vMin.x);
-            const float yAbs1 = fabsf(vMax.y);
-            const float yAbs2 = fabsf(vMin.y);
-            const float zAbs1 = fabsf(vMax.z);
-            const float zAbs2 = fabsf(vMin.z);
-            if (xAbs1 > xAbs2)
-            {
-                const float diff = xAbs1 - xAbs2;
-                cube->halfDim.x += diff * 0.5f;
-            }
-            else
-            {
-                const float diff = xAbs2 - xAbs1;
-                cube->halfDim.x += diff * 0.5f;
-            }
-            if (yAbs1 > yAbs2)
-            {
-                const float diff = yAbs1 - yAbs2;
-                cube->halfDim.y += diff * 0.5f;
-            }
-            else
-            {
-                const float diff = yAbs2 - yAbs1;
-                cube->halfDim.y += diff * 0.5f;
-            }
-            if (zAbs1 > zAbs2)
-            {
-                const float diff = zAbs1 - zAbs2;
-                cube->halfDim.z += diff * 0.5f;
-            }
-            else
-            {
-                const float diff = zAbs2 - zAbs1;
-                cube->halfDim.z += diff * 0.5f;
-            }
-            auto anim = new ANIMATION();
-            this->appendAnimation(anim);
-            anim->setNameAnimation("unic-anim");
-            this->mesh->appendPhysicsCube(cube);
+            this->setRenderBounds(vMin, vMax, RENDER_BOUNDS_SOURCE::GEOMETRY);
             FX &fx = anim->getFx();
             fx.defaultShaderMode = getDefaultShaderModeForRenderizable(this);
             fx.shader.setUseReservedLightDefault(fx.defaultShaderMode == DEFAULT_SHADER_MODE_LIT);
@@ -1227,11 +1111,9 @@ namespace mbm
         return false;
     }
     
-    const mbm::INFO_PHYSICS * SHAPE_MESH::getInfoPhysics() const  noexcept
+    const mbm::PHYSICS_COLLIDERS * SHAPE_MESH::getPhysicsColliders() const  noexcept
     {
-        if (this->mesh)
-            return &this->mesh->getPhysicsInfo();
-        return nullptr;
+        return &this->physicsColliders;
     }
     
     const MESH_MBM * SHAPE_MESH::getMesh() const  noexcept

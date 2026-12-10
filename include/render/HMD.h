@@ -42,7 +42,7 @@ namespace mbm
         virtual bool isOnFrustum() override;
         virtual bool render() override;
         bool renderVR(BUFFER_GL *bufferSide);
-        const INFO_PHYSICS * getInfoPhysics() const override;
+        const PHYSICS_COLLIDERS * getPhysicsColliders() const override;
         BUFFER_GL & getRightEyeBuffer() noexcept;
         const BUFFER_GL & getRightEyeBuffer() const noexcept;
 

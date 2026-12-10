@@ -62,7 +62,6 @@ namespace mbm
         this->release();
         mbm::DEVICE* device = mbm::DEVICE::getInstance();
         device->removeRenderizable(this);
-        infoPhysics.release();
         if (loadedColored)
             delete loadedColored;
         loadedColored = nullptr;
@@ -206,13 +205,13 @@ namespace mbm
 
     bool STEERED_PARTICLE::load(const char* fileNameTexture,
         const COLOR* p_color,
-        const mbm::INFO_PHYSICS* const p_infoPhysics)
+        const mbm::PHYSICS_COLLIDERS* const p_infoPhysics)
     {
         this->release();
         if (p_infoPhysics == nullptr)
             return false;
-        if ((p_infoPhysics != &this->infoPhysics) && (infoPhysics.clone(p_infoPhysics) == false))
-            return false;
+        if (p_infoPhysics != &this->infoPhysics)
+            this->infoPhysics = *p_infoPhysics;
         if (bufferGl.loadParticleBuffer() == false)
             return false;
         if (fileNameTexture == nullptr)
@@ -375,8 +374,8 @@ namespace mbm
             return this->releaseOnFail();
 		std::vector<FLUID_GROUP*> lsParticleGroupBackup = std::move(this->lsParticleGroup);
         const char * fileNameTexture = this->getInternalFileName();
-		mbm::INFO_PHYSICS otherInfoPhysics;
-		otherInfoPhysics.clone(&this->infoPhysics);
+		mbm::PHYSICS_COLLIDERS otherInfoPhysics;
+		otherInfoPhysics = this->infoPhysics;
 		COLOR* p_color = lsParticleGroupBackup.size() > 0 ? lsParticleGroupBackup[0]->color : nullptr;
         const bool  ret              = this->load(fileNameTexture,p_color,&otherInfoPhysics);
         this->lsParticleGroup        = std::move(lsParticleGroupBackup);
@@ -431,7 +430,7 @@ namespace mbm
         return true;
     }
     
-    const INFO_PHYSICS * STEERED_PARTICLE::getInfoPhysics() const
+    const PHYSICS_COLLIDERS * STEERED_PARTICLE::getPhysicsColliders() const
     {
         return &infoPhysics;
     }
@@ -459,8 +458,11 @@ namespace mbm
         return this->texture != nullptr;
     }
 
-    bool STEERED_PARTICLE::clonePhysics(const mbm::INFO_PHYSICS * const new_info_physics)
+    bool STEERED_PARTICLE::clonePhysics(const mbm::PHYSICS_COLLIDERS * const new_info_physics)
     {
-        return infoPhysics.clone(new_info_physics);
+        if (!new_info_physics)
+            return false;
+        this->infoPhysics = *new_info_physics;
+        return true;
     }
 }

@@ -479,43 +479,26 @@ namespace mbm
     }
     bool RENDERIZABLE::getWidthHeight(float *w, float *h, const bool consider_scale) const
     {
-        const INFO_PHYSICS *infoPhysics = this->getInfoPhysics();
-        float               x = 0, y = 0;
-        if (infoPhysics && infoPhysics->getBounds(&x, &y))
-        {
-            if(consider_scale)
-            {
-                const VEC3 &scale = this->getScale();
-                *w = x * scale.x, *h = y * scale.y;
-            }
-            else
-            {
-                *w = x , *h = y;
-            }
-            return true;
-        }
-        return false;
+        if (!w || !h || !this->impl->hasRenderBounds)
+            return false;
+        const float scaleX = consider_scale ? this->getScale().x : 1.0f;
+        const float scaleY = consider_scale ? this->getScale().y : 1.0f;
+        *w = (this->impl->renderBoundsMax.x - this->impl->renderBoundsMin.x) * scaleX;
+        *h = (this->impl->renderBoundsMax.y - this->impl->renderBoundsMin.y) * scaleY;
+        return true;
     }
     bool RENDERIZABLE::getWidthHeight(float *w, float *h, float *d, const bool consider_scale) const
     {
-        const INFO_PHYSICS *infoPhysics = this->getInfoPhysics();
-        float               x = 0, y = 0, z = 0;
-        if (infoPhysics && infoPhysics->getBounds(&x, &y, &z))
-        {
-            if(consider_scale)
-            {
-                const VEC3 &scale = this->getScale();
-                *w = x * scale.x, *h = y * scale.y;
-                *d = z * scale.z;
-            }
-            else
-            {
-                *w = x, *h = y;
-                *d = z;
-            }
-            return true;
-        }
-        return false;
+        if (!w || !h || !d || !this->impl->hasRenderBounds)
+            return false;
+        const VEC3 &scale = this->getScale();
+        const float scaleX = consider_scale ? scale.x : 1.0f;
+        const float scaleY = consider_scale ? scale.y : 1.0f;
+        const float scaleZ = consider_scale ? scale.z : 1.0f;
+        *w = (this->impl->renderBoundsMax.x - this->impl->renderBoundsMin.x) * scaleX;
+        *h = (this->impl->renderBoundsMax.y - this->impl->renderBoundsMin.y) * scaleY;
+        *d = (this->impl->renderBoundsMax.z - this->impl->renderBoundsMin.z) * scaleZ;
+        return true;
     }
     bool RENDERIZABLE::isOver3d(DEVICE *device, const float x, const float y) const
     {
@@ -647,138 +630,7 @@ namespace mbm
             if (this->impl->hasRenderBounds &&
                 updateAABBFromLocalBounds(this, this->impl->renderBoundsMin, this->impl->renderBoundsMax))
                 return;
-
-            const INFO_PHYSICS *infoPhysics = this->getInfoPhysics();
-            if (infoPhysics)
-            {
-                this->impl->renderBoundsSource = RENDER_BOUNDS_SOURCE::LEGACY_PHYSICS;
-                float x = 0, y = 0;
-                if (this->is3DObject())
-                {
-                    float z = 0;
-                    infoPhysics->getBounds(&x, &y, &z);
-                    VEC3 p[8];
-                    p[0] = VEC3(x * -0.5f, y * -0.5f, z * -0.5f);
-                    p[1] = VEC3(x * 0.5f, y * -0.5f, z * -0.5f);
-                    p[2] = VEC3(x * -0.5f, y * 0.5f, z * -0.5f);
-                    p[3] = VEC3(x * 0.5f, y * 0.5f, z * -0.5f);
-
-                    p[4] = VEC3(x * -0.5f, y * -0.5f, z * 0.5f);
-                    p[5] = VEC3(x * 0.5f, y * -0.5f, z * 0.5f);
-                    p[6] = VEC3(x * -0.5f, y * 0.5f, z * 0.5f);
-                    p[7] = VEC3(x * 0.5f, y * 0.5f, z * 0.5f);
-
-                    MATRIX matrix;
-                    const VEC3 &position = this->getPosition();
-                    const VEC3 &angle = this->getAngle();
-                    const VEC3 &scale = this->getScale();
-                    MatrixTranslationRotationScale(&matrix, &position, &angle, &scale);
-                    VEC3 box_max(-FLT_MAX, -FLT_MAX, -FLT_MAX);
-                    VEC3 box_min(FLT_MAX, FLT_MAX, FLT_MAX);
-
-                    for (auto & i : p)
-                    {
-                        vec3TransformCoord(&i, &i, &matrix);
-
-                        if (i.x > box_max.x)
-                            box_max.x = i.x;
-                        if (i.y > box_max.y)
-                            box_max.y = i.y;
-                        if (i.z > box_max.z)
-                            box_max.z = i.z;
-
-                        if (i.x < box_min.x)
-                            box_min.x = i.x;
-                        if (i.y < box_min.y)
-                            box_min.y = i.y;
-                        if (i.z < box_min.z)
-                            box_min.z = i.z;
-                    }
-
-                    this->setBoundingAABB(VEC3(box_max.x - box_min.x, box_max.y - box_min.y, box_max.z - box_min.z));
-
-                    // Same transform (translation/rotation/scale), but starting from the TRUE
-                    // local min/max (getBoundsMinMax) instead of a box assumed symmetric around
-                    // local origin -- this is what makes the offset non-zero for anything not
-                    // pivoted at its own visual center (see MBM_VERSION 6.9.0).
-                    VEC3 vminLocal, vmaxLocal;
-                    if (infoPhysics->getBoundsMinMax(vminLocal, vmaxLocal))
-                    {
-                        VEC3 q[8];
-                        q[0] = VEC3(vminLocal.x, vminLocal.y, vminLocal.z);
-                        q[1] = VEC3(vmaxLocal.x, vminLocal.y, vminLocal.z);
-                        q[2] = VEC3(vminLocal.x, vmaxLocal.y, vminLocal.z);
-                        q[3] = VEC3(vmaxLocal.x, vmaxLocal.y, vminLocal.z);
-                        q[4] = VEC3(vminLocal.x, vminLocal.y, vmaxLocal.z);
-                        q[5] = VEC3(vmaxLocal.x, vminLocal.y, vmaxLocal.z);
-                        q[6] = VEC3(vminLocal.x, vmaxLocal.y, vmaxLocal.z);
-                        q[7] = VEC3(vmaxLocal.x, vmaxLocal.y, vmaxLocal.z);
-
-                        VEC3 centerBoxMax(-FLT_MAX, -FLT_MAX, -FLT_MAX);
-                        VEC3 centerBoxMin(FLT_MAX, FLT_MAX, FLT_MAX);
-                        for (auto & qi : q)
-                        {
-                            vec3TransformCoord(&qi, &qi, &matrix);
-
-                            if (qi.x > centerBoxMax.x)
-                                centerBoxMax.x = qi.x;
-                            if (qi.y > centerBoxMax.y)
-                                centerBoxMax.y = qi.y;
-                            if (qi.z > centerBoxMax.z)
-                                centerBoxMax.z = qi.z;
-
-                            if (qi.x < centerBoxMin.x)
-                                centerBoxMin.x = qi.x;
-                            if (qi.y < centerBoxMin.y)
-                                centerBoxMin.y = qi.y;
-                            if (qi.z < centerBoxMin.z)
-                                centerBoxMin.z = qi.z;
-                        }
-                        const VEC3 trueWorldCenter((centerBoxMax.x + centerBoxMin.x) * 0.5f,
-                                                    (centerBoxMax.y + centerBoxMin.y) * 0.5f,
-                                                    (centerBoxMax.z + centerBoxMin.z) * 0.5f);
-                        this->setBoundingAABBCenterOffset(trueWorldCenter - position);
-                    }
-                    else
-                    {
-                        this->setBoundingAABBCenterOffset(VEC3(0, 0, 0));
-                    }
-                }
-                else
-                {
-                    infoPhysics->getBounds(&x, &y);
-                    const VEC3 &scale = this->getScale();
-                    const VEC3 &angle = this->getAngle();
-                    VEC2 halfDim(x * 0.5f * scale.x, y * 0.5f * scale.y);
-                    VEC3 boundingAABB = this->getBoundingAABB();
-                    util::getAABB(halfDim, angle.z, &boundingAABB.x, &boundingAABB.y);
-                    this->setBoundingAABB(boundingAABB);
-
-                    // 2D only rotates around Z -- rotate/scale the true local center directly
-                    // instead of reusing util::getAABB (which assumes a symmetric box, see above).
-                    VEC2 vminLocal2d, vmaxLocal2d;
-                    if (infoPhysics->getBoundsMinMax(vminLocal2d, vmaxLocal2d))
-                    {
-                        const float localCenterX = (vminLocal2d.x + vmaxLocal2d.x) * 0.5f;
-                        const float localCenterY = (vminLocal2d.y + vmaxLocal2d.y) * 0.5f;
-                        const float scaledX = localCenterX * scale.x;
-                        const float scaledY = localCenterY * scale.y;
-                        const float sin_o = sinf(angle.z);
-                        const float cos_o = cosf(angle.z);
-                        const float worldOffsetX = scaledX * cos_o - scaledY * sin_o;
-                        const float worldOffsetY = scaledX * sin_o + scaledY * cos_o;
-                        this->setBoundingAABBCenterOffset(VEC3(worldOffsetX, worldOffsetY, 0.0f));
-                    }
-                    else
-                    {
-                        this->setBoundingAABBCenterOffset(VEC3(0, 0, 0));
-                    }
-                }
-            }
-            else
-            {
-                this->impl->renderBoundsSource = RENDER_BOUNDS_SOURCE::NONE;
-            }
+            this->impl->renderBoundsSource = RENDER_BOUNDS_SOURCE::NONE;
         }
     }
 

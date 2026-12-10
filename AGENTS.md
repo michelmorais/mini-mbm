@@ -291,7 +291,7 @@ only during the current binding call may remain associated with that call's Lua 
 | `animation.h` | `ANIMATION_MANAGER`, `ANIMATION`, `EFFECT_SHADER` |
 | `shader.h` | `FVF_PROVIDE_BY_ENGINE`, `TYPE_ANIMATION`, `BUFFER_GL` |
 | `audio.h` | `AUDIO`, `AUDIO_MANAGER` |
-| `physics.h` | `PHYSICS` abstract base, `INFO_PHYSICS` |
+| `physics.h` | `PHYSICS` abstract base, PIMPL-backed `PHYSICS_COLLIDERS` / `PHYSICS_COLLIDER_INFO` |
 | `plugin-callback.h` | `PLUGIN` interface |
 | `primitives.h` | `VEC2`, `VEC3`, `MATRIX`, `COLOR`, `CUBE`, `SPHERE`, etc. |
 | `camera.h` | `CAMERA` (2D ortho + 3D perspective) |

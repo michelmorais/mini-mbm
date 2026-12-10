@@ -689,34 +689,16 @@ namespace mbm
             {
                 if (this->impl->mesh == nullptr)
                     return false;
-                unsigned int index = 0;
-                const uint32_t indexAnimation = this->getIndexAnimation();
-                const INFO_PHYSICS &physicsInfo = this->impl->mesh->getPhysicsInfo();
-                if (physicsInfo.lsCube.size())
+                VEC3 renderMin, renderMax;
+                if (this->impl->mesh->getRenderBounds(renderMin, renderMax))
                 {
-                    if (indexAnimation < physicsInfo.lsCube.size())
-                        index = indexAnimation;
-                    if (index < physicsInfo.lsCube.size())
-                    {
-                        CUBE *cube            = physicsInfo.lsCube[index];
-                        this->bound.halfDim.x = cube->halfDim.x;
-                        this->bound.halfDim.y = cube->halfDim.y;
-                        this->bound.halfDim.z = cube->halfDim.z;
-                    }
+                    this->bound.halfDim = VEC3((renderMax.x - renderMin.x) * 0.5f,
+                                               (renderMax.y - renderMin.y) * 0.5f,
+                                               (renderMax.z - renderMin.z) * 0.5f);
+                    this->bound.absCenter = VEC3((renderMax.x + renderMin.x) * 0.5f,
+                                                 (renderMax.y + renderMin.y) * 0.5f,
+                                                 (renderMax.z + renderMin.z) * 0.5f);
                 }
-                else if (physicsInfo.lsSphere.size())
-                {
-                    if (indexAnimation < physicsInfo.lsSphere.size())
-                        index = indexAnimation;
-                    if (index < physicsInfo.lsSphere.size())
-                    {
-                        mbm::SPHERE *sphere   = physicsInfo.lsSphere[index];
-                        this->bound.halfDim.x = sphere->ray;
-                        this->bound.halfDim.y = sphere->ray;
-                        this->bound.halfDim.z = sphere->ray;
-                    }
-                }
-                this->setIndexAnimation(index);
             }
             break;
             
@@ -912,10 +894,10 @@ namespace mbm
         return (this->impl->buffer && this->impl->buffer->isLoadedBuffer()) ? this->impl->buffer->fvf : FVF_PROVIDE_BY_ENGINE::FVF_NONE;
     }
 
-    const mbm::INFO_PHYSICS * BACKGROUND::getInfoPhysics() const 
+    const mbm::PHYSICS_COLLIDERS * BACKGROUND::getPhysicsColliders() const
     {
         if (this->impl->mesh)
-            return &this->impl->mesh->getPhysicsInfo();
+            return &this->impl->mesh->getPhysicsColliders();
         return nullptr;
     }
     

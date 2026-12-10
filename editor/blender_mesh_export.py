@@ -43,7 +43,7 @@ TYPE_MESH_3D = 0
 SECTION_MATERIAL_TRANSFORM = 1
 SECTION_ANIMATION = 2
 SECTION_FRAME_STATIC = 10
-SECTION_DETAIL_PHYSICS = 20
+SECTION_RENDER_BOUNDS = 49
 SECTION_EXTRA_PATHS = 30
 SECTION_SKELETAL_SKELETON = 41
 SECTION_SKELETAL_WEIGHTS = 42
@@ -1398,7 +1398,7 @@ def scene_mesh_dimensions(scene: Any, rotation_deg: tuple[float, float, float] |
         finally:
             eval_obj.to_mesh_clear()
     finalized = finalize_bounds(bounds)
-    return tuple(float(value) * 2.0 for value in finalized["half"])
+    return tuple(finalized["max"][axis] - finalized["min"][axis] for axis in range(3))
 
 
 def clear_scene() -> None:
@@ -2923,19 +2923,11 @@ def write_subset_desc_v11(fp: Any, texture: str, extra_textures: list[dict[str, 
         write_texture_ref_v11(fp, str(extra["texture"]))
 
 
-def build_detail_physics_payload_v11(bounds: dict[str, tuple[float, float, float]]) -> bytes:
+def build_render_bounds_payload_v11(bounds: dict[str, tuple[float, float, float]]) -> bytes:
     buf = io.BytesIO()
-    write_detail_cube_v8(buf, bounds)
+    write_vec3(buf, bounds["min"])
+    write_vec3(buf, bounds["max"])
     return buf.getvalue()
-
-
-def write_detail_cube_v8(fp: Any, bounds: dict[str, tuple[float, float, float]]) -> None:
-    write_i32(fp, ord("P"))
-    write_i32(fp, 1)
-    write_i32(fp, 1)
-    write_i32(fp, 1)
-    write_vec3(fp, bounds["half"])
-    write_vec3(fp, bounds["center"])
 
 
 def texture_name_for_msh(path: str) -> str:
@@ -2974,18 +2966,8 @@ def update_bounds(bounds: dict[str, list[float]], vertices: list[dict[str, Any]]
 
 def finalize_bounds(bounds: dict[str, list[float]]) -> dict[str, tuple[float, float, float]]:
     if bounds["min"][0] == float("inf"):
-        return {"half": (0.0, 0.0, 0.0), "center": (0.0, 0.0, 0.0)}
-    half = (
-        (bounds["max"][0] - bounds["min"][0]) * 0.5,
-        (bounds["max"][1] - bounds["min"][1]) * 0.5,
-        (bounds["max"][2] - bounds["min"][2]) * 0.5,
-    )
-    center = (
-        bounds["min"][0] + half[0],
-        bounds["min"][1] + half[1],
-        bounds["min"][2] + half[2],
-    )
-    return {"half": half, "center": center}
+        return {"min": (0.0, 0.0, 0.0), "max": (0.0, 0.0, 0.0)}
+    return {"min": tuple(bounds["min"]), "max": tuple(bounds["max"])}
 
 
 def append_vertex_stream(vertex: dict[str, Any],
@@ -3358,7 +3340,7 @@ def build_direct_msh_output(args: argparse.Namespace, out_path: str) -> int:
         section_count = 1  # SECTION_MATERIAL_TRANSFORM
         if texture_path_list:
             section_count += 1  # SECTION_EXTRA_PATHS
-        section_count += 1  # SECTION_DETAIL_PHYSICS
+        section_count += 1  # SECTION_RENDER_BOUNDS
         section_count += len(animations)
         section_count += len(frame_paths)
         if canonical_skeleton:
@@ -3386,8 +3368,8 @@ def build_direct_msh_output(args: argparse.Namespace, out_path: str) -> int:
             if texture_path_list:
                 write_section_v11(fp, SECTION_EXTRA_PATHS, 1, build_extra_paths_payload_v11(texture_path_list), False)
 
-            write_section_v11(fp, SECTION_DETAIL_PHYSICS, 1, build_detail_physics_payload_v11(finalize_bounds(bounds)),
-                               False)
+            write_section_v11(fp, SECTION_RENDER_BOUNDS, 1,
+                               build_render_bounds_payload_v11(finalize_bounds(bounds)), False)
 
             for anim in animations:
                 write_section_v11(fp, SECTION_ANIMATION, 1, build_animation_payload_v11(anim), False)

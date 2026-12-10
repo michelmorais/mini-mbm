@@ -1405,12 +1405,10 @@ namespace mbm
     //    this->mesh = nullptr;
     //}
     
-    const mbm::INFO_PHYSICS * MESH::getInfoPhysics() const
+    const mbm::PHYSICS_COLLIDERS * MESH::getPhysicsColliders() const
     {
-        if (facialState && facialState->targetCount && facialState->ready)
-            return &facialState->bounds;
         if (this->mesh)
-            return &this->mesh->getPhysicsInfo();
+            return &this->mesh->getPhysicsColliders();
         return nullptr;
     }
     

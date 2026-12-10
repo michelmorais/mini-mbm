@@ -31,7 +31,7 @@ namespace mbm
     int onAddLineMeshLua(lua_State *lua);
     int onSetLineMeshLua(lua_State *lua);
     int onSetColorLineMeshLua(lua_State *lua);
-    int onSetPhysicsLua(lua_State *lua);
+    int onSetPhysicsCollidersLua(lua_State *lua);
     int onNewLineMeshLua(lua_State *lua);
     void registerClassLineMesh(lua_State *lua);
 

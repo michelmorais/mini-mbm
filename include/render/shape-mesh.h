@@ -108,11 +108,12 @@ namespace mbm
         bool isOnFrustum() override;
         bool render() override;
         bool onRestoreDevice() noexcept override;
-        const mbm::INFO_PHYSICS *getInfoPhysics()  const  noexcept override;
+        const mbm::PHYSICS_COLLIDERS *getPhysicsColliders()  const  noexcept override;
         const MESH_MBM *getMesh() const noexcept override;
         bool isLoaded() const noexcept override;
     
         MESH_MBM *               mesh;
+        PHYSICS_COLLIDERS        physicsColliders;
         std::vector<float> dynamicVertex;
         std::vector<float> dynamicUV;
         std::vector<uint16_t> dynamicIndex;

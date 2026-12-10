@@ -34,6 +34,97 @@ namespace mbm
     {
         constexpr const char *weakRegistryName = "_mbmPluginWeakValues";
 
+        struct PhysicsTableStaging
+        {
+            std::vector<CUBE *> lsCube;
+            std::vector<SPHERE *> lsSphere;
+            std::vector<CONVEX_POLYHEDRON_8 *> lsCubeComplex;
+            std::vector<CONVEX_POLYHEDRON *> lsConvexPolyhedron;
+            std::vector<TRIANGLE *> lsTriangle;
+
+            ~PhysicsTableStaging() { release(); }
+
+            void release() noexcept
+            {
+                for (auto *value : lsCube) delete value;
+                for (auto *value : lsSphere) delete value;
+                for (auto *value : lsCubeComplex) delete value;
+                for (auto *value : lsConvexPolyhedron) delete value;
+                for (auto *value : lsTriangle) delete value;
+                lsCube.clear();
+                lsSphere.clear();
+                lsCubeComplex.clear();
+                lsConvexPolyhedron.clear();
+                lsTriangle.clear();
+            }
+
+            bool copyFrom(const PHYSICS_COLLIDERS &colliders)
+            {
+                for (uint32_t index = 0; index < colliders.getTotal(); ++index)
+                {
+                    PHYSICS_COLLIDER_INFO info;
+                    if (!colliders.getInfo(index, info)) return false;
+                    if (info.type == PHYSICS_COLLIDER_CUBE)
+                    {
+                        auto *cube = new CUBE(info.halfDimensions, info.center);
+                        lsCube.push_back(cube);
+                    }
+                    else if (info.type == PHYSICS_COLLIDER_SPHERE)
+                    {
+                        auto *sphere = new SPHERE();
+                        sphere->absCenter[0] = info.center.x;
+                        sphere->absCenter[1] = info.center.y;
+                        sphere->absCenter[2] = info.center.z;
+                        sphere->ray = info.radius;
+                        lsSphere.push_back(sphere);
+                    }
+                    else if (info.type == PHYSICS_COLLIDER_CONVEX_POLYHEDRON_8)
+                    {
+                        auto *polyhedron = new CONVEX_POLYHEDRON_8();
+                        for (uint32_t point = 0; point < 8; ++point)
+                        {
+                            VEC3 value;
+                            if (!colliders.getPoint(index, point, value)) { delete polyhedron; return false; }
+                            polyhedron->p[point] = value;
+                        }
+                        lsCubeComplex.push_back(polyhedron);
+                    }
+                    else if (info.type == PHYSICS_COLLIDER_CONVEX_POLYHEDRON)
+                    {
+                        auto *polyhedron = new CONVEX_POLYHEDRON();
+                        polyhedron->points.resize(info.pointCount);
+                        for (uint32_t point = 0; point < info.pointCount; ++point)
+                            if (!colliders.getPoint(index, point, polyhedron->points[point]))
+                            { delete polyhedron; return false; }
+                        lsConvexPolyhedron.push_back(polyhedron);
+                    }
+                    else if (info.type == PHYSICS_COLLIDER_TRIANGLE)
+                    {
+                        auto *triangle = new TRIANGLE();
+                        triangle->position = info.position;
+                        for (uint32_t point = 0; point < 3; ++point)
+                            if (!colliders.getPoint(index, point, triangle->point[point]))
+                            { delete triangle; return false; }
+                        lsTriangle.push_back(triangle);
+                    }
+                }
+                return true;
+            }
+
+            bool copyTo(PHYSICS_COLLIDERS &colliders) const
+            {
+                PHYSICS_COLLIDERS candidate;
+                for (const auto *value : lsCube) if (!candidate.addCube(*value)) return false;
+                for (const auto *value : lsSphere) if (!candidate.addSphere(*value)) return false;
+                for (const auto *value : lsCubeComplex) if (!candidate.addConvexPolyhedron8(*value)) return false;
+                for (const auto *value : lsConvexPolyhedron)
+                    if (!candidate.addConvexPolyhedron(value->points.data(), static_cast<uint32_t>(value->points.size()))) return false;
+                for (const auto *value : lsTriangle) if (!candidate.addTriangle(*value)) return false;
+                colliders = std::move(candidate);
+                return true;
+            }
+        };
+
         void pushWeakRegistry(lua_State *lua)
         {
             lua_getfield(lua, LUA_REGISTRYINDEX, weakRegistryName);
@@ -1035,7 +1126,7 @@ namespace mbm
         return pos;
     }
 
-    static int setPhysicsFromRenderizable(lua_State *lua, INFO_PHYSICS* infoPhysics, const int indexTable, LINE_MESH* lineMesh)
+    static int setPhysicsFromRenderizable(lua_State *lua, PhysicsTableStaging *infoPhysics, const int indexTable, LINE_MESH *lineMesh)
     {
         if (lua_isuserdata(lua, indexTable) && indexTable > 2)
         {
@@ -1049,129 +1140,86 @@ namespace mbm
                 {
                     return verifyDynamicCast(lua,ptr,__LINE__,__FILE__);
                 }
-                const auto pInfoPhysics = ptr->getInfoPhysics();
-                if(pInfoPhysics == nullptr)
+                const PHYSICS_COLLIDERS *pInfoPhysics = ptr->getPhysicsColliders();
+                if (!pInfoPhysics)
                 {
                     return lua_error_debug(lua, "Unexpected object [%s] has no physics table",ptr->getTypeClassName());
                 }
-                for (auto pCube : pInfoPhysics->lsCube)
-                {
-                    auto * cube = new CUBE(pCube->halfDim,pCube->absCenter);
-                    infoPhysics->lsCube.push_back(cube);
-                }
-
-                for (auto pComplex : pInfoPhysics->lsCubeComplex)
-                {
-                    auto * polyhedron = new CONVEX_POLYHEDRON_8();
-                    for (unsigned int j = 0; j < 8; ++j)
-                    {
-                        polyhedron->p[j] = pComplex->p[j];
-                    }
-                    infoPhysics->lsCubeComplex.push_back(polyhedron);
-                }
-
-                for (const auto pPolyhedron : pInfoPhysics->lsConvexPolyhedron)
-                {
-                    auto *polyhedron = new CONVEX_POLYHEDRON();
-                    polyhedron->points = pPolyhedron->points;
-                    infoPhysics->lsConvexPolyhedron.push_back(polyhedron);
-                }
-
-                for (auto pSphere : pInfoPhysics->lsSphere)
-                {
-                    auto * sphere = new SPHERE();
-                    for (unsigned int j = 0; j < 3; ++j)
-                    {
-                        sphere->absCenter[j] = pSphere->absCenter[j];
-                    }
-                    sphere->ray = pSphere->ray;
-                    infoPhysics->lsSphere.push_back(sphere);
-                }
-
-                for (auto pTriangle : pInfoPhysics->lsTriangle)
-                {
-                    auto * triangle = new TRIANGLE();
-                    for (unsigned int j = 0; j < 3; ++j)
-                    {
-                        triangle->point[j] = pTriangle->point[j];
-                    }
-                    infoPhysics->lsTriangle.push_back(triangle);
-                }
+                if (!infoPhysics->copyFrom(*pInfoPhysics))
+                    return lua_error_debug(lua, "Could not copy collider data");
                 if (lineMesh)
                 {
                     lineMesh->setPosition(ptr->getPosition());
 
-                    for (auto cube : pInfoPhysics->lsCube)
+                    for (uint32_t colliderIndex = 0; colliderIndex < pInfoPhysics->getTotal(); ++colliderIndex)
                     {
+                        PHYSICS_COLLIDER_INFO info;
+                        if (!pInfoPhysics->getInfo(colliderIndex, info) || info.type != PHYSICS_COLLIDER_CUBE) continue;
                         std::vector<VEC3> vertex(5);
-                        vertex[0].x = -cube->halfDim.x + cube->absCenter.x;
-                        vertex[0].y = -cube->halfDim.y + cube->absCenter.y;
-                        vertex[1].x = -cube->halfDim.x + cube->absCenter.x;
-                        vertex[1].y =  cube->halfDim.y + cube->absCenter.y; //-V525
-                        vertex[2].x =  cube->halfDim.x + cube->absCenter.x;
-                        vertex[2].y =  cube->halfDim.y + cube->absCenter.y;
-                        vertex[3].x =  cube->halfDim.x + cube->absCenter.x;
-                        vertex[3].y = -cube->halfDim.y + cube->absCenter.y;
-                        vertex[4].x = -cube->halfDim.x + cube->absCenter.x;
-                        vertex[4].y = -cube->halfDim.y + cube->absCenter.y;
+                        vertex[0].x = -info.halfDimensions.x + info.center.x;
+                        vertex[0].y = -info.halfDimensions.y + info.center.y;
+                        vertex[1].x = -info.halfDimensions.x + info.center.x;
+                        vertex[1].y =  info.halfDimensions.y + info.center.y;
+                        vertex[2].x =  info.halfDimensions.x + info.center.x;
+                        vertex[2].y =  info.halfDimensions.y + info.center.y;
+                        vertex[3].x =  info.halfDimensions.x + info.center.x;
+                        vertex[3].y = -info.halfDimensions.y + info.center.y;
+                        vertex[4].x = -info.halfDimensions.x + info.center.x;
+                        vertex[4].y = -info.halfDimensions.y + info.center.y;
                         lineMesh->add(std::move(vertex));
                     }
 
-                    for (auto complex : pInfoPhysics->lsCubeComplex)
+                    for (uint32_t colliderIndex = 0; colliderIndex < pInfoPhysics->getTotal(); ++colliderIndex)
                     {
+                        PHYSICS_COLLIDER_INFO info;
+                        if (!pInfoPhysics->getInfo(colliderIndex, info) || info.type != PHYSICS_COLLIDER_CONVEX_POLYHEDRON_8) continue;
+                        VEC3 points[8];
+                        for (uint32_t point = 0; point < 8; ++point) pInfoPhysics->getPoint(colliderIndex, point, points[point]);
                         std::vector<VEC3> box(16);
-                        box[1 -1]  = complex->a; // --a 1
-                        box[2 -1]  = complex->b; // --b 2
-                        box[3 -1]  = complex->a; // --c 3 
-                        box[4 -1]  = complex->d; // --d 4
-                        box[5 -1]  = complex->a; // --a 1
-                        box[6 -1]  = complex->e; // --e 5
-                        box[7 -1]  = complex->f; // --f 6
-                        box[8 -1]  = complex->b; // --b 2
-                        box[9 -1]  = complex->f; // --f 6
-                        box[10-1]  = complex->g; // --g 7
-                        box[11-1]  = complex->h; // --h 8
-                        box[12-1]  = complex->d; // --d 4
-                        box[13-1]  = complex->c; // --c 3 
-                        box[14-1]  = complex->g; // --g 7
-                        box[15-1]  = complex->h; // --h 8
-                        box[16-1]  = complex->e; // --e 5
+                        box[0] = points[0]; box[1] = points[1]; box[2] = points[0]; box[3] = points[3];
+                        box[4] = points[0]; box[5] = points[4]; box[6] = points[5]; box[7] = points[1];
+                        box[8] = points[5]; box[9] = points[6]; box[10] = points[7]; box[11] = points[3];
+                        box[12] = points[2]; box[13] = points[6]; box[14] = points[7]; box[15] = points[4];
                         lineMesh->add(std::move(box));
                     }
 
-                    for (const auto polyhedron : pInfoPhysics->lsConvexPolyhedron)
+                    for (uint32_t colliderIndex = 0; colliderIndex < pInfoPhysics->getTotal(); ++colliderIndex)
                     {
+                        PHYSICS_COLLIDER_INFO info;
+                        if (!pInfoPhysics->getInfo(colliderIndex, info) || info.type != PHYSICS_COLLIDER_CONVEX_POLYHEDRON) continue;
                         std::vector<VEC3> outline;
-                        outline.reserve(polyhedron->points.size() + 1);
-                        for (const auto &point : polyhedron->points)
+                        outline.reserve(info.pointCount + 1);
+                        for (uint32_t pointIndex = 0; pointIndex < info.pointCount; ++pointIndex)
+                        {
+                            VEC3 point;
+                            if (!pInfoPhysics->getPoint(colliderIndex, pointIndex, point)) continue;
                             outline.push_back(point);
-                        if (!polyhedron->points.empty())
-                            outline.push_back(polyhedron->points.front());
+                        }
+                        if (!outline.empty()) outline.push_back(outline.front());
                         lineMesh->add(std::move(outline));
                     }
 
-                    for (auto sphere : pInfoPhysics->lsSphere)
+                    for (uint32_t colliderIndex = 0; colliderIndex < pInfoPhysics->getTotal(); ++colliderIndex)
                     {
+                        PHYSICS_COLLIDER_INFO info;
+                        if (!pInfoPhysics->getInfo(colliderIndex, info) || info.type != PHYSICS_COLLIDER_SPHERE) continue;
                         std::vector<VEC3> circleLine(361);
                         for (unsigned int i = 0; i < 361; i++)
                         {
-                            circleLine[i].x = (sinf(util::degreeToRadian(static_cast<float>(i))) * sphere->ray)  + sphere->absCenter[0];
-                            circleLine[i].y = (cosf(util::degreeToRadian(static_cast<float>(i))) * sphere->ray)  + sphere->absCenter[1];
+                            circleLine[i].x = (sinf(util::degreeToRadian(static_cast<float>(i))) * info.radius) + info.center.x;
+                            circleLine[i].y = (cosf(util::degreeToRadian(static_cast<float>(i))) * info.radius) + info.center.y;
                         }
                         lineMesh->add(std::move(circleLine));
                     }
 
-                    for (auto triangle : pInfoPhysics->lsTriangle)
+                    for (uint32_t colliderIndex = 0; colliderIndex < pInfoPhysics->getTotal(); ++colliderIndex)
                     {
+                        PHYSICS_COLLIDER_INFO info;
+                        if (!pInfoPhysics->getInfo(colliderIndex, info) || info.type != PHYSICS_COLLIDER_TRIANGLE) continue;
                         std::vector<VEC3> vertex(4);
-                        vertex[0].x = triangle->point[0].x;
-                        vertex[0].y = triangle->point[0].y;
-                        vertex[1].x = triangle->point[1].x;
-                        vertex[1].y = triangle->point[1].y;
-                        vertex[2].x = triangle->point[2].x;
-                        vertex[2].y = triangle->point[2].y;
-                        vertex[3].x = triangle->point[0].x;
-                        vertex[3].y = triangle->point[0].y;
+                        for (uint32_t pointIndex = 0; pointIndex < 3; ++pointIndex)
+                            pInfoPhysics->getPoint(colliderIndex, pointIndex, vertex[pointIndex]);
+                        vertex[3] = vertex[0];
                         lineMesh->add(std::move(vertex));
                     }
                 }
@@ -1180,9 +1228,9 @@ namespace mbm
         return 0;
     }
 
-    // Contour input is deliberately separate from the legacy polygon triangle list.
+    // Store the validated contour as triangles because Box2D consumes triangle fixtures.
     static int setConvexPolygonPhysics(lua_State* lua, const int table,
-                                      INFO_PHYSICS* info, LINE_MESH* lineMesh)
+                                      PhysicsTableStaging *info, LINE_MESH *lineMesh)
     {
         std::array<VEC2, 64> points;
         lua_getfield(lua, table, "points");
@@ -1233,7 +1281,6 @@ namespace mbm
             }
         }
         if (winding < 0) std::reverse(points.begin(), points.begin() + count);
-        // Reuse existing physics storage/serialization; no new mesh-format shape is needed.
         for (size_t i = 1; i + 1 < count; ++i)
         {
             auto* triangle = new TRIANGLE();
@@ -1252,7 +1299,8 @@ namespace mbm
         return 0;
     }
 
-    static int setPhysicsFromTablePureLua(lua_State *lua, INFO_PHYSICS* infoPhysics,const int indexTable,LINE_MESH* lineMesh,const bool singleObj)
+    static int setPhysicsFromTablePureLua(lua_State *lua, PhysicsTableStaging *infoPhysics,
+                                         const int indexTable, LINE_MESH *lineMesh, const bool singleObj)
     {
         std::string strType;
         const int indexSubTable     = lua_gettop(lua)+1;
@@ -1980,64 +2028,74 @@ namespace mbm
         return 0;
     }
 
-    int onSetPhysicsFromTableLuaToLineMesh(lua_State *lua,INFO_PHYSICS* infoPhysics,LINE_MESH* lineMesh)
+    int onSetPhysicsFromTableLuaToLineMesh(lua_State *lua, PHYSICS_COLLIDERS *physicsOut, LINE_MESH *lineMesh)
     {
         const int top        = lua_gettop(lua);
         const int type       = top > 1 ? lua_type(lua, 2) : LUA_TNIL;
         const int indexTable = top;
-        if(type == LUA_TTABLE)
+        if (type != LUA_TTABLE)
+            return lua_error_debug(lua, informationSetPhysics);
+
+        PhysicsTableStaging staged;
+        const std::size_t lenTable = lua_rawlen(lua, 2);
+        if (lenTable == 0)
         {
-            infoPhysics->release();
-            const std::size_t lenTable = lua_rawlen(lua, 2);
-            if (lenTable == 0)
+            lua_getfield(lua, indexTable, "type");
+            const bool singleShape = lua_type(lua, -1) == LUA_TSTRING;
+            lua_pop(lua, 1);
+            if (singleShape)
             {
-                return setPhysicsFromTablePureLua(lua, infoPhysics,indexTable,lineMesh,true);
-            }
-            for (std::size_t i=0; i<lenTable; ++i)
-            {
-                lua_rawgeti(lua, indexTable, static_cast<lua_Integer>(i + 1));
-                const int res = setPhysicsFromTablePureLua(lua, infoPhysics,top+1,lineMesh,false);
-                lua_pop(lua, 1);
-                if(res != 0)
-                {
-                    return res;
-                }
+                const int result = setPhysicsFromTablePureLua(lua, &staged, indexTable, lineMesh, true);
+                if (result != 0) return result;
             }
         }
         else
         {
-            return lua_error_debug(lua, informationSetPhysics);
+            for (std::size_t i = 0; i < lenTable; ++i)
+            {
+                lua_rawgeti(lua, indexTable, static_cast<lua_Integer>(i + 1));
+                const int result = setPhysicsFromTablePureLua(lua, &staged, top + 1, lineMesh, false);
+                lua_pop(lua, 1);
+                if (result != 0) return result;
+            }
         }
+        if (!staged.copyTo(*physicsOut))
+            return lua_error_debug(lua, "invalid physics collider data");
         return 0;
     }
 
-    int onSetPhysicsFromTableLua(lua_State *lua,const int indexTable,INFO_PHYSICS* infoPhysicsOut)
+    int onSetPhysicsFromTableLua(lua_State *lua, const int indexTable, PHYSICS_COLLIDERS *physicsOut)
     {
         const int       type     = lua_type(lua, indexTable);
         const int       top      = lua_gettop(lua);
-        if(type == LUA_TTABLE)
+        if (type != LUA_TTABLE)
+            return lua_error_debug(lua, informationSetPhysics);
+
+        PhysicsTableStaging staged;
+        const std::size_t lenTable = lua_rawlen(lua, indexTable);
+        if (lenTable == 0)
         {
-            infoPhysicsOut->release();
-            const std::size_t lenTable = lua_rawlen(lua, indexTable);
-            if (lenTable == 0)
+            lua_getfield(lua, indexTable, "type");
+            const bool singleShape = lua_type(lua, -1) == LUA_TSTRING;
+            lua_pop(lua, 1);
+            if (singleShape)
             {
-                return setPhysicsFromTablePureLua(lua, infoPhysicsOut,indexTable,nullptr,true);
-            }
-            for (std::size_t i=0; i<lenTable; ++i)
-            {
-                lua_rawgeti(lua, indexTable, static_cast<lua_Integer>(i + 1));
-                const int res = setPhysicsFromTablePureLua(lua, infoPhysicsOut,top+1,nullptr,false);
-                lua_pop(lua, 1);
-                if(res != 0)
-                {
-                    return res;
-                }
+                const int result = setPhysicsFromTablePureLua(lua, &staged, indexTable, nullptr, true);
+                if (result != 0) return result;
             }
         }
         else
         {
-            return lua_error_debug(lua, informationSetPhysics);
+            for (std::size_t i = 0; i < lenTable; ++i)
+            {
+                lua_rawgeti(lua, indexTable, static_cast<lua_Integer>(i + 1));
+                const int result = setPhysicsFromTablePureLua(lua, &staged, top + 1, nullptr, false);
+                lua_pop(lua, 1);
+                if (result != 0) return result;
+            }
         }
+        if (!staged.copyTo(*physicsOut))
+            return lua_error_debug(lua, "invalid physics collider data");
         return 0;
     }
 

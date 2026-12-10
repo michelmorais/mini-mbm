@@ -4,99 +4,71 @@ This document lists open work for legacy physics, render bounds, and rig physics
 completed milestones and discussion history. Current behavior is described in [Physics and render
 data architecture](physics-and-render-data.md).
 
-## 1. Migrate persisted `INFO_PHYSICS`
+## 1. Migrate persisted section-20 physics data
 
-### Agreed direction and compatibility boundary
+### Decision and compatibility boundary
 
-Make `INFO_PHYSICS` private and read-only. It may remain as a temporary representation inside the
-legacy section reader, but no public API, new authoring flow, or mutable runtime storage should
-expose it. When an old asset is read, convert its `SECTION_DETAIL_PHYSICS` payload immediately into
-the new collider representation. Keep the old section readable; never write it again.
+`SECTION_DETAIL_PHYSICS` (20) remains only as a private, read-only compatibility decoder. Loading an
+old mesh converts its cubes, spheres, triangles, fixed eight-point polyhedra and variable convex
+polyhedra into `PHYSICS_COLLIDERS`. The old representation and all public write paths for it are
+removed. New saves never emit section 20 and never synthesize a collider from render geometry.
 
-Compatibility is required for old mesh assets, not for old engine binaries. The runtime loader,
-authoring loader, editor, and exporters that write the new section must be updated together. No
-fallback format is needed for old engines reading assets containing the new section.
+Distribution does not support older engine binaries reading assets with new sections. The current
+engine reads old meshes; it is not required to provide a fallback for old engines reading section 51.
 
-### Destination data model
-
-Keep these responsibilities separate:
+### Final collider model and section
 
 | Data | Section | Responsibility |
 |---|---:|---|
-| Render bounds | `SECTION_RENDER_BOUNDS` (49) | Local-space visual envelope for AABB, frustum culling, selection, and picking. |
-| Rig colliders | `SECTION_PHYSICS_RIG` (50) | Colliders bound to bones, articulated parts, or sockets. |
-| Unbound asset colliders | New `SECTION_PHYSICS_COLLIDERS` (working name; ID 51 is available) | Local-space collider definitions without a rig target. |
+| Render bounds | `SECTION_RENDER_BOUNDS` (49) | Local-space visual envelope for AABB, frustum culling, selection and picking. |
+| Rig colliders | `SECTION_PHYSICS_RIG` (50) | Colliders bound to bones, articulated parts or sockets. |
+| Unbound colliders | `SECTION_PHYSICS_COLLIDERS` (51), version 1 | Local-space collider definitions without a rig target. |
 
-Use one backend-neutral shape vocabulary for unbound and rig colliders where their shape semantics
-match. Keep body type, solver authority, density, friction, restitution, and other runtime/body
-settings in the physics API unless a separate requirement assigns them to asset data. Do not expose a
-mutable public container of collider records; keep storage behind the existing PIMPL boundary and
-provide validated authoring operations and immutable runtime access.
-
-Finalize the section name, ID, payload version, shape fields, and public API names before coding the
-format writer. The proposed section is optional and is emitted only when collider definitions exist.
+`PHYSICS_COLLIDERS` stores value records behind a PIMPL and offers validated additions plus an
+immutable indexed read view. Section 51 is optional and carries cubes, spheres, fixed eight-point
+convex polyhedra, variable convex polyhedra and triangles. Runtime body settings stay in physics
+APIs.
 
 ### Load and save contract
 
-1. If the new collider section is present, it is authoritative for unbound colliders, including when
-   its collider list is empty. Otherwise, convert `SECTION_DETAIL_PHYSICS` into the same in-memory
-   collider representation. `SECTION_PHYSICS_RIG` remains independent.
-2. Map legacy cubes, spheres, triangles, fixed eight-point convex polyhedra, and variable convex
-   polyhedra without changing their local coordinates or points. Preserve unsupported-by-backend
-   shapes in asset data and report backend incompatibility when a world tries to instantiate them.
-3. Prefer `SECTION_RENDER_BOUNDS` for visual bounds. A mesh loaded from the legacy section without
-   render bounds may keep the current read-only physics-bounds fallback for compatibility. On save,
-   persist that fallback as render bounds when safe geometry bounds cannot be calculated, so removing
-   section 20 does not unexpectedly remove the old visual envelope. New collider data must never be
-   used as a render-bounds fallback.
-4. New saves never emit `SECTION_DETAIL_PHYSICS` and never synthesize a physics cube from geometry.
-   A legacy collider list is converted and saved to the new collider section; a newly authored mesh
-   with no colliders omits the physics section. The Blender exporter must emit geometry bounds in
-   section 49 instead of encoding them as a section-20 cube.
+1. If section 51 is present, it supplies the unbound collider session, including when its count is
+   zero. Otherwise, the section-20 reader converts all supported old shapes into that session.
+   Section 50 is independent.
+2. Prefer section 49 for render bounds. A legacy mesh without section 49 may use the converted
+   section-20 shape bounds only as a read-time visual fallback. Saving moves that fallback to
+   section 49. Section-51 colliders never supply render bounds.
+3. New saves omit section 20. They omit section 51 when no collider session was authored; an
+   explicitly cleared session may be saved as an empty section 51 so it remains authoritative over
+   any legacy section 20 data. Saves never create a default cube from mesh geometry. The Blender
+   exporter writes section 49 bounds instead of encoding geometry as a collider.
 
-Old files do not record whether a legacy shape was authored as a collider or synthesized by an old
-save. Preserve all shapes when converting old files; new files do not synthesize shapes.
+Old files do not record whether section-20 shapes were authored or synthesized by an older writer.
+Preserve every shape during conversion; do not infer its origin.
 
-### Surface migration inventory
+### Surface migration status
 
-| Surface | Required migration |
+| Surface | Status |
 |---|---|
-| MSH runtime and authoring readers | Keep the section-20 decoder read-only and convert on load in both `parse_v11_intermediate` and `MESH_MBM_DEBUG::loadV11`. Add section-51 read/validation to both paths before any writer emits it. |
-| MSH writer and mesh C++ API | Replace section-20 serialization with the new section. Remove both public `getPhysicsInfo()` overloads, `resetPhysicsInfo()`, and `appendPhysics*` APIs; expose validated operations for new collider data on the authoring mesh. |
-| Renderable interface and bounds | Replace `RENDERIZABLE::getInfoPhysics()` with separate immutable collider access and render-bounds access. Move `getSize`, `getAABB`, frustum tests, `isOver`, and bounding-box `collide` to render bounds; retain only the legacy-file fallback described above. |
-| Box2D and Bullet | Build bodies from the new collider view, which also receives converted data from old meshes. Preserve backend-specific validation instead of silently dropping shapes. |
-| Box2D fluids and helper parsers | Parse Lua shape tables into the new collider value/model instead of mutating `INFO_PHYSICS`; update fluid creation paths that currently pass `INFO_PHYSICS`. |
-| Procedural and transient renderables | Separate visual bounds from collision definitions in `SHAPE_MESH`, `LINE_MESH`, text, background, tile, texture/GIF, render-to-texture, and steered-particle paths. Keep runtime-only shapes transient and independent from MSH persistence. |
-| Lua API | Replace `meshDebug:setPhysics()` with an explicitly named authoring API for unbound colliders. Keep read-only `obj:getPhysics()`/debug reads only if needed as compatibility aliases over the converted representation. Replace `line:setPhysics()` with a runtime-only shape API. |
-| Editors and tools | Migrate Physics Editor, Mesh Debug, Mesh Frame Editor/boundaries, scene mesh tools, mesh CGAL, Sprite Maker, and articulated-sprite import/export from the old setter to the new authoring API. Update localized status text that refers to `INFO_PHYSICS`. |
-| Blender exporter | Write render bounds to section 49. Do not write section 20 or turn geometry bounds into physics colliders. |
-| Tests and documentation | Add old-section read/conversion fixtures, section-51 persistence coverage, backend creation checks, visual-bounds independence checks, and Lua API coverage. Update `mesh-v11-format.md`, `physics-and-render-data.md`, `lua-api.md`, and this roadmap. |
+| Runtime and authoring MSH readers | Section-20 decoding converts into `PHYSICS_COLLIDERS`; section 51 is read and validated in both paths. Section 51 takes precedence when both are present. |
+| MSH writer and C++ API | Section 51 is written from the authoring model. Section-20 serialization helpers and the geometry-generated cube path are removed. `MESH_MBM_DEBUG` exposes collider-specific getter/setter/clear operations. |
+| Renderable bounds | Visual queries and culling use explicit render bounds. Only old files can derive a render envelope from section 20 during loading. |
+| Box2D and Bullet | Body creation reads the indexed collider model, including converted old data. Box2D fluids and the Lua parser use the new model. |
+| Procedural and transient renderables | Texture/GIF, render-to-texture, text, background, tile, shape, line and steered-particle paths keep visual bounds separate from collider data. Line colliders remain runtime-only. |
+| Lua API | Mesh authoring uses `meshDebug:setPhysicsColliders()`. Runtime reads use `getPhysicsColliders()`; `getPhysics()` remains read-only. Line meshes use `setPhysicsColliders()` for transient shapes. |
+| Editors and tools | Physics Editor, Mesh Debug, Mesh Frame Editor/boundaries, scene mesh tools, mesh CGAL, Sprite Maker and articulated-sprite import/export call the new setter. Localized status text refers to physics colliders. |
+| Blender exporter | Writes section 49 render bounds and no longer emits section 20. |
+| Documentation and in-repository callers | Format, API and architecture docs describe sections 20/49/50/51; C++ and Lua call sites use the collider API. |
 
-### Implementation sequence
+### Implementation and verification status
 
-1. Finalize the collider schema and API contract, including legacy bounds behavior and the new
-   section ID/version.
-2. Add the normalized internal collider model and section-51 reader/writer. Keep the section-20
-   decoder and convert its output automatically in runtime and authoring loads.
-3. Migrate core render bounds, renderable queries, Box2D, Bullet, fluids, and transient/procedural
-   shapes to the new split interfaces.
-4. Migrate Lua APIs, plugin helpers, editors, Blender export, and all in-repository callers.
-5. Remove public and internal write paths for `INFO_PHYSICS`, remove section-20 writing and the
-   geometry-generated cube, and retain only the private read-only compatibility decoder.
-6. Verify the acceptance criteria below and update API, format, and architecture documentation.
+The section-20 migration, section-51 model and codec, API and backend migration, editor updates and
+format documentation are implemented. Verification remains pending; no build or automated tests
+were run during this implementation pass.
 
-### Acceptance criteria
-
-- Existing MSH v11 assets with section 20 load in both runtime and authoring paths and produce the
-  same collider definitions through the new read-only representation.
-- Saving a legacy asset writes the new collider section and any required render bounds, never section
-  20. New assets without collider definitions do not gain a synthesized physics shape.
-- New assets use render bounds for visual queries; changing collider definitions does not change
-  their AABB or frustum bounds.
-- No public header or plugin API exposes the `INFO_PHYSICS` type; no setter or helper writes to it.
-- Box2D, Bullet, editor tooling, fluids, and runtime-only line/particle shapes use the new model.
-- Both readers and the writer handle the new section's versioned payload, and regression fixtures
-  cover old reads, automatic conversion, save migration, and both-section precedence.
+Before closing this migration, verify that old section-20 fixtures load through both readers, that a
+save converts legacy shapes and render bounds without writing section 20, that section-51 data wins
+when both physics sections exist, and that changing colliders leaves visual bounds unchanged. Run
+backend and Lua coverage for the new API during the verification pass.
 
 ## 2. Make render-bound calculation explicit in the editor
 

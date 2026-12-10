@@ -385,10 +385,10 @@ namespace mbm
         }
     }
     
-    const mbm::INFO_PHYSICS * SPRITE::getInfoPhysics() const
+    const mbm::PHYSICS_COLLIDERS * SPRITE::getPhysicsColliders() const
     {
         if(this->mesh)
-            return &this->mesh->getPhysicsInfo();
+            return &this->mesh->getPhysicsColliders();
         return nullptr;
     }
     

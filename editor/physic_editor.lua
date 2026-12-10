@@ -1227,7 +1227,7 @@ end
 function createBox2dSimulationSprite(x,y,initialScale)
     local meshDebugObject = meshDebug:new()
     if not meshDebugObject:load(sLastEditorFileName) then return nil end
-    meshDebugObject:setPhysics(tInfoPhysics)
+    meshDebugObject:setPhysicsColliders(tInfoPhysics)
     local temporaryPath = tUtil.getTemporaryFilePath('.xxx')
     if not meshDebugObject:save(temporaryPath) then return nil end
     local simulationSprite = sprite:new('2dw',x,y)
@@ -2641,7 +2641,7 @@ function onSaveMesh()
         if #tInfoPhysics > 0 then
             local tMeshDebug = meshDebug:new()
             if tMeshDebug:load(sLastEditorFileName) then
-                tMeshDebug:setPhysics(tInfoPhysics)
+                tMeshDebug:setPhysicsColliders(tInfoPhysics)
                 if tMeshDebug:save(sLastEditorFileName) then
                     tUtil.showMessage(tLang.L("physics_saved_ok"))
                 else
@@ -4432,7 +4432,7 @@ function onLoadMesh()
             sLastEditorFileName = file_name
             stopPhysicsEditorAssetAnimations(tMesh)
             syncRigSimulationTransformOptionsFromMesh()
-            tInfoPhysics = tMesh:getPhysics()
+            tInfoPhysics = tMesh:getPhysicsColliders()
             local discardedSpritePhysics = discardUnsupportedSpritePhysics()
             if discardedSpritePhysics > 0 then
                 tUtil.showMessageWarn('Unsupported 3D physics entries were skipped for this 2D sprite.')

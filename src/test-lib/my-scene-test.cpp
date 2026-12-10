@@ -779,8 +779,8 @@ void MY_SCENE::onInitScene()
             device->setRun(false);
             return;
         }
-        mbm::INFO_PHYSICS particlePhysics;
-        particlePhysics.lsCube.push_back(new mbm::CUBE(200.0f, 200.0f, 200.0f));
+        mbm::PHYSICS_COLLIDERS particlePhysics;
+        particlePhysics.addCube(mbm::CUBE(200.0f, 200.0f, 200.0f));
         mbm::COLOR steeredColor(1.0f, 0.0f, 0.0f, 1.0f);
         steeredParticle = new mbm::STEERED_PARTICLE(this, false, true, false, nullptr);
         if (!steeredParticle->load("particle.png", &steeredColor, &particlePhysics))
@@ -2075,8 +2075,8 @@ void MY_SCENE::loadObjectAt(size_t i, RenderMode mode)
 
         case MenuObjectType::STEERED_PARTICLE:
         {
-            mbm::INFO_PHYSICS infoPhysics;
-            infoPhysics.lsCube.push_back(new mbm::CUBE(200, 200, 200));
+            mbm::PHYSICS_COLLIDERS infoPhysics;
+            infoPhysics.addCube(mbm::CUBE(200, 200, 200));
             mbm::COLOR colorParticle(1.0f, 0.0f, 0.0f, 1.0f);
             steeredParticle = new mbm::STEERED_PARTICLE(this, is3d, is2dS, false, nullptr);
             if (steeredParticle->load("particle.png", &colorParticle, &infoPhysics))

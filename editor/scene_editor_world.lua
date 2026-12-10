@@ -979,20 +979,9 @@ function getOrCreateThumbnail(entry)
     return nil
 end
 
--- `tObj:getAABB()` above is physics-driven, not geometry-driven (RENDERIZABLE::updateAABB(),
--- src/core_mbm/renderizable.cpp, derives boundingAABB from INFO_PHYSICS::getBounds()) -- a
--- hand-authored physics box (Physic Editor) left much smaller than the mesh's real vertex extents
--- reports a bogus small size here. That starves fitDist below into framing the camera far tighter
--- than the actual geometry, which then partially or fully clips past the render2texture camera's
--- frustum and bakes a blank/white thumbnail (see the fitDist near/far comment further down for the
--- companion failure mode). Meshes saved with no hand-authored physics don't hit this: the save-time
--- auto-bound (MESH_MBM_DEBUG::fillAtLeastOneBound(), src/core_mbm/mesh-manager.cpp) already derives
--- its cube from the true vertex min/max, so physics and geometry agree there.
--- There is no physics-independent size query on the Lua RENDERIZABLE (getSize/getAABB/
--- getWidthHeight all read INFO_PHYSICS), so the only way to get the real vertex extents from Lua is
--- to rescan the raw mesh buffer via a throwaway meshDebug instance -- same approach mesh_debug.lua's
--- computeMeshVertexBoundsFrame1 uses, reimplemented locally since that file's helpers aren't
--- exported (see the orbit-camera comment above). Frame 1 only, matching the thumbnail bake itself.
+-- Renderable AABBs now come from visual render bounds. This helper still reads raw frame-1
+-- vertices so thumbnail framing follows the geometry exactly and stays independent of collider
+-- authoring. Frame 1 matches the thumbnail bake itself.
 function computeMeshTrueVertexExtentFrame1(fileName)
     local meshD = meshDebug:new()
     local ok = meshD:load(fileName)

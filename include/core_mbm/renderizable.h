@@ -36,7 +36,7 @@ namespace mbm
   class DEVICE;
   class CORE_MANAGER;
   class SCENE;
-  struct INFO_PHYSICS;
+  class PHYSICS_COLLIDERS;
   struct DYNAMIC_VAR;
 
     enum TYPE_CLASS : char
@@ -99,8 +99,8 @@ namespace mbm
         API_IMPL VEC3 & getBoundingAABB() noexcept;
         API_IMPL const VEC3 & getBoundingAABB() const noexcept;
         API_IMPL void setBoundingAABB(const VEC3 &newBoundingAABB) noexcept;
-        // Explicit local-space render bounds used by frustum culling. INFO_PHYSICS remains
-        // the compatibility fallback when these bounds are not available.
+        // Explicit local-space render bounds used by frustum culling. Legacy section-20 assets
+        // may populate these during loading when no SECTION_RENDER_BOUNDS is present.
         API_IMPL void setRenderBounds(const VEC3 &localMin, const VEC3 &localMax,
                                       RENDER_BOUNDS_SOURCE source = RENDER_BOUNDS_SOURCE::EXPLICIT) noexcept;
         API_IMPL void clearRenderBounds() noexcept;
@@ -109,7 +109,7 @@ namespace mbm
         // World-space offset from getPosition() to the AABB's true geometric center -- (0,0,0)
         // when the geometry is centered on its own pivot, non-zero otherwise (e.g. a mesh
         // anchored at its base). Populated by updateAABB() alongside boundingAABB. Virtual so
-        // TEXT_DRAW (whose visual box is driven by text alignment, not INFO_PHYSICS) can
+        // TEXT_DRAW (whose visual box is driven by text alignment) can
         // override it directly from its own already-computed aabbMin/aabbMax.
         API_IMPL virtual const VEC3 & getBoundingAABBCenterOffset() const noexcept;
         API_IMPL void setBoundingAABBCenterOffset(const VEC3 &newOffset) noexcept;
@@ -156,7 +156,7 @@ namespace mbm
         API_IMPL const char * getTypeClassName() const noexcept;
 
       public:
-        API_IMPL virtual const INFO_PHYSICS *getInfoPhysics() const = 0;
+        API_IMPL virtual const PHYSICS_COLLIDERS *getPhysicsColliders() const = 0;
         API_IMPL virtual const MESH_MBM *    getMesh() const        = 0;
         API_IMPL virtual bool                isLoaded() const       = 0;
         API_IMPL virtual FX*                 getFx() const          = 0;

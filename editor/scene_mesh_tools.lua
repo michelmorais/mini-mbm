@@ -91,7 +91,7 @@ function M.bounds(d)
 end
 function M.resetPhysics(d)
     local b=M.bounds(d)
-    d:setPhysics({{type='cube',x=b.cx,y=b.cy,z=b.cz,width=b.width,height=b.height,depth=b.depth}})
+    d:setPhysicsColliders({{type='cube',x=b.cx,y=b.cy,z=b.cz,width=b.width,height=b.height,depth=b.depth}})
 end
 function M.uniformNormals(d,f,s)
     local count=d:getTotalVertex(f,s)

@@ -58,7 +58,7 @@ namespace mbm
         TILE_EDITOR(const SCENE *scene); // always 2dw
         ~TILE_EDITOR();
 
-        const INFO_PHYSICS *getInfoPhysics() const override;
+        const PHYSICS_COLLIDERS *getPhysicsColliders() const override;
         const MESH_MBM *    getMesh() const        override;
         bool                isLoaded() const       override;
         FVF_PROVIDE_BY_ENGINE getFvfFromBuffer() const noexcept override;

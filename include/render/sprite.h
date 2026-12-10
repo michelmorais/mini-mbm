@@ -75,7 +75,7 @@ class SPRITE : public RENDERIZABLE, public ANIMATION_MANAGER
     bool                     render() override;
     bool                     onRestoreDevice() override;
     void                     startAutoplayAnimation();
-    const mbm::INFO_PHYSICS *getInfoPhysics() const override;
+    const mbm::PHYSICS_COLLIDERS *getPhysicsColliders() const override;
     const MESH_MBM *         getMesh() const override;
     bool                     isLoaded() const override;
 

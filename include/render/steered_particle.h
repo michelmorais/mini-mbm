@@ -37,7 +37,7 @@ namespace mbm
         API_IMPL STEERED_PARTICLE(const SCENE *scene, const bool _is3d, const bool _is2dScreen,const bool b_segmented,const float* _scale_physics_engine);
         API_IMPL virtual ~STEERED_PARTICLE();
         API_IMPL void release();
-        API_IMPL bool load(const char *fileNameTexture,const COLOR *p_color,const mbm::INFO_PHYSICS* const p_infoPhysics);
+        API_IMPL bool load(const char *fileNameTexture,const COLOR *p_color,const mbm::PHYSICS_COLLIDERS* const p_infoPhysics);
         API_IMPL bool addParticle(const uint32_t numParticle,const uint32_t index_group);
         API_IMPL uint32_t getTotalParticleToRender() const;
         API_IMPL uint32_t getTotalParticleByGroup(const uint32_t index) const;
@@ -52,8 +52,8 @@ namespace mbm
         API_IMPL ANIMATION_MANAGER*  getAnimationManager() override;
         FVF_PROVIDE_BY_ENGINE getFvfFromBuffer() const noexcept override;
         API_IMPL bool setTexture(const MESH_MBM *mesh,const char *fileNametexture, const uint32_t stage, const bool hasAlpha) override;
-        API_IMPL bool clonePhysics(const mbm::INFO_PHYSICS * const new_info_physics);
-        API_IMPL const mbm::INFO_PHYSICS *getInfoPhysics() const override;
+        API_IMPL bool clonePhysics(const mbm::PHYSICS_COLLIDERS * const new_info_physics);
+        API_IMPL const mbm::PHYSICS_COLLIDERS *getPhysicsColliders() const override;
         inline const bool getSegmented() const {return this->segmented;};
         API_IMPL void getSizeTexture(uint32_t &width,uint32_t &height) const;
         inline const float getRadiusScale() const {return this->radiusScale;};
@@ -73,7 +73,7 @@ namespace mbm
         bool createAnimationAndShader2Particle(const COLOR *p_color);
         const MESH_MBM *getMesh() const override;
         const float* scale_physics_engine;
-        mbm::INFO_PHYSICS infoPhysics;
+        mbm::PHYSICS_COLLIDERS infoPhysics;
         bool isLoaded() const override;
         mbm::BUFFER_GL  bufferGl;
         

@@ -92,8 +92,8 @@ namespace mbm
     extern "C" PLUGIN_HELPER_API const char *getRandomNameTexture();
     extern "C" PLUGIN_HELPER_API int verifyDynamicCast(lua_State *lua, void *ptr, int line, const char *__file);
     extern "C" PLUGIN_HELPER_API int errorLuaPushFalse(lua_State *lua,const char* msg);
-    extern "C" PLUGIN_HELPER_API int onSetPhysicsFromTableLuaToLineMesh(lua_State *lua,INFO_PHYSICS* infoPhysics,LINE_MESH * lineMesh);
-    extern "C" PLUGIN_HELPER_API int onSetPhysicsFromTableLua(lua_State *lua,const int indexTable,INFO_PHYSICS* infoPhysicsOut);
+    extern "C" PLUGIN_HELPER_API int onSetPhysicsFromTableLuaToLineMesh(lua_State *lua,PHYSICS_COLLIDERS* infoPhysics,LINE_MESH * lineMesh);
+    extern "C" PLUGIN_HELPER_API int onSetPhysicsFromTableLua(lua_State *lua,const int indexTable,PHYSICS_COLLIDERS* infoPhysicsOut);
 
     // ---------------------------------------------------------------------------
     // Plugin infrastructure helpers — eliminate boilerplate shared by all plugins

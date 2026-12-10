@@ -1,44 +1,61 @@
 # Physics and render data architecture
 
-This document describes the current asset format, runtime behavior, editor workflows, and known
-limits for legacy physics, render bounds, and rig-bound colliders. Open work is tracked in the
-[physics and render data roadmap](physics-and-render-data-roadmap.md).
+This document describes the MSH v11 format, runtime behavior and editor workflow for local-space
+colliders, render bounds and rig-bound colliders. The migration status and remaining work are tracked
+in the [physics and render data roadmap](physics-and-render-data-roadmap.md).
 
 ## Data persisted in assets
 
-The MSH v11 format stores three distinct kinds of data:
+The MSH v11 format keeps visual bounds and physics definitions in separate sections:
 
 | Data | MSH v11 section | Current role |
 |---|---:|---|
-| `INFO_PHYSICS` | `SECTION_DETAIL_PHYSICS` (20) | Legacy unbound collision shapes; also a fallback for render AABBs and legacy physics APIs. |
-| Render bounds | `SECTION_RENDER_BOUNDS` (49) | Local-space min/max envelope used to build the renderable AABB for selection and frustum culling. |
-| Rig physics | `SECTION_PHYSICS_RIG` (50) | Collider definitions bound to bones, articulated parts, or sockets. |
+| Legacy unbound shapes | `SECTION_DETAIL_PHYSICS` (20) | Read-only input for old assets. Both readers convert it to the current collider model. Never written. |
+| Render bounds | `SECTION_RENDER_BOUNDS` (49) | Local-space min/max envelope used for AABB, frustum culling, selection and picking. |
+| Rig physics | `SECTION_PHYSICS_RIG` (50) | Collider definitions bound to bones, articulated parts or sockets. |
+| Unbound colliders | `SECTION_PHYSICS_COLLIDERS` (51) | Local-space collider definitions without a rig target. Optional; explicit empty sessions can be saved. |
 
-`SECTION_RENDER_BOUNDS` and `SECTION_PHYSICS_RIG` are documented in the [MSH v11 format](mesh-v11-format.md).
-Rig physics is embedded in the asset; `.msh.rigphysics.lua` files are not part of the current format
-or editor workflow. The native rig API reads the embedded definition from `.msh` or `.spt` assets.
+Section 51 supports cubes, spheres, fixed eight-point convex polyhedra, variable convex polyhedra
+and triangles. It stores shape geometry only. Runtime/body settings such as density, friction,
+restitution, solver authority and body identifiers remain in the physics API. Section 50 remains
+independent and stores rig targets and rig collider settings.
 
-### Legacy `INFO_PHYSICS`
+New saves never write section 20 and never synthesize a collision cube from visual geometry. If an
+old file has section 20 but no section 49, its legacy shape bounds can supply the visual envelope for
+that load. Saving writes that fallback as section 49. Section 51 colliders never affect the render
+bounds. Engine versions predating section 51 are not part of the supported distribution boundary;
+new-session assets are not expected to load in those engines.
 
-`SECTION_DETAIL_PHYSICS` is still read and written. The v11 writer currently emits this section on
-every save. If the mesh has no legacy physics shapes, the save path creates a cube from the geometry
-and stores it in `INFO_PHYSICS`. This behavior is still active; the migration is not complete.
+### Collider APIs and conversion
 
-Legacy data is still used by `meshDebug:getPhysics()` / `setPhysics()`, legacy Box2D and Bullet body
-creation paths, and renderable queries such as `getPhysics()`. Procedural and in-memory uses of
-`INFO_PHYSICS` also exist and should be evaluated separately from the asset migration.
+`PHYSICS_COLLIDERS` owns its records behind a PIMPL. Authoring code adds validated shape values;
+runtime code reads shapes through an immutable indexed view. No public API exposes the former
+`INFO_PHYSICS` lists or writes the legacy representation.
+
+The mesh authoring API `MESH_MBM_DEBUG::setPhysicsColliders()` writes section 51. The Lua API is
+`meshDebug:setPhysicsColliders(shapeTable)`. An empty table clears the collider values and saves an
+empty section 51, preserving that choice if an old section 20 is also present. Renderable Lua
+objects expose `getPhysicsColliders()` for reads; `getPhysics()` remains a read-only alias. The
+former `meshDebug:setPhysics()` writer is removed. A line mesh can use
+`line:setPhysicsColliders(shapeTable, drawOutline?)` for transient runtime-only colliders; those
+shapes are not persisted to MSH assets.
+
+When section 51 is present, it is authoritative even if it contains no colliders. Otherwise, the
+section-20 reader converts every supported old shape into `PHYSICS_COLLIDERS`. Section 20 is decoded
+in both runtime and authoring load paths, then discarded as an independent representation. When
+both sections exist, section 51 supplies the collider session, while section 20 may still provide a
+render-bounds fallback only if section 49 is absent.
 
 ### Render bounds and frustum culling
 
-`RENDERIZABLE::updateAABB()` uses persisted render bounds when available. If they are missing or
-cannot be used, it falls back to `INFO_PHYSICS`; the frustum tests the resulting AABB. The frustum
-does not inspect `PHYSICS_RIG` colliders.
+`RENDERIZABLE::updateAABB()` uses explicit local-space render bounds and no longer derives visual
+bounds from physics shapes. The frustum tests the resulting AABB. The frustum does not inspect
+unbound colliders or `PHYSICS_RIG` colliders.
 
-Render bounds are local-space min/max values. They are independent of collider dimensions and can
-represent a mesh whose center is offset from the origin. Saving can calculate bounds when requested;
-the writer also generates them on save for non-animated assets that do not have them yet. Skeletal
-animation sampling is controlled by the explicit `calculateRenderBounds` save option, which is off
-by default in the editors' general save controls.
+Render bounds can represent an offset mesh center independently of its collision shapes. Saving can
+calculate bounds when requested; the writer also generates them on save for non-animated assets that
+do not have them yet. Skeletal animation sampling is controlled by the explicit
+`calculateRenderBounds` save option, which is off by default in the editors' general save controls.
 
 There is one current exception to the intended explicit-cost workflow: entering the Physics
 Editor's `Render Bounds` worktree loads the debug mesh and scans its frames, subsets, and vertices
@@ -91,6 +108,6 @@ inventory is in [editors.md](editors.md).
 
 - [`header-mesh.h`](../include/core_mbm/header-mesh.h): section IDs and rig records.
 - [`mesh-manager.cpp`](../src/core_mbm/mesh-manager.cpp): MSH v11 section loading and saving.
-- [`renderizable.cpp`](../src/core_mbm/renderizable.cpp): AABB selection between render bounds and legacy physics.
+- [`renderizable.cpp`](../src/core_mbm/renderizable.cpp): render-bound-based AABB and frustum behavior.
 - [`physic_editor.lua`](../editor/physic_editor.lua): physics, bounds, rig authoring, and simulation worktrees.
 - [`box-2d-wrap.cpp`](../plugins/box2d/box-2d-wrap.cpp): native rig attachment and update loop.
