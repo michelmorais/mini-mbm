@@ -110,7 +110,8 @@ function destroyRigPhysicsSkeletonVisuals()
     for _, object in ipairs((tRigPhysicsSkeletonVisuals or {}).links or {}) do
         pcall(function() object:destroy() end)
     end
-    tRigPhysicsSkeletonVisuals = {joints={},links={},transform=nil}
+    tRigPhysicsSkeletonVisuals = {joints={},links={},jointsByIndex={},linksByIndex={},
+        selectedBoneIndex=nil,transform=nil}
 end
 
 function setRigPhysicsSkeletonVisualVisibility(visible)
@@ -120,6 +121,25 @@ function setRigPhysicsSkeletonVisualVisibility(visible)
     for _, object in ipairs((tRigPhysicsSkeletonVisuals or {}).links or {}) do
         object.visible = visible == true
     end
+end
+
+function setRigPhysicsSkeletonVisualSelection(index)
+    local visuals=tRigPhysicsSkeletonVisuals
+    if not visuals or visuals.selectedBoneIndex==index then return end
+    local previous=visuals.selectedBoneIndex
+    if previous then
+        local joint=visuals.jointsByIndex and visuals.jointsByIndex[previous]
+        local link=visuals.linksByIndex and visuals.linksByIndex[previous]
+        if joint then joint:setColor(1,0,1,0.85) end
+        if link then link:setColor(1,0,1,0.75) end
+    end
+    if index then
+        local joint=visuals.jointsByIndex and visuals.jointsByIndex[index]
+        local link=visuals.linksByIndex and visuals.linksByIndex[index]
+        if joint then joint:setColor(0.1,0.85,1,1) end
+        if link then link:setColor(0.1,0.85,1,1) end
+    end
+    visuals.selectedBoneIndex=index
 end
 
 function rigPhysicsSkeletonExtent(targets)
@@ -193,6 +213,7 @@ function rebuildRigPhysicsSkeletonVisuals(targets)
                 'physics_editor_skeleton_joint_')
             if joint then
                 tRigPhysicsSkeletonVisuals.joints[#tRigPhysicsSkeletonVisuals.joints+1]=joint
+                tRigPhysicsSkeletonVisuals.jointsByIndex[bone.index]=joint
             end
             local parent=bone.parentIndex and byIndex[bone.parentIndex] or nil
             if parent then
@@ -208,6 +229,7 @@ function rebuildRigPhysicsSkeletonVisuals(targets)
                         'physics_editor_skeleton_link_')
                     if link then
                         tRigPhysicsSkeletonVisuals.links[#tRigPhysicsSkeletonVisuals.links+1]=link
+                        tRigPhysicsSkeletonVisuals.linksByIndex[bone.index]=link
                     end
                 end
             end
@@ -215,6 +237,7 @@ function rebuildRigPhysicsSkeletonVisuals(targets)
     end
     tRigPhysicsSkeletonVisualsDirty=false
     tRigPhysicsSkeletonVisualsTransform=nil
+    tRigPhysicsSkeletonVisuals.selectedBoneIndex=nil
 end
 
 function syncRigPhysicsSkeletonVisualTransform()
@@ -759,6 +782,13 @@ function setPhysicsEditorWorktree(key)
     if key == 'render_bounds' and not loadRenderBoundsEditor() then return false end
     if state.activeWorktree == key then return true end
 
+    if tRigPhysicsOffsetDrag then
+        tRigPhysicsEditor.finishOffsetViewportEdit(tRigPhysicsAuthoring,{
+            commitLive=commitArticulatedRigPhysicsLiveEdit},tRigPhysicsOffsetDrag.moved)
+        tRigPhysicsOffsetDrag=nil
+        bEnableMoveWorld=true
+    end
+
     if tPhysicSimulate or tRigPhysicsRuntime then
         stopPhysicsSimulation()
     end
@@ -911,9 +941,11 @@ function onInitScene()
     tRigPhysicsViewportHandles = {}
     tRigPhysicsViewportGeometry = nil
     tRigPhysicsViewportEdit = nil
+    tRigPhysicsOffsetDrag = nil
     tRigPhysicsTargetMeshDebug = nil
     tRigPhysicsTargetCatalog = nil
-    tRigPhysicsSkeletonVisuals = {joints={},links={},transform=nil}
+    tRigPhysicsSkeletonVisuals = {joints={},links={},jointsByIndex={},linksByIndex={},
+        selectedBoneIndex=nil,transform=nil}
     tRigPhysicsSkeletonVisualsDirty = true
     tRigPhysicsSkeletonVisualsTransform = nil
     tRigPhysicsSkeletonVisualGeneration = 0
@@ -4813,11 +4845,22 @@ function showSkeletalRigPhysicsWorktree()
         canUndo=#tRigPhysicsAuthoring.undo > 0,
         canRedo=#tRigPhysicsAuthoring.redo > 0,
     })
+    local draft=tRigPhysicsAuthoring.draft
+    local selectedBoneIndex=tRigPhysicsAuthoring.highlightTarget~=false and draft and
+        draft.targetKind=='bone' and
+        (tRigPhysicsAuthoring.viewportEndpoint=='end' and draft.useEnd and
+            draft.targetEndIndex or draft.targetIndex) or nil
+    if not selectedBoneIndex or selectedBoneIndex<1 then selectedBoneIndex=nil end
+    setRigPhysicsSkeletonVisualSelection(selectedBoneIndex)
     tRigPhysicsEditor.setVisualVisibility(tRigPhysicsAuthoring,true)
+    local visualTransform
     if tMesh and tRigPhysicsEditor.setVisualTransform then
-        tRigPhysicsEditor.setVisualTransform(tRigPhysicsAuthoring,tMesh:getPos() or {},
-            tMesh:getAngle() or {},tMesh:getScale() or {})
+        visualTransform={position=tMesh:getPos() or {},angle=tMesh:getAngle() or {},
+            scale=tMesh:getScale() or {}}
+        tRigPhysicsEditor.setVisualTransform(tRigPhysicsAuthoring,visualTransform.position,
+            visualTransform.angle,visualTransform.scale)
     end
+    tRigPhysicsEditor.updateOffsetGizmo(tRigPhysicsAuthoring,targets,true,visualTransform)
     updateArticulatedMeshPartHighlight(targets)
     updateSkeletalRigPhysicsTargetHighlight(targets)
     tImGui.Separator()
@@ -4862,10 +4905,14 @@ function showArticulatedMeshRigPhysicsWorktree(isSprite)
         canRedo=#tRigPhysicsAuthoring.redo > 0,
     })
     tRigPhysicsEditor.setVisualVisibility(tRigPhysicsAuthoring,true)
+    local visualTransform
     if tMesh and tRigPhysicsEditor.setVisualTransform then
-        tRigPhysicsEditor.setVisualTransform(tRigPhysicsAuthoring,tMesh:getPos() or {},
-            tMesh:getAngle() or {},tMesh:getScale() or {})
+        visualTransform={position=tMesh:getPos() or {},angle=tMesh:getAngle() or {},
+            scale=tMesh:getScale() or {}}
+        tRigPhysicsEditor.setVisualTransform(tRigPhysicsAuthoring,visualTransform.position,
+            visualTransform.angle,visualTransform.scale)
     end
+    tRigPhysicsEditor.updateOffsetGizmo(tRigPhysicsAuthoring,targets,true,visualTransform)
     updateRigPhysicsViewportHandles()
     updateArticulatedMeshPartHighlight(targets)
     tImGui.Separator()
@@ -5796,20 +5843,49 @@ function onTouchDown(key,x,y)
     lastMouse3d.x = x
     lastMouse3d.y = y
 
-    if key == 0 and ensurePhysicsEditorState().activeWorktree ==
-        'rig_physics_skeletal_mesh' then
-        local picked=pickSkeletalRigPhysicsBone(x,y)
-        if picked then
-            if tRigPhysicsAuthoring and tRigPhysicsAuthoring.selectedId == nil then
-                tRigPhysicsEditor.selectBone(tRigPhysicsAuthoring,
-                    tRigPhysicsTargetCatalog.bones,picked.index,
-                    keyShiftPressed and 'end' or 'start')
+    local activeWorktree=ensurePhysicsEditorState().activeWorktree
+    if key==0 and ((bIs3d and (activeWorktree=='rig_physics_skeletal_mesh' or
+        activeWorktree=='rig_physics_articulated_mesh')) or
+        activeWorktree=='rig_physics_articulated_sprite') then
+        local targets=tRigPhysicsTargetCatalog or {bones={},parts={},sockets={}}
+        local transform=tMesh and {position=tMesh:getPos() or {},angle=tMesh:getAngle() or {},
+            scale=tMesh:getScale() or {}} or nil
+        local axisName,geometry=tRigPhysicsEditor.hitTestOffsetGizmo(
+            tRigPhysicsAuthoring,targets,x,y,transform)
+        if axisName and geometry then
+            local axes={x={x=1,y=0,z=0},y={x=0,y=1,z=0},z={x=0,y=0,z=1}}
+            local axis=axes[axisName]
+            local parameter
+            if geometry.coordinateSystem=='2dw' then
+                local worldX,worldY=mbm.to2dw(x,y)
+                parameter=worldX*axis.x+worldY*axis.y
+            else
+                parameter=rayAxisParameter(x,y,geometry.worldCenter,axis)
             end
-            tRigPhysicsBonePickPressed=true
-            isClickedMouseLeft=false
-            bEnableMoveWorld=false
+            local baseOffset=parameter and
+                tRigPhysicsEditor.beginOffsetViewportEdit(tRigPhysicsAuthoring) or nil
+            if baseOffset then
+                tRigPhysicsOffsetDrag={axisName=axisName,axis=axis,
+                    startParameter=parameter,geometry=geometry,baseOffset=baseOffset,
+                    transform=transform,moved=false}
+                isClickedMouseLeft=false
+                bEnableMoveWorld=false
+                return
+            end
         end
-        return
+        if activeWorktree=='rig_physics_skeletal_mesh' then
+            local picked=pickSkeletalRigPhysicsBone(x,y)
+            if picked then
+                if tRigPhysicsAuthoring and tRigPhysicsAuthoring.selectedId == nil then
+                    tRigPhysicsEditor.selectBone(tRigPhysicsAuthoring,
+                        targets.bones,picked.index,keyShiftPressed and 'end' or 'start')
+                end
+                tRigPhysicsBonePickPressed=true
+                isClickedMouseLeft=false
+                bEnableMoveWorld=false
+            end
+            return
+        end
     end
 
     if ensurePhysicsEditorState().activeWorktree == 'render_bounds' then
@@ -5937,6 +6013,28 @@ function onTouchMove(key,x,y)
     if physicsEditorMouseCaptured() then return end
     if tRigPhysicsBonePickPressed then
         lastMouse3d.x,lastMouse3d.y=x,y
+        return
+    end
+
+    if tRigPhysicsOffsetDrag then
+        local drag=tRigPhysicsOffsetDrag
+        local parameter
+        if drag.geometry.coordinateSystem=='2dw' then
+            local worldX,worldY=mbm.to2dw(x,y)
+            parameter=worldX*drag.axis.x+worldY*drag.axis.y
+        else
+            parameter=rayAxisParameter(x,y,drag.geometry.worldCenter,drag.axis)
+        end
+        if parameter then
+            local distance=parameter-drag.startParameter
+            if math.abs(distance)>1e-6 then
+                local axis=drag.axis
+                drag.moved=tRigPhysicsEditor.updateOffsetFromViewport(tRigPhysicsAuthoring,
+                    tRigPhysicsTargetCatalog or {bones={},parts={},sockets={}},drag.baseOffset,
+                    {x=axis.x*distance,y=axis.y*distance,z=axis.z*distance},drag.transform)
+                    or drag.moved
+            end
+        end
         return
     end
 
@@ -6157,6 +6255,15 @@ function onTouchMove(key,x,y)
 end
 
 function onTouchUp(key,x,y)
+    if key==0 and tRigPhysicsOffsetDrag then
+        local drag=tRigPhysicsOffsetDrag
+        tRigPhysicsEditor.finishOffsetViewportEdit(tRigPhysicsAuthoring,{
+            commitLive=commitArticulatedRigPhysicsLiveEdit},drag.moved)
+        tRigPhysicsOffsetDrag=nil
+        isClickedMouseLeft=false
+        bEnableMoveWorld=true
+        return
+    end
     if key == 0 and ensurePhysicsEditorState().activeWorktree ==
         'rig_physics_skeletal_mesh' then
         tRigPhysicsBonePickPressed=false

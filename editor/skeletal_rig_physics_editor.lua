@@ -249,7 +249,8 @@ function M.newState()
     return {data=model.new(), selectedId=nil, draft=nil, draftSignature=nil,
         meshPath=nil, dirty=false, undo={}, redo={}, viewportBoneIndex=1,
         viewportEndpoint='start', visuals={}, visualsDirty=false, alwaysOnTop=true,
-        highlightTarget=true, useAuthoringPose=false, visualCoordinateSystem='3d'}
+        highlightTarget=true, useAuthoringPose=false, visualCoordinateSystem='3d',
+        offsetGizmo={axes={}}}
 end
 
 function M.reset(authoring, data, meshPath)
@@ -294,6 +295,7 @@ local function applyLiveDefinition(authoring, bones, callbacks)
     if not ok then return false end
     authoring.dirty=true
     authoring.visualsDirty=true
+    if authoring.offsetGizmo then authoring.offsetGizmo.colliderDirty=true end
     if callbacks and callbacks.changed then callbacks.changed() end
     return true
 end
@@ -677,13 +679,15 @@ local function boneEndpoints(bone)
     return head, tail
 end
 
-local function colliderAxis(collider, targets)
-    local startTarget = findTarget(targets,collider.target.kind,collider.target.id)
+local function colliderAxis(collider, targets, resolvedStartTarget, resolvedEndTarget)
+    local startTarget = resolvedStartTarget or
+        findTarget(targets,collider.target.kind,collider.target.id)
     local start, targetTail = targetEndpoints(startTarget)
     if not start then return nil end
     local finish = targetTail
     if collider.targetEnd then
-        local endTarget = findTarget(targets,collider.targetEnd.kind,collider.targetEnd.id)
+        local endTarget = resolvedEndTarget or
+            findTarget(targets,collider.targetEnd.kind,collider.targetEnd.id)
         local endHead = endTarget and select(1,targetEndpoints(endTarget)) or nil
         if endHead then finish = endHead end
     elseif startTarget.kind == 'part' and type(startTarget.matrix) == 'table' then
@@ -1007,6 +1011,285 @@ function M.getViewportGeometry(authoring, targets)
     return geometry
 end
 
+local OFFSET_GIZMO_AXES={
+    x={x=1,y=0,z=0,color={1,0.15,0.15,1}},
+    y={x=0,y=1,z=0,color={0.15,1,0.2,1}},
+    z={x=0,y=0,z=1,color={0.2,0.45,1,1}},
+}
+
+local function selectedCollider(authoring)
+    if not authoring or not authoring.data or not authoring.selectedId then return nil end
+    local gizmo=authoring.offsetGizmo
+    if gizmo and not authoring.visualsDirty and not gizmo.colliderDirty and
+        gizmo.cachedData==authoring.data and
+        gizmo.cachedId==authoring.selectedId then
+        return gizmo.cachedCollider
+    end
+    local selected
+    for _,collider in ipairs(authoring.data.colliders or {}) do
+        if collider.id==authoring.selectedId and collider.enabled~=false then
+            selected=collider
+            break
+        end
+    end
+    gizmo=gizmo or {axes={}}
+    authoring.offsetGizmo=gizmo
+    gizmo.cachedData=authoring.data
+    gizmo.cachedId=authoring.selectedId
+    gizmo.cachedCollider=selected
+    gizmo.colliderDirty=false
+    return selected
+end
+
+local function offsetGizmoGeometry(authoring,targets,transform)
+    if not authoring then return nil end
+    local coordinateSystem=authoring.visualCoordinateSystem=='2dw' and '2dw' or '3d'
+    local collider=selectedCollider(authoring)
+    if not collider then return nil end
+    targets=targets or {bones={},parts={},sockets={}}
+    local gizmo=authoring.offsetGizmo
+    local targetCache=gizmo.targetCache
+    local startList=targetList(targets,collider.target.kind)
+    local endList=collider.targetEnd and targetList(targets,collider.targetEnd.kind) or nil
+    if not targetCache or targetCache.targets~=targets or
+        targetCache.collider~=collider or
+        targetCache.startList~=startList or targetCache.endList~=endList or
+        targetCache.startKind~=collider.target.kind or
+        targetCache.startId~=collider.target.id or
+        targetCache.endKind~=(collider.targetEnd and collider.targetEnd.kind) or
+        targetCache.endId~=(collider.targetEnd and collider.targetEnd.id) then
+        targetCache={targets=targets,collider=collider,startList=startList,endList=endList,
+            startKind=collider.target.kind,startId=collider.target.id,
+            endKind=collider.targetEnd and collider.targetEnd.kind or nil,
+            endId=collider.targetEnd and collider.targetEnd.id or nil,
+            startTarget=findTarget(targets,collider.target.kind,collider.target.id),
+            endTarget=collider.targetEnd and
+                findTarget(targets,collider.targetEnd.kind,collider.targetEnd.id) or nil}
+        gizmo.targetCache=targetCache
+    end
+    local startPoint,finishPoint,axis=colliderAxis(collider,targets,
+        targetCache.startTarget,targetCache.endTarget)
+    if not startPoint then return nil end
+    local right,forward=basis(axis)
+    if not right or not forward then return nil end
+    local offset=collider.offset or {x=0,y=0,z=0}
+    local displacement=offsetPoint({x=0,y=0,z=0},right,axis,forward,
+        offset.x or 0,offset.y or 0,offset.z or 0)
+    startPoint={x=startPoint.x+displacement.x,y=startPoint.y+displacement.y,
+        z=startPoint.z+displacement.z}
+    finishPoint={x=finishPoint.x+displacement.x,y=finishPoint.y+displacement.y,
+        z=finishPoint.z+displacement.z}
+    local center
+    if collider.shape=='sphere' and not collider.targetEnd then
+        center=startPoint
+    else
+        center={x=(startPoint.x+finishPoint.x)*0.5,
+            y=(startPoint.y+finishPoint.y)*0.5,z=(startPoint.z+finishPoint.z)*0.5}
+    end
+    local dimensions=collider.dimensions or {}
+    local size=math.max(tonumber(dimensions.x) or 0,tonumber(dimensions.y) or 0,
+        tonumber(dimensions.z) or 0,tonumber(dimensions.radius) or 0,
+        tonumber(dimensions.length) or 0,0.1)
+    local scale=collider.scale or {x=1,y=1,z=1}
+    local sx,sy,sz=math.abs(tonumber(scale.x) or 1),math.abs(tonumber(scale.y) or 1),
+        math.abs(tonumber(scale.z) or 1)
+    local maxScale=math.max(sx,sy,sz)
+    local length=math.max(size*maxScale*0.65,0.08)
+    local position=(transform and transform.position) or {}
+    local angle=(transform and transform.angle) or {}
+    local objectScale=(transform and transform.scale) or {}
+    local function transformVector(value)
+        local x=value.x*(tonumber(objectScale.x) or 1)
+        local y=value.y*(tonumber(objectScale.y) or 1)
+        local z=coordinateSystem=='2dw' and 0 or value.z*(tonumber(objectScale.z) or 1)
+        local rx=coordinateSystem=='2dw' and 0 or tonumber(angle.x) or 0
+        local ry=coordinateSystem=='2dw' and 0 or tonumber(angle.y) or 0
+        local rz=tonumber(angle.z) or 0
+        if rx~=0 then local c,s=math.cos(rx),math.sin(rx); y,z=y*c-z*s,y*s+z*c end
+        if ry~=0 then local c,s=math.cos(ry),math.sin(ry); x,z=x*c+z*s,-x*s+z*c end
+        if rz~=0 then local c,s=math.cos(rz),math.sin(rz); x,y=x*c-y*s,x*s+y*c end
+        return {x=x,y=y,z=z}
+    end
+    local transformed=transformVector(center)
+    local worldCenter={x=transformed.x+(tonumber(position.x) or 0),
+        y=transformed.y+(tonumber(position.y) or 0),
+        z=coordinateSystem=='2dw' and 0 or transformed.z+(tonumber(position.z) or 0)}
+    length=length*math.max(math.abs(tonumber(objectScale.x) or 1),
+        math.abs(tonumber(objectScale.y) or 1),coordinateSystem=='2dw' and 1 or
+            math.abs(tonumber(objectScale.z) or 1))
+    return {collider=collider,center=center,worldCenter=worldCenter,right=right,
+        axis=axis,forward=forward,length=length,transform=transform or {},
+        coordinateSystem=coordinateSystem}
+end
+
+function M.updateOffsetGizmo(authoring,targets,visible,transform)
+    if not authoring then return nil end
+    local geometry=visible and offsetGizmoGeometry(authoring,targets,transform) or nil
+    authoring.offsetGizmo=authoring.offsetGizmo or {axes={}}
+    local gizmo=authoring.offsetGizmo
+    if geometry and gizmo.coordinateSystem and
+        gizmo.coordinateSystem~=geometry.coordinateSystem then
+        for _,object in pairs(gizmo.axes) do
+            if object then pcall(function() object:destroy() end) end
+        end
+        gizmo.axes={}
+        gizmo.center=nil
+        gizmo.length=nil
+    end
+    if geometry then gizmo.coordinateSystem=geometry.coordinateSystem end
+    local centerChanged=geometry and (not gizmo.center or
+        gizmo.center.x~=geometry.worldCenter.x or gizmo.center.y~=geometry.worldCenter.y or
+        gizmo.center.z~=geometry.worldCenter.z)
+    local lengthChanged=geometry and gizmo.length~=geometry.length
+    for name,definition in pairs(OFFSET_GIZMO_AXES) do
+        local object=gizmo.axes[name]
+        local axisVisible=geometry and
+            (geometry.coordinateSystem~='2dw' or name=='x' or name=='y')
+        if axisVisible then
+            local points=geometry.coordinateSystem=='2dw' and
+                {0,0,definition.x*geometry.length,definition.y*geometry.length} or
+                {0,0,0,definition.x*geometry.length,definition.y*geometry.length,
+                    definition.z*geometry.length}
+            if object then
+                if lengthChanged then object:set(points,1) end
+            else
+                object=line:new(geometry.coordinateSystem,0,0,0)
+                object:add(points)
+                gizmo.axes[name]=object
+                object:setColor(table.unpack(definition.color))
+                object.alwaysRender=true
+                object.alwaysOnTop=true
+                object.alwaysOnTopPriority=4
+            end
+            if centerChanged then
+                object:setPos(geometry.worldCenter.x,geometry.worldCenter.y,geometry.worldCenter.z)
+            end
+            object.visible=true
+        elseif object then
+            object.visible=false
+        end
+    end
+    if geometry then
+        gizmo.center={x=geometry.worldCenter.x,y=geometry.worldCenter.y,z=geometry.worldCenter.z}
+        gizmo.length=geometry.length
+    end
+    gizmo.geometry=geometry
+    return geometry
+end
+
+local function raySegmentDistance(ox,oy,oz,dx,dy,dz,a,b,radius)
+    local vx,vy,vz=b.x-a.x,b.y-a.y,b.z-a.z
+    local lengthSquared=vx*vx+vy*vy+vz*vz
+    if lengthSquared<1e-12 then return nil end
+    local wx,wy,wz=ox-a.x,oy-a.y,oz-a.z
+    local rayAxisDot=dx*vx+dy*vy+dz*vz
+    local rayOriginDot=dx*wx+dy*wy+dz*wz
+    local axisOriginDot=vx*wx+vy*wy+vz*wz
+    local denominator=lengthSquared-rayAxisDot*rayAxisDot
+    local axisParameter=math.abs(denominator)<1e-12 and
+        -axisOriginDot/lengthSquared or
+        (axisOriginDot-rayAxisDot*rayOriginDot)/denominator
+    axisParameter=math.max(0,math.min(1,axisParameter))
+    local px,py,pz=a.x+vx*axisParameter,a.y+vy*axisParameter,a.z+vz*axisParameter
+    local rayParameter=(px-ox)*dx+(py-oy)*dy+(pz-oz)*dz
+    if rayParameter<0 then return nil end
+    local qx,qy,qz=ox+dx*rayParameter,oy+dy*rayParameter,oz+dz*rayParameter
+    local ex,ey,ez=px-qx,py-qy,pz-qz
+    if ex*ex+ey*ey+ez*ez>radius*radius then return nil end
+    return rayParameter
+end
+
+function M.hitTestOffsetGizmo(authoring,targets,sx,sy,transform)
+    local geometry=offsetGizmoGeometry(authoring,targets,transform)
+    if not geometry then return nil end
+    local ox,oy,oz,dx,dy,dz
+    if geometry.coordinateSystem~='2dw' then
+        local ok
+        ok,ox,oy,oz,dx,dy,dz=pcall(mbm.getPickRay,sx,sy)
+        if not ok then return nil end
+    end
+    local bestName,bestDistance=nil,math.huge
+    local radius=math.max(geometry.length*0.055,0.01)
+    for name,axis in pairs(OFFSET_GIZMO_AXES) do
+        if geometry.coordinateSystem~='2dw' or name=='x' or name=='y' then
+        local startPoint={x=geometry.worldCenter.x+axis.x*geometry.length*0.25,
+            y=geometry.worldCenter.y+axis.y*geometry.length*0.25,
+            z=geometry.worldCenter.z+axis.z*geometry.length*0.25}
+        local endpoint={x=geometry.worldCenter.x+axis.x*geometry.length,
+            y=geometry.worldCenter.y+axis.y*geometry.length,
+            z=geometry.worldCenter.z+axis.z*geometry.length}
+        local distance
+        if geometry.coordinateSystem=='2dw' then
+            local okPoint,wx,wy=pcall(mbm.to2dw,sx,sy)
+            if okPoint then
+                local vx,vy=endpoint.x-startPoint.x,endpoint.y-startPoint.y
+                local lengthSquared=vx*vx+vy*vy
+                if lengthSquared>1e-12 then
+                    local t=math.max(0,math.min(1,((wx-startPoint.x)*vx+
+                        (wy-startPoint.y)*vy)/lengthSquared))
+                    local ex,ey=wx-(startPoint.x+vx*t),wy-(startPoint.y+vy*t)
+                    if ex*ex+ey*ey<=radius*radius then distance=0 end
+                end
+            end
+        else
+            distance=raySegmentDistance(ox,oy,oz,dx,dy,dz,startPoint,endpoint,radius)
+        end
+        if distance and distance<bestDistance then bestName,bestDistance=name,distance end
+        end
+    end
+    if not bestName then return nil end
+    return bestName,geometry
+end
+
+function M.beginOffsetViewportEdit(authoring)
+    if not authoring or not authoring.selectedId or not authoring.draft then return nil end
+    if not authoring.liveEdit then
+        authoring.liveEdit={before=model.copy(authoring.data),
+            descriptionKey='swl_history_rig_physics_update'}
+    end
+    return model.copy(authoring.draft.offset or {x=0,y=0,z=0})
+end
+
+local function inverseTransformVector(value,transform)
+    transform=transform or {}
+    local angle=transform.angle or {}
+    local scale=transform.scale or {}
+    local x,y,z=value.x,value.y,value.z
+    local rx,ry,rz=tonumber(angle.x) or 0,tonumber(angle.y) or 0,
+        tonumber(angle.z) or 0
+    if rz~=0 then local c,s=math.cos(rz),math.sin(rz); x,y=x*c+y*s,-x*s+y*c end
+    if ry~=0 then local c,s=math.cos(ry),math.sin(ry); x,z=x*c-z*s,x*s+z*c end
+    if rx~=0 then local c,s=math.cos(rx),math.sin(rx); y,z=y*c+z*s,-y*s+z*c end
+    local sx,sy,sz=tonumber(scale.x) or 1,tonumber(scale.y) or 1,tonumber(scale.z) or 1
+    if math.abs(sx)<1e-8 or math.abs(sy)<1e-8 or math.abs(sz)<1e-8 then return nil end
+    return {x=x/sx,y=y/sy,z=z/sz}
+end
+
+function M.updateOffsetFromViewport(authoring,targets,baseOffset,worldDelta,transform,callbacks)
+    if not authoring or not authoring.draft or not baseOffset or not worldDelta then return false end
+    local collider=selectedCollider(authoring)
+    if not collider then return false end
+    local startPoint,finishPoint,axis=colliderAxis(collider,targets or
+        {bones={},parts={},sockets={}})
+    if not startPoint then return false end
+    local right,forward=basis(axis)
+    if not right or not forward then return false end
+    local localDelta=inverseTransformVector(worldDelta,transform)
+    if not localDelta then return false end
+    authoring.draft.offset={
+        x=(baseOffset.x or 0)+localDelta.x*right.x+localDelta.y*right.y+localDelta.z*right.z,
+        y=(baseOffset.y or 0)+localDelta.x*axis.x+localDelta.y*axis.y+localDelta.z*axis.z,
+        z=(baseOffset.z or 0)+localDelta.x*forward.x+localDelta.y*forward.y+localDelta.z*forward.z,
+    }
+    return applyLiveDefinition(authoring,targets,callbacks)
+end
+
+function M.finishOffsetViewportEdit(authoring,callbacks,moved)
+    if not authoring or not authoring.liveEdit then return end
+    if moved then finishLiveEdit(authoring,callbacks)
+    else authoring.liveEdit=nil end
+end
+
 local visualGeneration=0
 
 local function createVisual(collider,targets,coordinateSystem)
@@ -1041,11 +1324,18 @@ local function createVisual(collider,targets,coordinateSystem)
 end
 
 function M.destroyVisuals(authoring)
-    if not authoring or not authoring.visuals then return end
-    for _, visual in pairs(authoring.visuals) do
+    if not authoring then return end
+    for _, visual in pairs(authoring.visuals or {}) do
         if visual.object then pcall(function() visual.object:destroy() end) end
     end
     authoring.visuals={}
+    local gizmo=authoring.offsetGizmo
+    if gizmo and gizmo.axes then
+        for _,object in pairs(gizmo.axes) do
+            if object then pcall(function() object:destroy() end) end
+        end
+    end
+    authoring.offsetGizmo={axes={}}
 end
 
 function M.rebuildVisuals(authoring, targets, options)
@@ -1056,8 +1346,11 @@ function M.rebuildVisuals(authoring, targets, options)
     authoring.visualScale = nil
     authoring.visualPosition = nil
     authoring.visualAngle = nil
-    M.destroyVisuals(authoring)
+    for _,visual in pairs(authoring.visuals or {}) do
+        if visual.object then pcall(function() visual.object:destroy() end) end
+    end
     authoring.visuals={}
+    if authoring.offsetGizmo then authoring.offsetGizmo.colliderDirty=true end
     for _, collider in ipairs(authoring.data.colliders) do
         if collider.enabled ~= false and colliderAllowed(collider, targetKinds) then
             local object=createVisual(collider,targets or {bones={},parts={},sockets={}},
@@ -1134,6 +1427,9 @@ function M.setVisualVisibility(authoring, visible)
         visual.object.alwaysOnTopPriority=2
         visual.object:setColor(selected and 0.1 or 1,selected and 0.85 or 0.55,
             selected and 1 or 0.1,selected and 0.48 or 0.28)
+    end
+    if not visible and authoring.offsetGizmo then
+        for _,object in pairs(authoring.offsetGizmo.axes or {}) do object.visible=false end
     end
 end
 

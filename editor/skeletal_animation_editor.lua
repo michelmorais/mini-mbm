@@ -112,6 +112,7 @@ local state = {
     animationPlayback = {playing=false,paused=false,speed=1},
     leftPanelRight = 440,
     translationGizmo = {axes={},boneIndex=nil,poseKey=nil,drag=nil},
+    rigPhysicsOffsetDrag = nil,
     rotationGizmo = {rings={},origin=nil,radius=nil,drag=nil},
     scaleGizmo = {axes={},origin=nil,length=nil,drag=nil},
     boneEditorPosition = {x=0,y=0,z=0},
@@ -1493,6 +1494,17 @@ local function setWorkspace(workspace)
     -- before its removal must return to the supported visual authoring workflow.
     if workspace=='weights' then workspace='paint' end
     if state.workspace==workspace then return end
+    if state.rigPhysicsOffsetDrag then
+        local drag=state.rigPhysicsOffsetDrag
+        tRigPhysicsEditor.finishOffsetViewportEdit(state.rigPhysics,{
+            commitLive=function(liveEdit)
+                state.rigPhysics.undo[#state.rigPhysics.undo+1]={data=liveEdit.before,
+                    descriptionKey=liveEdit.descriptionKey}
+                state.rigPhysics.redo={}
+            end,
+        },drag.moved)
+        state.rigPhysicsOffsetDrag=nil
+    end
     if state.workspace=='runtime' and workspace~='runtime' then
         pcall(function() if state.preview then state.preview:stopSkeletalAnimation() end end)
         pcall(function()
@@ -11779,6 +11791,8 @@ local function showPanel()
                     canRedo=#state.rigPhysics.redo > 0,
                 })
                 tRigPhysicsEditor.setVisualVisibility(state.rigPhysics,true)
+                tRigPhysicsEditor.updateOffsetGizmo(state.rigPhysics,
+                    swlGetRigPhysicsTargets(),true)
                 tImGui.TreePop()
             end
             if openWorkspaceNode('subset_bone',tLang.L('swl_subset_bone_workspace'),
@@ -12080,6 +12094,10 @@ function onLoop(delta)
 end
 
 function onEndScene()
+    if state.rigPhysicsOffsetDrag then
+        tRigPhysicsEditor.finishOffsetViewportEdit(state.rigPhysics,nil,false)
+        state.rigPhysicsOffsetDrag=nil
+    end
     unloadAllRuntimeWearables()
     destroyObject(state.preview)
     destroyObject(state.comparisonPreview)
@@ -12147,10 +12165,26 @@ function onTouchDown(key, x, y)
             end
         end
         if state.workspace=='rig_physics' then
+            local targets=swlGetRigPhysicsTargets()
+            local axisName,geometry=tRigPhysicsEditor.hitTestOffsetGizmo(
+                state.rigPhysics,targets,x,y)
+            if axisName and geometry then
+                local axes={x={x=1,y=0,z=0},y={x=0,y=1,z=0},z={x=0,y=0,z=1}}
+                local axis=axes[axisName]
+                local parameter=rayAxisParameter(x,y,geometry.worldCenter,axis)
+                local baseOffset=parameter and
+                    tRigPhysicsEditor.beginOffsetViewportEdit(state.rigPhysics) or nil
+                if baseOffset then
+                    state.rigPhysicsOffsetDrag={axisName=axisName,axis=axis,
+                        startParameter=parameter,geometry=geometry,baseOffset=baseOffset,
+                        moved=false}
+                    return
+                end
+            end
             local selection=hitTestBoneEditor(x,y,true)
             if selection then
                 local endpoint=state.shiftDown and 'end' or 'start'
-                tRigPhysicsEditor.selectBone(state.rigPhysics,swlGetRigPhysicsBones(),
+                tRigPhysicsEditor.selectBone(state.rigPhysics,targets.bones,
                     selection.boneIndex,endpoint)
                 state.boneEditorPendingCycle=nil
                 applyWorkspaceVisibility()
@@ -12418,6 +12452,23 @@ function onTouchMove(key, x, y)
                 math.abs(x-state.paint.cursorLastX)>=1 or math.abs(y-state.paint.cursorLastY)>=1
             if moved then state.paint.cursorPendingX,state.paint.cursorPendingY=x,y end
         end
+    end
+    local rigPhysicsOffsetDrag=state.rigPhysicsOffsetDrag
+    if state.workspace=='rig_physics' and rigPhysicsOffsetDrag then
+        local parameter=rayAxisParameter(x,y,rigPhysicsOffsetDrag.geometry.worldCenter,
+            rigPhysicsOffsetDrag.axis)
+        if parameter then
+            local distance=parameter-rigPhysicsOffsetDrag.startParameter
+            if math.abs(distance)>1e-6 then
+                local axis=rigPhysicsOffsetDrag.axis
+                rigPhysicsOffsetDrag.moved=tRigPhysicsEditor.updateOffsetFromViewport(
+                    state.rigPhysics,swlGetRigPhysicsTargets(),
+                    rigPhysicsOffsetDrag.baseOffset,
+                    {x=axis.x*distance,y=axis.y*distance,z=axis.z*distance},nil)
+                    or rigPhysicsOffsetDrag.moved
+            end
+        end
+        return
     end
     if state.cameraMousePan.active then
         if tImGui.GetWantCaptureMouse() then return end
@@ -12784,6 +12835,18 @@ function onTouchUp(key, x, y)
     if key == 1 then
         state.cameraMousePan.active = false
         state.cameraMousePan.x, state.cameraMousePan.y = x, y
+        return
+    end
+    if key==0 and state.workspace=='rig_physics' and state.rigPhysicsOffsetDrag then
+        local drag=state.rigPhysicsOffsetDrag
+        tRigPhysicsEditor.finishOffsetViewportEdit(state.rigPhysics,{
+            commitLive=function(liveEdit)
+                state.rigPhysics.undo[#state.rigPhysics.undo+1]={data=liveEdit.before,
+                    descriptionKey=liveEdit.descriptionKey}
+                state.rigPhysics.redo={}
+            end,
+        },drag.moved)
+        state.rigPhysicsOffsetDrag=nil
         return
     end
     if key == 0 then
