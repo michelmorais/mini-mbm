@@ -102,6 +102,18 @@ local function partTarget(meshD, index)
     local radius=math.max(math.max(sizeX,sizeZ)*0.5,0.001)
     local head=vector(px,py,pz)
     local tail=add(head,{x=0,y=length,z=0})
+    -- Keep the editor axis identical to the runtime resolver. Articulated parts
+    -- can already have a local rotation at the current frame; using pivot + Y
+    -- here would make the Rig editor disagree with Box2D for the same collider.
+    local poseOk, pose = safeCall(function()
+        return meshD:getArticulatedPartTransformById(partId, 'model')
+    end)
+    if poseOk and type(pose) == 'table' and type(pose.matrix) == 'table' then
+        head=vector((pose.pivotPosition or pose.position or {}).x,
+            (pose.pivotPosition or pose.position or {}).y,
+            (pose.pivotPosition or pose.position or {}).z)
+        tail=matrixPoint(pose.matrix,{x=0,y=length,z=0})
+    end
     return {kind='part',id=partId,label=(name and name~='' and name or 'part_'..tostring(partId)),
         name=name,frame=frame,subset=subset,parentId=parentId,pivot=head,head=head,tail=tail,
         radius=radius,length=length,size={x=sizeX,y=sizeY,z=sizeZ},
