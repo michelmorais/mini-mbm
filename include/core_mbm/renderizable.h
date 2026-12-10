@@ -60,6 +60,16 @@ namespace mbm
         TYPE_CLASS_TILE_LAYER        = 18,
     };
 
+    enum class RENDER_BOUNDS_SOURCE : uint8_t
+    {
+        NONE,
+        EXPLICIT,
+        GEOMETRY,
+        POSE,
+        LEGACY_PHYSICS,
+        CONSERVATIVE_FALLBACK
+    };
+
     class RENDERIZABLE
     {
         friend class CORE_MANAGER;
@@ -89,6 +99,13 @@ namespace mbm
         API_IMPL VEC3 & getBoundingAABB() noexcept;
         API_IMPL const VEC3 & getBoundingAABB() const noexcept;
         API_IMPL void setBoundingAABB(const VEC3 &newBoundingAABB) noexcept;
+        // Explicit local-space render bounds used by frustum culling. INFO_PHYSICS remains
+        // the compatibility fallback when these bounds are not available.
+        API_IMPL void setRenderBounds(const VEC3 &localMin, const VEC3 &localMax,
+                                      RENDER_BOUNDS_SOURCE source = RENDER_BOUNDS_SOURCE::EXPLICIT) noexcept;
+        API_IMPL void clearRenderBounds() noexcept;
+        API_IMPL bool hasRenderBounds() const noexcept;
+        API_IMPL RENDER_BOUNDS_SOURCE getRenderBoundsSource() const noexcept;
         // World-space offset from getPosition() to the AABB's true geometric center -- (0,0,0)
         // when the geometry is centered on its own pivot, non-zero otherwise (e.g. a mesh
         // anchored at its base). Populated by updateAABB() alongside boundingAABB. Virtual so

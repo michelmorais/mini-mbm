@@ -41,6 +41,9 @@ namespace mbm
     int onGetTypeMeshDebugLua(lua_State *lua);
     int onSetPhysicsMeshDebugLua(lua_State *lua);
     int onGetPhysicsMeshDebugLua(lua_State *lua);
+    int onGetPhysicsRigMeshDebugLua(lua_State *lua);
+    int onSetPhysicsRigMeshDebugLua(lua_State *lua);
+    int onClearPhysicsRigMeshDebugLua(lua_State *lua);
     int onSetTypeMeshDebugLua(lua_State *lua);
     int onGetTotalFrameMeshDebugLua(lua_State *lua);
     int onGetTotalSubsetMeshDebugLua(lua_State *lua);

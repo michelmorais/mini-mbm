@@ -330,6 +330,12 @@ namespace mbm
         API_IMPL util::TYPE_MESH getType(const char *fileNamePath);
         API_IMPL INFO_PHYSICS &getPhysicsInfo() noexcept;
         API_IMPL const INFO_PHYSICS &getPhysicsInfo() const noexcept;
+        API_IMPL bool getRenderBounds(VEC3 &localMin, VEC3 &localMax) const noexcept;
+        API_IMPL bool setRenderBounds(const VEC3 &localMin, const VEC3 &localMax) noexcept;
+        API_IMPL void clearRenderBounds() noexcept;
+        API_IMPL bool getPhysicsRig(util::PHYSICS_RIG_V11 &out) const;
+        API_IMPL bool setPhysicsRig(const util::PHYSICS_RIG_V11 &rig, char *errorOut, int errorOutLen);
+        API_IMPL void clearPhysicsRig() noexcept;
         API_IMPL int getFileVersion() const noexcept;
         // Constant-time presence query; retained bases may need regeneration after geometry edits.
         API_IMPL bool hasNormalMapTangents() const noexcept;
@@ -414,13 +420,13 @@ namespace mbm
         API_IMPL void removeBuffer(uint32_t indexFrame);
         API_IMPL void removeAnimation(uint32_t index);
         // Writes the v11 section/TLV format (docs/mesh-v11-format.md): material+transform, frames,
-        // physics bounding volumes, extra paths, animation headers, and (for FONT/PARTICLE/TILE_MAP
-        // meshes) their own detail section. Returns false with a message in errorOut (not a partial
-        // file) on failure.
+        // legacy physics bounding volumes, optional PHYSICS_RIG, extra paths, animation headers,
+        // and (for FONT/PARTICLE/TILE_MAP meshes) their own detail section. Returns false with a
+        // message in errorOut (not a partial file) on failure.
         // `compress` (opt-in, default-off at every call site): when true, requests DEFLATE for
         // SECTION_FRAME_STATIC (the vertex/index buffer - the one section large enough for
         // compression to be worth it); every other section always stays uncompressed.
-        API_IMPL bool saveV11(const char *fileOut, const bool recalculateNormal, const bool recalculateUV, const bool compress, char *errorOut,const int lenErrorOut, const bool relativeTextures = false);
+        API_IMPL bool saveV11(const char *fileOut, const bool recalculateNormal, const bool recalculateUV, const bool compress, char *errorOut,const int lenErrorOut, const bool relativeTextures = false, const bool calculateRenderBounds = false, const bool preserveRenderBounds = true);
         API_IMPL bool loadDebugFromMemory(const MESH_MBM* meshMemory);
         // Reads the v11 section/TLV format. This is the only mesh format core_mbm reads/writes -
         // v1-v10 support has been removed entirely.
@@ -867,6 +873,13 @@ namespace mbm
         API_IMPL const char *getFilenameMesh() const;
         API_IMPL INFO_PHYSICS &getPhysicsInfo() noexcept;
         API_IMPL const INFO_PHYSICS &getPhysicsInfo() const noexcept;
+        // Returns the immutable rig definition embedded in SECTION_PHYSICS_RIG, when present.
+        // The definition is authoring data; Box2D/Bullet body state is never stored here.
+        API_IMPL const util::PHYSICS_RIG_V11 *getPhysicsRig() const noexcept;
+        // Returns explicit local-space geometry bounds when this asset has a safe static source.
+        // Rigged, articulated and facial assets deliberately return false until pose-aware bounds
+        // are available; callers must then retain their INFO_PHYSICS fallback.
+        API_IMPL bool getRenderBounds(VEC3 &localMin, VEC3 &localMax) const noexcept;
         API_IMPL void resetPhysicsInfo();
         API_IMPL void appendPhysicsCube(CUBE *cube) noexcept;
         API_IMPL void appendPhysicsSphere(SPHERE *sphere) noexcept;
@@ -914,6 +927,11 @@ namespace mbm
                                                   uint64_t *partId, MATRIX *matrix, VEC3 *position,
                                                   VEC3 *pivotPosition, float rotation[4],
                                                   VEC3 *angle, VEC3 *scale) const noexcept;
+        API_IMPL bool getArticulatedPartTransformById(const ARTICULATED_ANIMATION_PLAYER &player,
+                                                      uint64_t requestedPartId, const MATRIX *modelMatrix,
+                                                      uint64_t *partId, MATRIX *matrix, VEC3 *position,
+                                                      VEC3 *pivotPosition, float rotation[4],
+                                                      VEC3 *angle, VEC3 *scale) const noexcept;
         API_IMPL void updateArticulatedAnimations(ARTICULATED_ANIMATION_PLAYER &player,
                                                   const float delta, RENDERIZABLE *owner,
                                                   OnEndAnimation onEndAnimation) const;
@@ -943,6 +961,11 @@ namespace mbm
         bool buildArticulatedTransformMatrix(const ARTICULATED_ANIMATION_PLAYER &player,
                                              const uint32_t frameIndex, const uint32_t subsetIndex,
                                              MATRIX *out) const noexcept;
+        bool fillArticulatedPartTransform(const ARTICULATED_ANIMATION_PLAYER &player,
+                                          const util::ARTICULATED_PART_V11 *part,
+                                          const MATRIX *modelMatrix, uint64_t *partId,
+                                          MATRIX *matrix, VEC3 *position, VEC3 *pivotPosition,
+                                          float rotation[4], VEC3 *angle, VEC3 *scale) const noexcept;
         bool load(const char *fileNamePath);
         bool load(const char *fileNamePath, RENDERIZABLE *renderizable);
         // Builds a static one-frame/one-subset runtime preview. The source file remains the

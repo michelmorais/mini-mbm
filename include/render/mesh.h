@@ -117,6 +117,10 @@ class MESH : public RENDERIZABLE, public ANIMATION_MANAGER
                                               uint64_t *partId, MATRIX *matrix,
                                               VEC3 *position, VEC3 *pivotPosition, float rotation[4],
                                               VEC3 *angle, VEC3 *scale) const noexcept;
+    API_IMPL bool getArticulatedPartTransformById(uint64_t requestedPartId, bool worldSpace,
+                                                  uint64_t *partId, MATRIX *matrix,
+                                                  VEC3 *position, VEC3 *pivotPosition, float rotation[4],
+                                                  VEC3 *angle, VEC3 *scale) const noexcept;
     API_IMPL uint32_t getTotalSkeletalAnimations() const noexcept;
     API_IMPL const char *getSkeletalAnimationName(uint32_t index) const noexcept;
     API_IMPL bool getSkeletalAnimationDuration(uint32_t index, float *duration) const noexcept;

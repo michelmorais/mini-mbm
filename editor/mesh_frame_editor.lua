@@ -43,6 +43,7 @@ local UVPreview = require 'mesh_frame_uv_preview'
 local TextureOps = require 'mesh_frame_textures'
 local Material = require 'mesh_frame_material'
 local MeshTransform = require 'mesh_debug_transform'
+RenderBoundsSave = require 'render_bounds_save'
 local BinaryImport = {}
 BinaryImport.Boundaries = require 'mesh_frame_boundaries'
 BinaryImport.Capture = require 'mesh_frame_capture'
@@ -3040,7 +3041,11 @@ local function buildPrimitiveOnlyBinary()
                 return false, string.format(L('mfe_binary_animation_failed'), frame)
             end
         end
-        local saved = working:save(outputPath, false, false, true)
+        local saved = RenderBoundsSave.save(working, outputPath, {
+            compress = true,
+            calculateRenderBounds = State.calculateRenderBoundsOnSave,
+            modified = true,
+        })
         if not saved then return false, L('mfe_binary_save_failed') end
         return true
     end)
@@ -3284,7 +3289,11 @@ local function updateBinary()
         if not merged then return false, mergeError or L('mfe_merge_binary_failed') end
         local boundaryShapes = BinaryImport.Boundaries.combined(BinaryImport.Boundaries.ensureState(State.project))
         if #boundaryShapes > 0 then working:setPhysics(boundaryShapes) end
-        return working:save(outputPath, false, false, true)
+        return RenderBoundsSave.save(working, outputPath, {
+            compress = true,
+            calculateRenderBounds = State.calculateRenderBoundsOnSave,
+            modified = true,
+        })
     end)
     working = nil
     if not callOk or not saved then
@@ -3624,6 +3633,8 @@ local function showMainMenu()
     end
     if tImGui.BeginMenu(L('menu_options')) then
         tLang.renderLanguageSubmenu()
+        tImGui.Separator()
+        RenderBoundsSave.menu(tImGui, tLang, State, State.asset ~= nil)
         tImGui.Separator()
         local debugPressed, debugEnabled = tImGui.MenuItem(L('mfe_debug'), nil, State.debug)
         if debugPressed then State.debug = debugEnabled end
@@ -6243,6 +6254,7 @@ function onInitScene()
         history = History.new(),
         projectPath = '',
         modified = false,
+        calculateRenderBoundsOnSave = false,
         status = L('mfe_welcome'),
         showOrigin = true,
         primitive = {

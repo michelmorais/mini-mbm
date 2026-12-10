@@ -49,10 +49,12 @@ local Comparison=require 'image_mesh_comparison'
 local Assembly=require 'image_mesh_assembly'
 local ImageMeshBuild=require 'image_mesh_build'
 local TextureAliases=require 'image_mesh_texture_aliases'
+local RenderBoundsSave=require 'render_bounds_save'
 local Normal=require 'image_mesh_normal_map'
 local E={project=Model.new(),history=Model.history(),selected=0,selection={},tool='select',zoom=1,
     primitive={kind='rectangle',w=64,h=64,sides=6},editMode=true,wireframe=false,heightView=1,sidebar=370,rightbar=310,polygon={},statistics={},revision=0,builds=0,modified=false,highlightPolygonPoint=false,grid={columns=4,rows=3,marginX=0,marginY=0,gapX=0,gapY=0},
-    orbit={fx=0,fy=0,fz=0,azimuth=0.3,elevation=0.3,distance=300},status='',point=1}
+    orbit={fx=0,fy=0,fz=0,azimuth=0.3,elevation=0.3,distance=300},status='',point=1,
+    calculateRenderBoundsOnSave=false}
 local function L(key) return tLang.L('ime_'..key) end
 local meshModes={L('mesh_mode_standard'),L('mesh_mode_voxelized')}
 local voxelResolutionKeys={columns='voxel_columns',rows='voxel_rows'}
@@ -373,8 +375,12 @@ local function exportOneImpl(path,portable,crop)
     local r=assert(Model.region(E.project,E.selected),L('select_region'))
     local asset=generate(r)
     if portable or asset:getMaterialTexture(1,1,'normal') then
-        Portable.save(asset,path,dpCall,portable and crop or false,nil,not portable)
-    else assert(asset:save(path,false,false,true),L('export_failed')) end
+        Portable.save(asset,path,dpCall,portable and crop or false,nil,not portable,
+            E.calculateRenderBoundsOnSave)
+    else
+        assert(RenderBoundsSave.save(asset,path,{compress=true,modified=true,
+            calculateRenderBounds=E.calculateRenderBoundsOnSave}),L('export_failed'))
+    end
     E.status=L('exported')..' '..path; return true
 end
 local function exportOne(path,portable)
@@ -399,8 +405,12 @@ local function batchStepImpl()
         local path=batch.directory..'/'..IO.exportName(region)
         if not batch.portable then assert(not IO.exists(path),L('file_exists')..' '..path) end
         if batch.portable or asset:getMaterialTexture(1,1,'normal') then
-            Portable.save(asset,path,dpCall,batch.portable and batch.portableCrop or false,batch.portableTextures,not batch.portable)
-        else assert(asset:save(path,false,false,true),L('export_failed')) end
+            Portable.save(asset,path,dpCall,batch.portable and batch.portableCrop or false,
+                batch.portableTextures,not batch.portable,E.calculateRenderBoundsOnSave)
+        else
+            assert(RenderBoundsSave.save(asset,path,{compress=true,modified=true,
+                calculateRenderBounds=E.calculateRenderBoundsOnSave}),L('export_failed'))
+        end
     end)
     if ok then batch.completed=batch.completed+1 else batch.failures[#batch.failures+1]=region.name..': '..tostring(err) end
     batch.index=batch.index+1
@@ -481,6 +491,8 @@ local function menu()
         end
         if tImGui.BeginMenu(tLang.L('menu_options')) then
             tLang.renderLanguageSubmenu()
+            tImGui.Separator()
+            RenderBoundsSave.menu(tImGui,tLang,E,true)
             require('mesh_cgal').menu()
             if tImGui.BeginMenu(tLang.L('background_color')..'##ime_background') then
                 local colors={

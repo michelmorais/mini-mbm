@@ -32,6 +32,9 @@ tSkeletalVisual = require "skeletal_animation_visual"
 tWeightProfiles = require "skeletal_weight_profiles"
 tSocketAuthoring = require "skeletal_socket_authoring"
 tArticulatedConversion = require "skeletal_articulated_conversion"
+tRigPhysics = require "rig_physics_model"
+tRigPhysicsEditor = require "skeletal_rig_physics_editor"
+tRigPhysicsTargets = require "rig_physics_targets"
 
 local function getTemporaryMeshPath()
     return tUtil.getTemporaryFilePath('.msh')
@@ -109,6 +112,7 @@ local state = {
     animationPlayback = {playing=false,paused=false,speed=1},
     leftPanelRight = 440,
     translationGizmo = {axes={},boneIndex=nil,poseKey=nil,drag=nil},
+    rigPhysicsOffsetDrag = nil,
     rotationGizmo = {rings={},origin=nil,radius=nil,drag=nil},
     scaleGizmo = {axes={},origin=nil,length=nil,drag=nil},
     boneEditorPosition = {x=0,y=0,z=0},
@@ -190,7 +194,9 @@ local state = {
         isolateCut=false,
         confirmed=false,highlightEnabled=true,highlight=nil,highlightMesh=nil,
         highlightSubset=nil,cachedMesh=nil,cachedSubset=nil,metrics=nil,subsetLabels=nil},
+    rigPhysics = tRigPhysicsEditor.newState(),
     modified = false,
+    calculateRenderBoundsOnSave = false,
     showAdvancedDiagnostics = false,
     boneIndex = 1,
     aabb = nil,
@@ -274,6 +280,7 @@ local function shouldShowSkeleton()
     return state.workspace=='bind' or state.workspace=='bone_editor' or
         state.workspace=='armature_template' or state.workspace=='animation' or
         state.workspace=='articulated_conversion' or state.workspace=='subset_bone' or
+        state.workspace=='rig_physics' or
         (state.workspace=='runtime' and state.skeletalPreview.playing and
             state.skeletalPreview.layerMaskShowSkeleton) or
         (state.workspace=='paint' and state.paint.showSkeleton and
@@ -329,6 +336,124 @@ end
 
 local function fileDir(path)
     return path and path:match('^(.*)[/\\]') or nil
+end
+
+-- These prefixed helpers are deliberately global: this editor is at Lua 5.4's 200-local
+-- ceiling, and keeping these named callbacks avoids adding top-level locals.
+function swlRigPhysicsFromMesh(raw)
+    if type(raw) ~= 'table' then return nil, 'embedded physics rig is not a table' end
+    for _, collider in ipairs(raw.colliders or {}) do
+        local target = collider.target or {}
+        local targetEnd = collider.targetEnd
+        if target.kind == 'part' or (targetEnd and targetEnd.kind == 'part') then
+            return nil, 'rig_physics_part_requires_physics_editor'
+        end
+    end
+    local data = tRigPhysics.new()
+    data.colliders = tRigPhysics.copy(raw.colliders or {})
+    local nextId = 1
+    for _, collider in ipairs(data.colliders) do
+        local numericId = type(collider.id) == 'string' and collider.id:match('^collider_(%d+)$') or nil
+        numericId = tonumber(numericId)
+        if numericId and numericId >= nextId then nextId = numericId + 1 end
+    end
+    data.nextColliderId = nextId
+    local valid, errorMessage = safeCall(function() return tRigPhysics.validate(data) end)
+    if not valid then return nil, errorMessage end
+    return data
+end
+
+function swlLoadRigPhysics(path)
+    local data = nil
+    local loadError = nil
+    local embeddedOk, embedded = safeCall(function() return state.meshD:getPhysicsRig() end)
+    if embeddedOk and embedded ~= nil then
+        local converted, conversionError = swlRigPhysicsFromMesh(embedded)
+        if converted then data = converted else loadError = conversionError end
+    elseif not embeddedOk then
+        loadError = embedded
+    end
+    if not data then
+        data = tRigPhysics.new()
+    end
+    tRigPhysicsEditor.reset(state.rigPhysics, data, path)
+    state.rigPhysics.targetCatalog = nil
+    state.rigPhysics.loadError = loadError
+    state.rigPhysics.dirty = false
+    state.rigPhysics.visualsDirty = true
+end
+
+-- Global by design: the skeletal editor is at Lua 5.4's top-level local limit.
+function swlGetRigPhysicsTargets()
+    local bones=swlGetRigPhysicsBones()
+    local catalog=state.rigPhysics.targetCatalog
+    if not catalog or catalog.mesh~=state.meshD then
+        catalog=tRigPhysicsTargets.collect(state.meshD,bones)
+        state.rigPhysics.targetCatalog=catalog
+    else
+        tRigPhysicsTargets.updateBones(catalog,bones)
+    end
+    return catalog
+end
+
+function swlSaveRigPhysics(path)
+    if not state.rigPhysics or not state.rigPhysics.data then return true end
+    local ok, saved, errorMessage = safeCall(function()
+        if #state.rigPhysics.data.colliders == 0 then
+            state.meshD:clearPhysicsRig()
+            return true
+        end
+        return state.meshD:setPhysicsRig(state.rigPhysics.data)
+    end)
+    if not ok or not saved then
+        setStatus(string.format(tLang.L('swl_rig_physics_save_failed_fmt'),
+            tostring(errorMessage or path)), true)
+        return false
+    end
+    state.rigPhysics.meshPath = path
+    return true
+end
+
+function swlMutateRigPhysics(descriptionKey, operation)
+    local authoring = state.rigPhysics
+    local before = tRigPhysics.copy(authoring.data)
+    local ok, result = safeCall(operation)
+    if not ok then return false, result end
+    authoring.undo[#authoring.undo + 1] = {data=before, descriptionKey=descriptionKey}
+    authoring.redo = {}
+    authoring.visualsDirty = true
+    return true, result
+end
+
+function swlRestoreRigPhysicsSnapshot(snapshot)
+    if not snapshot or not snapshot.data then return false end
+    state.rigPhysics.data = tRigPhysics.copy(snapshot.data)
+    state.rigPhysics.draftSignature = nil
+    state.rigPhysics.dirty = true
+    state.rigPhysics.visualsDirty = true
+    return true
+end
+
+function swlUndoRigPhysics()
+    local authoring = state.rigPhysics
+    local entry = table.remove(authoring.undo)
+    if not entry then return false end
+    authoring.redo[#authoring.redo + 1] = {data=tRigPhysics.copy(authoring.data),
+        descriptionKey=entry.descriptionKey}
+    swlRestoreRigPhysicsSnapshot(entry)
+    showHistoryFeedback(tLang.L('swl_rig_physics_undo'))
+    return true
+end
+
+function swlRedoRigPhysics()
+    local authoring = state.rigPhysics
+    local entry = table.remove(authoring.redo)
+    if not entry then return false end
+    authoring.undo[#authoring.undo + 1] = {data=tRigPhysics.copy(authoring.data),
+        descriptionKey=entry.descriptionKey}
+    swlRestoreRigPhysicsSnapshot(entry)
+    showHistoryFeedback(tLang.L('swl_rig_physics_redo'))
+    return true
 end
 
 local function destroyObject(object)
@@ -671,8 +796,9 @@ end
 
 local function getVisualBones()
     local bones=getBones()
-    local posedBones=state.workspace=='animation' and state.authoringPose and
-        state.authoringPose.bones or state.workspace=='runtime' and
+    local posedBones=(state.workspace=='animation' or
+        (state.workspace=='rig_physics' and state.rigPhysics.useAuthoringPose)) and
+        state.authoringPose and state.authoringPose.bones or state.workspace=='runtime' and
         state.skeletalPreview.runtimePose or nil
     if type(posedBones)~='table' then
         if state.workspace=='runtime' then
@@ -692,6 +818,12 @@ local function getVisualBones()
         if state.workspace=='runtime' then bone.x=bone.x+(state.skeletalPreview.previewX or 0) end
     end
     return bones
+end
+
+-- Global by design: the skeletal editor is at Lua 5.4's top-level local limit.
+function swlGetRigPhysicsBones()
+    if state.rigPhysics.useAuthoringPose then return getVisualBones() end
+    return getBones()
 end
 
 local function getBoneEditorEndpoints(bone,extent)
@@ -721,59 +853,11 @@ local function findBone(bones, name)
 end
 
 local function unitSphereVerts(latSegments,lonSegments)
-    latSegments,lonSegments=latSegments or 8,lonSegments or 12
-    local vertices={}
-    local function push(x,y,z)
-        vertices[#vertices+1]=x
-        vertices[#vertices+1]=y
-        vertices[#vertices+1]=z
-    end
-    local function xyz(theta,phi)
-        local sine=math.sin(theta)
-        return sine*math.cos(phi),math.cos(theta),sine*math.sin(phi)
-    end
-    for latitude=0,latSegments-1 do
-        local theta1,theta2=latitude/latSegments*math.pi,(latitude+1)/latSegments*math.pi
-        for longitude=0,lonSegments-1 do
-            local phi1,phi2=longitude/lonSegments*math.pi*2,(longitude+1)/lonSegments*math.pi*2
-            local x1,y1,z1=xyz(theta1,phi1)
-            local x2,y2,z2=xyz(theta1,phi2)
-            local x3,y3,z3=xyz(theta2,phi1)
-            local x4,y4,z4=xyz(theta2,phi2)
-            push(x1,y1,z1); push(x3,y3,z3); push(x4,y4,z4)
-            push(x1,y1,z1); push(x4,y4,z4); push(x2,y2,z2)
-        end
-    end
-    return vertices
+    return tSkeletalVisual.unitSphereVertices(latSegments,lonSegments)
 end
 
 local function orientedCylinderVerts(dx,dy,dz,radiusTop,radiusBottom,segments)
-    segments=segments or 8
-    local height=math.sqrt(dx*dx+dy*dy+dz*dz)
-    if height<0.0001 then return {} end
-    local ax,ay,az=dx/height,dy/height,dz/height
-    local sx,sy,sz=0,1,0
-    if math.abs(ay)>0.999 then sx,sy,sz=1,0,0 end
-    local rx,ry,rz=ay*sz-az*sy,az*sx-ax*sz,ax*sy-ay*sx
-    local rightLength=math.sqrt(rx*rx+ry*ry+rz*rz)
-    rx,ry,rz=rx/rightLength,ry/rightLength,rz/rightLength
-    local fx,fy,fz=ry*az-rz*ay,rz*ax-rx*az,rx*ay-ry*ax
-    local vertices={}
-    local function push(u,v,w)
-        vertices[#vertices+1]=u*rx+v*ax+w*fx
-        vertices[#vertices+1]=u*ry+v*ay+w*fy
-        vertices[#vertices+1]=u*rz+v*az+w*fz
-    end
-    for index=0,segments-1 do
-        local a1,a2=index/segments*math.pi*2,(index+1)/segments*math.pi*2
-        local x1b,z1b=math.cos(a1)*radiusBottom,math.sin(a1)*radiusBottom
-        local x2b,z2b=math.cos(a2)*radiusBottom,math.sin(a2)*radiusBottom
-        local x1t,z1t=math.cos(a1)*radiusTop,math.sin(a1)*radiusTop
-        local x2t,z2t=math.cos(a2)*radiusTop,math.sin(a2)*radiusTop
-        push(x1b,0,z1b); push(x2t,height,z2t); push(x2b,0,z2b)
-        push(x1b,0,z1b); push(x1t,height,z1t); push(x2t,height,z2t)
-    end
-    return vertices
+    return tSkeletalVisual.orientedCylinderVertices(dx,dy,dz,radiusTop,radiusBottom,segments)
 end
 
 local function destroySkeletonVisuals(preserveTranslationGizmo)
@@ -1343,7 +1427,9 @@ function applyWorkspaceVisibility()
         (state.workspace=='paint' and state.paint.visualizationMode==1)) and
         getBones()[state.boneIndex] or (state.workspace=='runtime' and
         getBones()[state.skeletalPreview.layerMaskSelected] or nil) or (state.workspace=='bone_editor' and
-        state.boneEditorSelectedIndex and getBones()[state.boneEditorSelectedIndex] or nil)
+        state.boneEditorSelectedIndex and getBones()[state.boneEditorSelectedIndex] or nil) or
+        (state.workspace=='rig_physics' and state.rigPhysics.viewportBoneIndex and
+            swlGetRigPhysicsBones()[state.rigPhysics.viewportBoneIndex] or nil)
     local runtimeMaskByName={}
     if state.workspace=='runtime' then
         for _,bone in ipairs(getBones()) do runtimeMaskByName[bone.name]=bone end
@@ -1370,7 +1456,8 @@ function applyWorkspaceVisibility()
         elseif removalPreviewBone and (name==removalPreviewBone.name or
                 name==removalPreviewBone.name..'::tail') then
             object:setColor(0.2,1,0.25,1)
-        elseif selectedBindBone and name==selectedBindBone.name then
+        elseif selectedBindBone and state.rigPhysics.highlightTarget ~= false and
+                name==selectedBindBone.name then
             object:setColor(0.1,0.85,1,1)
         elseif state.workspace=='runtime' then
             object:setColor(runtimeMaskColor(runtimeMaskByName[name]))
@@ -1385,7 +1472,8 @@ function applyWorkspaceVisibility()
             object:setColor(0.1,0.85,1,1)
         elseif removalPreviewBone and boneId==removalPreviewBone.boneId then
             object:setColor(0.2,1,0.25,1)
-        elseif selectedBindBone and boneId==selectedBindBone.boneId then
+        elseif selectedBindBone and state.rigPhysics.highlightTarget ~= false and
+                boneId==selectedBindBone.boneId then
             object:setColor(0.1,0.85,1,1)
         elseif state.workspace=='runtime' then
             local bone=nil
@@ -1398,6 +1486,7 @@ function applyWorkspaceVisibility()
         end
     end
     updateSkeletonVisibility()
+    tRigPhysicsEditor.setVisualVisibility(state.rigPhysics,state.workspace=='rig_physics')
 end
 
 local function setWorkspace(workspace)
@@ -1405,6 +1494,17 @@ local function setWorkspace(workspace)
     -- before its removal must return to the supported visual authoring workflow.
     if workspace=='weights' then workspace='paint' end
     if state.workspace==workspace then return end
+    if state.rigPhysicsOffsetDrag then
+        local drag=state.rigPhysicsOffsetDrag
+        tRigPhysicsEditor.finishOffsetViewportEdit(state.rigPhysics,{
+            commitLive=function(liveEdit)
+                state.rigPhysics.undo[#state.rigPhysics.undo+1]={data=liveEdit.before,
+                    descriptionKey=liveEdit.descriptionKey}
+                state.rigPhysics.redo={}
+            end,
+        },drag.moved)
+        state.rigPhysicsOffsetDrag=nil
+    end
     if state.workspace=='runtime' and workspace~='runtime' then
         pcall(function() if state.preview then state.preview:stopSkeletalAnimation() end end)
         pcall(function()
@@ -1418,7 +1518,7 @@ local function setWorkspace(workspace)
         playback.runtimePose=nil
         playback.comparisonReady=false
     end
-    if state.workspace=='animation' and workspace~='animation' then
+    if state.workspace=='animation' and workspace~='animation' and workspace~='rig_physics' then
         pcall(function() if state.preview then state.preview:stopSkeletalAnimation() end end)
         state.authoringPose=nil
         state.authoringPoseKey=nil
@@ -1778,11 +1878,13 @@ local function raySegmentDistance(ox,oy,oz,dx,dy,dz,a,b,radius)
     return rayT
 end
 
-local function hitTestBoneEditor(sx,sy)
-    if state.workspace~='bone_editor' then return nil end
+local function hitTestBoneEditor(sx,sy,allowRigPhysics)
+    if state.workspace~='bone_editor' and
+            not (allowRigPhysics and state.workspace=='rig_physics') then return nil end
     local ok,ox,oy,oz,dx,dy,dz=pcall(mbm.getPickRay,sx,sy)
     if not ok then return nil end
-    local bones=getBones()
+    local bones=(state.workspace=='rig_physics' and allowRigPhysics) and
+        swlGetRigPhysicsBones() or getBones()
     local bounds=state.meshBounds
     local extent=bounds and math.max(bounds.maxX-bounds.minX,bounds.maxY-bounds.minY,
         bounds.maxZ-bounds.minZ) or 1
@@ -3922,6 +4024,7 @@ local function loadMesh(path)
     state.facialTargetCount=okFacial and (tonumber(totalFacial) or 0) or 0
     state.meshVisible = true
     state.info = meshDebug:getInfo(path)
+    swlLoadRigPhysics(path)
     refreshBindReport()
     state.modified = false
     state.bindRenameBoneId=nil
@@ -6686,8 +6789,12 @@ local function saveTo(path)
         setStatus(message or tLang.L('swl_check_failed'), true)
         return false
     end
-    if state.meshD:save(path, false, false) then
+    if not swlSaveRigPhysics(path) then return false end
+    if state.meshD:save(path, false, false, false, false, state.calculateRenderBoundsOnSave,
+        not state.modified) then
         state.fileName = path
+        state.rigPhysics.dirty = false
+        state.rigPhysics.loadError = nil
         state.modified = false
         rebuildPreview()
         -- Loading a preview mesh can honor the asset's autoplay flag. The skeletal
@@ -6721,6 +6828,13 @@ local function showMenu()
         if tImGui.MenuItem(tLang.L('swl_save_as'), nil, false, state.meshD ~= nil) then
             local path = mbm.saveFile(state.fileName or 'skin-weight-lab.msh', 'msh')
             if path then saveTo(path) end
+        end
+        local boundsChanged, boundsEnabled = tImGui.MenuItem(
+            tLang.L('swl_recalculate_render_bounds'), nil, state.calculateRenderBoundsOnSave,
+            state.meshD ~= nil)
+        if boundsChanged then state.calculateRenderBoundsOnSave = boundsEnabled end
+        if tImGui.IsItemHovered() then
+            tImGui.SetTooltip(tLang.L('swl_recalculate_render_bounds_help'))
         end
         tImGui.Separator()
         if tImGui.MenuItem(tLang.L('menu_quit'), 'Ctrl+Q') then
@@ -10600,6 +10714,7 @@ local function showBoneEditor()
             setStatus(tLang.L(key), isError)
         end,
         visuals = function()
+            state.rigPhysics.targetCatalog=nil
             rebuildSkeletonVisuals()
             applyWorkspaceVisibility()
         end
@@ -11644,6 +11759,42 @@ local function showPanel()
                 showBoneEditor()
                 tImGui.TreePop()
             end
+            if openWorkspaceNode('rig_physics',tLang.L('swl_rig_physics_workspace'),
+                    '##swlRigPhysicsWorkspace') then
+                if state.rigPhysics.visualsDirty then
+                    tRigPhysicsEditor.rebuildVisuals(state.rigPhysics,swlGetRigPhysicsTargets())
+                    state.rigPhysics.visualsDirty=false
+                end
+                if state.rigPhysics.loadError then
+                    tImGui.TextColored({r=1,g=0.35,b=0.25,a=1},
+                        string.format(tLang.L('swl_rig_physics_load_failed_fmt'),
+                            tostring(state.rigPhysics.loadError)))
+                end
+                tRigPhysicsEditor.draw(state.rigPhysics, swlGetRigPhysicsTargets(), tImGui, tLang, {
+                    targetKinds={'bone','socket'},
+                    mutate=swlMutateRigPhysics,
+                    poseChanged=function()
+                        rebuildSkeletonVisuals()
+                        applyWorkspaceVisibility()
+                    end,
+                    highlightChanged=function()
+                        applyWorkspaceVisibility()
+                    end,
+                    commitLive=function(liveEdit)
+                        state.rigPhysics.undo[#state.rigPhysics.undo+1]={
+                            data=liveEdit.before,descriptionKey=liveEdit.descriptionKey}
+                        state.rigPhysics.redo={}
+                    end,
+                    undo=function() return swlUndoRigPhysics() end,
+                    redo=function() return swlRedoRigPhysics() end,
+                    canUndo=#state.rigPhysics.undo > 0,
+                    canRedo=#state.rigPhysics.redo > 0,
+                })
+                tRigPhysicsEditor.setVisualVisibility(state.rigPhysics,true)
+                tRigPhysicsEditor.updateOffsetGizmo(state.rigPhysics,
+                    swlGetRigPhysicsTargets(),true)
+                tImGui.TreePop()
+            end
             if openWorkspaceNode('subset_bone',tLang.L('swl_subset_bone_workspace'),
                     '##swlSubsetBoneWorkspace') then
                 swlShowSubsetBoneAssignment()
@@ -11943,12 +12094,17 @@ function onLoop(delta)
 end
 
 function onEndScene()
+    if state.rigPhysicsOffsetDrag then
+        tRigPhysicsEditor.finishOffsetViewportEdit(state.rigPhysics,nil,false)
+        state.rigPhysicsOffsetDrag=nil
+    end
     unloadAllRuntimeWearables()
     destroyObject(state.preview)
     destroyObject(state.comparisonPreview)
     destroyObject(state.animationImport.sourceMesh)
     clearPaintVisuals()
     destroySkeletonVisuals()
+    tRigPhysicsEditor.destroyVisuals(state.rigPhysics)
     clearRollback()
 end
 
@@ -11987,7 +12143,7 @@ function onTouchDown(key, x, y)
             (state.workspace=='bind' or state.workspace=='bone_editor' or
              state.workspace=='armature_template' or state.workspace=='animation' or
              state.workspace=='articulated_conversion' or
-             state.workspace=='runtime') then
+             state.workspace=='runtime' or state.workspace=='rig_physics') then
         state.cameraMousePan.active = true
         state.cameraMousePan.x, state.cameraMousePan.y = x, y
         return
@@ -12004,6 +12160,33 @@ function onTouchDown(key, x, y)
                 state.paint.heatmapDirty=true
                 rebuildPaintHeatmap()
                 rebuildSkeletonVisuals()
+                applyWorkspaceVisibility()
+                return
+            end
+        end
+        if state.workspace=='rig_physics' then
+            local targets=swlGetRigPhysicsTargets()
+            local axisName,geometry=tRigPhysicsEditor.hitTestOffsetGizmo(
+                state.rigPhysics,targets,x,y)
+            if axisName and geometry then
+                local axes={x={x=1,y=0,z=0},y={x=0,y=1,z=0},z={x=0,y=0,z=1}}
+                local axis=axes[axisName]
+                local parameter=rayAxisParameter(x,y,geometry.worldCenter,axis)
+                local baseOffset=parameter and
+                    tRigPhysicsEditor.beginOffsetViewportEdit(state.rigPhysics) or nil
+                if baseOffset then
+                    state.rigPhysicsOffsetDrag={axisName=axisName,axis=axis,
+                        startParameter=parameter,geometry=geometry,baseOffset=baseOffset,
+                        moved=false}
+                    return
+                end
+            end
+            local selection=hitTestBoneEditor(x,y,true)
+            if selection then
+                local endpoint=state.shiftDown and 'end' or 'start'
+                tRigPhysicsEditor.selectBone(state.rigPhysics,targets.bones,
+                    selection.boneIndex,endpoint)
+                state.boneEditorPendingCycle=nil
                 applyWorkspaceVisibility()
                 return
             end
@@ -12269,6 +12452,23 @@ function onTouchMove(key, x, y)
                 math.abs(x-state.paint.cursorLastX)>=1 or math.abs(y-state.paint.cursorLastY)>=1
             if moved then state.paint.cursorPendingX,state.paint.cursorPendingY=x,y end
         end
+    end
+    local rigPhysicsOffsetDrag=state.rigPhysicsOffsetDrag
+    if state.workspace=='rig_physics' and rigPhysicsOffsetDrag then
+        local parameter=rayAxisParameter(x,y,rigPhysicsOffsetDrag.geometry.worldCenter,
+            rigPhysicsOffsetDrag.axis)
+        if parameter then
+            local distance=parameter-rigPhysicsOffsetDrag.startParameter
+            if math.abs(distance)>1e-6 then
+                local axis=rigPhysicsOffsetDrag.axis
+                rigPhysicsOffsetDrag.moved=tRigPhysicsEditor.updateOffsetFromViewport(
+                    state.rigPhysics,swlGetRigPhysicsTargets(),
+                    rigPhysicsOffsetDrag.baseOffset,
+                    {x=axis.x*distance,y=axis.y*distance,z=axis.z*distance},nil)
+                    or rigPhysicsOffsetDrag.moved
+            end
+        end
+        return
     end
     if state.cameraMousePan.active then
         if tImGui.GetWantCaptureMouse() then return end
@@ -12635,6 +12835,18 @@ function onTouchUp(key, x, y)
     if key == 1 then
         state.cameraMousePan.active = false
         state.cameraMousePan.x, state.cameraMousePan.y = x, y
+        return
+    end
+    if key==0 and state.workspace=='rig_physics' and state.rigPhysicsOffsetDrag then
+        local drag=state.rigPhysicsOffsetDrag
+        tRigPhysicsEditor.finishOffsetViewportEdit(state.rigPhysics,{
+            commitLive=function(liveEdit)
+                state.rigPhysics.undo[#state.rigPhysics.undo+1]={data=liveEdit.before,
+                    descriptionKey=liveEdit.descriptionKey}
+                state.rigPhysics.redo={}
+            end,
+        },drag.moved)
+        state.rigPhysicsOffsetDrag=nil
         return
     end
     if key == 0 then

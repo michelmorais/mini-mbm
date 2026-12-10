@@ -182,6 +182,114 @@ namespace mbm
         return 1;
     }
 
+    int onGetTotalArticulatedPartsSpriteLua(lua_State *lua)
+    {
+        SPRITE *sprite = getSpriteFromRawTable(lua, 1, 1);
+        lua_pushinteger(lua, static_cast<lua_Integer>(sprite->getTotalArticulatedParts()));
+        return 1;
+    }
+
+    int onGetArticulatedPartInfoSpriteLua(lua_State *lua)
+    {
+        SPRITE *sprite = getSpriteFromRawTable(lua, 1, 1);
+        const lua_Integer index = luaL_checkinteger(lua, 2);
+        if (index <= 0)
+        {
+            lua_pushnil(lua);
+            return 1;
+        }
+        uint64_t partId = 0;
+        uint32_t frameIndex = 0;
+        uint32_t subsetIndex = 0;
+        uint64_t parentPartId = 0;
+        const char *name = nullptr;
+        if (!sprite->getArticulatedPartInfo(static_cast<uint32_t>(index - 1), &partId,
+                                            &frameIndex, &subsetIndex, &name, &parentPartId))
+        {
+            lua_pushnil(lua);
+            return 1;
+        }
+        lua_createtable(lua, 0, 6);
+        char id[17] = "";
+        snprintf(id, sizeof(id), "%016llx", static_cast<unsigned long long>(partId));
+        lua_pushstring(lua, id); lua_setfield(lua, -2, "partId");
+        lua_pushinteger(lua, static_cast<lua_Integer>(frameIndex + 1)); lua_setfield(lua, -2, "frame");
+        lua_pushinteger(lua, static_cast<lua_Integer>(subsetIndex + 1)); lua_setfield(lua, -2, "subset");
+        lua_pushstring(lua, name ? name : ""); lua_setfield(lua, -2, "name");
+        snprintf(id, sizeof(id), "%016llx", static_cast<unsigned long long>(parentPartId));
+        lua_pushstring(lua, id); lua_setfield(lua, -2, "parentPartId");
+        return 1;
+    }
+
+    int onGetArticulatedPartTransformSpriteLua(lua_State *lua)
+    {
+        SPRITE *sprite = getSpriteFromRawTable(lua, 1, 1);
+        const bool byId = lua_isinteger(lua, 2) != 0;
+        const char *partName = byId ? "" : luaL_checkstring(lua, 2);
+        const char *space = luaL_optstring(lua, 3, "model");
+        const bool worldSpace = strcmp(space, "world") == 0;
+        if (!worldSpace && strcmp(space, "model") != 0)
+            return luaL_error(lua, "space must be 'model' or 'world'");
+        uint64_t partId = 0;
+        MATRIX matrix;
+        VEC3 position;
+        VEC3 pivotPosition;
+        float rotation[4] = {};
+        VEC3 angle;
+        VEC3 scale;
+        const bool resolved = byId
+            ? sprite->getArticulatedPartTransformById(static_cast<uint64_t>(lua_tointeger(lua, 2)),
+                                                      worldSpace, &partId, &matrix, &position,
+                                                      &pivotPosition, rotation, &angle, &scale)
+            : sprite->getArticulatedPartTransform(partName, worldSpace, &partId, &matrix,
+                                                  &position, &pivotPosition, rotation, &angle, &scale);
+        if (!resolved)
+        {
+            lua_pushnil(lua);
+            return 1;
+        }
+        lua_createtable(lua, 0, 9);
+        char id[17] = "";
+        snprintf(id, sizeof(id), "%016llx", static_cast<unsigned long long>(partId));
+        lua_pushstring(lua, id); lua_setfield(lua, -2, "partId");
+        lua_pushstring(lua, partName); lua_setfield(lua, -2, "name");
+        lua_pushstring(lua, space); lua_setfield(lua, -2, "space");
+        lua_createtable(lua, 0, 3);
+        lua_pushnumber(lua, position.x); lua_setfield(lua, -2, "x");
+        lua_pushnumber(lua, position.y); lua_setfield(lua, -2, "y");
+        lua_pushnumber(lua, position.z); lua_setfield(lua, -2, "z");
+        lua_setfield(lua, -2, "position");
+        lua_createtable(lua, 0, 3);
+        lua_pushnumber(lua, pivotPosition.x); lua_setfield(lua, -2, "x");
+        lua_pushnumber(lua, pivotPosition.y); lua_setfield(lua, -2, "y");
+        lua_pushnumber(lua, pivotPosition.z); lua_setfield(lua, -2, "z");
+        lua_setfield(lua, -2, "pivotPosition");
+        lua_createtable(lua, 0, 4);
+        lua_pushnumber(lua, rotation[0]); lua_setfield(lua, -2, "x");
+        lua_pushnumber(lua, rotation[1]); lua_setfield(lua, -2, "y");
+        lua_pushnumber(lua, rotation[2]); lua_setfield(lua, -2, "z");
+        lua_pushnumber(lua, rotation[3]); lua_setfield(lua, -2, "w");
+        lua_setfield(lua, -2, "rotation");
+        lua_createtable(lua, 0, 3);
+        lua_pushnumber(lua, angle.x); lua_setfield(lua, -2, "x");
+        lua_pushnumber(lua, angle.y); lua_setfield(lua, -2, "y");
+        lua_pushnumber(lua, angle.z); lua_setfield(lua, -2, "z");
+        lua_setfield(lua, -2, "angle");
+        lua_createtable(lua, 0, 3);
+        lua_pushnumber(lua, scale.x); lua_setfield(lua, -2, "x");
+        lua_pushnumber(lua, scale.y); lua_setfield(lua, -2, "y");
+        lua_pushnumber(lua, scale.z); lua_setfield(lua, -2, "z");
+        lua_setfield(lua, -2, "scale");
+        lua_createtable(lua, 16, 0);
+        for (int matrixIndex = 0; matrixIndex < 16; ++matrixIndex)
+        {
+            lua_pushnumber(lua, matrix.p[matrixIndex]);
+            lua_rawseti(lua, -2, matrixIndex + 1);
+        }
+        lua_setfield(lua, -2, "matrix");
+        return 1;
+    }
+
     // Background-thread-friendly equivalent of "load". The callback/thread refs are temporary and
     // the self value is weak; USER_DATA_RENDER_LUA cancels the context before object reclamation.
     namespace
@@ -300,6 +408,10 @@ namespace mbm
                                         {"disableArticulatedAnimation", onDisableArticulatedAnimationSpriteLua},
                                         {"seekArticulatedAnimation", onSeekArticulatedAnimationSpriteLua},
                                         {"getArticulatedAnimationTime", onGetArticulatedAnimationTimeSpriteLua},
+                                        {"getTotalArticulatedParts", onGetTotalArticulatedPartsSpriteLua},
+                                        {"getArticulatedPartInfo", onGetArticulatedPartInfoSpriteLua},
+                                        {"getArticulatedPartTransform", onGetArticulatedPartTransformSpriteLua},
+                                        {"getArticulatedPartTransformById", onGetArticulatedPartTransformSpriteLua},
                                         {nullptr, nullptr}};
 
         SELF_ADD_COMMON_METHODS selfMethods(regSpriteMethods);

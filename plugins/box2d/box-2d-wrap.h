@@ -29,6 +29,11 @@ struct lua_State;
 class b2Body;
 class b2Joint;
 
+namespace util
+{
+    struct PHYSICS_RIG_V11;
+}
+
 namespace mbm
 {
 class RENDERIZABLE;
@@ -48,6 +53,25 @@ struct VEC3;
         SHAPE_INFO(RENDERIZABLE *ptrMesh, const b2BodyType newType) noexcept;
         virtual ~SHAPE_INFO() noexcept;
     };
+
+    struct RIG_PHYSICS_OPTIONS
+    {
+        float density = 1.0f;
+        float friction = 0.3f;
+        float restitution = 0.0f;
+        int facing = 1;
+        bool hasFacingAngleY = false;
+        float facingAngleY = 0.0f;
+        bool hasRotationZ = false;
+        float rotationZ = 0.0f;
+        bool replaceExisting = true;
+        // Optional editor/runtime override. The pointed rig is owned by the
+        // caller and must remain alive only for attachRigPhysics(). Normal
+        // runtime calls leave this null and read PHYSICS_RIG from the mesh.
+        const util::PHYSICS_RIG_V11 *rigOverride = nullptr;
+    };
+
+    struct RIG_PHYSICS_INSTANCE;
 #if defined(MBM_BOX2D_PARTICLES) && MBM_BOX2D_PARTICLES
 
     struct FLUID_EMISSION
@@ -167,6 +191,16 @@ struct VEC3;
                                         const float reduceX = 1.0f,
                                         const float reduceY = 1.0f,
                                         const bool  isSensor = false);
+        bool attachRigPhysics(RENDERIZABLE *owner, const RIG_PHYSICS_OPTIONS &options,
+                              uint64_t *rigId, uint32_t *colliderCount,
+                              char *errorOut, int errorOutLen);
+        bool detachRigPhysics(RENDERIZABLE *owner) noexcept;
+        bool setRigColliderTransform(RENDERIZABLE *owner, const char *colliderId,
+                                     float x, float y, float angle,
+                                     char *errorOut, int errorOutLen) noexcept;
+        bool setRigColliderLinearVelocity(RENDERIZABLE *owner, const char *colliderId,
+                                          float velocityX, float velocityY,
+                                          char *errorOut, int errorOutLen) noexcept;
 #if defined(MBM_BOX2D_PARTICLES) && MBM_BOX2D_PARTICLES
         INFO_FLUID* createRenderizableFluid(const INFO_PHYSICS* const physics,
                                         const VEC3 &position,
@@ -256,6 +290,8 @@ struct VEC3;
         void PostSolve(b2Contact* contact, const b2ContactImpulse* impulse) override;
         void safeDestroyBody(SHAPE_INFO* infoBox2d);
         void safeRemoveJoint(SHAPE_INFO* infoBox2d);
+        void updateRigPhysics();
+        void destroyRigPhysics(RIG_PHYSICS_INSTANCE *instance) noexcept;
 #if defined(MBM_BOX2D_PARTICLES) && MBM_BOX2D_PARTICLES
         void safeDestroyFluid(INFO_FLUID* pInfoFluid);
 #endif
@@ -263,6 +299,8 @@ struct VEC3;
         std::vector<SHAPE_INFO*>            ls2RemoveJoint;
         std::vector<SHAPE_INFO*>            lsActiveCollisionBody;
         std::vector<SHAPE_INFO*>            lsDisableCollisionBody;
+        std::vector<RIG_PHYSICS_INSTANCE*> lsRigPhysics;
+        uint64_t                            nextRigPhysicsId = 1;
 #if defined(MBM_BOX2D_PARTICLES) && MBM_BOX2D_PARTICLES
         std::vector<INFO_FLUID*>            ls2RemoveFluid;
 #endif

@@ -31,6 +31,7 @@
 tImGui        =     require "ImGui"
 tUtil         =     require "editor_utils"
 tSpriterScml  =     require "spriter_scml_wrapper"
+tRenderBoundsSave = require "render_bounds_save"
 
 
 function onInitScene()
@@ -82,6 +83,7 @@ function onInitScene()
                             indexCullFace        = 2,
                             stride               = 2,
                             indexStride          = 1} 
+    tRenderBoundsSaveOptions = {calculateRenderBoundsOnSave = false}
 
     tFrameAddOptions     =  {iIndexPrimitiveType = 1, 
                             iNumElements = 2,
@@ -845,7 +847,9 @@ function onSaveSprite(fileName)
     end
 
     local calcNormal,calcUv = false,false --Instruct to do not calculate normal and UV
-    if tMesh:save(fileName,calcNormal,calcUv) then
+    if tRenderBoundsSave.save(tMesh,fileName,{
+            recalculateNormal=calcNormal,recalculateUV=calcUv,modified=true,
+            calculateRenderBounds=tRenderBoundsSaveOptions.calculateRenderBoundsOnSave}) then
         tUtil.showMessage("Sprite Saved successfully ")
         return true
     else
@@ -1026,6 +1030,8 @@ function main_menu_sprite()
 
             tLang.renderLanguageSubmenu()
 
+            tImGui.Separator()
+            tRenderBoundsSave.menu(tImGui,tLang,tRenderBoundsSaveOptions,true)
             tImGui.Separator()
             local pressed,checked = tImGui.MenuItem(tLang.L("advanced_options_binary_sprite"), nil, false)
             if pressed then

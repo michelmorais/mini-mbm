@@ -742,7 +742,7 @@ local function exportMorphTargets()
         end
     end
     local savedOk,saved=dpCall(function()
-        return E.meshDebug:save(sourcePath,false,false,true)
+        return E.meshDebug:save(sourcePath,false,false,true,false,false,false)
     end)
     if not savedOk or saved~=true then
         cleanup()
@@ -913,7 +913,7 @@ local function exportMorphTargets()
     end
     local outputOk,outputSaved=dpCall(function()
         -- Preserve the source texture references; save() does not copy texture files.
-        return copy:save(outputPath,false,false,false)
+        return copy:save(outputPath,false,false,false,false,false,false)
     end)
     cleanup()
     if not outputOk or outputSaved~=true then

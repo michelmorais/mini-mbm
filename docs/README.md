@@ -54,6 +54,7 @@ coverage but no dedicated guide in this repository.
 - [New render backend instructions](new-backend-instructions.md)
 - [Particles 3D study](particles-3d-study.md)
 - [Renderable architecture](renderizable-architecture.md)
+- [Physics and render data architecture](physics-and-render-data.md)
 
 ## Plans, investigations, and known issues
 
@@ -61,6 +62,7 @@ coverage but no dedicated guide in this repository.
 - [Issue list](Issue-list.md)
 - [Future features](future-features.md)
 - [Future investigation](future_investigation.md)
+- [Physics and render data roadmap](physics-and-render-data-roadmap.md)
 - [Realtime skeletal animation future work](realtime-skeletal-animation-future-work-plan.md)
 
 These documents describe plans, investigations, or known limitations. They are not API

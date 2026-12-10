@@ -104,6 +104,11 @@ namespace mbm
         VEC3 angleDefault_deprecated;
         util::MATERIAL material;
         INFO_PHYSICS infoPhysics;
+        VEC3 renderBoundsMin;
+        VEC3 renderBoundsMax;
+        bool hasRenderBounds;
+        util::PHYSICS_RIG_V11 physicsRig;
+        bool hasPhysicsRig = false;
         util::INFO_ANIMATION infoAnimation;
         util::AUTOPLAY_ANIMATION_V11 autoplayAnimation;
         util::INFO_DRAW_MODE info_mode;
@@ -150,6 +155,12 @@ namespace mbm
         util::INFO_ANIMATION infoAnimation;
         util::AUTOPLAY_ANIMATION_V11 autoplayAnimation;
         util::INFO_DRAW_MODE info_mode;
+        VEC3 renderBoundsMin = VEC3(0, 0, 0);
+        VEC3 renderBoundsMax = VEC3(0, 0, 0);
+        bool hasRenderBounds = false;
+        bool renderBoundsExplicit = false;
+        util::PHYSICS_RIG_V11 physicsRig;
+        bool hasPhysicsRig = false;
         VEC2 zoomEditorSprite;
         util::TYPE_MESH typeMe;
         int sizeCoordTexFrame_0;

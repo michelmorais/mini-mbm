@@ -104,6 +104,7 @@ namespace mbm
     
     void MESH::release()
     {
+        this->clearRenderBounds();
         this->detachSkeletalPoseSharingSource();
         this->detachSkeletalPoseSharingFollowers();
         this->facialState.reset();
@@ -208,6 +209,18 @@ namespace mbm
         if (result != MeshLoadFinishResult::OK)
             return false;
         this->setInternalFileName(fileName);
+        VEC3 renderBoundsMin;
+        VEC3 renderBoundsMax;
+        if (this->mesh->getRenderBounds(renderBoundsMin, renderBoundsMax))
+        {
+            const RENDER_BOUNDS_SOURCE source =
+                this->mesh->getTotalSkeletalAnimations() > 0 ||
+                this->mesh->getTotalSkeletalWeightProfiles() > 0
+                ? RENDER_BOUNDS_SOURCE::POSE : RENDER_BOUNDS_SOURCE::GEOMETRY;
+            this->setRenderBounds(renderBoundsMin, renderBoundsMax, source);
+        }
+        else
+            this->clearRenderBounds();
         this->restartAnimation();
         this->startAutoplayAnimation();
         this->updateAABB();
@@ -360,6 +373,28 @@ namespace mbm
         }
         return this->mesh->getArticulatedPartTransform(
             this->getArticulatedAnimationPlayer(), partName, modelMatrixPtr,
+            partId, matrix, position, pivotPosition, rotation, angle, scale);
+    }
+
+    bool MESH::getArticulatedPartTransformById(const uint64_t requestedPartId,
+                                               const bool worldSpace, uint64_t *partId,
+                                               MATRIX *matrix, VEC3 *position,
+                                               VEC3 *pivotPosition, float rotation[4],
+                                               VEC3 *angle, VEC3 *scale) const noexcept
+    {
+        if (!this->mesh) return false;
+        MATRIX modelMatrix;
+        const MATRIX *modelMatrixPtr = nullptr;
+        if (worldSpace)
+        {
+            const VEC3 &objectPosition = getPosition();
+            const VEC3 &objectAngle = getAngle();
+            const VEC3 &objectScale = getScale();
+            MatrixTranslationRotationScale(&modelMatrix, &objectPosition, &objectAngle, &objectScale);
+            modelMatrixPtr = &modelMatrix;
+        }
+        return this->mesh->getArticulatedPartTransformById(
+            this->getArticulatedAnimationPlayer(), requestedPartId, modelMatrixPtr,
             partId, matrix, position, pivotPosition, rotation, angle, scale);
     }
 

@@ -699,6 +699,7 @@ composition, authoring, playback lifecycle, and examples.
 | `obj:getTotalArticulatedParts` | `()` | int | Number of named rigid articulated parts in the loaded mesh |
 | `obj:getArticulatedPartInfo` | `(index: int)` | table or nil | 1-based part metadata: `partId`, `frame`, `subset`, `name`, and `parentPartId` |
 | `obj:getArticulatedPartTransform` | `(name, space?)` | table or nil | Evaluated part pose with `position`, `pivotPosition`, quaternion `rotation`, Euler `angle`, `scale`, and `matrix`; `space` is `world` or `model` (default `model`) |
+| `obj:getArticulatedPartTransformById` | `(partId, space?)` | table or nil | Evaluated part pose by stable `partId`; use this for assets whose subset names repeat across frames |
 | `obj:pauseArticulatedAnimation` | `(name)` | bool | Freeze an active clip and its blend progress |
 | `obj:resumeArticulatedAnimation` | `(name)` | bool | Resume a paused active clip |
 | `obj:disableArticulatedAnimation` | `(name)` | bool | Remove an active clip from pose composition |
@@ -772,7 +773,7 @@ silently switching to LBS.
 | `obj:clearSkeletalAnimationLayerMask` | `()` | bool | Atomically restore every active layer-mask multiplier to the all-ones compatibility default |
 | `obj:getSkeletalAnimationPose` | `()` | table or nil | Copy the active player's final evaluated global pose as ordered `{boneId, parentIndex, globalMatrix}` records; `parentIndex` is one-based with `0` for a root, and inactive/authoring-palette players return `nil`. If automatic root motion is enabled, this is the neutralized final pose, not the raw motion pose. |
 | `obj:getSkeletalBoneTransform` | `(boneName, space?)` | table or nil | Read one named bone from the final evaluated pose in `"model"` (default) or `"world"` space. Returns `{boneId, space, position={x,y,z}, angle={x,y,z}, rotation={x,y,z,w}, scale={x,y,z}, matrix={...16 values...}}`; `angle` is Euler XYZ in radians for `setAngle`, while `rotation` preserves the normalized quaternion. Unknown bones, inactive poses, singular transforms, and sheared transforms return `nil`. If automatic root motion is enabled, this reads the neutralized final pose. |
-| `obj:getSkeletalSocketReport` | `()` | table | Returns socket records `{socketId, boneId, name, boneName}`. An empty array means the mesh has no socket metadata. |
+| `obj:getSkeletalSocketReport` | `()` | table | Returns socket records `{socketId, boneId, name, boneName}`. `socketId` and `boneId` are opaque non-zero hexadecimal strings. An empty array means the mesh has no socket metadata. |
 | `obj:getSkeletalSocketTransform` | `(socketName, space?)` | table or nil | Reads a named socket from the final evaluated pose, or from the canonical bind pose when skeletal playback is inactive, and returns the same pose fields as `getSkeletalBoneTransform`, plus `socketId` and `boneId`. |
 | `obj:getSkeletalRootMotionDelta` | `(boneName, space?)` | table or nil | Copy the named bone's raw translation delta between the two latest continuous evaluated poses as `{boneId, space, translation={x,y,z}}`. Space is `"model"` by default or `"world"`, where the current mesh rotation/scale is applied. Returns `nil` before the first advancing update and after pause, seek, direct play/stop, authoring-pose installation, or a loop wrap. The query does not consume the delta and continues to report the raw selected-bone delta even when automatic root motion is enabled. |
 | `obj:getSkeletalSharingCompatibility` | `(otherMesh)` | table | Read-only preflight for evaluated-pose/palette sharing between two loaded meshes. Returns `{compatible:boolean, reason:string, boneCount:int}` plus mismatch fields such as `boneIndex`, `boneName`, `boneId`, `otherBoneId`, parent IDs/indices, `observedError`, and `tolerance` when applicable. Strict compatibility requires both meshes to have canonical skeletons, equal bone count, exact ordered stable bone IDs and names, equal parent indices and parent IDs, and equivalent local/global bind matrices within the engine's scale-aware skeletal matrix tolerance. Clips, weights, geometry, and `skeletonId` do not need to match. Reason codes are `compatible`, `missing_skeleton`, `bone_count_mismatch`, `bone_identity_mismatch`, `hierarchy_mismatch`, and `bind_transform_mismatch`. |
@@ -1361,6 +1362,40 @@ syntax. Omit trailing arguments to use defaults; most numeric options do not acc
 | `world:setMultiply(value)` / `world:getMultiply()` | none / simulation time multiplier |
 | `world:getVelocityIterations()` / `world:getPositionIterations()` | Integer solver iteration counts |
 | `world:pause()` / `world:start()` | none |
+
+| `world:attachRigPhysics(meshOrSprite, options?)` | `{rigId=..., colliderCount=...}`; reads `PHYSICS_RIG` from the loaded `.msh` or `.spt` and creates one native Box2D body per enabled supported collider |
+| `world:detachRigPhysics(meshOrSprite)` | boolean; destroys the native rig bodies attached to the renderable |
+| `world:setRigColliderTransform(meshOrSprite, colliderId, x, y, angle)` | none; moves an externally controlled kinematic rig collider using render coordinates and radians |
+| `world:setRigColliderLinearVelocity(meshOrSprite, colliderId, vx, vy)` | none; sets an externally controlled kinematic rig collider velocity in physics units per second |
+
+`attachRigPhysics` resolves bone, articulated-part and socket targets in the plugin's native
+update loop. It uses direct XY mapping, applies the mesh position/scale and supported Y-facing/Z
+rotation before discarding Z, and updates only pose-authoritative bodies from the pose. A collider
+with solver/dynamic authority is left to Box2D after its initial transform. Optional `options`
+fields are `density`, `friction`, `restitution`, `facing` (`1` or `-1`), `facingAngleY` (radians),
+`rotationZ` (radians), `replaceExisting` (default `true`), and `physicsRig`. `physicsRig` is a
+transient version-1 rig table used by editor previews to attach the current in-memory definition;
+when omitted, the plugin reads `PHYSICS_RIG` from the loaded mesh. When `facingAngleY` or
+`rotationZ` is supplied, those values are explicit projection angles and are applied once; if
+omitted, the plugin falls back to the mesh transform. Convex `PHYSICS_RIG` colliders are not
+accepted by this first native adapter yet; use the supported cube/rectangle, sphere/circle,
+triangle, capsule or cylinder forms. For articulated sprites, the Physics Editor exposes only
+rectangle, circle, triangle and capsule; the serialized rectangle and circle use the native
+Box2D equivalents. Triangle colliders may contain three explicit local `dimensions.points` in
+addition to the legacy width/height dimensions. The attachment is runtime state only and is never
+written back to the asset.
+
+For an articulated `.spt`, the native adapter accepts `part` targets and uses the sprite's
+evaluated articulated-part pose with direct XY mapping. Skeletal `bone` and `socket` targets
+remain mesh capabilities. The attachment is runtime state only and is never written back to the
+asset.
+
+`setRigColliderTransform` and `setRigColliderLinearVelocity` locate the attached collider by
+the stable `colliderId` stored in `PHYSICS_RIG`. They are intended for colliders with
+`authority="external"` and `bodyType="kinematic"`; calling them for `follow_pose` or solver-owned
+colliders raises an error. `setRigColliderTransform` receives render-space `x` and `y`, while
+`angle` is in radians. Linear velocity uses Box2D physics units per second, matching
+`world:setLinearVelocity`. Pose updates do not overwrite externally controlled colliders.
 
 `scale` is render units per physics unit. Body creation and `setTransform`, `testPoint`,
 `queryAABB`, and `rayCast` convert render coordinates. Ray hit positions are converted
@@ -2398,7 +2433,8 @@ operations below document their stronger validation contracts in detail.
 |---|---|
 | File/type state | `fakeRelease(path)`, `setType(type)`, `getType()`, `getVersion()`, `check()` |
 | Draw state | `setModeDraw(mode)`, `getModeDraw()`, `setModeCullFace(mode)`, `getModeCullFace()`, `setModeFrontFace(mode)`, `getModeFrontFace()` |
-| Material/physics | `getMaterial()`, `setMaterial(table)`, `setPhysics(table)`, `getPhysics()` |
+| Material/physics | `getMaterial()`, `setMaterial(table)`, `setPhysics(table)`, `getPhysics()`, `getPhysicsRig()`, `setPhysicsRig(table)`, `clearPhysicsRig()` |
+| Render bounds | `getRenderBounds()`, `setRenderBounds(min, max)`, `clearRenderBounds()` |
 | Geometry counts and data | `getTotalFrame()`, `getTotalSubset(frame)`, `getTotalVertex(frame, subset)`, `getTotalIndex(frame, subset)`, `isIndexBuffer()`, `getVertex([frame, subset, index, count])`, `setVertex(frame, subset, index, vertex)`, `getIndex(frame, subset)`, `addIndex(frame, subset, indices)`, `addVertex(frame, subset, vertices)` |
 | Texture state | `getTexture(frame, subset)`, `setTexture(frame, subset, name)`, `getMaterialTexture(frame, subset, slot)`, `setMaterialTexture(frame, subset, slot, name)`, `getFxTexture(animation)`, `setFxTexture(animation, name)` |
 | Frame/subset editing | `addFrame()`, `removeFrame(frame)`, `addSubSet(frame)`, `removeSubset(frame, subset)`, `copyFrameFrom(target, source, frame)`, `copySubsetFrom(targetFrame, source, sourceFrame, sourceSubset)`, `copySubsetFromRigid(targetFrame, source, sourceFrame, sourceSubset, targetBone)`, `copySubsetFromUnskinned(targetFrame, source, sourceFrame, sourceSubset)`, `moveSubsetUp(frame, subset)`, `mergeSubsets(frame, subsets)` |
@@ -3205,7 +3241,7 @@ transform and keeps its own local transform; self-parenting, missing parents, an
 Part names may repeat in the authoring API, but an attachment source must use a unique part name;
 the runtime returns `nil` for an ambiguous articulated-part name.
 
-Loaded `mesh` objects also expose evaluated articulated-part inspection:
+Loaded `mesh` and `sprite` objects also expose evaluated articulated-part inspection:
 
 ```lua
 local partCount = character:getTotalArticulatedParts()
@@ -4049,11 +4085,33 @@ explicit export. Padding reduces bleeding; it does not guarantee isolation at
 arbitrarily coarse mip levels.
 
 `meshDebug:save(path, recalculateNormal=false, recalculateUV=false, compress=false,
-relativeTextures=false)` accepts an optional final flag. When true, primary and
+relativeTextures=false, calculateRenderBounds=false, preserveRenderBounds=true)` accepts optional final flags. When
+`relativeTextures` is true, primary and
 extra material texture references are written as basenames instead of resolving
 them to absolute paths. It does not copy images. Existing calls keep their prior
 behavior. The image-mesh portable exporter creates adjacent PNG files before
 saving with this flag; solid `#RRGGBBAA` references remain unchanged.
+
+When `calculateRenderBounds` is false, an existing persisted render envelope is reused only when
+`preserveRenderBounds` is true. An animated mesh without persisted bounds does not perform pose
+sampling during an ordinary save and continues to use the legacy `INFO_PHYSICS` fallback at
+runtime. Set `calculateRenderBounds` to true for an explicit editor save that samples the skeletal
+clips and writes `SECTION_RENDER_BOUNDS`. A modified editor asset can set `preserveRenderBounds`
+to false to discard an obsolete envelope without paying the sampling cost.
+
+`meshDebug:getRenderBounds()` returns `nil` when the asset has no persisted render envelope;
+otherwise it returns `{min={x=...,y=...,z=...},max={x=...,y=...,z=...}}` in local mesh space.
+`meshDebug:setRenderBounds(min, max)` validates finite, ordered vector tables and returns a
+boolean. Bounds set explicitly in the current authoring session are preserved when saving with
+`calculateRenderBounds=true`; `meshDebug:clearRenderBounds()` removes the explicit envelope from
+the next save.
+
+`meshDebug:getPhysicsRig()` returns `nil` when the MSH has no `SECTION_PHYSICS_RIG`; otherwise it
+returns the embedded version-1 rig payload. `meshDebug:setPhysicsRig(rig)` validates and stages
+that payload for the next `save()`, while `meshDebug:clearPhysicsRig()` removes it from the next
+save. These authoring methods do not create runtime physics bodies. Bone and socket target IDs
+use opaque hexadecimal strings; numeric socket IDs are also accepted when authoring a rig for
+compatibility with older Lua callers.
 
 `meshDebug:copySubsetFrom(targetFrame, source, sourceFrame, sourceSubset)` may
 copy the first subset into an empty target frame; the target adopts the source

@@ -1190,6 +1190,138 @@ namespace
         return ok;
     }
 
+    void testRenderBoundsPersistencePolicy()
+    {
+        const TEMPORARY_FIXTURE_PATH source("mini-mbm-render-bounds-source.msh");
+        const TEMPORARY_FIXTURE_PATH ordinary("mini-mbm-render-bounds-ordinary.msh");
+        const TEMPORARY_FIXTURE_PATH calculated("mini-mbm-render-bounds-calculated.msh");
+        const TEMPORARY_FIXTURE_PATH preserved("mini-mbm-render-bounds-preserved.msh");
+        const TEMPORARY_FIXTURE_PATH discarded("mini-mbm-render-bounds-discarded.msh");
+        char error[255] = "";
+
+        const auto hasSection = [](const char *path, const uint32_t sectionType)
+        {
+            FILE *fp = std::fopen(path, "rb");
+            util::FILE_HEADER_V11 fileHeader;
+            bool ok = fp && util::readFileHeaderV11(fp, fileHeader);
+            bool found = false;
+            for (uint32_t index = 0; ok && index < fileHeader.sectionCount; ++index)
+            {
+                util::SECTION_HEADER_V11 sectionHeader;
+                std::vector<uint8_t> payload;
+                ok = util::readSectionV11(fp, sectionHeader, payload);
+                found = found || (ok && sectionHeader.type == sectionType);
+            }
+            if (fp) std::fclose(fp);
+            return ok && found;
+        };
+
+        expect(writeCanonicalWeightedFixture(source, 100, 1.0f, 100, 10, 0, true),
+               "render-bounds fixture must write");
+        MESH_MBM_DEBUG mesh;
+        expect(mesh.loadV11(source), "render-bounds fixture must load");
+
+        expect(mesh.saveV11(ordinary, false, false, false, error, sizeof(error)),
+               "ordinary animated mesh save must succeed");
+        expect(!hasSection(ordinary, util::SECTION_RENDER_BOUNDS),
+               "ordinary animated mesh save must not synthesize a geometry-only envelope");
+
+        // The explicit calculation must persist an envelope section for the asymmetric fixture;
+        // the v11 parser validates that its payload contains the complete min/max tuple.
+        expect(mesh.saveV11(calculated, false, false, false, error, sizeof(error),
+                            false, true, false),
+               "explicit render-bounds calculation must save");
+        expect(hasSection(calculated, util::SECTION_RENDER_BOUNDS),
+               "calculated render bounds must be persisted in the MSH section stream");
+
+        // A normal save may retain a valid persisted section when the source was not changed.
+        MESH_MBM_DEBUG calculatedReload;
+        expect(calculatedReload.loadV11(calculated) &&
+                   calculatedReload.saveV11(preserved, false, false, false, error, sizeof(error),
+                                            false, false, true),
+               "valid persisted render bounds must be preservable");
+        expect(hasSection(preserved, util::SECTION_RENDER_BOUNDS),
+               "preserved render bounds must remain in the MSH section stream");
+
+        // An animated canonical asset with no explicit recalculation must not synthesize a
+        // geometry-only envelope, and preserve=false must remove a previously persisted one.
+        expect(calculatedReload.saveV11(discarded, false, false, false, error, sizeof(error),
+                                        false, false, false),
+               "modified animated mesh save without recalculation must succeed");
+        expect(!hasSection(discarded, util::SECTION_RENDER_BOUNDS),
+               "modified animated mesh must discard stale render bounds without recalculation");
+
+        std::remove(source); std::remove(ordinary);
+        std::remove(calculated);
+        std::remove(preserved);
+        std::remove(discarded);
+    }
+
+    void testPhysicsRigPersistence()
+    {
+        const TEMPORARY_FIXTURE_PATH source("src/test-lib/Crate.msh");
+        const TEMPORARY_FIXTURE_PATH roundTrip("mini-mbm-physics-rig-round-trip.msh");
+        char error[255] = "";
+        MESH_MBM_DEBUG mesh;
+        expect(mesh.loadV11(source), "physics rig fixture source must load");
+
+        util::PHYSICS_RIG_V11 rig;
+        util::PHYSICS_RIG_COLLIDER_V11 cube;
+        cube.id = "head_collider";
+        cube.target.kind = util::PHYSICS_RIG_TARGET_BONE;
+        cube.target.id = 10;
+        cube.targetEnd.kind = util::PHYSICS_RIG_TARGET_BONE;
+        cube.targetEnd.id = 20;
+        cube.hasTargetEnd = true;
+        cube.shape = util::PHYSICS_RIG_SHAPE_CUBE;
+        cube.motion = util::PHYSICS_RIG_MOTION_FOLLOW_POSE;
+        cube.authority = util::PHYSICS_RIG_AUTHORITY_POSE;
+        cube.bodyType = util::PHYSICS_RIG_BODY_KINEMATIC;
+        cube.dimensions = VEC3(10.0f, 13.0f, 1.0f);
+        cube.offset = VEC3(0.0f, 0.25f, 0.5f);
+        cube.rotationZ = 0.5f;
+        cube.scale = VEC3(1.0f, 2.0f, 1.0f);
+
+        util::PHYSICS_RIG_COLLIDER_V11 sphere;
+        sphere.id = "socket_sensor";
+        sphere.target.kind = util::PHYSICS_RIG_TARGET_SOCKET;
+        sphere.target.id = 30;
+        sphere.shape = util::PHYSICS_RIG_SHAPE_SPHERE;
+        sphere.motion = util::PHYSICS_RIG_MOTION_KINEMATIC;
+        sphere.authority = util::PHYSICS_RIG_AUTHORITY_EXTERNAL;
+        sphere.bodyType = util::PHYSICS_RIG_BODY_KINEMATIC;
+        sphere.sensor = true;
+        sphere.radius = 0.75f;
+        sphere.target.hasTailOffset = true;
+        sphere.target.tailOffset = VEC3(0.0f, 1.0f, 0.0f);
+
+        rig.colliders.push_back(cube);
+        rig.colliders.push_back(sphere);
+        expect(mesh.setPhysicsRig(rig, error, sizeof(error)) && error[0] == '\0',
+               "physics rig authoring data must validate");
+        expect(mesh.saveV11(roundTrip, false, false, false, error, sizeof(error)),
+               "physics rig section must save");
+
+        MESH_MBM_DEBUG reloaded;
+        util::PHYSICS_RIG_V11 restored;
+        expect(reloaded.loadV11(roundTrip) && reloaded.getPhysicsRig(restored) &&
+                   restored.version == 1 && restored.colliders.size() == 2 &&
+                   restored.colliders[0].id == "head_collider" &&
+                   restored.colliders[0].hasTargetEnd && restored.colliders[0].targetEnd.id == 20 &&
+                   std::fabs(restored.colliders[0].dimensions.z - 1.0f) <= MATRIX_TOLERANCE &&
+                   restored.colliders[1].target.hasTailOffset &&
+                   std::fabs(restored.colliders[1].radius - 0.75f) <= MATRIX_TOLERANCE,
+               "physics rig section must round-trip all target and shape fields");
+        reloaded.clearPhysicsRig();
+        expect(!reloaded.getPhysicsRig(restored) &&
+                   reloaded.saveV11(roundTrip, false, false, false, error, sizeof(error)),
+               "clearing physics rig must remove the optional section");
+        MESH_MBM_DEBUG cleared;
+        expect(cleared.loadV11(roundTrip) && !cleared.getPhysicsRig(restored),
+               "cleared physics rig must stay absent after reload");
+        std::remove(roundTrip);
+    }
+
     void testCanonicalWeightReader()
     {
         const TEMPORARY_FIXTURE_PATH valid("mini-mbm-canonical-weights-valid.msh");
@@ -2192,6 +2324,8 @@ int runSkeletalFoundationTests()
     testCanonicalWeightReader();
     testCanonicalAnimationReader();
     testCanonicalAnimationValidation();
+    testRenderBoundsPersistencePolicy();
+    testPhysicsRigPersistence();
     testV11EnvelopeValidation();
     testCanonicalWriterRoundTrip();
     testCpuLbsReference();

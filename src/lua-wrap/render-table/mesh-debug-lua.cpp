@@ -31,6 +31,7 @@ extern "C"
 #include <exception>
 #include <cstdlib>
 #include <cstring>
+#include <cerrno>
 #include <string>
 #include <vector>
 
@@ -431,7 +432,11 @@ namespace mbm
         const bool      calUV         = top > 3 ? (lua_toboolean(lua, 4) ? true : false) : false;
         const bool      compress      = top > 4 ? (lua_toboolean(lua, 5) ? true : false) : false;
         char            strError[255] = "";
-        if (meshDebug->mesh.saveV11(fileName, calNormal, calUV, compress, strError,sizeof(strError)-1, top>5 && lua_toboolean(lua,6)))
+        const bool calculateRenderBounds = top > 6 ? (lua_toboolean(lua, 7) ? true : false) : false;
+        const bool preserveRenderBounds = top > 7 ? (lua_toboolean(lua, 8) ? true : false) : true;
+        if (meshDebug->mesh.saveV11(fileName, calNormal, calUV, compress, strError,sizeof(strError)-1,
+                                    top>5 && lua_toboolean(lua,6), calculateRenderBounds,
+                                    preserveRenderBounds))
         {
             MESH_MANAGER::getInstance()->fakeRelease(fileName);
             lua_pushboolean(lua, 1);
@@ -621,6 +626,474 @@ namespace mbm
     {
         MESH_DEBUG_LUA *meshDebug   = getMeshDebugFromRawTable(lua, 1, 1);
         return onSetPhysicsFromTableLuaToLineMesh(lua,&meshDebug->mesh.getPhysicsInfo(),nullptr);
+    }
+
+    static bool readRenderBoundsVector(lua_State *lua, const int index, VEC3 &out)
+    {
+        luaL_checktype(lua, index, LUA_TTABLE);
+        lua_getfield(lua, index, "x");
+        lua_getfield(lua, index, "y");
+        lua_getfield(lua, index, "z");
+        const bool valid = lua_isnumber(lua, -3) && lua_isnumber(lua, -2) && lua_isnumber(lua, -1);
+        if (valid)
+        {
+            out.x = static_cast<float>(lua_tonumber(lua, -3));
+            out.y = static_cast<float>(lua_tonumber(lua, -2));
+            out.z = static_cast<float>(lua_tonumber(lua, -1));
+        }
+        lua_pop(lua, 3);
+        return valid;
+    }
+
+    int onGetRenderBoundsMeshDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        VEC3 localMin, localMax;
+        if (!meshDebug->mesh.getRenderBounds(localMin, localMax))
+        {
+            lua_pushnil(lua);
+            return 1;
+        }
+        lua_createtable(lua, 0, 2);
+        lua_createtable(lua, 0, 3);
+        lua_pushnumber(lua, localMin.x); lua_setfield(lua, -2, "x");
+        lua_pushnumber(lua, localMin.y); lua_setfield(lua, -2, "y");
+        lua_pushnumber(lua, localMin.z); lua_setfield(lua, -2, "z");
+        lua_setfield(lua, -2, "min");
+        lua_createtable(lua, 0, 3);
+        lua_pushnumber(lua, localMax.x); lua_setfield(lua, -2, "x");
+        lua_pushnumber(lua, localMax.y); lua_setfield(lua, -2, "y");
+        lua_pushnumber(lua, localMax.z); lua_setfield(lua, -2, "z");
+        lua_setfield(lua, -2, "max");
+        return 1;
+    }
+
+    int onSetRenderBoundsMeshDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        VEC3 localMin, localMax;
+        if (!readRenderBoundsVector(lua, 2, localMin) || !readRenderBoundsVector(lua, 3, localMax))
+            return lua_error_debug(lua, "Render bounds require finite vector tables with x, y and z");
+        lua_pushboolean(lua, meshDebug->mesh.setRenderBounds(localMin, localMax) ? 1 : 0);
+        return 1;
+    }
+
+    int onClearRenderBoundsMeshDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        meshDebug->mesh.clearRenderBounds();
+        return 0;
+    }
+
+    namespace
+    {
+        constexpr size_t MAX_PHYSICS_RIG_COLLIDERS_LUA = 1000000u;
+        constexpr size_t MAX_PHYSICS_RIG_POINTS_LUA = 1000000u;
+
+        void pushPhysicsRigVector(lua_State *lua, const VEC3 &value)
+        {
+            lua_createtable(lua, 0, 3);
+            lua_pushnumber(lua, value.x); lua_setfield(lua, -2, "x");
+            lua_pushnumber(lua, value.y); lua_setfield(lua, -2, "y");
+            lua_pushnumber(lua, value.z); lua_setfield(lua, -2, "z");
+        }
+
+        const char *physicsRigTargetKindName(const uint8_t kind)
+        {
+            switch (kind)
+            {
+                case util::PHYSICS_RIG_TARGET_BONE: return "bone";
+                case util::PHYSICS_RIG_TARGET_PART: return "part";
+                case util::PHYSICS_RIG_TARGET_SOCKET: return "socket";
+                default: return nullptr;
+            }
+        }
+
+        uint64_t physicsRigId(lua_State *lua, const int index, const uint8_t kind)
+        {
+            if (kind == util::PHYSICS_RIG_TARGET_BONE || kind == util::PHYSICS_RIG_TARGET_SOCKET)
+            {
+                if (lua_isinteger(lua, index))
+                {
+                    const lua_Integer value = lua_tointeger(lua, index);
+                    if (value <= 0) luaL_error(lua, "physics rig target id must be positive");
+                    return static_cast<uint64_t>(value);
+                }
+                const char *text = luaL_checkstring(lua, index);
+                if (!text[0]) luaL_error(lua, "physics rig bone id must not be empty");
+                char *end = nullptr;
+                errno = 0;
+                const unsigned long long value = std::strtoull(text, &end, 16);
+                if (errno == ERANGE || end == text || *end != '\0' || value == 0)
+                    luaL_error(lua, "physics rig bone or socket id must be a non-zero hexadecimal string");
+                return static_cast<uint64_t>(value);
+            }
+            const lua_Integer value = luaL_checkinteger(lua, index);
+            if (value <= 0) luaL_error(lua, "physics rig target id must be positive");
+            return static_cast<uint64_t>(value);
+        }
+
+        void readPhysicsRigVector(lua_State *lua, const int index, VEC3 &out, const char *name)
+        {
+            luaL_checktype(lua, index, LUA_TTABLE);
+            lua_getfield(lua, index, "x"); const lua_Number x = luaL_checknumber(lua, -1); lua_pop(lua, 1);
+            lua_getfield(lua, index, "y"); const lua_Number y = luaL_checknumber(lua, -1); lua_pop(lua, 1);
+            lua_getfield(lua, index, "z"); const lua_Number z = luaL_checknumber(lua, -1); lua_pop(lua, 1);
+            if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+                luaL_error(lua, "%s must contain finite x, y and z", name);
+            out = VEC3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
+        }
+
+        void readPhysicsRigTarget(lua_State *lua, const int index, util::PHYSICS_RIG_TARGET_V11 &out)
+        {
+            const int absolute = lua_absindex(lua, index);
+            luaL_checktype(lua, absolute, LUA_TTABLE);
+            lua_getfield(lua, absolute, "kind");
+            const char *kindName = luaL_checkstring(lua, -1);
+            out.kind = 0;
+            if (std::strcmp(kindName, "bone") == 0) out.kind = util::PHYSICS_RIG_TARGET_BONE;
+            else if (std::strcmp(kindName, "part") == 0) out.kind = util::PHYSICS_RIG_TARGET_PART;
+            else if (std::strcmp(kindName, "socket") == 0) out.kind = util::PHYSICS_RIG_TARGET_SOCKET;
+            else luaL_error(lua, "physics rig target kind must be bone, part or socket");
+            lua_pop(lua, 1);
+            lua_getfield(lua, absolute, "id");
+            out.id = physicsRigId(lua, -1, out.kind);
+            lua_pop(lua, 1);
+            lua_getfield(lua, absolute, "tailOffset");
+            if (!lua_isnil(lua, -1))
+            {
+                out.hasTailOffset = true;
+                readPhysicsRigVector(lua, -1, out.tailOffset, "physics rig tailOffset");
+            }
+            else out.hasTailOffset = false;
+            lua_pop(lua, 1);
+        }
+
+        uint8_t physicsRigShape(const char *name)
+        {
+            if (std::strcmp(name, "cube") == 0) return util::PHYSICS_RIG_SHAPE_CUBE;
+            if (std::strcmp(name, "sphere") == 0) return util::PHYSICS_RIG_SHAPE_SPHERE;
+            if (std::strcmp(name, "capsule") == 0) return util::PHYSICS_RIG_SHAPE_CAPSULE;
+            if (std::strcmp(name, "cylinder") == 0) return util::PHYSICS_RIG_SHAPE_CYLINDER;
+            if (std::strcmp(name, "convex_polyhedron") == 0) return util::PHYSICS_RIG_SHAPE_CONVEX_POLYHEDRON;
+            if (std::strcmp(name, "triangle") == 0) return util::PHYSICS_RIG_SHAPE_TRIANGLE;
+            return 0;
+        }
+
+        uint8_t physicsRigMotion(const char *name)
+        {
+            if (std::strcmp(name, "follow_pose") == 0) return util::PHYSICS_RIG_MOTION_FOLLOW_POSE;
+            if (std::strcmp(name, "kinematic") == 0) return util::PHYSICS_RIG_MOTION_KINEMATIC;
+            if (std::strcmp(name, "dynamic") == 0) return util::PHYSICS_RIG_MOTION_DYNAMIC;
+            return 0;
+        }
+
+        uint8_t physicsRigAuthority(const char *name)
+        {
+            if (std::strcmp(name, "pose") == 0) return util::PHYSICS_RIG_AUTHORITY_POSE;
+            if (std::strcmp(name, "external") == 0) return util::PHYSICS_RIG_AUTHORITY_EXTERNAL;
+            if (std::strcmp(name, "solver") == 0) return util::PHYSICS_RIG_AUTHORITY_SOLVER;
+            return 0;
+        }
+
+        uint8_t physicsRigBodyType(const char *name)
+        {
+            if (std::strcmp(name, "kinematic") == 0) return util::PHYSICS_RIG_BODY_KINEMATIC;
+            if (std::strcmp(name, "dynamic") == 0) return util::PHYSICS_RIG_BODY_DYNAMIC;
+            return 0;
+        }
+
+        const char *physicsRigShapeName(const uint8_t shape)
+        {
+            switch (shape)
+            {
+                case util::PHYSICS_RIG_SHAPE_CUBE: return "cube";
+                case util::PHYSICS_RIG_SHAPE_SPHERE: return "sphere";
+                case util::PHYSICS_RIG_SHAPE_CAPSULE: return "capsule";
+                case util::PHYSICS_RIG_SHAPE_CYLINDER: return "cylinder";
+                case util::PHYSICS_RIG_SHAPE_CONVEX_POLYHEDRON: return "convex_polyhedron";
+                case util::PHYSICS_RIG_SHAPE_TRIANGLE: return "triangle";
+                default: return nullptr;
+            }
+        }
+
+        const char *physicsRigMotionName(const uint8_t motion)
+        {
+            return motion == util::PHYSICS_RIG_MOTION_FOLLOW_POSE ? "follow_pose"
+                : motion == util::PHYSICS_RIG_MOTION_KINEMATIC ? "kinematic"
+                : motion == util::PHYSICS_RIG_MOTION_DYNAMIC ? "dynamic" : nullptr;
+        }
+
+        const char *physicsRigAuthorityName(const uint8_t authority)
+        {
+            return authority == util::PHYSICS_RIG_AUTHORITY_POSE ? "pose"
+                : authority == util::PHYSICS_RIG_AUTHORITY_EXTERNAL ? "external"
+                : authority == util::PHYSICS_RIG_AUTHORITY_SOLVER ? "solver" : nullptr;
+        }
+
+        const char *physicsRigBodyTypeName(const uint8_t bodyType)
+        {
+            return bodyType == util::PHYSICS_RIG_BODY_KINEMATIC ? "kinematic"
+                : bodyType == util::PHYSICS_RIG_BODY_DYNAMIC ? "dynamic" : nullptr;
+        }
+
+        void readPhysicsRigNumber(lua_State *lua, const int table, const char *field, float &out,
+                                  const float defaultValue)
+        {
+            lua_getfield(lua, table, field);
+            if (lua_isnil(lua, -1)) out = defaultValue;
+            else
+            {
+                const lua_Number value = luaL_checknumber(lua, -1);
+                if (!std::isfinite(value)) luaL_error(lua, "physics rig %s must be finite", field);
+                out = static_cast<float>(value);
+            }
+            lua_pop(lua, 1);
+        }
+
+        void readPhysicsRigBoolean(lua_State *lua, const int table, const char *field, bool &out,
+                                   const bool defaultValue)
+        {
+            lua_getfield(lua, table, field);
+            if (lua_isnil(lua, -1)) out = defaultValue;
+            else { luaL_checktype(lua, -1, LUA_TBOOLEAN); out = lua_toboolean(lua, -1) != 0; }
+            lua_pop(lua, 1);
+        }
+
+        void readPhysicsRigTable(lua_State *lua, const int index, util::PHYSICS_RIG_V11 &out)
+        {
+            const int absolute = lua_absindex(lua, index);
+            luaL_checktype(lua, absolute, LUA_TTABLE);
+            lua_getfield(lua, absolute, "version");
+            const lua_Integer version = lua_isnil(lua, -1) ? 1 : luaL_checkinteger(lua, -1);
+            lua_pop(lua, 1);
+            if (version != 1) luaL_error(lua, "unsupported physics rig version");
+            lua_getfield(lua, absolute, "colliders");
+            luaL_checktype(lua, -1, LUA_TTABLE);
+            const size_t colliderCount = lua_rawlen(lua, -1);
+            if (colliderCount > MAX_PHYSICS_RIG_COLLIDERS_LUA)
+                luaL_error(lua, "too many physics rig colliders");
+            const int collidersIndex = lua_absindex(lua, -1);
+            out = {};
+            out.version = 1;
+            out.colliders.reserve(colliderCount);
+            for (size_t indexCollider = 0; indexCollider < colliderCount; ++indexCollider)
+            {
+                lua_rawgeti(lua, collidersIndex, static_cast<lua_Integer>(indexCollider + 1));
+                const int colliderIndex = lua_absindex(lua, -1);
+                luaL_checktype(lua, colliderIndex, LUA_TTABLE);
+                util::PHYSICS_RIG_COLLIDER_V11 collider;
+                lua_getfield(lua, colliderIndex, "id");
+                collider.id = luaL_checkstring(lua, -1); lua_pop(lua, 1);
+                if (collider.id.empty()) luaL_error(lua, "physics rig collider id must not be empty");
+                lua_getfield(lua, colliderIndex, "target");
+                readPhysicsRigTarget(lua, -1, collider.target); lua_pop(lua, 1);
+                lua_getfield(lua, colliderIndex, "targetEnd");
+                if (!lua_isnil(lua, -1))
+                {
+                    collider.hasTargetEnd = true;
+                    readPhysicsRigTarget(lua, -1, collider.targetEnd);
+                }
+                lua_pop(lua, 1);
+                lua_getfield(lua, colliderIndex, "shape");
+                collider.shape = physicsRigShape(luaL_checkstring(lua, -1)); lua_pop(lua, 1);
+                if (collider.shape == 0) luaL_error(lua, "invalid physics rig shape");
+                lua_getfield(lua, colliderIndex, "motion");
+                collider.motion = physicsRigMotion(luaL_optstring(lua, -1, "follow_pose")); lua_pop(lua, 1);
+                lua_getfield(lua, colliderIndex, "authority");
+                collider.authority = physicsRigAuthority(luaL_optstring(lua, -1, "pose")); lua_pop(lua, 1);
+                lua_getfield(lua, colliderIndex, "bodyType");
+                collider.bodyType = physicsRigBodyType(luaL_optstring(lua, -1, "kinematic")); lua_pop(lua, 1);
+                if (!collider.motion || !collider.authority || !collider.bodyType)
+                    luaL_error(lua, "invalid physics rig motion, authority or bodyType");
+                readPhysicsRigBoolean(lua, colliderIndex, "sensor", collider.sensor, true);
+                readPhysicsRigBoolean(lua, colliderIndex, "enabled", collider.enabled, true);
+                lua_getfield(lua, colliderIndex, "dimensions");
+                const int dimensionsIndex = lua_absindex(lua, -1);
+                luaL_checktype(lua, dimensionsIndex, LUA_TTABLE);
+                if (collider.shape == util::PHYSICS_RIG_SHAPE_CUBE ||
+                    collider.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE)
+                {
+                    readPhysicsRigVector(lua, dimensionsIndex, collider.dimensions, "physics rig dimensions");
+                    if (collider.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE)
+                    {
+                        lua_getfield(lua, dimensionsIndex, "points");
+                        if (!lua_isnil(lua, -1))
+                        {
+                            luaL_checktype(lua, -1, LUA_TTABLE);
+                            const size_t pointCount = lua_rawlen(lua, -1);
+                            if (pointCount != 3) luaL_error(lua, "triangle physics rig needs exactly 3 points");
+                            const int pointsIndex = lua_absindex(lua, -1);
+                            collider.points.reserve(pointCount);
+                            for (size_t point = 0; point < pointCount; ++point)
+                            {
+                                lua_rawgeti(lua, pointsIndex, static_cast<lua_Integer>(point + 1));
+                                VEC3 value;
+                                readPhysicsRigVector(lua, -1, value, "physics rig triangle point");
+                                collider.points.push_back(value);
+                                lua_pop(lua, 1);
+                            }
+                        }
+                        lua_pop(lua, 1);
+                    }
+                }
+                else if (collider.shape == util::PHYSICS_RIG_SHAPE_SPHERE)
+                    readPhysicsRigNumber(lua, dimensionsIndex, "radius", collider.radius, 0.0f);
+                else if (collider.shape == util::PHYSICS_RIG_SHAPE_CAPSULE || collider.shape == util::PHYSICS_RIG_SHAPE_CYLINDER)
+                {
+                    readPhysicsRigNumber(lua, dimensionsIndex, "radius", collider.radius, 0.0f);
+                    readPhysicsRigNumber(lua, dimensionsIndex, "length", collider.length, 0.0f);
+                }
+                else
+                {
+                    lua_getfield(lua, dimensionsIndex, "points");
+                    luaL_checktype(lua, -1, LUA_TTABLE);
+                    const size_t pointCount = lua_rawlen(lua, -1);
+                    if (pointCount > MAX_PHYSICS_RIG_POINTS_LUA) luaL_error(lua, "too many physics rig points");
+                    const int pointsIndex = lua_absindex(lua, -1);
+                    collider.points.reserve(pointCount);
+                    for (size_t point = 0; point < pointCount; ++point)
+                    {
+                        lua_rawgeti(lua, pointsIndex, static_cast<lua_Integer>(point + 1));
+                        VEC3 value; readPhysicsRigVector(lua, -1, value, "physics rig point");
+                        collider.points.push_back(value); lua_pop(lua, 1);
+                    }
+                    lua_pop(lua, 1);
+                }
+                lua_pop(lua, 1);
+                lua_getfield(lua, colliderIndex, "offset");
+                if (lua_isnil(lua, -1)) collider.offset = VEC3();
+                else readPhysicsRigVector(lua, -1, collider.offset, "physics rig offset");
+                lua_pop(lua, 1);
+                lua_getfield(lua, colliderIndex, "rotation");
+                if (lua_isnil(lua, -1))
+                {
+                    collider.rotationW = 1.0f;
+                }
+                else
+                {
+                    const int rotationIndex = lua_absindex(lua, -1);
+                    readPhysicsRigNumber(lua, rotationIndex, "x", collider.rotationX, 0.0f);
+                    readPhysicsRigNumber(lua, rotationIndex, "y", collider.rotationY, 0.0f);
+                    readPhysicsRigNumber(lua, rotationIndex, "z", collider.rotationZ, 0.0f);
+                    readPhysicsRigNumber(lua, rotationIndex, "w", collider.rotationW, 1.0f);
+                }
+                lua_pop(lua, 1);
+                lua_getfield(lua, colliderIndex, "scale");
+                if (lua_isnil(lua, -1)) collider.scale = VEC3(1.0f, 1.0f, 1.0f);
+                else readPhysicsRigVector(lua, -1, collider.scale, "physics rig scale");
+                lua_pop(lua, 1);
+                out.colliders.push_back(std::move(collider));
+                lua_pop(lua, 1);
+            }
+            lua_pop(lua, 1);
+        }
+
+        void pushPhysicsRigTarget(lua_State *lua, const util::PHYSICS_RIG_TARGET_V11 &target)
+        {
+            lua_newtable(lua);
+            lua_pushstring(lua, physicsRigTargetKindName(target.kind)); lua_setfield(lua, -2, "kind");
+            if (target.kind == util::PHYSICS_RIG_TARGET_BONE ||
+                target.kind == util::PHYSICS_RIG_TARGET_SOCKET)
+            {
+                char text[17] = "";
+                snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(target.id));
+                lua_pushstring(lua, text);
+            }
+            else lua_pushinteger(lua, static_cast<lua_Integer>(target.id));
+            lua_setfield(lua, -2, "id");
+            if (target.hasTailOffset)
+            {
+                pushPhysicsRigVector(lua, target.tailOffset);
+                lua_setfield(lua, -2, "tailOffset");
+            }
+        }
+
+        void pushPhysicsRigTable(lua_State *lua, const util::PHYSICS_RIG_V11 &rig)
+        {
+            lua_createtable(lua, 0, 2);
+            lua_pushinteger(lua, static_cast<lua_Integer>(rig.version)); lua_setfield(lua, -2, "version");
+            lua_createtable(lua, static_cast<int>(rig.colliders.size()), 0);
+            for (size_t index = 0; index < rig.colliders.size(); ++index)
+            {
+                const auto &collider = rig.colliders[index];
+                lua_newtable(lua);
+                lua_pushstring(lua, collider.id.c_str()); lua_setfield(lua, -2, "id");
+                pushPhysicsRigTarget(lua, collider.target); lua_setfield(lua, -2, "target");
+                if (collider.hasTargetEnd) { pushPhysicsRigTarget(lua, collider.targetEnd); lua_setfield(lua, -2, "targetEnd"); }
+                lua_pushstring(lua, physicsRigShapeName(collider.shape)); lua_setfield(lua, -2, "shape");
+                lua_pushstring(lua, physicsRigMotionName(collider.motion)); lua_setfield(lua, -2, "motion");
+                lua_pushstring(lua, physicsRigAuthorityName(collider.authority)); lua_setfield(lua, -2, "authority");
+                lua_pushstring(lua, physicsRigBodyTypeName(collider.bodyType)); lua_setfield(lua, -2, "bodyType");
+                lua_pushboolean(lua, collider.sensor); lua_setfield(lua, -2, "sensor");
+                lua_pushboolean(lua, collider.enabled); lua_setfield(lua, -2, "enabled");
+                lua_newtable(lua);
+                if (collider.shape == util::PHYSICS_RIG_SHAPE_CUBE ||
+                    collider.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE)
+                {
+                    lua_pushnumber(lua, collider.dimensions.x); lua_setfield(lua, -2, "x");
+                    lua_pushnumber(lua, collider.dimensions.y); lua_setfield(lua, -2, "y");
+                    lua_pushnumber(lua, collider.dimensions.z); lua_setfield(lua, -2, "z");
+                    if (collider.shape == util::PHYSICS_RIG_SHAPE_TRIANGLE && !collider.points.empty())
+                    {
+                        lua_createtable(lua, static_cast<int>(collider.points.size()), 0);
+                        for (size_t point = 0; point < collider.points.size(); ++point)
+                        {
+                            pushPhysicsRigVector(lua, collider.points[point]);
+                            lua_rawseti(lua, -2, static_cast<lua_Integer>(point + 1));
+                        }
+                        lua_setfield(lua, -2, "points");
+                    }
+                }
+                else if (collider.shape == util::PHYSICS_RIG_SHAPE_SPHERE) { lua_pushnumber(lua, collider.radius); lua_setfield(lua, -2, "radius"); }
+                else if (collider.shape == util::PHYSICS_RIG_SHAPE_CAPSULE || collider.shape == util::PHYSICS_RIG_SHAPE_CYLINDER)
+                { lua_pushnumber(lua, collider.radius); lua_setfield(lua, -2, "radius"); lua_pushnumber(lua, collider.length); lua_setfield(lua, -2, "length"); }
+                else
+                {
+                    lua_createtable(lua, static_cast<int>(collider.points.size()), 0);
+                    for (size_t point = 0; point < collider.points.size(); ++point) { pushPhysicsRigVector(lua, collider.points[point]); lua_rawseti(lua, -2, static_cast<lua_Integer>(point + 1)); }
+                    lua_setfield(lua, -2, "points");
+                }
+                lua_setfield(lua, -2, "dimensions");
+                pushPhysicsRigVector(lua, collider.offset); lua_setfield(lua, -2, "offset");
+                lua_createtable(lua, 0, 4);
+                lua_pushnumber(lua, collider.rotationX); lua_setfield(lua, -2, "x"); lua_pushnumber(lua, collider.rotationY); lua_setfield(lua, -2, "y");
+                lua_pushnumber(lua, collider.rotationZ); lua_setfield(lua, -2, "z"); lua_pushnumber(lua, collider.rotationW); lua_setfield(lua, -2, "w");
+                lua_setfield(lua, -2, "rotation");
+                pushPhysicsRigVector(lua, collider.scale); lua_setfield(lua, -2, "scale");
+                lua_rawseti(lua, -2, static_cast<lua_Integer>(index + 1));
+            }
+            lua_setfield(lua, -2, "colliders");
+        }
+    }
+
+    int onGetPhysicsRigMeshDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        util::PHYSICS_RIG_V11 rig;
+        if (!meshDebug->mesh.getPhysicsRig(rig)) { lua_pushnil(lua); return 1; }
+        pushPhysicsRigTable(lua, rig);
+        return 1;
+    }
+
+    int onSetPhysicsRigMeshDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        util::PHYSICS_RIG_V11 rig;
+        readPhysicsRigTable(lua, 2, rig);
+        char errorOut[255] = "";
+        if (!meshDebug->mesh.setPhysicsRig(rig, errorOut, static_cast<int>(sizeof(errorOut))))
+            return lua_error_debug(lua, errorOut);
+        lua_pushboolean(lua, 1);
+        return 1;
+    }
+
+    int onClearPhysicsRigMeshDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        meshDebug->mesh.clearPhysicsRig();
+        lua_pushboolean(lua, 1);
+        return 1;
     }
 
     int onGetPhysicsMeshDebugLua(lua_State *lua)
@@ -4366,6 +4839,12 @@ namespace mbm
                                           {"setMaterial", onSetMaterialMeshDebugLua},
                                           {"setPhysics", onSetPhysicsMeshDebugLua},
                                           {"getPhysics", onGetPhysicsMeshDebugLua},
+                                          {"getPhysicsRig", onGetPhysicsRigMeshDebugLua},
+                                          {"setPhysicsRig", onSetPhysicsRigMeshDebugLua},
+                                          {"clearPhysicsRig", onClearPhysicsRigMeshDebugLua},
+                                          {"getRenderBounds", onGetRenderBoundsMeshDebugLua},
+                                          {"setRenderBounds", onSetRenderBoundsMeshDebugLua},
+                                          {"clearRenderBounds", onClearRenderBoundsMeshDebugLua},
                                           {"getTotalFrame", onGetTotalFrameMeshDebugLua},
                                           {"getTotalSubset", onGetTotalSubsetMeshDebugLua},
                                           {"getTotalVertex", onGetTotalVertexMeshDebugLua},

@@ -63,6 +63,10 @@ namespace mbm
         VEC3        scale;
         VEC3        angle;
         VEC3        boundingAABB;
+        VEC3        renderBoundsMin;
+        VEC3        renderBoundsMax;
+        bool        hasRenderBounds;
+        RENDER_BOUNDS_SOURCE renderBoundsSource;
         // True offset, in world space, from `position` to the AABB's actual geometric center --
         // (0,0,0) whenever the underlying geometry happens to be centered on its own pivot (the
         // overwhelmingly common case), non-zero for anything anchored elsewhere (a building
@@ -88,6 +92,10 @@ namespace mbm
             scale(1, 1, 1),
             angle(0, 0, 0),
             boundingAABB(0, 0, 0),
+            renderBoundsMin(0, 0, 0),
+            renderBoundsMax(0, 0, 0),
+            hasRenderBounds(false),
+            renderBoundsSource(RENDER_BOUNDS_SOURCE::NONE),
             boundingAABBCenterOffset(0, 0, 0)
         {
         }
@@ -272,6 +280,33 @@ namespace mbm
     void RENDERIZABLE::setBoundingAABB(const VEC3 &newBoundingAABB) noexcept
     {
         this->impl->boundingAABB = newBoundingAABB;
+    }
+
+    void RENDERIZABLE::setRenderBounds(const VEC3 &localMin, const VEC3 &localMax,
+                                       const RENDER_BOUNDS_SOURCE source) noexcept
+    {
+        this->impl->renderBoundsMin = localMin;
+        this->impl->renderBoundsMax = localMax;
+        this->impl->hasRenderBounds = true;
+        this->impl->renderBoundsSource = source;
+    }
+
+    void RENDERIZABLE::clearRenderBounds() noexcept
+    {
+        this->impl->renderBoundsMin = VEC3(0, 0, 0);
+        this->impl->renderBoundsMax = VEC3(0, 0, 0);
+        this->impl->hasRenderBounds = false;
+        this->impl->renderBoundsSource = RENDER_BOUNDS_SOURCE::NONE;
+    }
+
+    bool RENDERIZABLE::hasRenderBounds() const noexcept
+    {
+        return this->impl->hasRenderBounds;
+    }
+
+    RENDER_BOUNDS_SOURCE RENDERIZABLE::getRenderBoundsSource() const noexcept
+    {
+        return this->impl->renderBoundsSource;
     }
 
     const VEC3 & RENDERIZABLE::getBoundingAABBCenterOffset() const noexcept
@@ -537,13 +572,86 @@ namespace mbm
         return false;
     }
 
+    namespace
+    {
+        bool updateAABBFromLocalBounds(RENDERIZABLE *renderizable,
+                                       const VEC3 &localMin, const VEC3 &localMax)
+        {
+            if (!renderizable)
+                return false;
+
+            const VEC3 &position = renderizable->getPosition();
+            const VEC3 &angle = renderizable->getAngle();
+            const VEC3 &scale = renderizable->getScale();
+            if (renderizable->is3DObject())
+            {
+                VEC3 corners[8];
+                corners[0] = VEC3(localMin.x, localMin.y, localMin.z);
+                corners[1] = VEC3(localMax.x, localMin.y, localMin.z);
+                corners[2] = VEC3(localMin.x, localMax.y, localMin.z);
+                corners[3] = VEC3(localMax.x, localMax.y, localMin.z);
+                corners[4] = VEC3(localMin.x, localMin.y, localMax.z);
+                corners[5] = VEC3(localMax.x, localMin.y, localMax.z);
+                corners[6] = VEC3(localMin.x, localMax.y, localMax.z);
+                corners[7] = VEC3(localMax.x, localMax.y, localMax.z);
+
+                MATRIX matrix;
+                MatrixTranslationRotationScale(&matrix, &position, &angle, &scale);
+                VEC3 boxMax(-FLT_MAX, -FLT_MAX, -FLT_MAX);
+                VEC3 boxMin(FLT_MAX, FLT_MAX, FLT_MAX);
+                for (VEC3 &corner : corners)
+                {
+                    vec3TransformCoord(&corner, &corner, &matrix);
+                    boxMax.x = std::max(boxMax.x, corner.x);
+                    boxMax.y = std::max(boxMax.y, corner.y);
+                    boxMax.z = std::max(boxMax.z, corner.z);
+                    boxMin.x = std::min(boxMin.x, corner.x);
+                    boxMin.y = std::min(boxMin.y, corner.y);
+                    boxMin.z = std::min(boxMin.z, corner.z);
+                }
+                renderizable->setBoundingAABB(VEC3(boxMax.x - boxMin.x,
+                                                   boxMax.y - boxMin.y,
+                                                   boxMax.z - boxMin.z));
+                renderizable->setBoundingAABBCenterOffset(
+                    VEC3((boxMax.x + boxMin.x) * 0.5f,
+                         (boxMax.y + boxMin.y) * 0.5f,
+                         (boxMax.z + boxMin.z) * 0.5f) - position);
+                return true;
+            }
+
+            const float width = localMax.x - localMin.x;
+            const float height = localMax.y - localMin.y;
+            VEC2 halfDim(width * 0.5f * scale.x, height * 0.5f * scale.y);
+            VEC3 boundingAABB = renderizable->getBoundingAABB();
+            util::getAABB(halfDim, angle.z, &boundingAABB.x, &boundingAABB.y);
+            renderizable->setBoundingAABB(boundingAABB);
+
+            const float localCenterX = (localMin.x + localMax.x) * 0.5f;
+            const float localCenterY = (localMin.y + localMax.y) * 0.5f;
+            const float scaledX = localCenterX * scale.x;
+            const float scaledY = localCenterY * scale.y;
+            const float sinAngle = sinf(angle.z);
+            const float cosAngle = cosf(angle.z);
+            renderizable->setBoundingAABBCenterOffset(VEC3(
+                scaledX * cosAngle - scaledY * sinAngle,
+                scaledX * sinAngle + scaledY * cosAngle,
+                0.0f));
+            return true;
+        }
+    }
+
     void RENDERIZABLE::updateAABB()
     {
         if (this->isLoaded())
         {
+            if (this->impl->hasRenderBounds &&
+                updateAABBFromLocalBounds(this, this->impl->renderBoundsMin, this->impl->renderBoundsMax))
+                return;
+
             const INFO_PHYSICS *infoPhysics = this->getInfoPhysics();
             if (infoPhysics)
             {
+                this->impl->renderBoundsSource = RENDER_BOUNDS_SOURCE::LEGACY_PHYSICS;
                 float x = 0, y = 0;
                 if (this->is3DObject())
                 {
@@ -666,6 +774,10 @@ namespace mbm
                         this->setBoundingAABBCenterOffset(VEC3(0, 0, 0));
                     }
                 }
+            }
+            else
+            {
+                this->impl->renderBoundsSource = RENDER_BOUNDS_SOURCE::NONE;
             }
         }
     }

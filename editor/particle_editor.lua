@@ -30,6 +30,7 @@
 
 tImGui        =     require "ImGui"
 tUtil         =     require "editor_utils"
+tRenderBoundsSave = require "render_bounds_save"
 
 function onInitScene()
     camera2d	              = mbm.getCamera("2d")
@@ -49,6 +50,7 @@ function onInitScene()
     iLastStageText            = 0
     iLastParticleSizeText     = 0
     sLastEditorFileName       = ''
+    tRenderBoundsSaveOptions  = {calculateRenderBoundsOnSave = false}
     tShader                   = nil
     vNormal                   = vec2:new()
     vAzimuth                  = vec2:new()
@@ -335,7 +337,9 @@ function onSaveParticleBinary()
 			myMesh:setType('particle')  -- set it to particle
 			if myMesh:copyAnimationsFromMesh(tParticle) then --copy animations created include stages
 				local calcNormal,calcUv = false,false --don't wanna normal (neither recalculate it) and recalculate UV at all
-				if myMesh:save(fileName,calcNormal,calcUv) then
+                if tRenderBoundsSave.save(myMesh,fileName,{recalculateNormal=calcNormal,
+                        recalculateUV=calcUv,modified=true,
+                        calculateRenderBounds=tRenderBoundsSaveOptions.calculateRenderBoundsOnSave}) then
 					tUtil.showMessage(tLang.L("particle_saved_ok"))
 					return true
 				else
@@ -907,6 +911,9 @@ function main_menu_particle()
             end
 
             tLang.renderLanguageSubmenu()
+
+            tImGui.Separator()
+            tRenderBoundsSave.menu(tImGui,tLang,tRenderBoundsSaveOptions,true)
 
             if tImGui.BeginMenu(tLang.L("background_color")) then
                 local sz        = tImGui.GetTextLineHeight()
