@@ -49,7 +49,7 @@ namespace mbm
 // onNewSteamLua
 // Creates the plugin Lua table (mirroring the imgui-lua.cpp / tiled-lua.cpp
 // pattern), places the STEAM_LUA userdata at field [1], and subscribes via
-// mbm.subscribe().
+// plugin_doSubscribe().
 // ---------------------------------------------------------------------------
 static int onNewSteamLua(lua_State *lua)
 {

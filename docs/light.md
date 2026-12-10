@@ -453,6 +453,7 @@ reserved-input path:
 
 - `LightEnabled`: integer, `1` when target lighting is enabled, otherwise `0`
 - `LightCount`: integer active-light count for the current draw within the validated capacity
+- `LightMode`: integer draw mode: `0` when lighting is disabled or the geometry lacks the data needed by its target, `1` for lit `3d` geometry with normals, and `2` for lit `2dw` geometry with UVs
 - `AmbientColor`: `vec4` / `float4`
 - `LightDirectionView`: `vec3` / `float3`, direction the light travels in view space
 - `DirectionalColor`: `vec4` / `float4`, the directional light's own color — kept separate from
@@ -486,6 +487,7 @@ constant float4 &MaterialAmbient   [[buffer(10)]]
 constant float4 &MaterialSpecular  [[buffer(11)]]
 constant float4 &MaterialEmissive  [[buffer(12)]]
 constant float  &MaterialPower     [[buffer(13)]]
+constant int    &LightMode         [[buffer(14)]]
 constant float3 *LightPositionView [[buffer(15)]]
 constant float  *LightRadius       [[buffer(16)]]
 constant float4 &DirectionalColor  [[buffer(18)]]

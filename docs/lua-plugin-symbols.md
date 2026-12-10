@@ -7,8 +7,8 @@ coverage index, not a claim that every method has a complete usage guide or runt
 Internal `__*` metamethods are excluded. Constants and dynamically constructed data tables
 are outside this method inventory.
 
-Checked against the repository bindings on 2026-11-21; unified Box2D entries updated on 2026-10-13. When updating a registration
-table, update this index and the relevant usage section together. Each binding link
+Checked against the repository bindings on 2026-12-10, including the unified Box2D entries.
+When updating a registration table, update this index and the relevant usage section together. Each binding link
 points to its implementation; table names distinguish factory, object and module APIs.
 
 Call conventions: physics world/joint/fluid and tilemap methods use `:`; ImGui and Steam
@@ -45,6 +45,10 @@ Source: [plugins/box2d/physics-box-2d-lua.cpp](../plugins/box2d/physics-box-2d-l
 | `destroyFluid` | [`onDestroyFluidBox2d`](../plugins/box2d/physics-box-2d-fluid-create-lua.cpp) |
 | `supportsParticles` | [`supportsParticlesBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
 | `addStaticBody` | [`onAddStaticBodyBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
+| `attachRigPhysics` | [`onAttachRigPhysicsBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
+| `detachRigPhysics` | [`onDetachRigPhysicsBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
+| `setRigColliderTransform` | [`onSetRigColliderTransformBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
+| `setRigColliderLinearVelocity` | [`onSetRigColliderLinearVelocityBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
 | `addDynamicBody` | [`onAddDynamicBodyBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
 | `addKinematicBody` | [`onAddKinematicBodyBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
 | `addBody` | [`onAddBodyBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |

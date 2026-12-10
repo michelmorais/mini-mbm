@@ -152,8 +152,9 @@ public:
     void onInitScene() override {
         // Set up camera
         mbm::DEVICE *device = mbm::DEVICE::getInstance();
-        device->camera.position = mbm::VEC3(0, 0, -500);
-        device->camera.focus    = mbm::VEC3(0, 0, 0);
+        mbm::CAMERA &camera = device->getCamera();
+        camera.position = mbm::VEC3(0, 0, -500);
+        camera.focus    = mbm::VEC3(0, 0, 0);
     }
 
     void onLoop() override {
@@ -258,7 +259,7 @@ build modes (Lua vs. pure C++), ARC rules, and separate game repo setup, see
 | **Physics** | Box2D 2.4.1 with optional ported LiquidFun particles (2D/fluids), Bullet 2.84 (3D) — all as optional plugins |
 | **Audio** | Multi-backend: AVFoundation + OGG/stb_vorbis (macOS), PortAudio + OGG/stb_vorbis with software mixer (Linux and Windows), OpenSL ES (Android) |
 | **GUI** | Dear ImGui plugin with Lua bindings — powers all built-in editors |
-| **Editors** | 21 Lua/ImGui editors, including scene, sprite, mesh, animation, facial, texture, shader, particle, tilemap, physics, and packaging tools ([inventory](docs/editors.md)) |
+| **Editors** | 24 Lua/ImGui editor launchers, including scene, sprite, mesh, animation, facial, texture, shader, particle, tilemap, physics, and packaging tools ([inventory](docs/editors.md)) |
 | **Platforms** | Windows, Linux, macOS, Android, iOS |
 | **Camera** | 2D/3D camera with projection/view matrices, billboard, azimuth, pixel-perfect mode |
 | **Shaders** | Custom FX system with per-variable min/max animation, PS + VS support |
@@ -1336,8 +1337,9 @@ public:
 
     void onInitScene() override {
         mbm::DEVICE *device = mbm::DEVICE::getInstance();
-        device->camera.position = mbm::VEC3(0, 0, -500);
-        device->camera.focus    = mbm::VEC3(0, 0, 0);
+        mbm::CAMERA &camera = device->getCamera();
+        camera.position = mbm::VEC3(0, 0, -500);
+        camera.focus    = mbm::VEC3(0, 0, 0);
     }
     void onLoop() override { /* lógica do jogo */ }
     void onResizeWindow() override {}
@@ -1381,7 +1383,7 @@ int main() {
 | **Física** | Box2D 2.4.1 com partículas LiquidFun portadas e opcionais (2D/fluidos), Bullet 2.84 (3D) — todos como plugins opcionais |
 | **Áudio** | Multi-backend: AVFoundation + OGG/stb_vorbis (macOS), PortAudio + OGG/stb_vorbis com mixer por software (Linux e Windows), OpenSL ES (Android) |
 | **GUI** | Plugin Dear ImGui com bindings Lua — alimenta todos os editores integrados |
-| **Editores** | 21 editores Lua/ImGui, incluindo ferramentas de cenas, sprites, meshes, animação, facial, textura, shader, partículas, tilemap, física e empacotamento ([inventário](docs/editors.md)) |
+| **Editores** | 24 launchers de editores Lua/ImGui, incluindo ferramentas de cenas, sprites, meshes, animação, facial, textura, shader, partículas, tilemap, física e empacotamento ([inventário](docs/editors.md)) |
 | **Plataformas** | Windows, Linux, macOS, Android, iOS |
 | **Câmera** | Câmera 2D/3D com matrizes de projeção/visão, billboard, azimute, modo pixel-perfect |
 | **Shaders** | Sistema FX customizado com animação min/max por variável, suporte a PS + VS |

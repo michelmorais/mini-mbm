@@ -93,9 +93,11 @@ enum SECTION_TYPE : uint16_t
     SECTION_AUTOPLAY_ANIMATION = 44,
     SECTION_FACIAL_TARGETS     = 45, // dense frame-0 morph targets
     SECTION_FACIAL_CLIPS       = 46, // sampled target weights
+    SECTION_SKELETAL_SOCKETS   = 47, // optional named skeletal attachment points
     SECTION_SKELETAL_WEIGHT_PROFILES = 48, // optional alternate per-instance weight profiles
     SECTION_RENDER_BOUNDS      = 49, // precomputed local-space render bounds
     SECTION_PHYSICS_RIG        = 50, // colliders bound to bones, parts or sockets
+    SECTION_PHYSICS_COLLIDERS  = 51, // unbound local-space collider definitions
 };
 ```
 
@@ -290,11 +292,10 @@ struct SUBSET_DESC_V11
 
 struct TEXTURE_REF_V11
 {
-    uint8_t storage; // 0 = PATH_REFERENCE, 1 = EMBEDDED_COMPRESSED
+    uint8_t storage; // 0 = PATH_REFERENCE; 1 = EMBEDDED_COMPRESSED (reserved, rejected)
     // PATH_REFERENCE:      length-prefixed path string (§5)
-    // EMBEDDED_COMPRESSED: width, height, depth, channel, hasAlpha, alphaColor[3],
-    //                      uncompressedLength, compressedLength, then compressed bytes
-    //                      (same DEFLATE codec as today's embedded textures, via miniz)
+    // EMBEDDED_COMPRESSED: no payload layout is implemented; the writer never emits it and
+    //                      both v11 readers reject this storage value.
 };
 ```
 

@@ -247,6 +247,7 @@ clamp or saturate rather than raising an error.
 | `mbm.existTexture` | `(name: string)` | bool | Whether a named texture is already loaded |
 | `mbm.loadTexture` | `(file: string, alpha?: bool)` | textureInfo | Load a texture file and return info table |
 | `mbm.readImagePixels` | `(path: string, format?: "rgba" or "alpha")` | bytes, width, height or nil, error | Decode an image supported by the engine's stb loader on the CPU. Default `"rgba"` returns exactly `width*height*4` bytes (R, G, B, A); `"alpha"` returns `width*height` alpha bytes. Both use row-major order from the top-left; absent alpha becomes 255. Rejects images over 16,777,216 pixels before decoding and dimensions that change while loading. Uses the supplied filesystem path without asset-search dialogs. Invalid format arguments raise a Lua argument error. Call on demand, never per frame. |
+| `mbm.getAlphaBounds` | `(file: string, alphaThreshold?: int)` | `{x,y,w,h}` or nil | Return the tight, zero-based top-left rectangle containing pixels whose alpha is greater than the threshold (default `0`). Returns nil if decoding fails or no pixel exceeds the threshold. Resolves through engine asset paths and scans the decoded image synchronously; call on demand. |
 | `mbm.writeImagePixels` | `(path: string, rgba: string, width: integer, height: integer)` | true or nil, error | Encode top-left row-major RGBA8 bytes as PNG at the exact path, without creating a GPU texture, changing channels, or applying color correction. Dimensions must be positive, at most 16,777,216 pixels, and byte count must equal `width*height*4`. Invalid dimensions/length and encoding/filesystem errors return `nil, error`; argument type errors raise a Lua error. Does not append an extension or create directories. Synchronous; call only on explicit export or changed preview data. |
 | `mbm.createDirectories` | `(path: string)` | true or nil, error | Create a directory and missing parent directories. Succeeds if the directory already exists. Uses a filesystem path, without invoking a shell. |
 
@@ -334,7 +335,7 @@ mbm.addShader({
 
 | Function | Signature | Returns | Description |
 |---|---|---|---|
-| `mbm.subscribe` | `(pluginUserdata)` | int | Subscribe a plugin to engine callbacks; returns plugin index |
+| `mbm.doSubscribe` | `(pluginUserdata)` | int | Internal plugin-bootstrap function: register plugin userdata for engine callbacks and return its 1-based index, or `0` if registration fails. Native plugin initialization calls this through `plugin_doSubscribe`; game scripts normally do not need it. |
 
 Plugin frame callbacks follow a fixed engine order. For each frame, the engine
 runs scene logic (including Lua `onLoop`), completes deferred main-thread work,
@@ -348,6 +349,7 @@ they must not be assumed to affect the physics step that has already completed.
 | Function | Signature | Returns | Description |
 |---|---|---|---|
 | `mbm.getSplash` | `()` | renderizable\|nil | Get the splash-screen renderizable (if active) |
+| `mbm.lua_gc` | `()` | integer | Force a full Lua garbage-collection cycle and return the approximate number of kilobytes reclaimed. Call after dropping references when needed, not every frame. |
 | `mbm.executeInThread` | `(command: string)` | — | Execute a command through the legacy desktop background launcher (not Android/iOS) |
 | `mbm.executeProcessAsync` | `(options: table)` | process job\|nil, error? | Start an executable directly on Windows, Linux, or macOS. `options.executable` is required, `options.arguments` is an optional string array, and `options.hidden` defaults to `true` on Windows. The job exposes `isRunning()`, `getExitCode()`, `wait()`, `cancel()`, and `destroy()`. `job:wait()` blocks the calling thread until the child exits, using an operating-system wait instead of active polling; it returns the exit code (also for an already finished job), or nil after destruction. On POSIX, interrupted blocking waits resume. This does not pump frames or keep the UI responsive; use asynchronous status polling for interactive work. |
 | `mbm.getExecutablePath` | `()` | string\|nil | Return the absolute path of the running executable on Windows, Linux, or macOS. This is independent of the current working directory and is unavailable on Android/iOS. |
@@ -978,6 +980,7 @@ end)
 ```lua
 local t = texture:new("2dw", x, y)
 t:load("image.png")  -- returns bool
+t:setSize(width, height) -- set the displayed quad size
 ```
 
 ### 7.4 font
@@ -992,6 +995,7 @@ local fnt = font:new("roboto.fnt", height?, spaceW?, spaceH?, savePng?)
 -- savePng    bool    debug: save generated texture atlas to PNG
 
 local label = fnt:add("Hello World", coordType?, x?, y?, z?)   -- returns a text object
+local other = fnt:addText("Alias", coordType?, x?, y?, z?)     -- alias of add
 -- coordType  string  "2dw"/"2ds"/"3d" (§2) -- REQUIRED to pass x/y/z at all; see warning below
 -- label.x, label.y, label.z, label.visible, label.sx ...  (all common props)
 label.text = "new text"       -- update text content
@@ -1000,7 +1004,9 @@ fnt:setSpace(w, h)            -- change spacing
 fnt:getSpace()                -- returns w, h
 fnt:getHeight()               -- font height in units
 fnt:setLetterXDiff(dx)        -- per-letter X offset
+fnt:getLetterXDiff(letter)    -- current X offset for one letter
 fnt:setLetterYDiff(dy)        -- per-letter Y offset
+fnt:getLetterYDiff(letter)    -- current Y offset for one letter
 fnt:setSizeLetter(size)
 fnt:getSizeLetter()
 fnt:getTexture()              -- returns texture name string
@@ -1033,6 +1039,7 @@ for example in a top-level local rather than a local scoped to `onInitScene()`.
 ```lua
 local g = gif:new("2dw", x, y)
 g:load("anim.gif")   -- returns bool
+g:setSize(width, height) -- set the displayed quad size
 ```
 
 ### 7.6 backGround
@@ -1177,6 +1184,9 @@ these methods operate on the loaded renderable map:
 | `tmap:setTileID(x, y, brickId, layer)` / `tmap:getTileID(x, y, layer)` | Edit or read a tile ID; the getter returns tile and brick IDs |
 | `tmap:getLayerZ(layer)` / `tmap:setLayerZ(layer, z)` | Read or set layer depth |
 
+The renderable tile object returned by `tmap:createTileObject(...)` also has
+`tileObject:setBrickID(brickId)`, which changes that object's assigned brick ID.
+
 ### 7.11 render2texture
 
 ```lua
@@ -1194,6 +1204,8 @@ Objects are assigned to the off-screen pass with `rt:add(object)` and removed wi
 `rt:remove(object)`. `rt:clear()` removes all assigned objects, `rt:release()` releases the target,
 and `rt:save(fileName, x?, y?, width?, height?)` writes a rectangular region to PNG. The omitted
 region defaults to the complete render target, and the method returns a boolean success value.
+`rt:enableFrame(enabled)` controls whether the render-target object's own textured frame is drawn
+in the normal scene pass; `false` selects texture-only mode and suppresses that frame draw.
 
 `rt:getCamera(type)` (`type` is `"2d"` or `"3d"`) returns a camera object independent of the main
 scene camera (`mbm.getCamera`), with its own `setPos`/`getPos`/`setFocus`/`getFocus`/`setScale`/
@@ -2435,7 +2447,7 @@ operations below document their stronger validation contracts in detail.
 
 | Group | Registered methods |
 |---|---|
-| File/type state | `fakeRelease(path)`, `setType(type)`, `getType()`, `getVersion()`, `check()` |
+| File/type state | `fakeRelease(path)`, `setType(type)`, `getType()`, `getVersion()`, `check()`, `getInfo(path)`, `getExt(path)`, `setDetail(fontInfo)` |
 | Draw state | `setModeDraw(mode)`, `getModeDraw()`, `setModeCullFace(mode)`, `getModeCullFace()`, `setModeFrontFace(mode)`, `getModeFrontFace()` |
 | Material/physics | `getMaterial()`, `setMaterial(table)`, `setPhysicsColliders(table)`, `getPhysicsColliders()`, read-only alias `getPhysics()`, `getPhysicsRig()`, `setPhysicsRig(table)`, `clearPhysicsRig()` |
 | Render bounds | `getRenderBounds()`, `setRenderBounds(min, max)`, `clearRenderBounds()` |
@@ -2443,6 +2455,7 @@ operations below document their stronger validation contracts in detail.
 | Texture state | `getTexture(frame, subset)`, `setTexture(frame, subset, name)`, `getMaterialTexture(frame, subset, slot)`, `setMaterialTexture(frame, subset, slot, name)`, `getFxTexture(animation)`, `setFxTexture(animation, name)` |
 | Frame/subset editing | `addFrame()`, `removeFrame(frame)`, `addSubSet(frame)`, `removeSubset(frame, subset)`, `copyFrameFrom(target, source, frame)`, `copySubsetFrom(targetFrame, source, sourceFrame, sourceSubset)`, `copySubsetFromRigid(targetFrame, source, sourceFrame, sourceSubset, targetBone)`, `copySubsetFromUnskinned(targetFrame, source, sourceFrame, sourceSubset)`, `moveSubsetUp(frame, subset)`, `mergeSubsets(frame, subsets)` |
 | Legacy animation editing | `addAnim(...)`, `removeAnim(...)`, `copyAnimationsFromMesh(mesh)`, `updateAnim(...)`, `getAnim(...)` |
+| Facial export | `getFacialExportData()` |
 | Geometry transforms | `centralize(frame, subset)`, `centralizeItself(frame, subset)`, `rotateFrame(frame, subset, ax, ay, az)`, `scaleFrame(frame, sx, sy, sz [, subset])`, `translateFrame(frame, subset, dx, dy, dz)`, `scaleSkeletalAsset(scale)` |
 | Skeletal sockets | `getSkeletalSocketReport()`, `addSkeletalSocket(...)`, `updateSkeletalSocket(...)`, `removeSkeletalSocket(index)` |
 | Vertex layout | `getStride()`, `setStride(stride)`, `enableNormal(bool)`, `removeNormals()`, `addNormals()`, `enableUv(bool)` |
@@ -2453,6 +2466,20 @@ skeletons or animation data. Use the canonical authoring methods below when thos
 must remain valid. `setModeDraw` accepts `TRIANGLES`, `TRIANGLE_STRIP`, `TRIANGLE_FAN`, `LINES`,
 `LINE_LOOP`, `LINE_STRIP`, or `POINTS`; cull mode accepts `FRONT`, `BACK`, or `FRONT_AND_BACK`,
 and front-face direction accepts `CW` or `CCW`.
+
+`meshDebug:getInfo(path)` returns `nil` if the file cannot be inspected; otherwise it returns
+`version`, `animation`, `type`, draw/cull/front-face modes, frame count, normal/texture flags,
+`angle`, and `position`. Texture/unknown assets may also include `ext`, and particle assets include
+`stages`. `meshDebug:getExt(path)` returns the uppercase file extension without the dot, or an empty
+string when none is present. `meshDebug:setDetail(fontInfo)` replaces font detail data only for a
+font asset; its table has `font_name`, `height`, `space_x`, `space_y`, and an optional `letters`
+array of `{char_id, index, width, height}` records. Other asset types raise an error.
+
+`meshDebug:getFacialExportData()` returns a read-only Lua snapshot with `meshId` and
+`geometrySignature` as 16-digit hexadecimal strings, `vertexCount`, `hasNormals`, and ordered
+`targets` and `clips` arrays. Target records contain `id`, `name`, `convention`, `defaultWeight`,
+`positionDeltas`, and `normalDeltas`; clip records contain `id`, `name`, `duration`, `loop`,
+`interpolation`, and `keys` (`{time, weights}`), with each key's weights ordered by target index.
 
 The explicit subset import methods below are exceptions: the rigid form extends the destination
 canonical weights, while the unskinned form refuses to operate on a destination that has them.
