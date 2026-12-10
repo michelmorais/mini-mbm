@@ -27,7 +27,7 @@ O frustum deve consultar somente os limites de renderização. Um collider físi
 
 `INFO_PHYSICS` contém listas de cubos, esferas, triângulos e poliedros, sem identidade ou vínculo com bone, parte, subset ou pivot ([`physics.h`](../include/core_mbm/physics.h)).
 
-Atualmente, `RENDERIZABLE::updateAABB()` deriva o AABB de `getInfoPhysics()` ([`renderizable.cpp`](../src/core_mbm/renderizable.cpp)), e `CORE_MANAGER` atualiza esse AABB antes de consultar `isOnFrustum()` ([`core-manager-common.cpp`](../src/core_mbm/core-manager-common.cpp)). O frustum testa o AABB resultante, não as formas individuais ([`frustum.cpp`](../src/core_mbm/frustum.cpp)).
+Atualmente, `RENDERIZABLE::updateAABB()` usa primeiro os limites locais explícitos carregados de `SECTION_RENDER_BOUNDS`; quando essa seção não existe, deriva o AABB de `getInfoPhysics()` como fallback legado ([`renderizable.cpp`](../src/core_mbm/renderizable.cpp)). `CORE_MANAGER` atualiza esse AABB antes de consultar `isOnFrustum()` ([`core-manager-common.cpp`](../src/core_mbm/core-manager-common.cpp)). O frustum testa o AABB resultante, não as formas individuais ([`frustum.cpp`](../src/core_mbm/frustum.cpp)).
 
 Isso funciona para meshes estáticas, mas mistura visibilidade com colisão. Em uma mesh esquelética, um volume de colisão criado para um braço pode ser menor que a geometria deformada, enquanto um collider criado apenas para gameplay pode deliberadamente não cobrir toda a mesh.
 

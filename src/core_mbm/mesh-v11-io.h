@@ -44,7 +44,7 @@ namespace util
     bool skipSectionPayloadV11(FILE *fp, const util::SECTION_HEADER_V11 &header);
 
     // Writes one section by streaming its payload directly into `fp` via `writePayload`, instead of
-    // building it in a caller-owned buffer first. Reserves the 16-byte envelope, calls writePayload(fp),
+    // building it in a caller-owned buffer first. Reserves the 20-byte envelope, calls writePayload(fp),
     // measures what it wrote, rewinds and reads those bytes back into memory, then delegates to
     // writeSectionV11 to compress (if header.compression requests DEFLATE - same pre-set-by-caller
     // convention as writeSectionV11 itself), checksum, and write the real envelope + payload, and

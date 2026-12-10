@@ -58,7 +58,7 @@ struct SECTION_HEADER_V11
                                   // zlib-API compatibility, which mangles a field literally named
                                   // crc32 in any translation unit that includes both headers.
 };
-// 16 bytes, followed immediately by `compressedLength` bytes of payload.
+// 20 bytes, followed immediately by `compressedLength` bytes of payload.
 ```
 
 `crc32Value` validates the uncompressed payload independently of compression.
