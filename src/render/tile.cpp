@@ -55,6 +55,7 @@ namespace mbm
         this->releaseAnimation();
         this->lsVisible.clear();
         this->mesh                  = nullptr;
+        this->clearRenderBounds();
         this->setIndexAnimation(0);
         if(clone_bTileInfo)
             delete clone_bTileInfo;
@@ -607,6 +608,7 @@ namespace mbm
         lsLayerRenderizables.clear();
 
         this->mesh = nullptr;
+        this->clearRenderBounds();
         const char *internalFileName = this->getInternalFileName();
         if(this->load(internalFileName))
         {
@@ -1008,6 +1010,11 @@ namespace mbm
     , indexLayer(layerIndex)// indexLayer is stored here, immutable for the lifetime of this object
     , ptr_tileMap(parent)
     {
+        VEC3 renderBoundsMin;
+        VEC3 renderBoundsMax;
+        if (parent->getRenderBounds(renderBoundsMin, renderBoundsMax))
+            this->setRenderBounds(renderBoundsMin, renderBoundsMax, parent->getRenderBoundsSource());
+
         // Use the layer's z offset if non-zero; otherwise leave at 0 so
         // DEVICE::addRenderizable auto-assigns a decreasing z value.
         const auto* ptr_TileInfo = parent->getTileInfo();
@@ -1045,6 +1052,16 @@ namespace mbm
     bool TILE_LAYER::isLoaded() const
     {
         return ptr_tileMap->isLoaded();
+    }
+
+    bool TILE_LAYER::getWidthHeight(float *w, float *h, const bool consider_scale) const
+    {
+        return ptr_tileMap && ptr_tileMap->getWidthHeight(w, h, consider_scale);
+    }
+
+    bool TILE_LAYER::getWidthHeight(float *w, float *h, float *d, const bool consider_scale) const
+    {
+        return ptr_tileMap && ptr_tileMap->getWidthHeight(w, h, d, consider_scale);
     }
 
     FX* TILE_LAYER::getFx() const

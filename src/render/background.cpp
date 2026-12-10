@@ -28,6 +28,65 @@
 
 namespace mbm
 {
+    namespace
+    {
+        void applyMeshRenderBounds(RENDERIZABLE &renderizable, const MESH_MBM *mesh)
+        {
+            if (!mesh || (mesh->getTypeMesh() != util::TYPE_MESH_3D &&
+                          mesh->getTypeMesh() != util::TYPE_MESH_SPRITE))
+            {
+                renderizable.clearRenderBounds();
+                return;
+            }
+
+            VEC3 renderBoundsMin;
+            VEC3 renderBoundsMax;
+            if (!mesh->getRenderBounds(renderBoundsMin, renderBoundsMax))
+            {
+                renderizable.clearRenderBounds();
+                return;
+            }
+
+            const RENDER_BOUNDS_SOURCE source =
+                mesh->getTotalSkeletalAnimations() > 0 ||
+                mesh->getTotalSkeletalWeightProfiles() > 0
+                ? RENDER_BOUNDS_SOURCE::POSE
+                : RENDER_BOUNDS_SOURCE::GEOMETRY;
+            renderizable.setRenderBounds(renderBoundsMin, renderBoundsMax, source);
+        }
+
+        bool updateBackgroundMeshBounds(CUBE &bound, const MESH_MBM *mesh)
+        {
+            VEC3 renderBoundsMin;
+            VEC3 renderBoundsMax;
+            if (!mesh || !mesh->getRenderBounds(renderBoundsMin, renderBoundsMax))
+                return false;
+
+            bound.halfDim = VEC3((renderBoundsMax.x - renderBoundsMin.x) * 0.5f,
+                                 (renderBoundsMax.y - renderBoundsMin.y) * 0.5f,
+                                 (renderBoundsMax.z - renderBoundsMin.z) * 0.5f);
+            bound.absCenter = VEC3((renderBoundsMax.x + renderBoundsMin.x) * 0.5f,
+                                   (renderBoundsMax.y + renderBoundsMin.y) * 0.5f,
+                                   (renderBoundsMax.z + renderBoundsMin.z) * 0.5f);
+            return true;
+        }
+
+        void setTextureRenderBounds(RENDERIZABLE &renderizable, const TEXTURE *texture)
+        {
+            if (!texture)
+            {
+                renderizable.clearRenderBounds();
+                return;
+            }
+
+            const float halfWidth = static_cast<float>(texture->getWidth()) * 0.5f;
+            const float halfHeight = static_cast<float>(texture->getHeight()) * 0.5f;
+            renderizable.setRenderBounds(VEC3(-halfWidth, -halfHeight, 0.0f),
+                                         VEC3(halfWidth, halfHeight, 0.0f),
+                                         RENDER_BOUNDS_SOURCE::GEOMETRY);
+        }
+    }
+
     struct BACKGROUND::Impl
     {
         MESH_MBM *mesh;
@@ -75,6 +134,7 @@ namespace mbm
             delete this->impl->buffer;
         this->impl->buffer          = nullptr;
         this->impl->mesh            = nullptr;
+        this->clearRenderBounds();
         this->setIndexAnimation(0);
         this->text.clear();
     }
@@ -158,6 +218,8 @@ namespace mbm
                 this->impl->mesh = MESH_MANAGER::getInstance()->load(fileName, this);
                 if (this->impl->mesh == nullptr)
                     return false;
+                this->impl->type = this->impl->mesh->getTypeMesh();
+                applyMeshRenderBounds(*this, this->impl->mesh);
             }
             else // Textura
             {
@@ -188,6 +250,7 @@ namespace mbm
             }
             if (ANIMATION *animation = this->getAnimation())
                 animation->restartAnimation();
+            this->updateAABB();
 #if defined DEBUG
             PRINT_INFO_IF_DEBUG("background [%s] successfully restored", log_util::basename(fileName));
 #endif
@@ -204,6 +267,7 @@ namespace mbm
                 delete this->impl->buffer;
             this->impl->buffer = nullptr;
             this->impl->texture = nullptr;
+            this->clearRenderBounds();
 #if defined DEBUG
             PRINT_INFO_IF_DEBUG("background [%s] successfully restored", log_util::basename(fileName));
 #endif
@@ -242,6 +306,7 @@ namespace mbm
             if (this->impl->mesh == nullptr)
                 return false;
             this->impl->type = this->impl->mesh->getTypeMesh();
+            applyMeshRenderBounds(*this, this->impl->mesh);
             if (!this->setScale(majorScale))
                 return false;
 
@@ -287,6 +352,7 @@ namespace mbm
             const bool ret = this->impl->buffer->loadBuffer(_position, nullptr, uv, 4, index, 1, &indexStart, &indexCount,nullptr);
             if (ret == false)
                 return false;
+            setTextureRenderBounds(*this, this->impl->texture);
 			this->addAnimation();
             this->impl->buffer->setTextureByStage(this->impl->texture, 0, 0);
             bool useAlpha  = this->impl->texture ? (this->impl->texture->hasAlphaChannel() ? 1 : 0) : 0;
@@ -300,6 +366,7 @@ namespace mbm
             this->setInternalFileName(restoreFileName);
 
             this->restartAnimation();
+            this->updateAABB();
             return true;
         }
     }
@@ -347,6 +414,7 @@ namespace mbm
                 }
                 this->impl->mesh = mesh;
                 this->impl->type = this->impl->mesh->getTypeMesh();
+                applyMeshRenderBounds(*this, this->impl->mesh);
                 if (!this->setScale(majorScale))
                 {
                     if (callback)
@@ -407,6 +475,7 @@ namespace mbm
                 callback(false);
             return;
         }
+        setTextureRenderBounds(*this, this->impl->texture);
         this->addAnimation();
         this->impl->buffer->setTextureByStage(this->impl->texture, 0, 0);
         bool useAlpha  = this->impl->texture ? (this->impl->texture->hasAlphaChannel() ? 1 : 0) : 0;
@@ -420,6 +489,7 @@ namespace mbm
         this->setInternalFileName(restoreFileName);
 
         this->restartAnimation();
+        this->updateAABB();
         if (callback)
             callback(true);
     }
@@ -689,16 +759,8 @@ namespace mbm
             {
                 if (this->impl->mesh == nullptr)
                     return false;
-                VEC3 renderMin, renderMax;
-                if (this->impl->mesh->getRenderBounds(renderMin, renderMax))
-                {
-                    this->bound.halfDim = VEC3((renderMax.x - renderMin.x) * 0.5f,
-                                               (renderMax.y - renderMin.y) * 0.5f,
-                                               (renderMax.z - renderMin.z) * 0.5f);
-                    this->bound.absCenter = VEC3((renderMax.x + renderMin.x) * 0.5f,
-                                                 (renderMax.y + renderMin.y) * 0.5f,
-                                                 (renderMax.z + renderMin.z) * 0.5f);
-                }
+                if (!updateBackgroundMeshBounds(this->bound, this->impl->mesh))
+                    return false;
             }
             break;
             
@@ -739,6 +801,8 @@ namespace mbm
             case util::TYPE_MESH_SPRITE:
             {
                 if (this->impl->mesh == nullptr)
+                    return false;
+                if (!updateBackgroundMeshBounds(this->bound, this->impl->mesh))
                     return false;
                 unsigned int index = 0;
                 // this->bound.halfDim.z    =   1.0f;

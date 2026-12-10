@@ -74,6 +74,10 @@ namespace mbm
         API_IMPL virtual const PHYSICS_COLLIDERS*  getPhysicsColliders() const override;
         API_IMPL virtual const MESH_MBM*      getMesh()        const override;
         API_IMPL virtual bool                 isLoaded()       const override;
+        API_IMPL bool                         getWidthHeight(float *w, float *h,
+                                                             const bool consider_scale = true) const override;
+        API_IMPL bool                         getWidthHeight(float *w, float *h, float *d,
+                                                             const bool consider_scale = true) const override;
         API_IMPL FX*                          getFx()          const override;
         API_IMPL ANIMATION_MANAGER*           getAnimationManager() override;
         API_IMPL uint32_t                     getLayerIndex()  const noexcept;
