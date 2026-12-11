@@ -138,9 +138,8 @@ remain a separate editor increment.
 ## Runtime and editor boundaries
 
 Canonical skeletal data is consumed by the real-time runtime and the Skeletal Animation Editor.
-Static-frame animation, articulated rigid-subset animation, vertex-cache animation, and facial
-shape-key animation are separate capabilities and are not interchangeable with section-41/42/43
-skinning.
+Static-frame animation, articulated rigid-subset animation, vertex-cache animation, and morph-target
+animation are separate capabilities and are not interchangeable with section-41/42/43 skinning.
 
 The complete runtime methods, CPU/GPU execution policies, root-motion API, pose sharing, and
 validation rules are maintained in

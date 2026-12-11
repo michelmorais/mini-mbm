@@ -5,14 +5,14 @@
 
 #if defined(USE_DIRECTX9)
 
-#include "facial-gpu-upload.h"
+#include "morph-gpu-upload.h"
 #include "specific-directx9-buffer.h"
 #include "specific-directx9-context.h"
 #include <core_mbm/device.h>
 #include <limits>
 #include <vector>
 
-namespace mbm::facial
+namespace mbm::morph
 {
     bool uploadGpuMorphStream(BUFFER_GL *buffer, const ASSET &asset,
                               const GPU_MORPH_LAYOUT &layout) noexcept
@@ -25,14 +25,14 @@ namespace mbm::facial
         if (!backend || !device || !device->getSpecificContextDevice() ||
             buffer->sizeOfArrayVertex != asset.vertexCount)
             return false;
-        if (backend->facialMorphTexture &&
+        if (backend->morphTexture &&
             backend->morphTextureWidth == layout.textureWidth &&
             backend->morphTextureHeight == layout.textureHeight &&
             backend->morphRowsPerTarget == layout.rowsPerTarget &&
             backend->morphTargetCount == layout.targetCount &&
             backend->morphHasNormals == layout.hasNormals &&
-            (buffer->isIndexBuffer() ? backend->facialMorphVertexIdBufferIB != nullptr :
-                                       backend->facialMorphVertexIdBufferVB.size() == buffer->totalSubset))
+            (buffer->isIndexBuffer() ? backend->morphVertexIdBufferIB != nullptr :
+                                       backend->morphVertexIdBufferVB.size() == buffer->totalSubset))
             return true;
 
         const uint64_t texelCount = static_cast<uint64_t>(layout.textureWidth) * layout.textureHeight;
@@ -134,10 +134,10 @@ namespace mbm::facial
             return false;
         }
 
-        backend->releaseFacialMorph();
-        backend->facialMorphTexture = newTexture;
-        backend->facialMorphVertexIdBufferIB = newIndexedIds;
-        backend->facialMorphVertexIdBufferVB.swap(newSubsetIds);
+        backend->releaseMorph();
+        backend->morphTexture = newTexture;
+        backend->morphVertexIdBufferIB = newIndexedIds;
+        backend->morphVertexIdBufferVB.swap(newSubsetIds);
         backend->morphTextureWidth = layout.textureWidth;
         backend->morphTextureHeight = layout.textureHeight;
         backend->morphRowsPerTarget = layout.rowsPerTarget;

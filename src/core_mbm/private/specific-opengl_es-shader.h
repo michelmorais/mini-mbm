@@ -46,14 +46,14 @@ namespace mbm
         GLint samplerHandle3;
         GLint samplerHandle4;
         GLint samplerHandle5;
-        GLint facialMorphVertexIdHandle;
-        GLint facialMorphTextureHandle;
+        GLint morphVertexIdHandle;
+        GLint morphTextureHandle;
         GLint morphTextureWidthHandle;
         GLint morphTextureHeightHandle;
         GLint morphRowsPerTargetHandle;
         GLint morphWeightsHandle;
         uint32_t morphTargetCount;
-        bool facialMorphActive;
+        bool morphActive;
 
         GLuint programObject;
 

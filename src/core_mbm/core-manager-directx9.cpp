@@ -35,7 +35,7 @@
 #include <miniz-wrap/miniz-wrap.h>
 #include <plugin-callback.h>
 #include <scene.h>
-#include "private/facial-render-capability.h"
+#include "private/morph-render-capability.h"
 #include <algorithm>
 
 
@@ -229,16 +229,16 @@ namespace mbm
                                                         d3dParams.BackBufferFormat,
                                                         D3DUSAGE_QUERY_VERTEXTEXTURE, D3DRTYPE_TEXTURE,
                                                         D3DFMT_A32B32G32R32F));
-        facial::setMeasuredGpuMorphCapability(cap.MaxSimultaneousTextures,
+        morph::setMeasuredGpuMorphCapability(cap.MaxSimultaneousTextures,
                                                std::min(cap.MaxTextureWidth, cap.MaxTextureHeight),
                                                hasVertexFloatTexture);
         const skeletal::SKINNING_CAPABILITY skinning =
             skeletal::getMeasuredSkinningCapability();
-        const facial::GPU_MORPH_CAPABILITY morph = facial::getMeasuredGpuMorphCapability();
+        const morph::GPU_MORPH_CAPABILITY morph = morph::getMeasuredGpuMorphCapability();
         INFO_LOG("DirectX9 skeletal capability: vertexConstants=%u LBS=%u DQS=%u",
                  cap.MaxVertexShaderConst, skinning.lbsMatrixPaletteBones,
                  skinning.dqsRigidPaletteBones);
-        INFO_LOG("DirectX9 facial morph capability: textureSlots=%u textureSize=%u floatTexture=%s indexedDeltas=%s",
+        INFO_LOG("DirectX9 morph capability: textureSlots=%u textureSize=%u floatTexture=%s indexedDeltas=%s",
                  morph.maxVertexTextureUnits, morph.maxTextureSize,
                  morph.hasFloatTexture ? "yes" : "no",
                  morph.supportsIndexedDeltas ? "ready" : "unavailable");

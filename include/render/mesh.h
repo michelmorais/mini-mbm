@@ -36,7 +36,7 @@ namespace mbm
 
 struct SKELETAL_SHARING_COMPATIBILITY;
 
-namespace facial { struct RENDER_STATE; }
+namespace morph { struct RENDER_STATE; }
 struct MORPH_ANIMATION_REPORT
 {
     uint32_t targetCount = 0;
@@ -212,7 +212,7 @@ class MESH : public RENDERIZABLE, public ANIMATION_MANAGER
     struct CPU_SKELETAL_RENDER_STATE;
     bool                     finishLoad(const char *fileName);
     bool                     prepareMorph(bool advancePose);
-    std::unique_ptr<facial::RENDER_STATE> facialState;
+    std::unique_ptr<morph::RENDER_STATE> morphState;
     void                     startAutoplayAnimation();
     bool                     render() override;
     bool                     onRestoreDevice() override;

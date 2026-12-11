@@ -43,7 +43,7 @@ namespace mbm
         D3DXHANDLE bonePaletteHandle;
         D3DXHANDLE morphWeightsHandle;
         uint32_t morphTargetCount;
-        bool facialMorphActive;
+        bool morphActive;
         uint32_t skeletalPaletteSize;
         SKELETAL_SHADER_METHOD skeletalMethod;
         D3DXHANDLE samplerHandle0;

@@ -52,15 +52,15 @@ namespace mbm
         IDirect3DVertexBuffer9 *pVertexBuffer;
         IDirect3DVertexBuffer9 *pSkinVertexBuffer;
         IDirect3DIndexBuffer9 *pIndexBuffer;
-        IDirect3DTexture9 *facialMorphTexture;
-        IDirect3DVertexBuffer9 *facialMorphVertexIdBufferIB;
-        std::vector<IDirect3DVertexBuffer9 *> facialMorphVertexIdBufferVB;
+        IDirect3DTexture9 *morphTexture;
+        IDirect3DVertexBuffer9 *morphVertexIdBufferIB;
+        std::vector<IDirect3DVertexBuffer9 *> morphVertexIdBufferVB;
         uint32_t morphTextureWidth;
         uint32_t morphTextureHeight;
         uint32_t morphRowsPerTarget;
         uint32_t morphTargetCount;
         bool morphHasNormals;
-        void releaseFacialMorph() noexcept;
+        void releaseMorph() noexcept;
         void release();
     };
 }

@@ -12,18 +12,18 @@
 | OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
 |-----------------------------------------------------------------------------------------------------------------------*/
 
-#ifndef FACIAL_GPU_UPLOAD_H
-#define FACIAL_GPU_UPLOAD_H
+#ifndef MORPH_GPU_UPLOAD_H
+#define MORPH_GPU_UPLOAD_H
 
-#include "facial-animation.h"
-#include "facial-render-capability.h"
+#include "morph-animation.h"
+#include "morph-render-capability.h"
 
 namespace mbm
 {
     class BUFFER_GL;
 }
 
-namespace mbm::facial
+namespace mbm::morph
 {
     bool uploadGpuMorphStream(BUFFER_GL *buffer, const ASSET &asset,
                               const GPU_MORPH_LAYOUT &layout) noexcept;

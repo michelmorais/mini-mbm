@@ -23,7 +23,7 @@
 package.path = 'editor/?.lua;' .. package.path
 local Transform = require 'mesh_debug_transform'
 local MeshFrameOperations = require 'mesh_frame_operations'
-local function fixture(skeletal, facial)
+local function fixture(skeletal, morph)
     local calls = {}
     local geometry = {
         [1] = {
@@ -42,7 +42,7 @@ local function fixture(skeletal, facial)
         if skeletal then return {canonical=true, boneCount=2} end
         return nil
     end, getMorphExportData = function()
-        if facial then return {vertexCount=3, targets={{name='jawOpen'}}} end
+        if morph then return {vertexCount=3, targets={{name='jawOpen'}}} end
         return nil
     end,
         getTotalFrame = function() return #geometry end,

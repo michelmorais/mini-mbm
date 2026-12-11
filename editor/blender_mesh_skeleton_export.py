@@ -3,8 +3,8 @@
 Blender headless exporter for mini-mbm's Mesh Debug tool: takes a JSON dump of a loaded mesh's raw
 geometry (and, optionally, its editor-authored/imported bone hierarchy) and produces a real FBX or
 Blender project with a skinned armature, shape keys, and one Blender Action per sampled canonical
-skeletal or facial clip, ready for round-trip editing or upload to an auto-rigging/animation
-service (Mixamo or similar). Facial Actions are retained in `.blend`; FBX shape-key curve support
+skeletal or morph clip, ready for round-trip editing or upload to an auto-rigging/animation
+service (Mixamo or similar). Morph Actions are retained in `.blend`; FBX shape-key curve support
 depends on the Blender FBX exporter and is not assumed by the Mesh Debug contract.
 
 This script's input comes from editor/mesh_debug.lua's own geometry -- which is in the ENGINE's
@@ -266,9 +266,9 @@ def build_mesh(data: dict, debug: bool, rotation_deg: tuple[float, float, float]
     return mesh_obj
 
 
-def _facial_delta_to_blender(delta: dict, rotation_deg: tuple[float, float, float] | None,
+def _morph_delta_to_blender(delta: dict, rotation_deg: tuple[float, float, float] | None,
                              canonical: bool) -> tuple[float, float, float]:
-    """Converts one engine-space facial delta using the same basis as base vertices."""
+    """Converts one engine-space morph delta using the same basis as base vertices."""
     if isinstance(delta, (list, tuple)):
         x = float(delta[0]) if len(delta) > 0 else 0.0
         y = float(delta[1]) if len(delta) > 1 else 0.0
@@ -281,9 +281,9 @@ def _facial_delta_to_blender(delta: dict, rotation_deg: tuple[float, float, floa
     return rotate_point_deg(*position, *rotation_deg) if rotation_deg else position
 
 
-def build_facial_shape_keys(data: dict, mesh_obj, rotation_deg: tuple[float, float, float] | None,
+def build_morph_shape_keys(data: dict, mesh_obj, rotation_deg: tuple[float, float, float] | None,
                             debug: bool) -> tuple[list[str], int]:
-    """Builds Blender shape keys from dense mini-mbm facial position deltas.
+    """Builds Blender shape keys from dense mini-mbm morph position deltas.
 
     The base mesh and every delta use the same canonical reflection/rotation conversion. This
     keeps the target topology aligned after a Mesh Debug -> Blender round trip; normal deltas are
@@ -291,17 +291,17 @@ def build_facial_shape_keys(data: dict, mesh_obj, rotation_deg: tuple[float, flo
     """
     import bpy
 
-    facial = data.get("morph") or {}
-    targets = facial.get("targets") or []
+    morph = data.get("morph") or {}
+    targets = morph.get("targets") or []
     if not targets:
         return [], 0
     mesh_vertices = data.get("mesh", {}).get("vertices") or []
     vertex_count = len(mesh_vertices)
-    declared_count = int(facial.get("vertexCount") or vertex_count)
+    declared_count = int(morph.get("vertexCount") or vertex_count)
     if declared_count != vertex_count:
-        raise RuntimeError(f"Facial vertex count {declared_count} does not match mesh vertex count {vertex_count}.")
+        raise RuntimeError(f"Morph vertex count {declared_count} does not match mesh vertex count {vertex_count}.")
     if len(mesh_obj.data.vertices) != vertex_count:
-        raise RuntimeError("Facial mesh vertex count does not match Blender mesh topology.")
+        raise RuntimeError("Morph mesh vertex count does not match Blender mesh topology.")
 
     basis = mesh_obj.shape_key_add(name="Basis")
     target_names: list[str] = []
@@ -310,14 +310,14 @@ def build_facial_shape_keys(data: dict, mesh_obj, rotation_deg: tuple[float, flo
     target_defaults: list[float] = []
     canonical = data.get("canonicalSkeleton") is True
     for target_index, target in enumerate(targets):
-        name = str(target.get("name") or f"FacialTarget_{target_index + 1}")
+        name = str(target.get("name") or f"MorphTarget_{target_index + 1}")
         key_block = mesh_obj.shape_key_add(name=name)
         target_names.append(key_block.name)
         deltas = target.get("positionDeltas") or []
         if len(deltas) != vertex_count:
-            raise RuntimeError(f"Facial target '{name}' has {len(deltas)} deltas; expected {vertex_count}.")
+            raise RuntimeError(f"Morph target '{name}' has {len(deltas)} deltas; expected {vertex_count}.")
         for vertex_index, delta in enumerate(deltas):
-            dx, dy, dz = _facial_delta_to_blender(delta, rotation_deg, canonical)
+            dx, dy, dz = _morph_delta_to_blender(delta, rotation_deg, canonical)
             base = basis.data[vertex_index].co
             key_block.data[vertex_index].co = (base.x + dx, base.y + dy, base.z + dz)
         key_block.value = float(target.get("defaultWeight") or 0.0)
@@ -327,31 +327,31 @@ def build_facial_shape_keys(data: dict, mesh_obj, rotation_deg: tuple[float, flo
         target_ids.append(target_id if isinstance(target_id, (int, float)) else str(target_id or "0"))
         target_conventions.append(str(target.get("convention") or ""))
         target_defaults.append(float(target.get("defaultWeight") or 0.0))
-    mesh_obj.data["mini_mbm_facial_mesh_id"] = str(facial.get("meshId") or "0")
-    mesh_obj.data["mini_mbm_facial_geometry_signature"] = str(facial.get("geometrySignature") or "0")
-    mesh_obj.data["mini_mbm_facial_target_count"] = len(targets)
-    mesh_obj.data["mini_mbm_facial_target_ids"] = json.dumps(target_ids)
-    mesh_obj.data["mini_mbm_facial_target_conventions"] = json.dumps(target_conventions)
-    mesh_obj.data["mini_mbm_facial_target_defaults"] = json.dumps(target_defaults)
+    mesh_obj.data["mini_mbm_morph_mesh_id"] = str(morph.get("meshId") or "0")
+    mesh_obj.data["mini_mbm_morph_geometry_signature"] = str(morph.get("geometrySignature") or "0")
+    mesh_obj.data["mini_mbm_morph_target_count"] = len(targets)
+    mesh_obj.data["mini_mbm_morph_target_ids"] = json.dumps(target_ids)
+    mesh_obj.data["mini_mbm_morph_target_conventions"] = json.dumps(target_conventions)
+    mesh_obj.data["mini_mbm_morph_target_defaults"] = json.dumps(target_defaults)
     # Action construction starts from neutral values; authored defaults remain metadata on each
     # key block and can be restored explicitly by a user after opening the .blend.
     for key_block in mesh_obj.data.shape_keys.key_blocks:
         key_block.value = 0.0
-    debug_print(debug, f"facial shape keys built: targets={len(targets)} vertices={vertex_count}")
+    debug_print(debug, f"morph shape keys built: targets={len(targets)} vertices={vertex_count}")
     return target_names, len(targets)
 
 
-def build_facial_animation_actions(data: dict, mesh_obj, target_names: list[str], debug: bool) -> int:
-    """Creates one shape-key Action per sampled facial clip using seconds -> frame conversion."""
+def build_morph_animation_actions(data: dict, mesh_obj, target_names: list[str], debug: bool) -> int:
+    """Creates one shape-key Action per sampled morph clip using seconds -> frame conversion."""
     import bpy
 
-    facial = data.get("morph") or {}
-    clips = facial.get("clips") or []
+    morph = data.get("morph") or {}
+    clips = morph.get("clips") or []
     if not clips or not target_names:
         return 0
-    sample_rate = int(facial.get("sampleRate") or 30)
+    sample_rate = int(morph.get("sampleRate") or 30)
     if sample_rate <= 0:
-        raise RuntimeError("Facial animation sample rate must be positive.")
+        raise RuntimeError("Morph animation sample rate must be positive.")
     scene = bpy.context.scene
     scene.render.fps = sample_rate
     scene.render.fps_base = 1.0
@@ -365,8 +365,8 @@ def build_facial_animation_actions(data: dict, mesh_obj, target_names: list[str]
         keys = clip.get("keys") or []
         if not keys:
             continue
-        action_name = str(clip.get("name") or f"FacialClip_{clip_index + 1}")
-        interpolation = facial_clip_interpolation(clip)
+        action_name = str(clip.get("name") or f"MorphClip_{clip_index + 1}")
+        interpolation = morph_clip_interpolation(clip)
         metadata_keys = []
         action = bpy.data.actions.new(name=action_name)
         action.use_fake_user = True
@@ -380,13 +380,13 @@ def build_facial_animation_actions(data: dict, mesh_obj, target_names: list[str]
         for target_name in target_names:
             key_block = shape_keys.key_blocks.get(target_name)
             if key_block is None:
-                raise RuntimeError(f"Facial target '{target_name}' disappeared while building action.")
+                raise RuntimeError(f"Morph target '{target_name}' disappeared while building action.")
             data_path = key_block.path_from_id("value")
             if hasattr(action, "fcurve_ensure_for_datablock"):
                 curve = action.fcurve_ensure_for_datablock(shape_keys, data_path, index=0,
-                                                           group_name="Facial")
+                                                           group_name="Morph")
             else:
-                curve = action.fcurves.new(data_path=data_path, index=0, action_group="Facial")
+                curve = action.fcurves.new(data_path=data_path, index=0, action_group="Morph")
             curve.keyframe_points.add(len(keys))
             curves.append(curve)
             curve_values[curve] = [0.0] * (len(keys) * 2)
@@ -395,7 +395,7 @@ def build_facial_animation_actions(data: dict, mesh_obj, target_names: list[str]
             maximum_frame = max(maximum_frame, int(math.ceil(frame)))
             weights = key.get("weights") or []
             if len(weights) != len(target_names):
-                raise RuntimeError(f"Facial clip '{action_name}' key {key_index} has {len(weights)} "
+                raise RuntimeError(f"Morph clip '{action_name}' key {key_index} has {len(weights)} "
                                    f"weights; expected {len(target_names)}.")
             metadata_keys.append({
                 "time": float(key.get("time") or 0.0),
@@ -420,20 +420,20 @@ def build_facial_animation_actions(data: dict, mesh_obj, target_names: list[str]
             "interpolation": "step" if interpolation == 0 else "linear",
             "keys": metadata_keys,
         })
-        debug_print(debug, f"facial action built: {action_name} ({len(keys)} keys at {sample_rate} FPS)")
+        debug_print(debug, f"morph action built: {action_name} ({len(keys)} keys at {sample_rate} FPS)")
     shape_keys.animation_data.action = None
     # Blender's FBX exporter/importer preserves mesh custom properties but commonly drops shape-key
     # Actions. Keep the sampled clip payload beside the target metadata so Mesh Debug can restore
-    # authored facial clips when this is one of its own FBX exports.
-    mesh_obj.data["mini_mbm_facial_clip_sample_rate"] = sample_rate
-    mesh_obj.data["mini_mbm_facial_clips"] = json.dumps(metadata_clips, separators=(",", ":"))
+    # authored morph clips when this is one of its own FBX exports.
+    mesh_obj.data["mini_mbm_morph_clip_sample_rate"] = sample_rate
+    mesh_obj.data["mini_mbm_morph_clips"] = json.dumps(metadata_clips, separators=(",", ":"))
     scene.frame_end = max(scene.frame_end, maximum_frame)
     scene.frame_set(1)
     return built
 
 
-def facial_clip_interpolation(clip: dict) -> int:
-    """Returns the V11 facial interpolation mode, preserving explicit zero (step)."""
+def morph_clip_interpolation(clip: dict) -> int:
+    """Returns the V11 morph interpolation mode, preserving explicit zero (step)."""
     value = clip.get("interpolation", 1)
     if value is None:
         value = 1
@@ -1101,7 +1101,7 @@ def main() -> int:
     check_cancel_requested(args.cancel_file)
     mesh_obj = build_mesh(data, args.debug_steps, rotation_deg, args.invert_u, args.invert_v)
     check_cancel_requested(args.cancel_file)
-    facial_target_names, _ = build_facial_shape_keys(
+    morph_target_names, _ = build_morph_shape_keys(
         data, mesh_obj, rotation_deg, args.debug_steps)
     check_cancel_requested(args.cancel_file)
     armature_obj = build_armature(data, args.debug_steps, rotation_deg)
@@ -1125,9 +1125,9 @@ def main() -> int:
 
     check_cancel_requested(args.cancel_file)
     skeletal_animation_count = build_animation_actions(data, armature_obj, rotation_deg, args.debug_steps)
-    facial_animation_count = build_facial_animation_actions(
-        data, mesh_obj, facial_target_names, args.debug_steps)
-    animation_count = skeletal_animation_count + facial_animation_count
+    morph_animation_count = build_morph_animation_actions(
+        data, mesh_obj, morph_target_names, args.debug_steps)
+    animation_count = skeletal_animation_count + morph_animation_count
     check_cancel_requested(args.cancel_file)
     out_path = os.path.abspath(args.output)
     out_dir = os.path.dirname(out_path)

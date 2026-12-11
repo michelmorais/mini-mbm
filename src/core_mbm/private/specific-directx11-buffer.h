@@ -48,10 +48,10 @@ namespace mbm
         ID3D11Buffer *vertexBuffer;
         ID3D11Buffer *skinVertexBuffer;
         ID3D11Buffer *indexBuffer;
-        ID3D11Texture2D *facialMorphTexture;
-        ID3D11ShaderResourceView *facialMorphTextureView;
-        ID3D11Buffer *facialMorphVertexIdBuffer;
-        std::vector<ID3D11Buffer *> facialMorphVertexIdBufferVB;
+        ID3D11Texture2D *morphTexture;
+        ID3D11ShaderResourceView *morphTextureView;
+        ID3D11Buffer *morphVertexIdBuffer;
+        std::vector<ID3D11Buffer *> morphVertexIdBufferVB;
         UINT vertexStride;
         bool dynamicVertexBuffer;
         std::uint32_t morphTextureWidth;
@@ -61,7 +61,7 @@ namespace mbm
         bool morphHasNormals;
         BUFFER_SPECIFIC() noexcept;
         ~BUFFER_SPECIFIC();
-        void releaseFacialMorph() noexcept;
+        void releaseMorph() noexcept;
         void release();
     };
 }

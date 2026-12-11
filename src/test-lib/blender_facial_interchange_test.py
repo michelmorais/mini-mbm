@@ -566,8 +566,8 @@ def main():
     direct_msh = output / 'facial-roundtrip.msh'
     direct_args = EXPORTER.parse_args([
         '--input', str(fixture), '--output', str(direct_msh), '--direct-msh-output',
-        '--include-bones', '--include-facial', '--facial-convention', 'ARKit',
-        '--facial-normal-deltas', '--post-process',
+        '--include-bones', '--include-morph', '--morph-convention', 'ARKit',
+        '--morph-normal-deltas', '--post-process',
         '--angle-x', '-90', '--unweighted-mesh-mode', 'bake', '--debug-steps'])
     EXPORTER.build_direct_msh_output(direct_args, str(direct_msh))
     direct = read_facial_payloads(direct_msh)

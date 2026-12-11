@@ -199,7 +199,7 @@ namespace mbm
         return *ud;
     }
 
-    bool readFacialDeltaArray(lua_State *lua, const int index, const char *fieldName,
+    bool readMorphDeltaArray(lua_State *lua, const int index, const char *fieldName,
                               const uint32_t vertexCount, std::vector<VEC3> &out,
                               const bool required)
     {
@@ -241,8 +241,8 @@ namespace mbm
         std::vector<VEC3> positions;
         std::vector<VEC3> normals;
         const uint32_t vertexCount = static_cast<uint32_t>(lua_rawlen(lua, 5));
-        readFacialDeltaArray(lua, 5, "positionDeltas", vertexCount, positions, true);
-        const bool hasNormals = readFacialDeltaArray(lua, 6, "normalDeltas", vertexCount, normals, false);
+        readMorphDeltaArray(lua, 5, "positionDeltas", vertexCount, positions, true);
+        const bool hasNormals = readMorphDeltaArray(lua, 6, "normalDeltas", vertexCount, normals, false);
         char errorOut[255] = "";
         uint32_t newIndex = 0;
         if (!meshDebug->mesh.addMorphTarget(name, convention, defaultWeight, positions.data(),
@@ -264,8 +264,8 @@ namespace mbm
         std::vector<VEC3> positions;
         std::vector<VEC3> normals;
         const uint32_t vertexCount = static_cast<uint32_t>(lua_rawlen(lua, 6));
-        readFacialDeltaArray(lua, 6, "positionDeltas", vertexCount, positions, true);
-        const bool hasNormals = readFacialDeltaArray(lua, 7, "normalDeltas", vertexCount, normals, false);
+        readMorphDeltaArray(lua, 6, "positionDeltas", vertexCount, positions, true);
+        const bool hasNormals = readMorphDeltaArray(lua, 7, "normalDeltas", vertexCount, normals, false);
         char errorOut[255] = "";
         if (!meshDebug->mesh.updateMorphTarget(static_cast<uint32_t>(index - 1), name, convention,
                 defaultWeight, positions.data(), hasNormals ? normals.data() : nullptr,

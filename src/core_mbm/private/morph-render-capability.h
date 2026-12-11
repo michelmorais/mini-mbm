@@ -12,15 +12,15 @@
 | OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
 |-----------------------------------------------------------------------------------------------------------------------*/
 
-#ifndef FACIAL_RENDER_CAPABILITY_H
-#define FACIAL_RENDER_CAPABILITY_H
+#ifndef MORPH_RENDER_CAPABILITY_H
+#define MORPH_RENDER_CAPABILITY_H
 
 #include <cstdint>
 #include <string>
 
-#include "facial-animation.h"
+#include "morph-animation.h"
 
-namespace mbm::facial
+namespace mbm::morph
 {
     struct GPU_MORPH_CAPABILITY
     {

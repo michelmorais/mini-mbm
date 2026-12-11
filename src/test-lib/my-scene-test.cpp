@@ -1,4 +1,4 @@
-#include "facial-animation-tests.h"
+#include "morph-animation-tests.h"
 /*-----------------------------------------------------------------------------------------------------------------------|
 | MIT License (MIT)                                                                                                      |
 | Copyright (C) 2004-2017 by Michel Braz de Morais  <michel.braz.morais@gmail.com>                                       |
@@ -163,7 +163,7 @@ MY_SCENE::MY_SCENE()
 
 MY_SCENE::~MY_SCENE()
 {
-    if (testFacialAnimation) endFacialRuntimeTests();
+    if (testMorphAnimation) endMorphRuntimeTests();
     if(texBox)
         delete texBox;
     if(gif)
@@ -219,9 +219,9 @@ void MY_SCENE::onInitScene()
     device->setColorClearBackGround(backgroundColor);
 
     util::addPath(__FILE__);
-    if (testFacialAnimation)
+    if (testMorphAnimation)
     {
-        automatedTestFailed = !beginFacialRuntimeTests(this, testFacialDqs);
+        automatedTestFailed = !beginMorphRuntimeTests(this, testMorphDqs);
         if (automatedTestFailed) device->setRun(false);
         return;
     }
@@ -940,14 +940,14 @@ void MY_SCENE::onInitScene()
 
 void MY_SCENE::onLoop()
 {
-    if (testFacialAnimation)
+    if (testMorphAnimation)
     {
-        const int result = stepFacialRuntimeTests();
+        const int result = stepMorphRuntimeTests();
         testElapsedSeconds += mbm::DEVICE::getInstance()->delta;
         if (result || testElapsedSeconds >= testTimeoutSeconds)
         {
             automatedTestFailed = result != 1;
-            endFacialRuntimeTests();
+            endMorphRuntimeTests();
             mbm::DEVICE::getInstance()->setRun(false);
         }
         return;

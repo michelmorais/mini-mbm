@@ -14,7 +14,7 @@
 
 #if defined(USE_OPENGL_ES)
 
-#include "facial-gpu-upload.h"
+#include "morph-gpu-upload.h"
 
 #include <shader.h>
 #include "specific-opengl_es-buffer.h"
@@ -22,7 +22,7 @@
 #include <limits>
 #include <vector>
 
-namespace mbm::facial
+namespace mbm::morph
 {
     bool uploadGpuMorphStream(BUFFER_GL *buffer, const ASSET &asset,
                               const GPU_MORPH_LAYOUT &layout) noexcept
@@ -33,7 +33,7 @@ namespace mbm::facial
         BUFFER_SPECIFIC *backend = buffer->getBackendBuffer();
         if (!backend || !buffer->sizeOfArrayVertex || buffer->sizeOfArrayVertex != asset.vertexCount)
             return false;
-        if (backend->facialMorphTexture && backend->morphTextureWidth == layout.textureWidth &&
+        if (backend->morphTexture && backend->morphTextureWidth == layout.textureWidth &&
             backend->morphTextureHeight == layout.textureHeight &&
             backend->morphRowsPerTarget == layout.rowsPerTarget &&
             backend->morphTargetCount == layout.targetCount &&
@@ -74,11 +74,11 @@ namespace mbm::facial
             }
         }
 
-        backend->releaseFacialMorph();
-        GLGenTextures(1, &backend->facialMorphTexture);
-        if (!backend->facialMorphTexture) return false;
+        backend->releaseMorph();
+        GLGenTextures(1, &backend->morphTexture);
+        if (!backend->morphTexture) return false;
         GLActiveTexture(GL_TEXTURE6);
-        GLBindTexture(GL_TEXTURE_2D, backend->facialMorphTexture);
+        GLBindTexture(GL_TEXTURE_2D, backend->morphTexture);
         GLTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         GLTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         GLTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -92,25 +92,25 @@ namespace mbm::facial
             std::vector<float> ids(asset.vertexCount);
             for (uint32_t index = 0; index < asset.vertexCount; ++index)
                 ids[index] = static_cast<float>(index);
-            GLGenBuffers(1, &backend->vboFacialVertexIdIB);
-            if (!backend->vboFacialVertexIdIB) return false;
-            GLBindBuffer(GL_ARRAY_BUFFER, backend->vboFacialVertexIdIB);
+            GLGenBuffers(1, &backend->vboMorphVertexIdIB);
+            if (!backend->vboMorphVertexIdIB) return false;
+            GLBindBuffer(GL_ARRAY_BUFFER, backend->vboMorphVertexIdIB);
             GLBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(ids.size() * sizeof(float)), ids.data(), GL_STATIC_DRAW);
         }
         else
         {
-            backend->facialMorphSubsetCount = buffer->totalSubset;
-            backend->vboFacialVertexIdVB = new uint32_t[buffer->totalSubset]();
-            GLGenBuffers(static_cast<GLsizei>(buffer->totalSubset), backend->vboFacialVertexIdVB);
+            backend->morphSubsetCount = buffer->totalSubset;
+            backend->vboMorphVertexIdVB = new uint32_t[buffer->totalSubset]();
+            GLGenBuffers(static_cast<GLsizei>(buffer->totalSubset), backend->vboMorphVertexIdVB);
             for (uint32_t subset = 0; subset < buffer->totalSubset; ++subset)
             {
-                if (!backend->vboFacialVertexIdVB[subset]) return false;
+                if (!backend->vboMorphVertexIdVB[subset]) return false;
                 const uint32_t first = static_cast<uint32_t>(buffer->vertexStartVB[subset]);
                 const uint32_t count = static_cast<uint32_t>(buffer->vertexCountVB[subset]);
                 std::vector<float> ids(count);
                 for (uint32_t index = 0; index < count; ++index)
                     ids[index] = static_cast<float>(first + index);
-                GLBindBuffer(GL_ARRAY_BUFFER, backend->vboFacialVertexIdVB[subset]);
+                GLBindBuffer(GL_ARRAY_BUFFER, backend->vboMorphVertexIdVB[subset]);
                 GLBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(ids.size() * sizeof(float)), ids.data(), GL_STATIC_DRAW);
             }
         }
@@ -126,9 +126,9 @@ namespace mbm::facial
 
 #elif !defined(USE_DIRECTX9) && !defined(USE_DIRECTX11) && !defined(USE_METAL)
 
-#include "facial-gpu-upload.h"
+#include "morph-gpu-upload.h"
 
-namespace mbm::facial
+namespace mbm::morph
 {
     bool uploadGpuMorphStream(BUFFER_GL *, const ASSET &,
                               const GPU_MORPH_LAYOUT &) noexcept

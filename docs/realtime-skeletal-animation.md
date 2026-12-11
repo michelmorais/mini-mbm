@@ -115,7 +115,7 @@ creates and uploads an instance-owned GPU buffer; later frames only reuse that b
 animated palette. Switching back to an already prepared profile does not upload it again. Profiles
 that do not fit the measured GPU capability use the existing per-instance CPU LBS/DQS reference path.
 The skeletal Runtime Preview worktree exposes the available profiles and applies the selection to
-the primary preview and any active comparison preview. Morph morph meshes keep the default profile;
+the primary preview and any active comparison preview. Meshes with morph targets keep the default profile;
 profile-aware morph composition is a later extension.
 The Paint Weights worktree can create and remove named alternate profiles and routes painting and
 weight cleanup operations to the selected profile. Subset-to-bone assignment uses the same selected
@@ -184,8 +184,8 @@ serialized into the mesh.
 
 ### Morph composition on the same mesh
 
-A mesh may carry both canonical skeletal data and morph targets/clips. Morph morph deltas are
-applied to bind geometry before the skeletal stage, so the evaluated face follows the body pose.
+A mesh may carry both canonical skeletal data and morph targets/clips. Morph deltas are
+applied to bind geometry before the skeletal stage, so the morphed geometry follows the skeletal pose.
 Morph targets support LBS and rigid DQS on the CPU reference and the native Metal, DirectX 9/11,
 and OpenGL ES GPU paths. The indexed GPU morph path is selected only after backend capability,
 layout, upload, and shader checks; otherwise the per-instance CPU morph reference is used. CPU

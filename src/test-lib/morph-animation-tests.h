@@ -17,49 +17,12 @@
 |                                                                                                                        |
 |-----------------------------------------------------------------------------------------------------------------------*/
 
-#ifndef FACIAL_RENDER_STATE_H
-#define FACIAL_RENDER_STATE_H
-#include <core_mbm/mesh-manager.h>
-#include <core_mbm/shapes.h>
-#include "facial-render-capability.h"
-#include <string>
-#include <vector>
-namespace mbm::facial
-{
-    inline bool supportsGpuSkinningMethod(const SKELETAL_SHADER_METHOD method) noexcept
-    {
-#if defined(USE_METAL) || defined(USE_OPENGL_ES) || defined(USE_DIRECTX9) || defined(USE_DIRECTX11)
-        if (method == SKELETAL_SHADER_METHOD::DQS_RIGID) return true;
-#endif
-        return method == SKELETAL_SHADER_METHOD::LBS;
-    }
-
-    struct RENDER_STATE
-    {
-        BUFFER_MESH buffer;
-        CUBE bounds;
-        std::vector<float> weights, sampledWeights, palette;
-        std::vector<uint8_t> manualOverrides;
-        std::vector<VEC3> morphPositions, morphNormals, positions, normals;
-        std::vector<int> vertexStarts, vertexCounts;
-        std::string status = "no-morph-data";
-        uint32_t targetCount = 0, clipCount = 0;
-        uint32_t clipIndex = UINT32_MAX;
-        float clipTime = 0.0f, clipSpeed = 1.0f;
-        uint64_t evaluations = 0, uploads = 0;
-        const char *morphExecutionPath = "cpu-reference";
-        const char *morphStatus = "gpu-morph-capability-unmeasured";
-        GPU_MORPH_CAPABILITY morphCapability;
-        GPU_MORPH_LAYOUT morphLayout;
-        bool ready = false, dirty = true, uploadDirty = true, initialized = false;
-        bool clipPlaying = false, clipPaused = false;
-        bool hadSkin = false, gpuSkinning = false, gpuSkinningUploaded = false;
-        bool gpuMorph = false, gpuMorphShaderCompiled = false, gpuMorphUploaded = false;
-        const SHADER *gpuMorphShaderOwner = nullptr;
-        uint32_t gpuMorphShaderPaletteSize = 0;
-        SKELETAL_SHADER_METHOD skinningMethod = SKELETAL_SHADER_METHOD::NONE;
-        SKELETAL_SHADER_METHOD gpuMorphShaderMethod = SKELETAL_SHADER_METHOD::NONE;
-        bool poseAdvancedForRender = false;
-    };
-}
+#ifndef MORPH_ANIMATION_TESTS_H
+#define MORPH_ANIMATION_TESTS_H
+namespace mbm { class SCENE; }
+int runMorphFoundationTests();
+int runMorphPerformanceBenchmark();
+bool beginMorphRuntimeTests(const mbm::SCENE *scene, bool dqs = false);
+int stepMorphRuntimeTests(); // 0 running, 1 passed, -1 failed
+void endMorphRuntimeTests();
 #endif

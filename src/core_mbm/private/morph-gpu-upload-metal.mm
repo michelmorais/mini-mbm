@@ -13,13 +13,13 @@
 |-----------------------------------------------------------------------------------------------------------------------*/
 
 #if defined(USE_METAL)
-#include "facial-gpu-upload.h"
+#include "morph-gpu-upload.h"
 #include "specific-metal-buffer.h"
 #include <core_mbm/device.h>
 #include <core_mbm/shader.h>
 #include <vector>
 
-namespace mbm::facial
+namespace mbm::morph
 {
     bool uploadGpuMorphStream(BUFFER_GL *buffer, const ASSET &asset,
                               const GPU_MORPH_LAYOUT &layout) noexcept
@@ -63,7 +63,7 @@ namespace mbm::facial
         if (!texture) return false;
         [texture replaceRegion:MTLRegionMake2D(0, 0, layout.textureWidth, layout.textureHeight)
             mipmapLevel:0 withBytes:data.data() bytesPerRow:layout.textureWidth * 4u * sizeof(float)];
-        backend->facialMorphTexture = texture;
+        backend->morphTexture = texture;
         return true;
     }
 }

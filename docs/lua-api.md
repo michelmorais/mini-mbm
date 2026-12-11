@@ -856,8 +856,8 @@ assert(meshD:removeMorphClip(clipIndex))
 
 `addMorphClip` validates the complete candidate asset before committing it. It requires at
 least two keys, a first key at time `0`, a final key at `duration`, and one finite weight per
-morph target. The call is intended for the facial editor's MSH export path; the editor maps its
-named project weights to this target order and replaces an embedded clip with the same name.
+morph target. An editor maps named project weights to this target order and replaces an embedded
+clip with the same name.
 
 ```lua
 local character = mesh:new("3d")

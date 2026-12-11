@@ -15,8 +15,8 @@
 #include "metal-skeletal-parity-tests.h"
 #include "skeletal-parity-tests.h"
 #include <skeletal-metal-shader-source.h>
-#include <facial-metal-shader-source.h>
-#include <facial-gpu-upload.h>
+#include <morph-metal-shader-source.h>
+#include <morph-gpu-upload.h>
 #include <specific-metal-buffer.h>
 #include <core_mbm/shader.h>
 #include <cmath>
@@ -44,18 +44,18 @@ namespace
         float boneWeights[4];
     };
 
-    bool facialParity(const uint32_t vertexCount, const uint32_t targetCount, const uint32_t width,
+    bool morphParity(const uint32_t vertexCount, const uint32_t targetCount, const uint32_t width,
                       const SKELETAL_SHADER_METHOD method = SKELETAL_SHADER_METHOD::LBS)
     {
         auto *context = DEVICE::getInstance()->getSpecificContextDevice();
         if (!context || !context->mtlDevice) return false;
-        facial::ASSET asset;
+        morph::ASSET asset;
         asset.vertexCount = vertexCount;
         std::vector<VEC3> base, normals(vertexCount, VEC3(0, 0, 1));
         for (uint32_t v = 0; v < vertexCount; ++v) base.emplace_back(float(v % 5), float(v % 5) * .5f, -1.0f);
         for (uint32_t t = 0; t < targetCount; ++t)
         {
-            facial::TARGET target;
+            morph::TARGET target;
             for (uint32_t v = 0; v < vertexCount; ++v)
             {
                 target.positions.emplace_back(.1f * float(v % 5 + 1), .2f * float(t % 2 + 1), -.3f);
@@ -64,33 +64,33 @@ namespace
             asset.targets.push_back(target);
         }
         // Force row tiling and a partial final row, independently of desktop texture limits.
-        auto capability = facial::calculateGpuMorphCapability(16, 4096, true);
-        facial::GPU_MORPH_LAYOUT layout;
+        auto capability = morph::calculateGpuMorphCapability(16, 4096, true);
+        morph::GPU_MORPH_LAYOUT layout;
         std::string error;
-        if (!facial::buildGpuMorphLayout(asset, capability, true, layout, error)) return false;
+        if (!morph::buildGpuMorphLayout(asset, capability, true, layout, error)) return false;
         layout.textureWidth = width; layout.rowsPerVertexBlock = (vertexCount + width - 1) / width;
         layout.rowsPerTarget = layout.rowsPerVertexBlock * 2; layout.textureHeight = layout.rowsPerTarget * targetCount;
         BUFFER_GL buffer;
         buffer.sizeOfArrayVertex = vertexCount;
-        if (!facial::uploadGpuMorphStream(&buffer, asset, layout)) return false;
+        if (!morph::uploadGpuMorphStream(&buffer, asset, layout)) return false;
         std::string source = "#include <metal_stdlib>\nusing namespace metal;\n"
             "struct VIn{float3 pos;float3 nor;float4 boneIndices;float4 boneWeights;};\n";
         appendMetalSkeletalFunctions(source, method);
-        source += "kernel void facial_test(uint facialVertexId [[thread_position_in_grid]],"
+        source += "kernel void morph_test(uint morphVertexId [[thread_position_in_grid]],"
             "device const float4* base [[buffer(0)]],device float4* result [[buffer(1)]],"
-            "device const float4* bonePalette [[buffer(19)]],constant float* facialWeights [[buffer(22)]],"
-            "constant uint& facialVertexOffset [[buffer(23)]],texture2d<float,access::read> facialDeltas [[texture(6)]]){"
-            "uint id=facialVertexId+facialVertexOffset;VIn in;in.pos=base[id*2].xyz;in.nor=base[id*2+1].xyz;"
+            "device const float4* bonePalette [[buffer(19)]],constant float* morphWeights [[buffer(22)]],"
+            "constant uint& morphVertexOffset [[buffer(23)]],texture2d<float,access::read> morphDeltas [[texture(6)]]){"
+            "uint id=morphVertexId+morphVertexOffset;VIn in;in.pos=base[id*2].xyz;in.nor=base[id*2+1].xyz;"
             "in.boneIndices=float4(0);in.boneWeights=float4(1,0,0,0);\n";
-        facial::appendMetalFacialDeformation(source, targetCount, width, layout.rowsPerTarget, true);
+        morph::appendMetalMorphDeformation(source, targetCount, width, layout.rowsPerTarget, true);
         appendMetalSkeletalDeformation(source, method, true);
-        source += "result[facialVertexId*2]=skinnedPosition;result[facialVertexId*2+1]=float4(skinnedNormal,0);}";
+        source += "result[morphVertexId*2]=skinnedPosition;result[morphVertexId*2+1]=float4(skinnedNormal,0);}";
         NSError *compileError = nil;
         id<MTLLibrary> library = [context->mtlDevice newLibraryWithSource:
             [NSString stringWithUTF8String:source.c_str()] options:nil error:&compileError];
-        if (!library) { ERROR_LOG("facial parity MSL: %s", compileError.localizedDescription.UTF8String); return false; }
+        if (!library) { ERROR_LOG("morph parity MSL: %s", compileError.localizedDescription.UTF8String); return false; }
         id<MTLComputePipelineState> pipeline = [context->mtlDevice newComputePipelineStateWithFunction:
-            [library newFunctionWithName:@"facial_test"] error:&compileError];
+            [library newFunctionWithName:@"morph_test"] error:&compileError];
         if (!pipeline) return false;
         std::vector<float> input(vertexCount * 8, 0.0f);
         for (size_t v = 0; v < vertexCount; ++v)
@@ -117,7 +117,7 @@ namespace
             if (weight == .25f) weights.back() = .75f;
             std::vector<VEC3> expectedPositions, expectedNormals;
             const auto cpuStart = std::chrono::steady_clock::now();
-            if (!facial::deform(asset, base, normals, weights, expectedPositions, expectedNormals, error)) return false;
+            if (!morph::deform(asset, base, normals, weights, expectedPositions, expectedNormals, error)) return false;
             cpuMilliseconds += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-cpuStart).count();
             for (const uint32_t offset : {0u, 2u})
             {
@@ -130,7 +130,7 @@ namespace
                 [encoder setBuffer:bones offset:0 atIndex:19];
                 [encoder setBytes:weights.data() length:weights.size()*sizeof(float) atIndex:22];
                 [encoder setBytes:&offset length:sizeof(offset) atIndex:23];
-                [encoder setTexture:buffer.getBackendBuffer()->facialMorphTexture atIndex:6];
+                [encoder setTexture:buffer.getBackendBuffer()->morphTexture atIndex:6];
                 [encoder dispatchThreads:MTLSizeMake(vertexCount-offset,1,1) threadsPerThreadgroup:MTLSizeMake(32,1,1)];
                 [encoder endEncoding]; [command commit]; [command waitUntilCompleted];
                 gpuMilliseconds += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-gpuStart).count();
@@ -149,7 +149,7 @@ namespace
                 }
             }
         }
-        INFO_LOG("METAL FACIAL PARITY PASS vertices=%u targets=%u max_error=%g cpu_mean_ms=%.3f gpu_submit_wait_mean_ms=%.3f (zero/mixed/full weights, tiled deltas, normals, %s, subset offset)", vertexCount, targetCount, maximumError, cpuMilliseconds/3.0, gpuMilliseconds/6.0, dqs ? "DQS" : "LBS");
+        INFO_LOG("METAL MORPH PARITY PASS vertices=%u targets=%u max_error=%g cpu_mean_ms=%.3f gpu_submit_wait_mean_ms=%.3f (zero/mixed/full weights, tiled deltas, normals, %s, subset offset)", vertexCount, targetCount, maximumError, cpuMilliseconds/3.0, gpuMilliseconds/6.0, dqs ? "DQS" : "LBS");
         return true;
     }
 
@@ -278,8 +278,8 @@ namespace
 bool runMetalSkeletalParityTests()
 {
     std::string error;
-    if (facialParity(5, 2, 2, SKELETAL_SHADER_METHOD::DQS_RIGID) &&
-        facialParity(34164, 52, 4096, SKELETAL_SHADER_METHOD::DQS_RIGID) && facialParity(5, 2, 2) && facialParity(34164, 6, 4096) && facialParity(34164, 52, 4096) && mbm::skeletal::test::runSkeletalParitySuite("Metal", captureRgba8, error))
+    if (morphParity(5, 2, 2, SKELETAL_SHADER_METHOD::DQS_RIGID) &&
+        morphParity(34164, 52, 4096, SKELETAL_SHADER_METHOD::DQS_RIGID) && morphParity(5, 2, 2) && morphParity(34164, 6, 4096) && morphParity(34164, 52, 4096) && mbm::skeletal::test::runSkeletalParitySuite("Metal", captureRgba8, error))
         return true;
     ERROR_LOG("testLib: %s", error.c_str());
     return false;

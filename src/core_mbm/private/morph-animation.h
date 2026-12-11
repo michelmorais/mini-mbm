@@ -17,8 +17,8 @@
 |                                                                                                                        |
 |-----------------------------------------------------------------------------------------------------------------------*/
 
-#ifndef FACIAL_ANIMATION_H
-#define FACIAL_ANIMATION_H
+#ifndef MORPH_ANIMATION_H
+#define MORPH_ANIMATION_H
 
 #include <core_mbm/primitives.h>
 #include <cstdint>
@@ -27,7 +27,7 @@
 #include <vector>
 #include "../mesh-io-primitives.h"
 
-namespace mbm::facial
+namespace mbm::morph
 {
     // Defensive input budgets, not GPU capacities. Both decoded sections are bounded before allocation.
     constexpr uint32_t MAX_SECTION_BYTES = 64u * 1024u * 1024u;

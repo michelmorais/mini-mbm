@@ -113,7 +113,7 @@ def verify(path: Path) -> None:
         raise AssertionError(f"shape keys changed: {names}")
     if abs(shape_keys.key_blocks["jawOpen"].data[1].co.y - 1.3) > 1e-6:
         raise AssertionError("jawOpen geometry changed")
-    if objects[0].data["mini_mbm_facial_target_ids"] != '["11", "12"]':
+    if objects[0].data["mini_mbm_morph_target_ids"] != '["11", "12"]':
         raise AssertionError("facial target metadata changed")
 
     actions = {action.name: action for action in bpy.data.actions}

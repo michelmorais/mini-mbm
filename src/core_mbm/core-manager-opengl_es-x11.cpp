@@ -31,7 +31,7 @@
 #include <audio-interface.h>
 #include <util-interface.h>
 #include <skeletal-render-capability.h>
-#include "private/facial-render-capability.h"
+#include "private/morph-render-capability.h"
 #include <cassert>
 #include <cstring>
 #include <thread>
@@ -174,14 +174,14 @@ namespace mbm
         skeletal::setMeasuredSkinningCapability(static_cast<uint32_t>(maxVertexUniformVectors),
                                                       static_cast<uint32_t>(maxVertexAttributes));
         const char *extensions = reinterpret_cast<const char *>(glGetString(GL_EXTENSIONS));
-        facial::setMeasuredGpuMorphCapability(static_cast<uint32_t>(maxVertexTextureUnits),
+        morph::setMeasuredGpuMorphCapability(static_cast<uint32_t>(maxVertexTextureUnits),
             static_cast<uint32_t>(maxTextureSize), extensions && std::strstr(extensions, "GL_OES_texture_float"));
         const skeletal::SKINNING_CAPABILITY skinning = skeletal::getMeasuredSkinningCapability();
-        const facial::GPU_MORPH_CAPABILITY morph = facial::getMeasuredGpuMorphCapability();
+        const morph::GPU_MORPH_CAPABILITY morph = morph::getMeasuredGpuMorphCapability();
         INFO_LOG("GLES2 skeletal capability: vertexUniformVectors=%u vertexAttributes=%u LBS=%u DQS=%u",
                  skinning.maxVertexShaderVectors, skinning.maxVertexAttributes,
                  skinning.lbsMatrixPaletteBones, skinning.dqsRigidPaletteBones);
-        INFO_LOG("GLES2 facial morph capability: vertexTextureUnits=%u textureSize=%u floatTexture=%s indexedDeltas=%s",
+        INFO_LOG("GLES2 morph capability: vertexTextureUnits=%u textureSize=%u floatTexture=%s indexedDeltas=%s",
                  morph.maxVertexTextureUnits, morph.maxTextureSize,
                  morph.hasFloatTexture ? "yes" : "no",
                  morph.supportsIndexedDeltas ? "ready" : "unavailable");

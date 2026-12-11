@@ -38,7 +38,7 @@ namespace util
 
 namespace mbm
 {
-    namespace facial { struct RENDER_STATE; }
+    namespace morph { struct RENDER_STATE; }
 
     enum class NORMAL_MAP_POLICY : uint8_t { PRESERVE, GENERATE, IMPORT };
     // Authoring value: one tangent per expanded triangle corner (not source vertex).
@@ -981,12 +981,12 @@ namespace mbm
         bool canUseCpuSkeletalPath(SKELETAL_SHADER_METHOD method,
                                    const SKELETAL_ANIMATION_PLAYER *player = nullptr,
                                    const char **reason = nullptr) const noexcept;
-        bool initializeMorph(facial::RENDER_STATE &state) const;
-        bool refreshMorphWeights(facial::RENDER_STATE &state) const;
-        bool advanceMorph(facial::RENDER_STATE &state, float delta) const;
-        bool prepareMorph(facial::RENDER_STATE &state, const SKELETAL_ANIMATION_PLAYER *player,
+        bool initializeMorph(morph::RENDER_STATE &state) const;
+        bool refreshMorphWeights(morph::RENDER_STATE &state) const;
+        bool advanceMorph(morph::RENDER_STATE &state, float delta) const;
+        bool prepareMorph(morph::RENDER_STATE &state, const SKELETAL_ANIMATION_PLAYER *player,
                            bool useGpuSkinning) const;
-        bool renderMorph(facial::RENDER_STATE &state, SHADER *shader, const RENDERIZABLE *owner) const;
+        bool renderMorph(morph::RENDER_STATE &state, SHADER *shader, const RENDERIZABLE *owner) const;
         uint32_t findMorphTarget(const char *name) const noexcept;
         uint32_t findMorphClip(const char *name) const noexcept;
         uint32_t getTotalMorphTargets() const noexcept;

@@ -283,5 +283,5 @@ storage are exposed. Vertex buffer slots 22-23 and vertex texture 6 carry weight
 and immutable deltas without overlapping existing lighting, skeletal, or normal-map bindings.
 
 Morph/DQS composition keeps the resolved skinning method and compiled morph shader method in
-`private/facial-render-state.h`. The method selects the CPU reference and Metal shader palette
+`private/morph-render-state.h`. The method selects the CPU reference and Metal shader palette
 layout without adding public API storage or backend handles.

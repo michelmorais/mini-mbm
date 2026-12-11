@@ -265,16 +265,16 @@ function M.buildBakeCmd(sourcePath, outputLuaPath, exporterScriptPath, options)
     end
 
     if options.includeMorph then
-        table.insert(args, '--include-facial')
+        table.insert(args, '--include-morph')
     end
 
     if options.morphConvention and options.morphConvention ~= '' then
-        table.insert(args, '--facial-convention')
+        table.insert(args, '--morph-convention')
         table.insert(args, shellQuote(options.morphConvention))
     end
 
     if options.morphNormalDeltas then
-        table.insert(args, '--facial-normal-deltas')
+        table.insert(args, '--morph-normal-deltas')
     end
 
     if options.bakeAnimation then

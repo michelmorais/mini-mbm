@@ -5,14 +5,14 @@
 
 #if defined(USE_DIRECTX11)
 
-#include "facial-gpu-upload.h"
+#include "morph-gpu-upload.h"
 #include "specific-directx11-buffer.h"
 #include "specific-directx11-context.h"
 #include <core_mbm/device.h>
 #include <limits>
 #include <vector>
 
-namespace mbm::facial
+namespace mbm::morph
 {
     bool uploadGpuMorphStream(BUFFER_GL *buffer, const ASSET &asset,
                               const GPU_MORPH_LAYOUT &layout) noexcept
@@ -25,10 +25,10 @@ namespace mbm::facial
         if (!backend || !device || !device->getSpecificContextDevice() ||
             buffer->sizeOfArrayVertex != asset.vertexCount)
             return false;
-        const bool facialIdsReady = buffer->isIndexBuffer() ?
-            backend->facialMorphVertexIdBuffer != nullptr :
-            backend->facialMorphVertexIdBufferVB.size() == buffer->totalSubset;
-        if (backend->facialMorphTexture && backend->facialMorphTextureView && facialIdsReady &&
+        const bool morphIdsReady = buffer->isIndexBuffer() ?
+            backend->morphVertexIdBuffer != nullptr :
+            backend->morphVertexIdBufferVB.size() == buffer->totalSubset;
+        if (backend->morphTexture && backend->morphTextureView && morphIdsReady &&
             backend->morphTextureWidth == layout.textureWidth &&
             backend->morphTextureHeight == layout.textureHeight &&
             backend->morphRowsPerTarget == layout.rowsPerTarget &&
@@ -140,11 +140,11 @@ namespace mbm::facial
             return false;
         }
 
-        backend->releaseFacialMorph();
-        backend->facialMorphTexture = newTexture;
-        backend->facialMorphTextureView = newView;
-        backend->facialMorphVertexIdBuffer = newIndexedIdBuffer;
-        backend->facialMorphVertexIdBufferVB.swap(newSubsetIdBuffers);
+        backend->releaseMorph();
+        backend->morphTexture = newTexture;
+        backend->morphTextureView = newView;
+        backend->morphVertexIdBuffer = newIndexedIdBuffer;
+        backend->morphVertexIdBufferVB.swap(newSubsetIdBuffers);
         backend->morphTextureWidth = layout.textureWidth;
         backend->morphTextureHeight = layout.textureHeight;
         backend->morphRowsPerTarget = layout.rowsPerTarget;
