@@ -27,6 +27,7 @@
 #include <skeletal-execution-policy.h>
 
 #include <algorithm>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -981,6 +982,53 @@ namespace mbm
         if (!mesh) return false;
         const uint32_t index = mesh->findMorphTarget(name);
         return index != UINT32_MAX && setMorphWeight(index, weight);
+    }
+
+    bool MESH::setMorphTextureBlend(const char *targetName, const char *targetTexturePath)
+    {
+        if (!mesh || !morphState || !morphState->ready || !targetName || !targetName[0] ||
+            !targetTexturePath || !targetTexturePath[0])
+            return false;
+        uint32_t targetIndex = UINT32_MAX;
+        const uint32_t targetCount = mesh->getTotalMorphTargets();
+        for (uint32_t index = 0; index < targetCount; ++index)
+        {
+            const char *name = mesh->getMorphTargetName(index);
+            if (name && std::strcmp(name, targetName) == 0)
+            {
+                targetIndex = index;
+                break;
+            }
+        }
+        if (targetIndex == UINT32_MAX) return false;
+        TEXTURE_MANAGER *textureManager = TEXTURE_MANAGER::getInstance();
+        TEXTURE *targetTexture = textureManager ? textureManager->load(targetTexturePath, true) : nullptr;
+        if (!targetTexture || !targetTexture->isLoaded()) return false;
+        morphState->textureBlendTarget = targetTexture;
+        morphState->textureBlendTargetIndex = targetIndex;
+        if (morphState->initialized && morphState->buffer.pBufferGL)
+        {
+            for (uint32_t subset = 0; subset < morphState->buffer.totalSubset; ++subset)
+                morphState->buffer.pBufferGL->setTextureByStage(targetTexture, 6, subset);
+        }
+        morphState->morphShaderCompiled = false;
+        morphState->morphShaderOwner = nullptr;
+        return true;
+    }
+
+    bool MESH::clearMorphTextureBlend() noexcept
+    {
+        if (!morphState || !morphState->textureBlendTarget) return false;
+        morphState->textureBlendTarget = nullptr;
+        morphState->textureBlendTargetIndex = UINT32_MAX;
+        if (morphState->initialized && morphState->buffer.pBufferGL)
+        {
+            for (uint32_t subset = 0; subset < morphState->buffer.totalSubset; ++subset)
+                morphState->buffer.pBufferGL->setTextureByStage(nullptr, 6, subset);
+        }
+        morphState->morphShaderCompiled = false;
+        morphState->morphShaderOwner = nullptr;
+        return true;
     }
 
     bool MESH::getMorphWeight(uint32_t target, float *weight) const noexcept

@@ -14691,6 +14691,8 @@ namespace mbm
                 state.buffer.pBufferGL->setTextureByStage(source.pBufferGL->getTextureByStage(0, subsetIndex), 0, subsetIndex);
                 for (uint32_t stage = 1; stage <= 5; ++stage)
                     state.buffer.pBufferGL->setTextureByStage(source.pBufferGL->getTextureByStage(stage, subsetIndex), stage, subsetIndex);
+                if (state.textureBlendTarget)
+                    state.buffer.pBufferGL->setTextureByStage(state.textureBlendTarget, 6, subsetIndex);
             }
 
             state.initialized = true;
@@ -14704,63 +14706,73 @@ namespace mbm
                                                   state.morphLayout))
                 {
                     state.gpuMorph = false;
-                    state.gpuMorphShaderCompiled = false;
-                    state.gpuMorphShaderOwner = nullptr;
-                    state.gpuMorphShaderPaletteSize = 0;
+                    state.morphShaderCompiled = false;
+                    state.morphShaderOwner = nullptr;
+                    state.morphShaderPaletteSize = 0;
+                    state.morphShaderTextureBlend = false;
                     state.dirty = true;
                     state.uploadDirty = true;
                     state.morphExecutionPath = "cpu-reference";
                     state.morphStatus = "gpu-morph-upload-failed";
+                    shader->releaseShader();
                 }
                 else
                     state.gpuMorphUploaded = true;
             }
-            const uint32_t desiredPaletteSize = state.gpuSkinning ? impl->gpuSkinningInput.requiredBoneCount : 0u;
-            if (state.gpuMorph && (!state.gpuMorphShaderCompiled || state.gpuMorphShaderOwner != shader ||
-                                   state.gpuMorphShaderPaletteSize != desiredPaletteSize ||
-                                   state.gpuMorphShaderMethod != state.skinningMethod))
-            {
-                const uint32_t paletteSize = desiredPaletteSize;
-                shader->releaseShader();
-                const bool compiled = shader->compileShader(nullptr, nullptr, state.buffer.pBufferGL->fvf,
-                    paletteSize, paletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE,
-                    state.morphLayout.targetCount, state.morphLayout.textureWidth,
-                    state.morphLayout.textureHeight, state.morphLayout.rowsPerTarget,
-                    state.morphLayout.hasNormals);
-                if (!compiled)
-                {
-                    state.gpuMorph = false;
-                    state.dirty = true;
-                    state.uploadDirty = true;
-                    state.gpuMorphShaderCompiled = false;
-                    state.gpuMorphShaderOwner = nullptr;
-                    state.gpuMorphShaderPaletteSize = 0;
-                    state.morphExecutionPath = "cpu-reference";
-                    state.morphStatus = "gpu-morph-shader-unavailable";
-                    if (!shader->compileShader(nullptr, nullptr, state.buffer.pBufferGL->fvf,
-                                               paletteSize,
-                                               paletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE))
-                        return false;
-                }
-                else
-                {
-                    state.gpuMorphShaderCompiled = true;
-                    state.gpuMorphShaderOwner = shader;
-                    state.gpuMorphShaderPaletteSize = paletteSize;
-                    state.gpuMorphShaderMethod = state.skinningMethod;
-                }
-            }
         }
 
-        if (!state.gpuMorph && state.gpuMorphShaderCompiled)
+        const uint32_t desiredPaletteSize = state.gpuSkinning ? impl->gpuSkinningInput.requiredBoneCount : 0u;
+        const bool usesTextureBlend = state.textureBlendTarget != nullptr;
+        const bool needsSpecializedShader = state.gpuMorph || usesTextureBlend;
+        const bool specializedShaderChanged = !state.morphShaderCompiled || state.morphShaderOwner != shader ||
+            state.morphShaderPaletteSize != desiredPaletteSize ||
+            state.morphShaderMethod != state.skinningMethod ||
+            state.morphShaderTextureBlend != usesTextureBlend;
+        if (needsSpecializedShader && specializedShaderChanged)
         {
             shader->releaseShader();
-            const uint32_t paletteSize = state.gpuSkinning ? impl->gpuSkinningInput.requiredBoneCount : 0u;
-            if (!shader->compileShader(nullptr, nullptr, state.buffer.pBufferGL->fvf, paletteSize,
-                    paletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE)) return false;
-            state.gpuMorphShaderCompiled = false;
-            state.gpuMorphShaderOwner = nullptr;
-            state.gpuMorphShaderPaletteSize = 0;
+            bool compiled = shader->compileShader(nullptr, nullptr, state.buffer.pBufferGL->fvf,
+                desiredPaletteSize, desiredPaletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE,
+                state.gpuMorph ? state.morphLayout.targetCount : 0u,
+                state.gpuMorph ? state.morphLayout.textureWidth : 0u,
+                state.gpuMorph ? state.morphLayout.textureHeight : 0u,
+                state.gpuMorph ? state.morphLayout.rowsPerTarget : 0u,
+                state.gpuMorph && state.morphLayout.hasNormals, usesTextureBlend);
+            if (!compiled && state.gpuMorph)
+            {
+                state.gpuMorph = false;
+                state.dirty = true;
+                state.uploadDirty = true;
+                state.morphExecutionPath = "cpu-reference";
+                state.morphStatus = "gpu-morph-shader-unavailable";
+                shader->releaseShader();
+                compiled = shader->compileShader(nullptr, nullptr, state.buffer.pBufferGL->fvf,
+                    desiredPaletteSize, desiredPaletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE,
+                    0, 0, 0, 0, false, usesTextureBlend);
+            }
+            if (!compiled)
+            {
+                state.status = usesTextureBlend ? "morph-texture-blend-shader-unavailable" :
+                    "morph-shader-unavailable";
+                return false;
+            }
+            state.morphShaderCompiled = true;
+            state.morphShaderOwner = shader;
+            state.morphShaderPaletteSize = desiredPaletteSize;
+            state.morphShaderMethod = state.skinningMethod;
+            state.morphShaderTextureBlend = usesTextureBlend;
+        }
+        else if (!needsSpecializedShader &&
+                 (state.morphShaderCompiled || !shader->isLoad()))
+        {
+            shader->releaseShader();
+            if (!shader->compileShader(nullptr, nullptr, state.buffer.pBufferGL->fvf, desiredPaletteSize,
+                    desiredPaletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE))
+                return false;
+            state.morphShaderCompiled = false;
+            state.morphShaderOwner = nullptr;
+            state.morphShaderPaletteSize = 0;
+            state.morphShaderTextureBlend = false;
         }
 
         // The morph buffer uses the same bind-vertex order as the canonical skeletal
@@ -14798,22 +14810,35 @@ namespace mbm
                                            state.gpuSkinning && !state.palette.empty() ? state.palette.data() : nullptr,
                                            state.gpuSkinning ? static_cast<uint32_t>(state.palette.size()) : 0u,
                                            state.gpuMorph ? state.weights.data() : nullptr,
-                                           state.gpuMorph ? static_cast<uint32_t>(state.weights.size()) : 0u);
+                                           state.gpuMorph ? static_cast<uint32_t>(state.weights.size()) : 0u,
+                                           usesTextureBlend && state.textureBlendTargetIndex < state.weights.size()
+                                               ? state.weights[state.textureBlendTargetIndex] : 0.0f);
         device->clearRenderMaterial();
         if (!result && state.gpuMorph)
         {
             state.gpuMorph = false;
-            state.gpuMorphShaderCompiled = false;
-            state.gpuMorphShaderOwner = nullptr;
-            state.gpuMorphShaderPaletteSize = 0;
+            state.morphShaderCompiled = false;
+            state.morphShaderOwner = nullptr;
+            state.morphShaderPaletteSize = 0;
+            state.morphShaderTextureBlend = false;
             state.dirty = true;
             state.uploadDirty = true;
             state.morphExecutionPath = "cpu-reference";
             state.morphStatus = "gpu-morph-draw-failed";
             shader->releaseShader();
             const uint32_t paletteSize = state.gpuSkinning ? impl->gpuSkinningInput.requiredBoneCount : 0u;
-            shader->compileShader(nullptr, nullptr, state.buffer.pBufferGL->fvf, paletteSize,
-                                  paletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE);
+            const bool fallbackCompiled = shader->compileShader(nullptr, nullptr,
+                state.buffer.pBufferGL->fvf, paletteSize,
+                paletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE,
+                0, 0, 0, 0, false, usesTextureBlend);
+            if (fallbackCompiled && usesTextureBlend)
+            {
+                state.morphShaderCompiled = true;
+                state.morphShaderOwner = shader;
+                state.morphShaderPaletteSize = paletteSize;
+                state.morphShaderMethod = state.skinningMethod;
+                state.morphShaderTextureBlend = true;
+            }
         }
         if (!result) state.status = "morph-draw-failed";
         return result;

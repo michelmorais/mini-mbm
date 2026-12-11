@@ -67,6 +67,9 @@ class MESH : public RENDERIZABLE, public ANIMATION_MANAGER
     // Phase-1 reference controls. Indices are zero-based; finite weights clamp to [0,1].
     API_IMPL bool setMorphWeight(uint32_t target, float weight);
     API_IMPL bool setMorphWeightByName(const char *name, float weight);
+    // Temporary per-instance diffuse texture blend, driven by the named morph target's weight.
+    API_IMPL bool setMorphTextureBlend(const char *targetName, const char *targetTexturePath);
+    API_IMPL bool clearMorphTextureBlend() noexcept;
     API_IMPL bool getMorphWeight(uint32_t target, float *weight) const noexcept;
     API_IMPL bool getMorphWeightByName(const char *name, float *weight) const noexcept;
     API_IMPL bool clearMorphWeight(uint32_t target);

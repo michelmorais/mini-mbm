@@ -156,6 +156,7 @@ namespace mbm
             ID3D11Buffer *matrixBuffer = nullptr;
             ID3D11Buffer *skeletalPaletteBuffer = nullptr;
             ID3D11Buffer *morphWeightsBuffer = nullptr;
+            ID3D11Buffer *morphTextureBlendBuffer = nullptr;
             ID3D11Buffer *colorBuffer = nullptr;
             ID3D11Buffer *lightBuffer = nullptr;
 #if USE_NORMAL_MAPPING_3D
@@ -170,6 +171,7 @@ namespace mbm
             bool steeredParticleHasColor = false;
             bool usesReservedLight = false;
             bool usesCustomReservedLight = false;
+            bool morphTextureBlendActive = false;
             uint32_t skeletalPaletteSize = 0;
             SKELETAL_SHADER_METHOD skeletalMethod = SKELETAL_SHADER_METHOD::NONE;
             CUSTOM_CONSTANTS pixelConstants;
@@ -188,6 +190,7 @@ namespace mbm
                 if (matrixBuffer) matrixBuffer->Release();
                 if (skeletalPaletteBuffer) skeletalPaletteBuffer->Release();
                 if (morphWeightsBuffer) morphWeightsBuffer->Release();
+                if (morphTextureBlendBuffer) morphTextureBlendBuffer->Release();
                 if (inputLayout) inputLayout->Release();
                 if (pixelShader) pixelShader->Release();
                 if (vertexShader) vertexShader->Release();
@@ -204,6 +207,7 @@ namespace mbm
                 matrixBuffer = nullptr;
                 skeletalPaletteBuffer = nullptr;
                 morphWeightsBuffer = nullptr;
+                morphTextureBlendBuffer = nullptr;
                 inputLayout = nullptr;
                 pixelShader = nullptr;
                 vertexShader = nullptr;
@@ -217,6 +221,7 @@ namespace mbm
                 skeletalMethod = SKELETAL_SHADER_METHOD::NONE;
                 morphTargetCount = 0;
                 morphActive = false;
+                morphTextureBlendActive = false;
             }
             uint32_t morphTargetCount = 0;
             bool morphActive = false;
@@ -1035,7 +1040,8 @@ namespace mbm
                                const SKELETAL_SHADER_METHOD skeletalMethod,
                                const uint32_t morphTargetCount, const uint32_t morphTextureWidth,
                                const uint32_t morphTextureHeight, const uint32_t morphRowsPerTarget,
-                               const bool morphHasNormals)
+                               const bool morphHasNormals,
+                               const bool morphTextureBlend)
     {
         if (fvf == FVF_PROVIDE_BY_ENGINE::FVF_NONE)
             return false;
@@ -1062,6 +1068,8 @@ namespace mbm
                            fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR_UV;
         const bool usesMorph = morphTargetCount > 0 && morphTextureWidth > 0 &&
             morphTextureHeight > 0 && morphRowsPerTarget > 0;
+        if (morphTextureBlend && (!hasUv || ptrPshader || ptrVshader))
+            return false;
         const bool usesMorphNormals = usesMorph && morphHasNormals && hasNormal;
         const bool usesGeneratedReservedLight = this->shouldCompileReservedLightDefault();
         const bool usesCustomReservedLight = (ptrPshader && shaderSourceHasReservedLightD3D11(ptrPshader->getCode())) ||
@@ -1153,6 +1161,10 @@ namespace mbm
         defaultShaderSource += "return output;}"
             "Texture2D DiffuseTexture:register(t0);Texture2D TextureNormal:register(t2);"
             "SamplerState DiffuseSampler:register(s0);";
+        if (morphTextureBlend)
+            defaultShaderSource += "Texture2D MorphTextureTarget:register(t7);"
+                "SamplerState MorphTextureSampler:register(s7);"
+                "cbuffer MorphTextureBlend:register(b4){float MorphTextureBlendWeight;float3 MorphTextureBlendPadding;}";
         if (usesNormalMapping) defaultShaderSource += normal_map::fragmentHlsl();
         if (usesGeneratedReservedLight)
         {
@@ -1164,6 +1176,8 @@ namespace mbm
                 "float4 MaterialAmbient;float4 MaterialSpecular;float4 MaterialEmissive;float4 MaterialPower;}"
                 "float4 PSMain(VSOutput input):SV_TARGET{float4 texColor=";
             defaultShaderSource += hasUv ? "DiffuseTexture.Sample(DiffuseSampler,input.uv);" : "float4(1,1,1,1);";
+            if (morphTextureBlend)
+                defaultShaderSource += "texColor=lerp(texColor,MorphTextureTarget.Sample(MorphTextureSampler,input.uv),saturate(MorphTextureBlendWeight));";
             defaultShaderSource +=
                 "if(LightModes.x==0||LightModes.z==0)return texColor;"
                 "float3 normalView=";
@@ -1191,6 +1205,10 @@ namespace mbm
                 "float3 lit=saturate(base*saturate(light)+MaterialEmissive.rgb+specular);"
                 "return float4(lit,texColor.a*MaterialDiffuse.a);}";
         }
+        else if (morphTextureBlend)
+            defaultShaderSource += "float4 PSMain(VSOutput input):SV_TARGET{float4 sourceColor=DiffuseTexture.Sample(DiffuseSampler,input.uv);"
+                "float4 targetColor=MorphTextureTarget.Sample(MorphTextureSampler,input.uv);"
+                "return lerp(sourceColor,targetColor,saturate(MorphTextureBlendWeight));}";
         else
             defaultShaderSource += "float4 PSMain(VSOutput input):SV_TARGET{return DiffuseTexture.Sample(DiffuseSampler,input.uv);}";
         static const char lineShaderSource[] =
@@ -1315,6 +1333,9 @@ namespace mbm
         const bool createdMorphBuffer = !usesMorph ||
             createBuffer(d3dDevice, nullptr, morphWeightBytes, D3D11_BIND_CONSTANT_BUFFER, true,
                          &shaderData->morphWeightsBuffer);
+        const bool createdMorphTextureBlendBuffer = !morphTextureBlend ||
+            createBuffer(d3dDevice, nullptr, 16u, D3D11_BIND_CONSTANT_BUFFER, true,
+                         &shaderData->morphTextureBlendBuffer);
         const bool needsColorBuffer = usesLineColor || usesParticle || steeredParticleHasColor;
         const bool needsSampler = !usesLineColor;
         const bool createdColorBuffer = !needsColorBuffer ||
@@ -1341,7 +1362,8 @@ namespace mbm
         constexpr bool createdNormalMapBuffers = true;
 #endif
         if (FAILED(result) || !createdMatrixBuffer || !createdLightBuffer || !createdPaletteBuffer ||
-            !createdMorphBuffer || !createdPixelResource || !createdNormalMapBuffers)
+            !createdMorphBuffer || !createdMorphTextureBlendBuffer || !createdPixelResource ||
+            !createdNormalMapBuffers)
         {
             shaderData->release();
             ERROR_LOG("DirectX11 failed to create the basic shader pipeline (HRESULT=0x%08lx)", result);
@@ -1357,6 +1379,7 @@ namespace mbm
         shaderData->skeletalMethod = usesSkeletal ? skeletalMethod : SKELETAL_SHADER_METHOD::NONE;
         shaderData->morphTargetCount = usesMorph ? morphTargetCount : 0u;
         shaderData->morphActive = usesMorph;
+        shaderData->morphTextureBlendActive = morphTextureBlend;
         return true;
     }
 
@@ -1373,7 +1396,8 @@ namespace mbm
     bool SHADER::renderBackend(const BUFFER_GL *pBufferId, const RENDERIZABLE *renderizableOwner,
                         const int32_t subsetIndex, const float *skeletalPaletteRows,
                         const uint32_t skeletalPaletteFloatCount,
-                        const float *morphWeights, const uint32_t morphWeightCount) const
+                        const float *morphWeights, const uint32_t morphWeightCount,
+                        const float morphTextureBlendWeight) const
     {
         const ScopedRenderizableContextD3D11 scopedRenderizableContext(renderizableOwner);
         if (!pBufferId)
@@ -1407,6 +1431,7 @@ namespace mbm
         }
         const bool usesSkeletal = shaderData->skeletalPaletteSize > 0;
         const bool usesMorph = shaderData->morphActive;
+        const bool usesMorphTextureBlend = shaderData->morphTextureBlendActive;
         if (usesMorph && (!buffer->morphTextureView || !buffer->morphVertexIdBuffer ||
                                 !shaderData->morphWeightsBuffer || !morphWeights ||
                                 morphWeightCount != shaderData->morphTargetCount))
@@ -1421,6 +1446,20 @@ namespace mbm
             context->immediateContext->Unmap(shaderData->morphWeightsBuffer, 0);
             context->immediateContext->VSSetConstantBuffers(3, 1, &shaderData->morphWeightsBuffer);
             context->immediateContext->VSSetShaderResources(6, 1, &buffer->morphTextureView);
+        }
+        if (usesMorphTextureBlend)
+        {
+            if (!shaderData->morphTextureBlendBuffer)
+                return false;
+            if (FAILED(context->immediateContext->Map(shaderData->morphTextureBlendBuffer, 0,
+                                                      D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                return false;
+            const float blendConstants[4] = {
+                std::max(0.0f, std::min(1.0f, morphTextureBlendWeight)), 0.0f, 0.0f, 0.0f
+            };
+            memcpy(mapped.pData, blendConstants, sizeof(blendConstants));
+            context->immediateContext->Unmap(shaderData->morphTextureBlendBuffer, 0);
+            context->immediateContext->PSSetConstantBuffers(4, 1, &shaderData->morphTextureBlendBuffer);
         }
         if (usesSkeletal)
         {
@@ -1502,6 +1541,8 @@ namespace mbm
                 selectedSampler, selectedSampler, selectedSampler
             };
             context->immediateContext->PSSetSamplers(0, 6, samplers);
+            if (usesMorphTextureBlend)
+                context->immediateContext->PSSetSamplers(7, 1, &selectedSampler);
         }
         const uint32_t firstSubset = subsetIndex >= 0 ? static_cast<uint32_t>(subsetIndex) : 0u;
         const uint32_t lastSubset = subsetIndex >= 0 ? firstSubset + 1u : pBufferId->totalSubset;
@@ -1553,6 +1594,14 @@ namespace mbm
                         static_cast<ID3D11ShaderResourceView *>(texture->getBackendTexturePointer()) : nullptr;
                 }
                 context->immediateContext->PSSetShaderResources(0, 6, textureViews);
+            }
+            if (usesMorphTextureBlend)
+            {
+                TEXTURE *targetTexture = pBufferId->getTextureByStage(6, subset);
+                ID3D11ShaderResourceView *targetView = targetTexture ?
+                    static_cast<ID3D11ShaderResourceView *>(targetTexture->getBackendTexturePointer()) : nullptr;
+                if (!targetView) return false;
+                context->immediateContext->PSSetShaderResources(7, 1, &targetView);
             }
 #if USE_NORMAL_MAPPING_3D
             const BUFFER_SPECIFIC::NORMAL_MAP_SUBSET *normalSubset = nullptr;

@@ -808,6 +808,8 @@ otherwise it reports the LBS fallback and the compatibility reason.
 | `meshD:updateMorphTarget` | `(index, name, convention, defaultWeight, positionDeltas, normalDeltas?)` | bool | MeshDebug only: replace one target transactionally after frame-0 topology, finite-value, identity, and normal-delta validation |
 | `meshD:removeMorphTarget` | `(index)` | bool | MeshDebug only: remove a target transactionally and remove the corresponding target-order weight from every morph clip; removing the last target is allowed only when no clips remain |
 | `obj:setMorphWeight` | `(target: int\|string, weight)` | bool | Set a per-instance manual override, clamped to `[0,1]` |
+| `obj:setMorphTextureBlend` | `(targetName: string, targetTexturePath: string)` | bool | Attach a transferred diffuse atlas to this runtime mesh instance and blend it from the current diffuse texture using the named target's evaluated weight |
+| `obj:clearMorphTextureBlend` | `()` | bool | Remove the per-instance target atlas; returns `false` if none was attached |
 | `obj:getMorphWeight` | `(target: int\|string)` | number or nil | Current evaluated target weight |
 | `obj:clearMorphWeight` | `(target: int\|string)` | bool | Clear one manual override and restore clip/default contribution |
 | `obj:resetMorphWeights` | `()` | bool | Clear all manual overrides; returns `true` when no overrides are already active |
@@ -825,6 +827,14 @@ otherwise it reports the LBS fallback and the compatibility reason.
 | `obj:setMorphAnimationPlaybackSpeed` | `(speed)` | bool | Set a finite non-negative per-instance playback multiplier |
 | `obj:getMorphAnimationPlaybackSpeed` | `()` | number | Current multiplier; defaults to `1` |
 | `obj:getMorphAnimationReport` | `()` | table | Target/clip counts, readiness, active clip state, evaluation/upload counters, skin execution path (`cpu` or `gpu-skeletal-composite`), morph execution path (`gpu-indexed-deltas` when the measured GLES2, DirectX 11, DirectX 9, or macOS Metal path is available, otherwise `cpu-reference`), morph capability status, and status. CPU morph with GPU skeletal DQS is a valid fallback combination. |
+
+`setMorphTextureBlend` expects an atlas already transferred into this mesh's UV space; it does not
+project or remap UVs at runtime. The target texture is sampled with the mesh UVs across its subsets,
+and its blend amount follows that target's current evaluated morph weight. This transient path
+requires UVs and the engine's default morph shader. Keep any explicitly loaded `TEXTURE_INFO`
+handle alive while the atlas is attached, and call `clearMorphTextureBlend` before releasing that
+handle. Meshes without a target atlas retain their existing morph shader path without the extra
+diffuse sample. The association is per instance and is not stored in MSH yet.
 
 ```lua
 local face = mesh:new("3d")

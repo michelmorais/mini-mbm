@@ -203,25 +203,29 @@ The Cyclops diffuse texture must fade in over the source texture during the tran
 carrier's original UVs and project destination texture samples into the carrier's UV atlas using the
 same triangle and barycentric correspondence as the geometry. Bake a final target atlas that keeps
 the source appearance outside transformed regions and contains the transferred Cyclops appearance
-inside them. A dedicated morph render path blends the source and target atlas samples using the
-active target weight. This atlas is used only by the temporary carrier during transition; the exact
-endpoint uses the destination's original texture and UV mapping.
+inside them. The runtime morph path can attach this transferred atlas to one mesh instance and
+blends the source and target atlas samples using the active target weight. The editor preview uses
+this path while the morph weight changes. This atlas is used only by the temporary carrier during
+transition; the exact endpoint uses the destination's original texture and UV mapping.
 
 The likely MSH representation is a new optional section (candidate section 52, since sections
 49-51 are assigned) containing the carrier geometry signature, morph target ID, and transferred
-texture path. The runtime adds one texture sample during the transition. The skeletal-only endpoint
+texture path. This milestone does not add that section: the current Lua API association is transient
+and per instance. During a transition the specialized shader adds one diffuse texture sample; meshes
+without an attached target atlas retain the existing morph shader path. The skeletal-only endpoint
 uses the destination's original texture and UVs, so steady-state rendering needs no morph or
-texture-transition work. The offline bake must preserve UV island seams
-and avoid color bleeding; the runtime shader must support the texture blend on every enabled backend.
+texture-transition work. Backend shader paths have been added for OpenGL ES, DirectX 9, DirectX 11,
+and Metal. Visual validation on those backends remains part of the runtime validation milestone. The
+offline bake must preserve UV island seams and avoid color bleeding.
 
 The editor's first texture-transfer slice reads one diffuse texture per input (shared by its render
 subsets), projects destination UV samples into the source/carrier UV atlas, and keeps source pixels
 outside fully mapped carrier triangles. Source-region weights blend the two colors at triangle
 vertices. The CPU rasterizer processes four atlas rows per editor frame, caps each image at 4M
 pixels and 16,384 pixels per side, and offers an ImGui preview plus PNG export. This is an
-authoring diagnostic artifact; it is not yet stored in MSH, sampled by the runtime, or blended by
-morph weight. Triangles with incomplete vertex mappings or no active source-region weight are
-skipped, so unmatched areas need inspection.
+authoring diagnostic artifact; it is not yet stored in MSH. The editor can attach it to the runtime
+morph preview, where the target weight controls texture blending. Triangles with incomplete vertex
+mappings or no active source-region weight are skipped, so unmatched areas need inspection.
 Overlapping source UVs use the first triangle in mesh order that writes each pixel. Multiple
 independent diffuse textures per input and atlas padding/dilation are not supported in this slice.
 
@@ -276,9 +280,10 @@ independent diffuse textures per input and atlas padding/dilation are not suppor
    normal-bake issue. Compare destination geometry/UV signatures before and after; inspect the
    transferred weight heatmap and test source clips. Morph authoring and endpoint baking currently
    require one geometry frame and matching vertex strides. The texture blend on the temporary
-   carrier can now be inspected as an offline target atlas and exported as PNG; runtime texture
-   blending and optional MSH metadata remain pending. The first rasterizer requires one shared
-   diffuse texture per input, uses fully mapped carrier triangles, and needs inspection at region
+   carrier can be inspected as an offline target atlas and exported as PNG; runtime texture blending
+   is implemented for the morph preview but still needs visual and backend verification. Optional
+   MSH metadata remains pending. The first rasterizer requires one shared diffuse texture per input,
+   uses fully mapped carrier triangles, and needs inspection at region
    boundaries. Confirm pose sharing with the exact endpoint when both meshes are loaded.
 5. **Handoff and performance:** compare skeletal-only rendering with morph-plus-skeletal rendering
    on representative devices for the platforms/backends intended for the first game. No single
@@ -299,11 +304,12 @@ source-topology bake is explicitly a diagnostic approximation and retains source
 weights, and clips. The editor now also builds an exact-destination-geometry endpoint with copied
 destination subsets/material data, the canonical source rig/clips, and barycentrically transferred
 weights. That transfer has no manual correction UI and needs visual and animated validation. The
-editor can also bake and preview/export a destination-color atlas projected onto the carrier UVs;
-the runtime does not yet blend that atlas by morph weight or store its metadata in MSH. The editor
-does not blend section-48 profiles. The viewport can inspect source, destination, morph preview,
-source-topology approximation, and exact endpoint separately. Paired-region mapping, weight
-transfer, endpoint round-trip, runtime texture blend, and visual continuity still need validation.
+editor can bake and preview/export a destination-color atlas projected onto the carrier UVs, then
+attach it to the transient runtime morph preview so its diffuse sample follows the target weight. The
+runtime association is not stored in MSH. The editor does not blend section-48 profiles. The viewport
+can inspect source, destination, morph preview, source-topology approximation, and exact endpoint
+separately. Paired-region mapping, weight transfer, endpoint round-trip, runtime texture blend on each
+backend, and visual continuity still need validation.
 
 Before optimizing, define which costs have budgets: CPU time, GPU time, peak memory while both
 transition and destination assets are available, asset load/handoff latency, and packaged asset

@@ -426,6 +426,22 @@ namespace mbm
         return 1;
     }
 
+    int onSetMorphTextureBlendLua(lua_State *lua)
+    {
+        MESH *mesh = getMeshFromRawTable(lua, 1, 1);
+        const char *targetName = luaL_checkstring(lua, 2);
+        const char *texturePath = luaL_checkstring(lua, 3);
+        lua_pushboolean(lua, mesh->setMorphTextureBlend(targetName, texturePath) ? 1 : 0);
+        return 1;
+    }
+
+    int onClearMorphTextureBlendLua(lua_State *lua)
+    {
+        MESH *mesh = getMeshFromRawTable(lua, 1, 1);
+        lua_pushboolean(lua, mesh->clearMorphTextureBlend() ? 1 : 0);
+        return 1;
+    }
+
     int onGetMorphWeightLua(lua_State *lua)
     {
         MESH *mesh = getMeshFromRawTable(lua, 1, 1);
@@ -1399,6 +1415,8 @@ namespace mbm
                                                      {"getMorphTargetName", onGetMorphTargetNameLua},
                                                      {"getMorphTargetInfo", onGetMorphTargetInfoLua},
                                                      {"setMorphWeight", onSetMorphWeightLua},
+                                                     {"setMorphTextureBlend", onSetMorphTextureBlendLua},
+                                                     {"clearMorphTextureBlend", onClearMorphTextureBlendLua},
                                                      {"getMorphWeight", onGetMorphWeightLua},
                                                      {"clearMorphWeight", onClearMorphWeightLua},
                                                      {"resetMorphWeights", onResetMorphWeightsLua},
@@ -1523,6 +1541,8 @@ namespace mbm
                                                      {"getMorphTargetName", onGetMorphTargetNameLua},
                                                      {"getMorphTargetInfo", onGetMorphTargetInfoLua},
                                                      {"setMorphWeight", onSetMorphWeightLua},
+                                                     {"setMorphTextureBlend", onSetMorphTextureBlendLua},
+                                                     {"clearMorphTextureBlend", onClearMorphTextureBlendLua},
                                                      {"getMorphWeight", onGetMorphWeightLua},
                                                      {"clearMorphWeight", onClearMorphWeightLua},
                                                      {"resetMorphWeights", onResetMorphWeightsLua},

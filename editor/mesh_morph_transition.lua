@@ -182,6 +182,9 @@ local function clearTextureTransfer()
     E.textureTransferStats=nil
     E.textureTransferWidth=0
     E.textureTransferHeight=0
+    if E.previewMesh then
+        dpCall(function() return E.previewMesh:clearMorphTextureBlend() end)
+    end
     if E.textureTransferPreviewInfo then
         dpCall(function() E.textureTransferPreviewInfo:release() end)
         E.textureTransferPreviewInfo=nil
@@ -743,6 +746,12 @@ local function updateTextureTransfer()
     E.textureTransferHeight=job.height
     E.status=string.format(L('texture_transfer_done_fmt'),stats.triangles,
         stats.skippedTriangles,stats.coveredPixels)
+    if E.previewMesh and E.previewTargetName then
+        local attachOk,attached=dpCall(function()
+            return E.previewMesh:setMorphTextureBlend(E.previewTargetName,tempPath)
+        end)
+        if not attachOk or attached~=true then E.status=L('preview_texture_blend_failed') end
+    end
 end
 
 local function exportTextureTransfer()
@@ -967,6 +976,17 @@ local function createPreview()
         os.remove(tempPath)
         E.status = L('preview_weight_failed')
         return
+    end
+    if E.textureTransferPreviewPath then
+        local textureOk,textureSet=dpCall(function()
+            return preview:setMorphTextureBlend(name,E.textureTransferPreviewPath)
+        end)
+        if not textureOk or textureSet~=true then
+            releaseRuntimeMesh(preview)
+            os.remove(tempPath)
+            E.status=L('preview_texture_blend_failed')
+            return
+        end
     end
     E.previewMesh = preview
     E.previewTempPath = tempPath

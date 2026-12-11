@@ -20,6 +20,7 @@
 #ifndef MORPH_RENDER_STATE_H
 #define MORPH_RENDER_STATE_H
 #include <core_mbm/mesh-manager.h>
+#include <core_mbm/texture-manager.h>
 #include <core_mbm/shapes.h>
 #include "morph-render-capability.h"
 #include <string>
@@ -51,14 +52,17 @@ namespace mbm::morph
         const char *morphStatus = "gpu-morph-capability-unmeasured";
         GPU_MORPH_CAPABILITY morphCapability;
         GPU_MORPH_LAYOUT morphLayout;
+        TEXTURE *textureBlendTarget = nullptr;
+        uint32_t textureBlendTargetIndex = UINT32_MAX;
         bool ready = false, dirty = true, uploadDirty = true, initialized = false;
         bool clipPlaying = false, clipPaused = false;
         bool hadSkin = false, gpuSkinning = false, gpuSkinningUploaded = false;
-        bool gpuMorph = false, gpuMorphShaderCompiled = false, gpuMorphUploaded = false;
-        const SHADER *gpuMorphShaderOwner = nullptr;
-        uint32_t gpuMorphShaderPaletteSize = 0;
+        bool gpuMorph = false, morphShaderCompiled = false, gpuMorphUploaded = false;
+        bool morphShaderTextureBlend = false;
+        const SHADER *morphShaderOwner = nullptr;
+        uint32_t morphShaderPaletteSize = 0;
         SKELETAL_SHADER_METHOD skinningMethod = SKELETAL_SHADER_METHOD::NONE;
-        SKELETAL_SHADER_METHOD gpuMorphShaderMethod = SKELETAL_SHADER_METHOD::NONE;
+        SKELETAL_SHADER_METHOD morphShaderMethod = SKELETAL_SHADER_METHOD::NONE;
         bool poseAdvancedForRender = false;
     };
 }
