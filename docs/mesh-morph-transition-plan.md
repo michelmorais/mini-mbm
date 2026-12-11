@@ -1,6 +1,6 @@
 # Mesh Morph Transition Plan
 
-Status: **Paired regions, animated carrier preview, and exact-geometry endpoint bake with initial weight transfer added; visual validation, runtime handoff, and Cyclops texture transition pending**
+Status: **Paired regions, animated carrier preview, exact-geometry endpoint bake, initial weight transfer, and offline texture-atlas preview/export added; visual validation, runtime texture blend, and handoff pending**
 
 This document records the requirements, technical direction, and current implementation state for
 authoring a continuous transformation between two MSH meshes with different topology. The first
@@ -214,6 +214,17 @@ uses the destination's original texture and UVs, so steady-state rendering needs
 texture-transition work. The offline bake must preserve UV island seams
 and avoid color bleeding; the runtime shader must support the texture blend on every enabled backend.
 
+The editor's first texture-transfer slice reads one diffuse texture per input (shared by its render
+subsets), projects destination UV samples into the source/carrier UV atlas, and keeps source pixels
+outside fully mapped carrier triangles. Source-region weights blend the two colors at triangle
+vertices. The CPU rasterizer processes four atlas rows per editor frame, caps each image at 4M
+pixels and 16,384 pixels per side, and offers an ImGui preview plus PNG export. This is an
+authoring diagnostic artifact; it is not yet stored in MSH, sampled by the runtime, or blended by
+morph weight. Triangles with incomplete vertex mappings or no active source-region weight are
+skipped, so unmatched areas need inspection.
+Overlapping source UVs use the first triangle in mesh order that writes each pixel. Multiple
+independent diffuse textures per input and atlas padding/dilation are not supported in this slice.
+
 ## 5. Implementation stages
 
 1. **Asset feasibility:** evaluated with the supplied local pair `Rat-to-be-saved.msh` ->
@@ -265,7 +276,10 @@ and avoid color bleeding; the runtime shader must support the texture blend on e
    normal-bake issue. Compare destination geometry/UV signatures before and after; inspect the
    transferred weight heatmap and test source clips. Morph authoring and endpoint baking currently
    require one geometry frame and matching vertex strides. The texture blend on the temporary
-   carrier remains pending. Confirm pose sharing with the exact endpoint when both meshes are loaded.
+   carrier can now be inspected as an offline target atlas and exported as PNG; runtime texture
+   blending and optional MSH metadata remain pending. The first rasterizer requires one shared
+   diffuse texture per input, uses fully mapped carrier triangles, and needs inspection at region
+   boundaries. Confirm pose sharing with the exact endpoint when both meshes are loaded.
 5. **Handoff and performance:** compare skeletal-only rendering with morph-plus-skeletal rendering
    on representative devices for the platforms/backends intended for the first game. No single
    restrictive device has been identified, so report results per device and path rather than
@@ -285,10 +299,11 @@ source-topology bake is explicitly a diagnostic approximation and retains source
 weights, and clips. The editor now also builds an exact-destination-geometry endpoint with copied
 destination subsets/material data, the canonical source rig/clips, and barycentrically transferred
 weights. That transfer has no manual correction UI and needs visual and animated validation. The
-editor does not yet blend section-48 profiles or transition the texture on the carrier. The viewport
-can inspect source, destination, morph preview, source-topology approximation, and exact endpoint
-separately. Paired-region mapping, weight transfer, endpoint round-trip, texture blend, and visual
-continuity still need validation.
+editor can also bake and preview/export a destination-color atlas projected onto the carrier UVs;
+the runtime does not yet blend that atlas by morph weight or store its metadata in MSH. The editor
+does not blend section-48 profiles. The viewport can inspect source, destination, morph preview,
+source-topology approximation, and exact endpoint separately. Paired-region mapping, weight
+transfer, endpoint round-trip, runtime texture blend, and visual continuity still need validation.
 
 Before optimizing, define which costs have budgets: CPU time, GPU time, peak memory while both
 transition and destination assets are available, asset load/handoff latency, and packaged asset

@@ -29,6 +29,8 @@ local tCorrespondence = require 'mesh_morph_correspondence'
 local tSurfaceNormals = require 'morph_surface_normals'
 local tRegionEditor = require 'mesh_morph_transition_regions'
 local tWeightTransfer = require 'mesh_morph_weight_transfer'
+local tTextureTransfer = require 'mesh_morph_texture_transfer'
+local tAssetPaths = require 'editor_asset_paths'
 
 local function dpCall(fn, ...)
     local result = table.pack(pcall(fn, ...))
@@ -60,6 +62,15 @@ local E = {
     weightTransferMap = nil,
     weightTransferStats = nil,
     weightTransferEdits = nil,
+    textureTransferJob = nil,
+    textureTransferPreviewInfo = nil,
+    textureTransferPreviewPath = nil,
+    textureTransferBytes = nil,
+    textureTransferSourcePath = nil,
+    textureTransferDestinationPath = nil,
+    textureTransferStats = nil,
+    textureTransferWidth = 0,
+    textureTransferHeight = 0,
     skeletalAnimationIndex = 1,
     status = '',
     targetName = 'morph_to_destination',
@@ -163,6 +174,24 @@ local function clearExactEndpointPreview()
     end
 end
 
+local function clearTextureTransfer()
+    E.textureTransferJob=nil
+    E.textureTransferBytes=nil
+    E.textureTransferSourcePath=nil
+    E.textureTransferDestinationPath=nil
+    E.textureTransferStats=nil
+    E.textureTransferWidth=0
+    E.textureTransferHeight=0
+    if E.textureTransferPreviewInfo then
+        dpCall(function() E.textureTransferPreviewInfo:release() end)
+        E.textureTransferPreviewInfo=nil
+    end
+    if E.textureTransferPreviewPath then
+        os.remove(E.textureTransferPreviewPath)
+        E.textureTransferPreviewPath=nil
+    end
+end
+
 local function clearCorrespondence()
     if E.mappingJob and not E.mappingJob.done then
         tCorrespondence.cancelMapping(E.mappingJob)
@@ -184,6 +213,7 @@ local function clearCorrespondence()
     clearPreview()
     clearCarrierApproxPreview()
     clearExactEndpointPreview()
+    clearTextureTransfer()
 end
 
 local function subsetLabels(topology, meshDebug)
@@ -594,6 +624,150 @@ local function updateWeightTransfer()
         E.status=string.format(L('weight_transfer_incomplete_fmt'),editStats.mapped,
             editStats.total,E.weightTransferStats.unmatched)
     end
+end
+
+local function loadTextureTransferImage(side)
+    local texturePath=side and side.topology and side.topology.sourceTexture
+    if type(texturePath)~='string' or texturePath=='' or texturePath:sub(1,1)=='#' then
+        return nil,nil,L('texture_transfer_texture_required')
+    end
+    local resolved=tAssetPaths.resolve(texturePath,side.path)
+    if not tAssetPaths.exists(resolved) then
+        return nil,nil,L('texture_transfer_texture_missing')..': '..resolved
+    end
+    local infoOk,info=dpCall(function() return meshDebug:getInfo(side.path) end)
+    if not infoOk or type(info)~='table' or info.hasTexture~=true then
+        return nil,nil,L('texture_transfer_uv_required')
+    end
+    local readOk,bytes,width,height,readError=dpCall(function()
+        return mbm.readImagePixels(resolved,'rgba')
+    end)
+    if not readOk or type(bytes)~='string' then
+        return nil,nil,L('texture_transfer_read_failed')..': '..tostring(width or readError or bytes)
+    end
+    if type(width)~='number' or type(height)~='number' or width<1 or height<1 or
+            width>tTextureTransfer.MAX_IMAGE_DIMENSION or
+            height>tTextureTransfer.MAX_IMAGE_DIMENSION or
+            width*height>tTextureTransfer.MAX_IMAGE_PIXELS then
+        return nil,nil,L('texture_transfer_size_limit')
+    end
+    return {bytes=bytes,width=width,height=height},resolved
+end
+
+local function startTextureTransfer()
+    clearTextureTransfer()
+    if not E.source or not E.destination or not E.mapping then
+        E.status=L('texture_transfer_mapping_required')
+        return
+    end
+    local sourceImage,sourcePath,sourceError=loadTextureTransferImage(E.source)
+    if not sourceImage then
+        E.status=sourceError or L('texture_transfer_read_failed')
+        return
+    end
+    local destinationImage,destinationPath,destinationError=loadTextureTransferImage(E.destination)
+    if not destinationImage then
+        E.status=destinationError or L('texture_transfer_read_failed')
+        return
+    end
+    local createOk,job,jobError=dpCall(tTextureTransfer.newJob,E.source.topology,
+        E.destination.topology,E.mapping,E.useRegions and E.sourceRegionWeights or nil,
+        E.sourceSubset,sourceImage,destinationImage)
+    if not createOk then
+        E.status=L('texture_transfer_start_failed')
+        return
+    end
+    if not job then
+        E.status=L('texture_transfer_start_failed')..': '..tostring(jobError)
+        return
+    end
+    E.textureTransferJob=job
+    E.textureTransferSourcePath=sourcePath
+    E.textureTransferDestinationPath=destinationPath
+    E.status=L('texture_transfer_started')
+end
+
+local function updateTextureTransfer()
+    local job=E.textureTransferJob
+    if not job then return end
+    local callOk,done,progress,stats,errorCode=dpCall(tTextureTransfer.step,job,4)
+    if not callOk then
+        E.textureTransferJob=nil
+        E.status=L('texture_transfer_failed')
+        return
+    end
+    if errorCode then
+        E.textureTransferJob=nil
+        E.status=L('texture_transfer_failed')..': '..tostring(errorCode)
+        return
+    end
+    if not done then
+        E.status=string.format(L('texture_transfer_progress_fmt'),math.floor(progress*100),
+            stats.coveredPixels)
+        return
+    end
+    local outputOk,bytes,outputError=dpCall(tTextureTransfer.output,job)
+    E.textureTransferJob=nil
+    if not outputOk or type(bytes)~='string' then
+        E.status=L('texture_transfer_failed')..': '..tostring(outputError or bytes)
+        return
+    end
+    local tempPath=tUtil.getTemporaryFilePath('_mesh_morph_transition_texture_target.png')
+    local saveOk,saved,saveError=dpCall(mbm.writeImagePixels,tempPath,bytes,job.width,job.height)
+    if not saveOk or saved~=true then
+        os.remove(tempPath)
+        E.status=L('texture_transfer_write_failed')..': '..tostring(saveError or saved)
+        return
+    end
+    local loadOk,textureInfo=dpCall(mbm.loadTexture,tempPath)
+    if not loadOk or not textureInfo then
+        os.remove(tempPath)
+        E.status=L('texture_transfer_preview_failed')
+        return
+    end
+    local isLoadedOk,isLoaded=dpCall(function() return textureInfo:isLoaded() end)
+    if not isLoadedOk or not isLoaded then
+        local reloadOk,reloaded=dpCall(function() return textureInfo:reload(tempPath) end)
+        if not reloadOk or not reloaded then
+            dpCall(function() textureInfo:release() end)
+            os.remove(tempPath)
+            E.status=L('texture_transfer_preview_failed')
+            return
+        end
+    end
+    E.textureTransferBytes=bytes
+    E.textureTransferPreviewInfo=textureInfo
+    E.textureTransferPreviewPath=tempPath
+    E.textureTransferStats=stats
+    E.textureTransferWidth=job.width
+    E.textureTransferHeight=job.height
+    E.status=string.format(L('texture_transfer_done_fmt'),stats.triangles,
+        stats.skippedTriangles,stats.coveredPixels)
+end
+
+local function exportTextureTransfer()
+    if type(E.textureTransferBytes)~='string' then return end
+    local outputPath=mbm.saveFile('mesh_morph_transition_texture_target','png')
+    if not outputPath or outputPath=='' then return end
+    local outputFull=tAssetPaths.normalize(mbm.getFullPath(outputPath) or outputPath)
+    local sourceFull=tAssetPaths.normalize(mbm.getFullPath(E.textureTransferSourcePath) or
+        E.textureTransferSourcePath or '')
+    local destinationFull=tAssetPaths.normalize(mbm.getFullPath(E.textureTransferDestinationPath) or
+        E.textureTransferDestinationPath or '')
+    if mbm.is('windows') or mbm.is('macos') then
+        outputFull,sourceFull,destinationFull=outputFull:lower(),sourceFull:lower(),destinationFull:lower()
+    end
+    if outputFull==sourceFull or outputFull==destinationFull then
+        E.status=L('texture_transfer_output_input_same')
+        return
+    end
+    local saveOk,saved,saveError=dpCall(mbm.writeImagePixels,outputPath,E.textureTransferBytes,
+        E.textureTransferWidth,E.textureTransferHeight)
+    if not saveOk or saved~=true then
+        E.status=L('texture_transfer_write_failed')..': '..tostring(saveError or saved)
+        return
+    end
+    E.status=string.format(L('texture_transfer_export_done_fmt'),outputPath)
 end
 
 local function stripMorphData(meshDebug)
@@ -1134,6 +1308,35 @@ local function drawPanel()
                 exportCarrierApproximation()
             end
             tImGui.TextWrapped(L('carrier_approx_note'))
+            tImGui.Separator()
+            tImGui.Text(L('texture_transfer_section'))
+            if E.textureTransferJob then
+                if tImGui.Button(L('cancel_texture_transfer')..'##mmtpCancelTextureTransfer') then
+                    clearTextureTransfer()
+                    E.status=L('texture_transfer_cancelled')
+                end
+                local job=E.textureTransferJob
+                tImGui.Text(string.format(L('texture_transfer_progress_fmt'),
+                    math.floor(job.nextRow/job.height*100),job.stats.coveredPixels))
+            else
+                tImGui.BeginDisabled(not E.mapping)
+                if tImGui.Button(L('bake_texture_transfer')..'##mmtpBakeTextureTransfer') then
+                    startTextureTransfer()
+                end
+                tImGui.EndDisabled()
+            end
+            if E.textureTransferPreviewInfo then
+                tImGui.Text(string.format(L('texture_transfer_dimensions_fmt'),
+                    E.textureTransferWidth,E.textureTransferHeight))
+                local imageScale=math.min(350/E.textureTransferWidth,350/E.textureTransferHeight)
+                local imageWidth=E.textureTransferWidth*imageScale
+                local imageHeight=E.textureTransferHeight*imageScale
+                tImGui.Image(E.textureTransferPreviewInfo,{x=imageWidth,y=imageHeight})
+                if tImGui.Button(L('export_texture_transfer')..'##mmtpExportTextureTransfer') then
+                    exportTextureTransfer()
+                end
+            end
+            tImGui.TextWrapped(L('texture_transfer_note'))
         end
         if E.source and E.destination then
             tImGui.Separator()
@@ -1209,6 +1412,7 @@ end
 function onLoop(delta)
     updateMapping()
     updateWeightTransfer()
+    updateTextureTransfer()
     drawPanel()
 end
 
