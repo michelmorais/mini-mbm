@@ -1,410 +1,169 @@
 # Mesh Morph Transition Plan
 
-Status: **Paired regions, animated carrier preview, exact-geometry endpoint bake, initial weight transfer, runtime texture blend, and editor handoff rehearsal added; visual/backend validation and performance pending**
+Status: **The morph is transition-only and the original destination MSH with its native rig is the final state. A two-carrier midpoint handoff is under design review; runtime handoff, visual validation, and performance remain pending.**
 
-This document records the requirements, technical direction, and current implementation state for
-authoring a continuous transformation between two MSH meshes with different topology. The editor
-workflow and a one-shot handoff rehearsal are implemented; final visual quality and backend
-validation remain open.
+This document records the product behavior and technical direction for transitioning between two MSH meshes with different topology and potentially different skeletons. The source-topology carrier is temporary. The destination MSH remains the final asset.
 
 ## 1. Goal
 
-Provide an offline editor workflow for transitioning from a source MSH toward a destination MSH
-that may have different topology. The temporary morph carrier may approximate the destination during
-the transition, but the final state must display the destination's exact geometry and UVs. The
-transformation may affect selected surface regions rather than the entire character. The final mesh
-uses the source's canonical skeleton, with destination-vertex weights transferred to that rig.
+Provide an offline workflow to author a visual transition from a source MSH to a destination MSH. The temporary morph carrier may approximate the destination. At the end of the transition, runtime hands rendering and animation over to the original destination MSH.
 
-The working example is a character body transformation. The workflow should remain useful for
-other MSH-backed objects and should not depend on manual retopology of both input assets.
+The feature must not require the source and destination to share topology, vertex order, or skeleton. It must support authoring a transition on selected surface regions.
 
-## 2. Agreed requirements
+## 2. Product behavior
 
-- The source and destination input meshes do not need matching topology or vertex order.
-- The temporary carrier may approximate the destination during the morph; after handoff, the final
-  geometry and UVs must match the destination MSH exactly.
-- The authoring tool is offline and may perform expensive correspondence, transfer, and baking.
-- A single canonical skeleton is shared by the source and destination transformation states.
-- Both the temporary transition mesh and final destination geometry remain deformable by the same
-  canonical skeleton.
-- The destination appearance, including its diffuse texture, fades in during the transformation.
-- A frame may contain multiple mesh instances with an active morph transition. “Concurrent” here
-  means active in the same frame, not rendered in parallel; draw calls may remain sequential. The
-  expected maximum number of active instances is still to be measured or specified.
-- The author can limit a transformation to one or more selected regions.
-- The current meaning of “subset” is a surface region for morph authoring. It should not be
-  conflated with an MSH render/material subset, whose descriptors partition vertex and index data.
+The latest design direction is:
 
-## 3. Existing engine capabilities and limits
+- At transition weight 0, render the source state exactly.
+- For weights strictly between 0 and 1, render a temporary carrier with morph deformation and the transition texture blend. A candidate design uses a source-topology carrier before progress 0.5 and a destination-topology carrier after 0.5.
+- At progress 0.5, both carriers should represent a similar intermediate shape and appearance before the runtime switches between them.
+- At weight 1, stop rendering the carrier and activate the original destination MSH.
+- The destination keeps its original geometry, indices, UVs, material, textures, skeletal weights, skeleton, and animation clips.
+- In the two-carrier candidate, the source rig drives the first half and the destination rig drives the second half. The destination rig also drives the final destination MSH.
+- Morphing is transition-only. Steady source and destination states use ordinary skeletal rendering.
+- A transition MSH should describe which destination MSH receives the handoff. It should reference that asset rather than embed a duplicate destination mesh.
+- The author can restrict the transition to selected surface regions. Here, a region is a morph-authoring mask, not an MSH render/material subset.
+- Several characters may be transitioning in one frame. Draw calls may execute sequentially; this is an instance-count workload, not parallel rendering.
 
-The generic [Morph Editor](morph-editor.md) authors targets on one opened mesh. MSH V11 sections
-45 and 46 store per-vertex position/normal deltas and sampled target weights. The runtime applies
-the morph to frame-zero geometry before skeletal skinning. The target data must match the output
-mesh's frame-zero geometry signature and vertex order. See [Mesh V11 format](mesh-v11-format.md)
-and the [Lua API](lua-api.md).
+This supersedes the earlier plan to use one canonical source skeleton for both states and transfer destination weights onto it. Destination weight transfer is not required for the final product endpoint.
 
-This suggests that the runtime can consume a baked result without requiring the two *input* meshes
-to share topology: the editor can map the destination surface onto an output mesh, then serialize
-deltas that match that output mesh. The current Morph Editor does not load a second mesh as a
-destination or compute that mapping.
+## 3. Engine capabilities and current findings
 
-Canonical skeletal weights in section 42 also belong to frame-zero vertices. The output mesh must
-therefore have valid weights for the shared skeleton. The editor may transfer or generate those
-weights, or use an already weighted output mesh; acceptable authoring effort and quality need to
-be established with a real asset pair.
+MSH V11 sections 45 and 46 already store morph targets and their weight clips. Target deltas are tied to the frame-zero vertex count and order of the mesh that carries them. This supports the temporary carrier but cannot turn its topology into the destination topology.
 
-Section 48 stores named alternate skeletal weight profiles for the same skeleton and frame-zero
-vertex count, with up to four influences per vertex. It changes skinning weights, not geometry.
-The current runtime switches profiles immediately and rejects a non-default profile while morph
-data is active. Profile blending alongside morphing is a possible later extension, not an
-MVP capability. See [Realtime skeletal animation](realtime-skeletal-animation.md).
+Section 48 stores alternate skeletal weight profiles for the same skeleton and vertex count. It does not blend rigs or transfer weights between meshes, so it is not part of this handoff design.
 
-Morphing adds work to the skeletal-only path. The GPU morph path supplies morph weights and
-indexed morph data to a specialized render shader alongside the skeletal palette. When the CPU
-reference path is selected, changing morph weights evaluates per-vertex deltas and updates the
-deformed buffer; CPU skeletal skinning adds its own per-vertex work. Actual cost depends on backend,
-execution path, vertex count, and the number of active targets, so “slightly slower” is a hypothesis
-to measure on representative devices. This supports using morph only during the transition and
-switching to a skeletal-only endpoint mesh afterward. An earlier carrier bake applies the mapped
-positions to the source topology and removes morph data. It is a diagnostic approximation only: it
-cannot preserve details absent from the source topology and does not copy destination UVs or texture.
-The product endpoint must instead retain destination geometry and UVs, then use the canonical source
-skeleton with weights transferred to destination vertices. The editor now implements this bake with
-an initial nearest-triangle transfer; it still needs visual and animated validation.
+Morph evaluation adds work compared with ordinary skeletal rendering. The amount depends on the backend, the selected GPU or CPU path, vertex count, and active targets. The carrier should leave the render path at handoff so the destination does not pay morph costs.
 
-The current GPU morph texture layout is sized from the full carrier vertex count and stored target
-count, even when most deltas are zero. The CPU evaluator can skip zero-delta vertices while adding
-sparse targets, but it still copies the base arrays and processes normals across the mesh when
-weights change. Therefore, a subset morph does not automatically make the current render/deform
-cost proportional to the selected region. A sparse runtime section could reduce storage and GPU
-data traffic, but only with corresponding renderer support; changing the MSH encoding alone would
-not guarantee faster rendering.
+The supplied pair has different native rigs: Rat-to-be-saved has 34 bones and Rat-cyclops has 28. The runtime's skeletal pose-sharing check requires compatible skeletons and bind transforms, so it cannot pass the source pose palette directly to the original Cyclops mesh. The destination must use its own rig after handoff; animation continuity needs an explicit policy.
 
-The current render path remains morph-active while a manual weight override or clip is
-selected, including a manual override whose value is zero. Merely setting a target to weight `1`
-does not convert the asset into ordinary skeletal geometry. A transition-only design must hand off
-to a skeletal-only endpoint MSH and retire the temporary morph instance. The exact destination MSH
-cannot be used unchanged because its skeleton is not compatible with the source rig. The selected
-route is to keep the destination geometry, UVs, and material while replacing its skeletal data with
-the canonical source rig and transferred vertex weights. See
-`MESH::setSkeletalWeightProfile()` and
-`hasActiveMorphPose()` in `src/render/mesh.cpp` for the current profile and dispatch rules.
+Binary inspection of the current Downloads files explains the two endpoint results:
 
-## 4. Proposed MVP direction
+- Rat-cyclops.msh has 11,567 vertices, 10,405 triangles, and 28 bones.
+- mesh_morph_transition_endpoint.msh has 5,768 vertices, 5,204 triangles, and 34 bones. It is the source-topology approximation.
+- mesh_morph_transition_exact_destination.msh has the destination's vertex positions, indices, and UVs, but carries the 34-bone source rig and algorithmically transferred weights. It is not the original destination rig. Its awkward arm deformation is consistent with those transferred weights.
 
-### 4.1 Output mesh and correspondence
+The exact-destination export was useful to prove that destination geometry and UVs can be copied into an MSH, but it is no longer the desired product endpoint. Do not continue improving destination-to-source weight transfer for this design.
 
-Use a fixed-topology **carrier mesh** for the temporary runtime transition. The initial
-implementation uses the source mesh as carrier so the transform begins at the exact source state.
-At full weight, this transition carrier approximates the destination; it is not the final endpoint.
-The final endpoint uses the destination's original geometry, indices, UVs, and material data. This
-keeps destination detail even when the carrier has fewer vertices.
+The runtime morph texture association is currently per mesh instance. The editor can bake a destination-color atlas into carrier UV space and blend it during the transition. At handoff, the destination MSH uses its own original texture and UV mapping.
 
-The editor loads both inputs in the canonical skeleton's reference pose, lets the author identify
-source and destination regions, and computes a surface correspondence. A candidate automatic seed
-is projection from each selected carrier vertex to a point on a destination triangle, with
-region and bone constraints to reduce incorrect matches. The editor must show the mapping and let
-the author correct poor or ambiguous correspondences. Nearest-surface projection alone is not a
-reliable semantic match when surfaces are close together, such as an arm beside a torso.
+MSH V11 readers reject unknown section types. If transition metadata is added to MSH, both runtime and editor readers and writers need explicit support.
 
-The mapped target positions become deltas on the carrier mesh. Vertices outside a selected region
-keep zero delta. The current region mask is binary; boundary falloff and optional intermediate
-targets can be added after the first character result is visually validated. The carrier uses the
-canonical skeleton during transition. A separate endpoint bake retains destination geometry and
-uses transferred weights for that same skeleton.
+## 4. Proposed MVP design
 
-### 4.2 Authoring project and runtime MSH
+### 4.1 Two topology-specific carriers
 
-Keep source/destination paths, asset signatures, region pairs, correspondence edits, transferred
-weight data, transferred texture output, and editor settings in an authoring project sidecar. Bake
-the transition carrier and exact destination endpoint into derived runtime MSH assets.
+Evaluate a bidirectional carrier approach. The forward carrier uses source topology, UVs, weights, and rig; its morph target projects selected source vertices toward the destination. The reverse carrier uses destination topology, UVs, weights, and rig; its morph target projects selected destination vertices toward the source. Neither carrier needs weights transferred to the other rig.
 
-For transition geometry, reuse MSH sections 45/46 for baked targets and weight clips. Their
-frame-zero topology check remains useful because the baked deltas are authored against the carrier.
-The exact endpoint is a separate skeletal-only MSH using destination geometry and UVs, with the
-canonical source skeleton and transferred weights. Do not add a section solely to preserve the two
-input meshes or the editor's correspondence recipe. Texture transition data is separate: the
-likely low-cost route is to bake destination texture samples into an image aligned with the carrier's
-UV atlas, then store its path, carrier geometry signature, and associated morph target in a new
-optional MSH section (candidate section 52; sections 49-51 are already assigned). Runtime can blend
-source and transferred texture samples using the same morph weight. The endpoint uses the original
-destination texture and UVs, so the transfer atlas is needed only during the carrier transition.
+Let p be the overall transition progress from 0 to 1. For the default crossover at 0.5:
 
-Do not serialize the input meshes or correspondence recipe into the runtime MSH. Runtime consumes
-the baked transition carrier, exact endpoint MSH, and optional texture-transition metadata; it does
-not rebuild correspondence or transfer weights.
+- At p=0, show the source state with forward morph weight 0.
+- For 0<p<0.5, show the forward carrier with morph weight p.
+- At p=0.5, both carriers are at morph weight 0.5. Switch from the forward carrier to the reverse carrier here.
+- For 0.5<p<1, show the reverse carrier with morph weight 1-p. This plays the destination-to-source target backward, returning the destination-based carrier toward its original shape.
+- At p=1, show the original destination MSH and retire the reverse carrier.
 
-### 4.3 Destination weights for the canonical rig
+The midpoint should represent approximately the same surface from both carrier directions. This is not guaranteed by nearest-surface mapping: the maps are not necessarily reciprocal, one-to-one, or anatomically correct. Inspect and correct both maps. A short crossfade around p=0.5 is an option if a direct carrier switch is visible.
 
-The exact destination endpoint keeps its geometry and UVs but replaces its incompatible rig with the
-canonical source skeleton. Destination vertices need new weights; source vertex weights cannot be
-copied by index because topology and vertex counts differ. The first transfer candidate is to map
-each destination vertex to a source triangle in the shared bind/reference pose, interpolate that
-triangle's source bone weights with barycentric coordinates, combine duplicate influences, retain
-the four strongest, and normalize. Bone-aware regions and manual review/painting are needed where
-nearest-surface transfer chooses the wrong anatomical part or where the destination adds new shapes.
+For this asset pair, the destination-based carrier has about twice as many vertices as the source-based carrier (11,567 versus 5,768). Only one carrier needs to render at a time except during an optional midpoint crossfade, but the second half may have higher morph cost and both carriers increase memory if preloaded.
 
-The engine APIs remove canonical weights, import unskinned destination subsets, and set validated
-per-vertex weight batches. The editor clones the source MSH to retain its exact skeleton and clips,
-replaces its geometry with destination subsets/materials, then applies transferred weights in
-destination vertex order. Validate vertex ordering, material/UV preservation, and animation
-deformation. After copying subsets, the endpoint adopts the destination's normal and UV-presence
-flags rather than retaining the source clone's flags. The existing automatic bone-weight generator
-uses distances to the destination mesh's own bones; it does not transfer weights to another
-skeleton.
+The source state at p=0 and destination state at p=1 must use their original geometry and ordinary skeletal paths. The temporary carriers must match those baseline frames exactly at morph weight 0.
 
-The endpoint removes section-48 alternate weight profiles from the source clone because those
-profiles are indexed by the source topology and vertex order. Preserving them requires a separate
-transfer for each profile; this milestone transfers only the canonical section-42 weights.
+### 4.2 Transition metadata in MSH
 
-Section 48 stores alternate weight profiles for the same skeleton and vertex count. It changes
-skinning weights, not geometry, and cannot transfer destination weights or make incompatible rigs
-compatible. Profile blending remains a possible later extension only if visual validation shows
-that one canonical weight set causes artifacts during the morph.
+The preferred direction is a small optional transition descriptor in MSH, with section 52 as a candidate because sections 49-51 are assigned. It should reference external assets rather than embed their geometry or rigs. The descriptor needs to identify the forward carrier, reverse carrier, and original destination MSH, or be stored in a transition-session MSH that references those assets.
 
-### 4.4 Transition-only morph and endpoint handoff
+A descriptor may need to identify:
 
-Treat the morph carrier as a temporary transition asset. It may use the source topology and the
-baked target produced by the offline editor. During the transition, render and deform this carrier
-with the canonical skeleton. At completion, switch to a skeletal-only endpoint MSH with the exact
-destination geometry and UVs, transferred to the canonical source rig, then retire the temporary
-morph instance when it is no longer needed.
+- A named transition and the morph clip/target on each carrier.
+- The original destination MSH and reverse-carrier asset references.
+- The texture atlas for each direction: destination appearance in source UV space and source appearance in destination UV space.
+- The crossover progress, normally 0.5, and the weight curves for both carriers.
+- The destination animation entry and pose at the midpoint and at final handoff, once those policies are selected.
 
-The handoff must preserve the visible skeleton pose. The endpoint build must copy the canonical
-skeleton and clips from the source asset without changing stable bone IDs or bind transforms. The
-endpoint has different geometry and transferred weights, but the same canonical skeleton. The
-current Lua API also supports
-`enableSkeletalPoseSharing()`: a skeletal-only endpoint can follow the transition mesh's evaluated
-pose palette while both are loaded, subject to strict skeleton and execution-path compatibility.
-The editor now offers a handoff rehearsal for a single active source clip: it checks that pose sharing
-is active, starts the same clip on the endpoint at the source clip time, switches to the endpoint,
-and retires the temporary morph preview. The endpoint then advances its own animation player. This
-does not transfer layered or cross-faded animation state, and visual round-trip validation remains
-pending, especially for the CPU morph fallback.
+A MSH-level descriptor makes the transition self-describing, but a runtime coordinator still has to own the source, both carriers, and destination mesh instances, switch visibility at the crossover and endpoints, and release resources. The MSH file alone cannot switch a live renderable to a different asset. A first implementation can use a small Lua controller around existing mesh objects; promote that behavior into a native engine API only if the Lua version proves the contract.
 
-The supplied `Rat-to-be-saved.msh` -> `Rat-cyclops.msh` pair does not satisfy direct skeleton
-compatibility: the source has 34 bones and the destination has 28. Their 28 common bone names and
-stable IDs match, but the source has six additional end bones and the bind transforms differ. The
-engine's strict sharing check rejects the pair at the bone-count check. The selected route is to
-keep the source skeleton, weights as transfer references, and animation clips canonical while
-preserving the exact destination geometry and UVs in the final endpoint. The destination's original
-rig will not drive that endpoint. The bake already implemented from the source carrier remains a
-diagnostic approximation and is not the product endpoint.
+Do not serialize the correspondence recipe or embed both complete MSH files. Keep the destination as an ordinary external asset and include it in the packaged dependencies.
 
-Using a new MSH section does not by itself reduce the cost of morph evaluation. Sections 45/46
-already store the baked transition target and its weight clip, so no new geometry section is needed.
-The proposed texture section exists to carry target appearance metadata, not to optimize geometry.
-Whichever representation is chosen, the transition object should stop rendering after the handoff so
-ordinary endpoint rendering no longer pays morph-specific work.
-Precomputed transition samples are another possible tradeoff if profiling identifies morph
-  evaluation as a bottleneck: they may reduce per-frame interpolation work, at the cost of larger
-assets, more resident memory, and possible geometry-buffer updates. Defer this until measurements
-show that the existing single-target GPU/CPU paths miss the chosen budget.
+The exact section 52 layout is not fixed yet. First settle the handoff and animation behavior, then define and implement the descriptor.
+
+### 4.3 Runtime state and baton handoff
+
+The runtime switches visible meshes at three boundaries: source at 0, forward-to-reverse carrier at the crossover, and original destination at 1. At each boundary, preserve the scene transform and required root/world position. Each carrier uses its own rig. The original destination must not follow the source pose palette.
+
+Preloading both carrier assets and the destination reduces load hitches but increases peak memory. Loading assets on demand reduces resident memory but may hitch at the midpoint or final handoff.
+
+The first delivery can target a one-way source-to-destination transformation. The two-carrier curve can run backward through the same midpoint switch, but reverse playback and animation timing still need validation.
+
+### 4.4 Different rigs and animation continuity
+
+The forward carrier uses source skeletal animation; the reverse carrier and final mesh use destination skeletal animation. The rigs cannot share an evaluated pose for this asset pair. The 0.5 switch is therefore both a topology switch and an animation-pose switch. The final switch from the destination-based reverse carrier to the original destination MSH uses the same rig; it can continue the destination clip/time without source-to-destination retargeting.
+
+**Recommended low-cost MVP:** author a source exit pose and destination entry pose for the midpoint. Do not add general runtime retargeting unless visual review shows it is required. Review the two poses together with both carriers at morph weight 0.5. At final handoff, continue the destination clip/time from the reverse carrier into the original destination MSH.
+
+If a hard midpoint switch still pops, evaluate a short crossfade between carriers. That overlap costs extra rendering briefly and may show ghosting when the geometry or poses differ. General pose retargeting is a larger feature and should be measured against this authored-pose approach.
+
+The editor's current handoff rehearsal uses the transferred-weight endpoint on the source rig and requires pose sharing. That rehearsal does not validate either the midpoint carrier switch or the final native-destination handoff.
 
 ### 4.5 Destination texture transition
 
-The Cyclops diffuse texture must fade in over the source texture during the transformation. Keep the
-carrier's original UVs, rasterize its transformed triangles into that UV atlas, then project each
-covered texel position onto the nearest point of the filtered destination surface. Sample the
-destination triangle's UV at that point so the bake does not interpolate UV coordinates across
-unrelated atlas islands. Keep the source appearance outside transformed regions. The runtime morph
-path attaches this transferred atlas to one mesh instance and blends its samples with the source
-texture using the active target weight. The editor preview uses this path while the morph weight
-changes. This atlas is used only by the temporary carrier during transition; the exact endpoint uses
-the destination's original texture and UV mapping.
+For the forward carrier, blend destination appearance transferred into source UV space. For the reverse carrier, blend source appearance transferred into destination UV space. Their blend weights must follow the same curves as their geometry so the two carriers show approximately the same appearance at the midpoint. At weight 1, switch to the destination MSH and its original texture/UVs. No texture-transition shader work is needed after handoff.
 
-The likely MSH representation is a new optional section (candidate section 52, since sections
-49-51 are assigned) containing the carrier geometry signature, morph target ID, and transferred
-texture path. This milestone does not add that section: the current Lua API association is transient
-and per instance. During a transition the specialized shader adds one diffuse texture sample; meshes
-without an attached target atlas retain the existing morph shader path. The skeletal-only endpoint
-uses the destination's original texture and UVs, so steady-state rendering needs no morph or
-texture-transition work. Backend shader paths have been added for OpenGL ES, DirectX 9, DirectX 11,
-and Metal. Visual validation on those backends remains part of the runtime validation milestone. The
-offline bake must preserve UV island seams and avoid color bleeding.
-
-The editor's first texture-transfer slice reads one diffuse texture per input (shared by its render
-subsets), rasterizes transformed carrier triangles into the source UV atlas, and projects each
-covered texel position onto the nearest point of the filtered destination surface. It samples the UV
-of that destination triangle rather than interpolating UV coordinates across carrier vertices, which
-could smear color across unrelated destination UV islands. Source-region weights blend the two
-colors per texel, and source pixels remain outside fully mapped carrier triangles. The CPU rasterizer
-processes about 4,096 atlas texels per editor frame (at least one row), caps each image at 4M pixels
-and 16,384 pixels per side, and offers an ImGui preview plus PNG export. This is an authoring
-diagnostic artifact; it is not yet stored in MSH. The editor can attach it to the runtime morph
-preview, where the target weight controls texture blending. Triangles with incomplete vertex
-mappings or no active source-region weight are skipped, so unmatched areas need inspection.
-Overlapping source UVs use the first triangle in mesh order that writes each pixel. Nearest-point
-projection can still select the wrong nearby or overlapping destination surface; inspect the 3D
-preview for that case. Multiple independent diffuse textures per input and atlas padding/dilation are
-not supported in this slice.
+The atlas bake projects covered carrier texels to the filtered destination surface and samples the destination triangle's UV. It avoids interpolating UVs across unrelated atlas islands. It remains an authoring diagnostic and needs inspection for mapped regions, seams, padding, and color bleeding.
 
 ## 5. Implementation stages
 
-1. **Asset feasibility:** evaluated with the supplied local pair `Rat-to-be-saved.msh` ->
-   `Rat-cyclops.msh` (the files are outside the repository). Both are V11 meshes with zero default
-   object transforms and one render subset. The source has 5,768 vertices/5,204 triangles; the
-   destination has 11,567 vertices/10,405 triangles. Their bounds share Y=0..20 and are broadly
-   aligned, while the destination is wider and deeper. Using the source as carrier preserves its
-   existing 34-bone skeleton and weights for the transition carrier. The carrier has about half the
-   destination's vertex density, so fine destination details may be lost in the temporary morph.
-   The exact endpoint still needs destination weights transferred to the canonical source rig.
-   Both meshes have one render subset, so render-subset controls cannot isolate the arms or
-   face; the newly added paired surface masks offer that control but still need visual validation.
-   The current geometric correspondence module projected all source vertices to the
-   destination surface with no distance limit: mean distance 0.477, RMS 0.608, p95 1.153, maximum
-   2.124 in asset units. These distances measure proximity only; they do not prove semantic matches.
-   Mapping destination vertices back to the source carrier gave mean 0.848, RMS 1.326, p95 3.606,
-   maximum 5.328.
-2. **Correspondence experiment:** the first editor slice is available in
-   `editor/mesh_morph_transition.lua`. It loads both MSH files, lets the author select a
-   source and destination render subset, builds a destination triangle BVH on demand, maps source
-   vertices to closest destination-surface points in incremental batches, reports unmatched counts
-   and distance statistics, and optionally limits projection distance. This is a geometric seed,
-   not a semantic or anatomical correspondence. The editor currently has no coordinate alignment,
-   bone constraints, mask visualization, or manual map-point correction UI.
-   The supplied pair produced complete geometric projections, but those still need visual and
-   semantic review before they can be accepted as authored correspondences.
-3. **Morph authoring:** the editor can bake the current map as one target on the source carrier,
-   recompute target normal deltas when source normals are available, preview runtime weights from 0
-   to 1, and export a derived MSH without overwriting the source. The editor now supports one
-   polygon region on each input mesh and uses their independent masks to limit the source vertices
-   and destination triangles. It reuses `morph_surface_regions.lua`, `morph_surface_shapes.lua`, and
-   `morph_surface_topology.lua`; point picking, region mask rebuild, and projection run on explicit
-   authoring actions. The current shared region algorithm selects a binary patch around a planar
-   polygon, so curved character regions and the selected vertices must be validated visually on the
-   supplied pair. Multiple named region pairs, mask visualization, a saved authoring sidecar, and
-   manual map-point correction remain future work. The editor still supports whole MSH render
-   subsets as a second filter.
-4. **Runtime and endpoint round trip:** the editor lists source skeletal clips and can play or stop
-   one on the runtime morph preview while the morph weight changes. It can also build and export a
-   approximation by baking mapped positions into a source clone and removing morph data. This is a
-   diagnostic output only: the screenshots show that its detail is insufficient for the final
-   Cyclops endpoint. A local binary inspection of `mesh_morph_transition_endpoint.msh` found
-   5,768 vertices and 5,204 triangles, matching the source carrier's topology; the Cyclops
-   destination has 11,567 vertices and 10,405 triangles. That file is therefore the diagnostic
-   approximation, not the exact-destination endpoint. The editor now maps every destination vertex
-   to the nearest source triangle,
-   interpolates its three source weight records barycentrically, retains the four strongest
-   influences, and normalizes them. It clones the source MSH for the canonical skeleton and clips,
-   replaces its geometry with destination subsets/material data, applies those weights, and offers
-   exact-endpoint preview/export controls. This first transfer is a geometric seed and has not been
-   visually validated or corrected. Compare the morph preview at weight `1` and both baked outputs
-   under the same pose and lighting to distinguish carrier/correspondence loss from a possible
-   normal-bake issue. Compare destination geometry/UV signatures before and after; inspect the
-   transferred weight heatmap and test source clips. Morph authoring and endpoint baking currently
-   require one geometry frame and matching vertex strides. The texture blend on the temporary
-   carrier can be inspected as an offline target atlas and exported as PNG; runtime texture blending
-   is implemented for the morph preview but still needs visual and backend verification. Optional
-   MSH metadata remains pending. The first rasterizer requires one shared diffuse texture per input,
-   uses fully mapped carrier triangles, and needs inspection at region boundaries. The editor now
-   offers a one-shot handoff rehearsal at morph weight `1` with one active source clip. It verifies
-   live pose-sharing compatibility, starts the matching endpoint clip at the current source time,
-   switches to the exact endpoint, and destroys the temporary carrier. Visually validate pose
-   continuity, especially when the carrier uses the CPU morph fallback. Layered and cross-faded
-   skeletal states are not transferred by this first handoff slice.
-5. **Handoff and performance:** compare skeletal-only rendering with morph-plus-skeletal rendering
-   on representative devices for the platforms/backends intended for the first game. No single
-   restrictive device has been identified, so report results per device and path rather than
-   selecting an arbitrary universal worst case. Compare the same character, scene, skeleton, and
-   camera in Release mode. Record CPU/GPU paths, carrier vertex count, affected vertex count, active
-   target count, peak memory, and frame cost during transition. Increase the number of morph-active
-   mesh instances in the same frame in steps to find the supported workload for each device/path.
-   Draw calls may execute sequentially; record the total frame cost. Confirm the skeletal-only
-   endpoint uses the ordinary render path and the destroyed carrier no longer renders. Performance
-   measurements remain pending until representative devices are available. A Linux Release build
-   with the OpenGL ES backend succeeded locally on 2026-12-11, but the runtime benchmark could not
-   start because the process could not connect to X11 display `:1`. No frame-time, memory, or
-   runtime execution-path measurements were collected in that attempt.
-6. **Evaluate extensions:** decide whether the implementation needs multiple staged morph targets,
-   blended section-48 profiles, or topology-changing secondary parts. The Cyclops texture transition
-   is part of this delivery, not an optional extension.
+1. **Asset feasibility:** the supplied pair has different topology and rigs. Rat-to-be-saved has 5,768 vertices, 5,204 triangles, and 34 bones; Rat-cyclops has 11,567 vertices, 10,405 triangles, and 28 bones. Both have one render subset, so render-subset controls cannot isolate arms or face. The editor's paired surface masks can do this by region. Existing correspondence statistics are geometric proximity only and do not prove semantic matches.
+2. **Correspondence:** the editor loads both MSH files, selects source and destination subsets, builds a destination triangle BVH on demand, maps carrier vertices in batches, reports distances/unmatched counts, and can limit projection distance. This is a seed map. Coordinate alignment, bone constraints, mask visualization, and manual map correction remain future work.
+3. **Morph authoring:** the editor can bake a target onto the source carrier, recompute normals when available, preview weights 0 to 1, and export without overwriting the source. One polygon region on each input can limit affected source vertices and destination triangles. Curved-region quality and correspondence still need review. Multiple named region pairs and manual map correction remain future work.
+4. **Bidirectional carrier experiment:** build a reverse correspondence from destination vertices to the source surface and a reverse texture atlas. Preview both carriers at morph weight 0.5 and inspect shape, texture, and rig-pose continuity at the midpoint. Confirm the curve reaches source at progress 0 and native destination at progress 1. Compare this with the current single-carrier path before choosing the MVP.
+5. **Native destination handoff:** revise the current endpoint workflow. The product endpoint is the original destination MSH, not a copy weighted to the source rig. The transition metadata should reference the original destination and any reverse carrier. Implement source/carrier/destination visibility switching and verify exact source appearance at 0 and exact destination appearance at 1. Choose and validate source/destination animation poses at the midpoint and the destination animation entry at 1. The existing exact-destination geometry export may remain a diagnostic, but it must not be presented as the final native-rig endpoint.
+6. **Runtime texture and backend validation:** the atlas preview/export and per-instance texture blend exist for the source-based carrier. If the bidirectional design is selected, bake and validate the source appearance in destination UV space as well. Confirm each transferred atlas is used only by its carrier and the destination's original material appears at progress 1.
+7. **Performance:** compare source-only, each morph-plus-skeletal carrier, and destination-only rendering in Release mode. Record backend, execution paths, vertex/target counts, setup/load and handoff latency, CPU/GPU frame cost, peak memory, and package size. Increase active transitions in one frame by steps, including 1, 2, 4, and 8. Record the cost of the midpoint overlap too if a crossfade is needed. No restrictive target device has been selected. A Linux Release build with OpenGL ES succeeded locally on 2026-12-11, but the runtime benchmark could not start because the process could not connect to X11 display :1. No frame-time or memory measurements were collected.
+8. **Evaluate extensions:** consider reversible playback across the full transition, staged morph targets, or separate meshes for topology-changing parts only after visual review.
 
-The editor is registered in the Linux, macOS, and Windows developer launchers. It preserves the
-source carrier MSH data when baking a morph target, including its existing skeletal data. Its
-source-topology bake is explicitly a diagnostic approximation and retains source UVs, texture, rig,
-weights, and clips. The editor now also builds an exact-destination-geometry endpoint with copied
-destination subsets/material data, the canonical source rig/clips, and barycentrically transferred
-weights. That transfer has no manual correction UI and needs visual and animated validation. The
-editor can bake and preview/export a destination-color atlas projected onto the carrier UVs, then
-attach it to the transient runtime morph preview so its diffuse sample follows the target weight. The
-runtime association is not stored in MSH. The editor can rehearse handoff for one active source clip
-by checking pose sharing, matching the endpoint clip time, switching views, and retiring the morph
-preview. The editor does not blend section-48 profiles. The viewport
-can inspect source, destination, morph preview, source-topology approximation, and exact endpoint
-separately. Paired-region mapping, weight transfer, endpoint round-trip, runtime texture blend on each
-backend, and visual continuity still need validation.
+The editor currently includes source-topology approximation and exact-destination geometry export with transferred source-rig weights, plus a handoff rehearsal that assumes compatible rigs. The latest design supersedes the transferred-weight endpoint and pose-sharing parts. The editor supports one carrier texture atlas and runtime texture blend; it does not yet build or coordinate a reverse carrier. The next implementation should compare the bidirectional experiment with the simpler one-carrier handoff, then revise endpoint selection and the runtime contract.
 
-Before optimizing, define which costs have budgets: CPU time, GPU time, peak memory while both
-transition and destination assets are available, asset load/handoff latency, and packaged asset
-size. These costs trade off against one another, so “lowest cost” needs a target device and workload.
-Also choose whether the destination is preloaded to avoid a handoff hitch or loaded on demand to
-reduce peak memory.
+Before optimizing, define budgets for CPU time, GPU time, peak memory, asset load/handoff latency, and packaged asset size. Preloading the destination avoids a load at handoff but keeps both assets resident. Loading on demand reduces peak memory but may hitch.
 
-Expensive mapping and baking should run only after inputs or authoring controls change. Viewport
-preview may update per frame, but an idle editor must not continuously recompute correspondence,
-rebuild full meshes, or rewrite MSH data.
+Expensive mapping and baking should run only after inputs or authoring controls change. An idle editor must not continuously recompute correspondence, rebuild full meshes, or rewrite MSH data.
 
 ## 6. MVP acceptance criteria
 
-- Source and destination fixtures with different vertex counts and index layouts can be loaded.
-- The authoring pipeline makes no assumption that source vertex `i` corresponds to destination
-  vertex `i`.
-- The author can draw independent source and destination polygons and constrain mapping to their
-  paired region masks.
-- A selected region transforms while unselected regions remain unchanged; the current mask has a
-  hard boundary.
-- The carrier preserves the exact source state at zero weight and provides a visually reviewed
-  approximation during the transition.
-- After handoff, the endpoint preserves the destination's exact geometry, indices, UVs, and texture.
-- The endpoint carries the exact canonical source skeleton, stable bone identities/bind pose, and
-  source skeletal clips, with valid transferred weights for every destination vertex.
-- The morph continues to follow the canonical skeleton at intermediate weights.
-- Poor or ambiguous correspondence is visible and correctable in the editor; it is not silently
-  accepted as a valid map.
-- The transition MSH can be saved, loaded, and previewed through the runtime morph and skeletal
-  paths.
-- A skeletal-only endpoint MSH renders through the ordinary skeletal path after handoff, contains no
-  morph data, and visibly matches the exact destination geometry and UVs.
-- The source texture is visible at weight `0`, the destination appearance is visible after handoff,
-  and the temporary carrier blends between them during the transition.
-- The transition and steady-state skeletal paths are measured separately on representative devices;
-  the acceptable transition cost and duration remain a product decision.
-- Expensive editor work is event-driven or explicitly requested, not repeated continuously while idle.
+- Source and destination meshes with different topology and rigs load without topology or rig normalization.
+- Weight 0 renders the exact source state through the ordinary skeletal path.
+- If the bidirectional design is selected, the forward carrier is visible from progress 0 to 0.5 at morph weights 0 to 0.5; the reverse carrier is visible from 0.5 to 1 at morph weights 0.5 to 0.
+- The midpoint carrier switch preserves approximately the same geometry, texture appearance, scene transform, and authored transition pose.
+- Weight 1 hands off to the original destination MSH with its exact geometry, indices, UVs, texture, weights, native skeleton, and clips.
+- The carrier stops rendering and incurs no steady-state morph cost after handoff.
+- The carrier MSH identifies the intended destination MSH and transition through explicit metadata or a validated equivalent.
+- The carrier switch and final handoff preserve the scene transform and follow the chosen animation-entry policy without attempting incompatible pose sharing.
+- Selected regions can morph while unselected regions remain unchanged.
+- Poor or ambiguous surface correspondence is visible and correctable; it is not silently accepted as semantic correspondence.
+- Multiple characters can perform transitions in the same frame, with cost measured on representative devices.
+- Expensive editor work is event-driven or explicitly requested.
 
 ## 7. Risks and out-of-scope behavior
 
-- **Correspondence quality:** geometric proximity can select the wrong anatomical surface. Bone
-  constraints, paired regions, visual diagnostics, and manual corrections are planned parts of the
-  authoring workflow. The current editor only provides geometric seed mapping and basic region
-  contours; it does not yet expose those diagnostics or corrections.
-- **Carrier resolution:** the carrier topology limits only the temporary morph's visual fidelity.
-  The final endpoint keeps destination detail, but a large mismatch between carrier and endpoint can
-  create a visible handoff; a short crossfade or denser transition carrier may be needed.
-- **Rig weights:** destination geometry must be weighted for the canonical source skeleton. A
-  nearest-surface barycentric transfer is only a seed; it can misassign limbs or novel anatomy and
-  must be visualized, corrected, and tested through representative animations.
-- **Topology changes:** a fixed carrier cannot faithfully create or remove holes, disconnected
-  pieces, or newly appearing geometry. Represent these as separate meshes/effects for the MVP, or
-  evaluate an implicit/level-set approach as a separate project.
-- **Appearance:** UV seams, atlas resolution, and bake quality can make the transferred Cyclops
-  texture look worse than on its original mesh. Validate the baked atlas before accepting the
-  transition.
+- **Correspondence quality:** nearest-surface projection can select the wrong anatomical surface. Bone constraints, paired regions, and manual corrections may be needed.
+- **Carrier resolution:** neither carrier can represent details absent from its own topology. The midpoint maps can disagree even at equal morph weights, so a visible pop may require corrections, a different crossover point, or a short crossfade.
+- **Rig and animation handoff:** pose sharing is unavailable for incompatible rigs. The midpoint changes rigs as well as topology. If authored entry poses do not look continuous, retargeting becomes a separate scope increase.
+- **Memory and load cost:** preloading both MSH assets costs peak memory; loading the destination at handoff can cause a hitch.
+- **Texture appearance:** UV seams, atlas resolution, padding, and color bleeding can reduce transition quality. The destination's native texture is restored at handoff.
+- **Topology changes:** one fixed carrier cannot create/remove holes or disconnected pieces. Use separate meshes/effects for the MVP, or evaluate another representation later.
 
 ## 8. Open decisions
 
-- Which available device/backend combinations should the first performance pass cover? No single
-  restrictive target has been identified so far.
-- How many mesh instances may have an active morph transition in the same frame, and what carrier
-  vertex/target counts represent the expected worst case? This is a frame workload count, not a
-  parallel-rendering requirement; the cap has not been specified.
+- Which destination clip and start-time policy should each transition use? Is a small visual pose discontinuity acceptable, or is retargeting/overlap required?
+- Should the two-carrier approach be the MVP, or should the first delivery use one source carrier and accept a final switch to the destination?
+- Should the crossover stay at 0.5, or be adjustable per transition based on the quality of the two maps?
+- What source exit pose and destination entry pose should meet at the crossover?
+- Should the destination be preloaded before the transition, or loaded on demand at handoff?
+- Is a short forward/reverse carrier crossfade acceptable if the two midpoint approximations or poses do not match closely enough?
+- Should the first delivery be one-way only, or must it support reversing from destination back to source?
+- How many active transitions and what carrier/target sizes represent the expected workload? The frame-count meaning of simultaneous transitions is established, but the cap is not.
 - What are the acceptable CPU/GPU time, peak-memory, asset-size, and handoff-latency budgets?
-- Should the destination MSH be preloaded before transformation or loaded on demand?
-- Are separate meshes/effects acceptable for tears, accessories, and other topology-changing parts?
-- What correction UI is needed for destination-to-canonical weight transfer: region constraints,
-  bone-aware mapping, Paint Weights handoff, or all three?
-- The first transition uses one linear source-to-destination target. Add staged targets only if the
-  preview shows that a direct path through geometry is visually unacceptable.
+- What correction UI is needed for poor surface correspondences?
 
 ## 9. References
 
