@@ -3740,10 +3740,12 @@ local function showExportWindow()
         elseif state.exportWindow.target==2 then
             tImGui.TextWrapped(tLang.L(facsWorkflow and 'fre_export_msh_facs_help' or
                 'fre_export_msh_help'))
-            local includeClipsChanged,includeClips=tImGui.Checkbox(
-                tLang.L('fre_export_msh_include_project_clips'),
-                state.exportWindow.includeProjectFacialClips~=false)
-            if includeClipsChanged then state.exportWindow.includeProjectFacialClips=includeClips end
+            local previousIncludeClips=state.exportWindow.includeProjectFacialClips~=false
+            local includeClips=tImGui.Checkbox(
+                tLang.L('fre_export_msh_include_project_clips'),previousIncludeClips)
+            if includeClips~=previousIncludeClips then
+                state.exportWindow.includeProjectFacialClips=includeClips
+            end
             showHelpTooltip(tLang.L('fre_export_msh_include_project_clips_tooltip'))
             if facsWorkflow then
                 if not state.meshDebug then tImGui.TextDisabled(tLang.L('fre_no_mesh')) end
@@ -6170,10 +6172,13 @@ local function showRig()
         tImGui.EndDisabled()
         showHelpTooltip(tLang.L('fre_weight_assignment_apply_tooltip'))
         local canSave=canExportRuntimeMsh()
-        local includeClipsChanged,includeClips=tImGui.Checkbox(
+        local previousIncludeClips=state.exportWindow.includeProjectFacialClips~=false
+        local includeClips=tImGui.Checkbox(
             tLang.L('fre_export_msh_include_project_clips')..'##freRigIncludeProjectClips',
-            state.exportWindow.includeProjectFacialClips~=false)
-        if includeClipsChanged then state.exportWindow.includeProjectFacialClips=includeClips end
+            previousIncludeClips)
+        if includeClips~=previousIncludeClips then
+            state.exportWindow.includeProjectFacialClips=includeClips
+        end
         showHelpTooltip(tLang.L('fre_export_msh_include_project_clips_tooltip'))
         tImGui.BeginDisabled(not canSave)
         if tImGui.Button(tLang.L('fre_weight_assignment_save')..'##freRigActionSave',{x=300,y=0}) then

@@ -2814,9 +2814,10 @@ local function drawExportDialog()
     tImGui.Separator()
     local hasProjectClips=#(E.project.clips or {})>0
     tImGui.BeginDisabled(not hasProjectClips)
-    local clipsChanged,includeClips=tImGui.Checkbox(L('export_include_clips')..'##mreExportIncludeClips',
-        E.exportIncludeClipsDraft~=false)
-    if clipsChanged then E.exportIncludeClipsDraft=includeClips end
+    local previousIncludeClips=E.exportIncludeClipsDraft~=false
+    local includeClips=tImGui.Checkbox(L('export_include_clips')..'##mreExportIncludeClips',
+        previousIncludeClips)
+    if includeClips~=previousIncludeClips then E.exportIncludeClipsDraft=includeClips end
     tImGui.EndDisabled()
     showHelpTooltip(L('export_include_clips_help'))
     tImGui.Separator()

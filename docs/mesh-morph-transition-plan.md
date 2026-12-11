@@ -1,10 +1,10 @@
 # Mesh Morph Transition Plan
 
-Status: **Paired surface-region authoring added; asset pair and source rig selected; texture-transition runtime pending**
+Status: **Paired surface-region authoring and animated morph preview added; runtime validation, endpoint bake, and texture transition pending**
 
 This document records the requirements, technical direction, and current implementation state for
 authoring a continuous transformation between two MSH meshes with different topology. The first
-editor slice is implemented; runtime handoff and final visual quality remain open.
+editor workflow is implemented; runtime handoff and final visual quality remain open.
 
 ## 1. Goal
 
@@ -221,11 +221,11 @@ and avoid color bleeding; the runtime shader must support the texture blend on e
    supplied pair. Multiple named region pairs, mask visualization, a saved authoring sidecar, and
    manual map-point correction remain future work. The editor still supports whole MSH render
    subsets as a second filter.
-4. **Runtime round trip:** export a derived morph MSH, reload it, apply the morph while playing a
-   skeletal clip, and confirm that the carrier geometry and skeleton work together. Also bake the
-   full-weight endpoint and transferred texture to a skeletal-only MSH, reload it, and compare it
-   at weight `1`. When both meshes are loaded, test whether pose sharing preserves the animated pose
-   on the target backend.
+4. **Runtime round trip:** the editor now lists skeletal clips from the source MSH and can play or
+   stop one on the runtime morph preview while the morph weight changes. Visually confirm that the
+   carrier geometry and source skeleton work together. Then bake the full-weight endpoint and
+   transferred texture to a skeletal-only MSH, reload it, and compare it at weight `1`. When both
+   meshes are loaded, test whether pose sharing preserves the animated pose on the target backend.
 5. **Handoff and performance:** compare skeletal-only rendering with morph-plus-skeletal rendering
    on representative devices for the platforms/backends intended for the first game. No single
    restrictive device has been identified, so report results per device and path rather than
@@ -243,9 +243,10 @@ The editor is registered in the Linux, macOS, and Windows developer launchers. I
 source carrier MSH data when baking a morph target, including its existing skeletal data. It does
 not yet bake the endpoint to skeletal-only geometry, blend section-48 profiles, or inspect whether
 the destination uses the same canonical bind pose. The viewport can inspect source, destination,
-and runtime morph preview separately. The supplied pair has been inspected from its MSH data and
-through the geometric correspondence module; the paired-region UI and runtime round-trip still need
-visual verification.
+and runtime morph preview separately; the preview now has controls for playing source MSH skeletal
+clips. The supplied pair has been inspected from its MSH data and through the geometric
+correspondence module; the paired-region UI and animated runtime round-trip still need visual
+verification.
 
 Before optimizing, define which costs have budgets: CPU time, GPU time, peak memory while both
 transition and destination assets are available, asset load/handoff latency, and packaged asset

@@ -47,6 +47,8 @@ local E = {
     previewMesh = nil,
     previewTempPath = nil,
     previewTargetName = nil,
+    previewAnimationPlaying = false,
+    skeletalAnimationIndex = 1,
     status = '',
     targetName = 'morph_to_destination',
     sourceSubset = 1,
@@ -103,6 +105,7 @@ local function clearPreview()
         E.previewTempPath = nil
     end
     E.previewTargetName = nil
+    E.previewAnimationPlaying = false
     if E.view == 3 then setView(1) end
 end
 
@@ -130,6 +133,19 @@ local function subsetLabels(topology, meshDebug)
         labels[#labels + 1] = string.format(L('subset_fmt'), subset, counts[subset] or 0)
     end
     return labels
+end
+
+local function skeletalAnimationNames(meshObject)
+    local ok,count=dpCall(function() return meshObject:getTotalSkeletalAnimations() end)
+    if not ok or type(count)~='number' or count<1 then return {} end
+    local names={}
+    for index=1,count do
+        local nameOk,name=dpCall(function() return meshObject:getSkeletalAnimationName(index) end)
+        if nameOk and type(name)=='string' and name~='' then
+            names[#names+1]=name
+        end
+    end
+    return names
 end
 
 local function describeMesh(topology)
@@ -180,9 +196,15 @@ local function loadSide(side)
         debug = debugMesh,
         mesh = runtimeMesh,
         topology = topology,
-        subsets = subsetLabels(topology, debugMesh)
+        subsets = subsetLabels(topology, debugMesh),
+        skeletalAnimations = side=='source' and skeletalAnimationNames(runtimeMesh) or nil
     }
-    if side == 'source' then E.sourceSubset = 1 else E.destinationSubset = 1 end
+    if side == 'source' then
+        E.sourceSubset = 1
+        E.skeletalAnimationIndex=1
+    else
+        E.destinationSubset = 1
+    end
     E.regionEditing=false
     tRegionEditor.reset(E.regions,side)
     clearCorrespondence()
@@ -358,6 +380,7 @@ local function createPreview()
     end
     preview.alwaysRender = true
     preview.visible = false
+    dpCall(function() preview:stopSkeletalAnimation() end)
     local weightOk, weightSet = dpCall(function() return preview:setMorphWeight(name, E.morphWeight) end)
     if not weightOk or weightSet ~= true then
         releaseRuntimeMesh(preview)
@@ -368,8 +391,33 @@ local function createPreview()
     E.previewMesh = preview
     E.previewTempPath = tempPath
     E.previewTargetName = name
+    E.previewAnimationPlaying = false
     setView(3)
     E.status = L('preview_ready')
+end
+
+local function playPreviewSkeletalAnimation()
+    local clips=E.source and E.source.skeletalAnimations
+    local clip=clips and clips[E.skeletalAnimationIndex]
+    if not E.previewMesh or not clip then return false end
+    local ok,started=dpCall(function() return E.previewMesh:playSkeletalAnimation(clip) end)
+    if not ok or started~=true then
+        E.status=L('preview_animation_failed')
+        E.previewAnimationPlaying=false
+        return false
+    end
+    E.previewAnimationPlaying=true
+    return true
+end
+
+local function stopPreviewSkeletalAnimation()
+    if not E.previewMesh then return end
+    local ok,stopped=dpCall(function() return E.previewMesh:stopSkeletalAnimation() end)
+    if not ok or stopped~=true then
+        E.status=L('preview_animation_failed')
+        return
+    end
+    E.previewAnimationPlaying=false
 end
 
 local function exportCandidate()
@@ -399,8 +447,9 @@ local function exportCandidate()
 end
 
 local function drawRegionControls()
-    local changed,useRegions=tImGui.Checkbox(L('use_regions')..'##mmtpUseRegions',E.useRegions)
-    if changed then
+    local previousUseRegions=E.useRegions
+    local useRegions=tImGui.Checkbox(L('use_regions')..'##mmtpUseRegions',previousUseRegions)
+    if useRegions~=previousUseRegions then
         E.useRegions=useRegions
         E.regionEditing=false
         clearCorrespondence()
@@ -422,9 +471,9 @@ local function drawRegionControls()
     local side=E.regionSide==2 and 'destination' or 'source'
     local owner=E[side]
     local region=tRegionEditor.get(E.regions,side)
-    local editingChanged,editing=tImGui.Checkbox(L('region_editing')..'##mmtpRegionEditing',
-        E.regionEditing)
-    if editingChanged then
+    local previousEditing=E.regionEditing
+    local editing=tImGui.Checkbox(L('region_editing')..'##mmtpRegionEditing',previousEditing)
+    if editing~=previousEditing then
         E.regionEditing=editing
         if editing then setView(E.regionSide) end
     end
@@ -487,6 +536,30 @@ local function drawRegionControls()
     tImGui.EndDisabled()
 end
 
+local function drawPreviewAnimationControls()
+    if not E.previewMesh then return end
+    tImGui.Separator()
+    tImGui.Text(L('skeletal_animation'))
+    local clips=E.source and E.source.skeletalAnimations or {}
+    if #clips==0 then
+        tImGui.TextWrapped(L('skeletal_animation_none'))
+        return
+    end
+    local changed,index=tImGui.Combo(L('skeletal_animation_clip')..'##mmtpSkeletalAnimation',
+        E.skeletalAnimationIndex,clips)
+    if changed then
+        E.skeletalAnimationIndex=index
+        if E.previewAnimationPlaying then playPreviewSkeletalAnimation() end
+    end
+    if E.previewAnimationPlaying then
+        if tImGui.Button(L('stop_skeletal_animation')..'##mmtpStopSkeletalAnimation') then
+            stopPreviewSkeletalAnimation()
+        end
+    elseif tImGui.Button(L('play_skeletal_animation')..'##mmtpPlaySkeletalAnimation') then
+        playPreviewSkeletalAnimation()
+    end
+end
+
 local function drawPanel()
     tUtil.setInitialWindowPositionLeft('MeshMorphTransition', 0, 25, 410)
     local opened = tImGui.Begin(L('title') .. '##mmtpMain')
@@ -518,9 +591,10 @@ local function drawPanel()
                 clearCorrespondence()
             end
             drawRegionControls()
-            local distanceChanged, limited = tImGui.Checkbox(L('limit_distance') .. '##mmtpLimitDistance',
-                E.limitDistance)
-            if distanceChanged then
+            local previousLimitDistance=E.limitDistance
+            local limited=tImGui.Checkbox(L('limit_distance')..'##mmtpLimitDistance',
+                previousLimitDistance)
+            if limited~=previousLimitDistance then
                 E.limitDistance = limited
                 clearCorrespondence()
             end
@@ -578,6 +652,7 @@ local function drawPanel()
                 end
             end
         end
+        drawPreviewAnimationControls()
 
         local viewChanged, view = tImGui.Combo(L('view') .. '##mmtpView', E.view,
             {L('view_source'), L('view_destination'), L('view_preview')})
