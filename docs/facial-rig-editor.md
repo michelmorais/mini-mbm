@@ -323,9 +323,9 @@ mapping; geometric vertex normals remain available for facial normal deltas. Mes
 runtime mesh instance can read the exported targets. A new project opened on an MSH that already
 has targets does not remove them.
 
-The format and runtime contracts are in [Mesh V11 format](mesh-v11-format.md#facial-sections-45-46-version-1),
-[Real-Time Skeletal Animation and Editor](realtime-skeletal-animation.md#facial-composition-on-the-same-mesh),
-and the [Lua API](lua-api.md#facial-targets-and-clips-mesh).
+The format and runtime contracts are in [Mesh V11 morph sections](mesh-v11-format.md#morph-sections-45-46-version-1),
+[Real-Time Skeletal Animation and Editor](realtime-skeletal-animation.md#morph-composition-on-the-same-mesh),
+and the [Lua API](lua-api.md#morph-targets-and-clips-mesh).
 
 ## Future notes
 

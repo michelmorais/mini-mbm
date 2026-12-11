@@ -55,11 +55,11 @@ namespace mbm
         IDirect3DTexture9 *facialMorphTexture;
         IDirect3DVertexBuffer9 *facialMorphVertexIdBufferIB;
         std::vector<IDirect3DVertexBuffer9 *> facialMorphVertexIdBufferVB;
-        uint32_t facialMorphTextureWidth;
-        uint32_t facialMorphTextureHeight;
-        uint32_t facialMorphRowsPerTarget;
-        uint32_t facialMorphTargetCount;
-        bool facialMorphHasNormals;
+        uint32_t morphTextureWidth;
+        uint32_t morphTextureHeight;
+        uint32_t morphRowsPerTarget;
+        uint32_t morphTargetCount;
+        bool morphHasNormals;
         void releaseFacialMorph() noexcept;
         void release();
     };

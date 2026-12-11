@@ -757,7 +757,7 @@ local function exportMorphTargets()
         return false
     end
     dpCall(function() return copy:removeNormalMap() end)
-    local dataOk,exportData=dpCall(function() return copy:getFacialExportData() end)
+    local dataOk,exportData=dpCall(function() return copy:getMorphExportData() end)
     if not dataOk or type(exportData)~='table' then
         cleanup()
         setStatus(L('export_msh_source_failed'),true)
@@ -817,12 +817,12 @@ local function exportMorphTargets()
         local callOk,result
         if entry then
             callOk,result=dpCall(function()
-                return copy:updateFacialTarget(entry.index,target.name,'Manual',0,positions,
+                return copy:updateMorphTarget(entry.index,target.name,'Manual',0,positions,
                     normalDeltas)
             end)
         else
             callOk,result=dpCall(function()
-                return copy:addFacialTarget(target.name,'Manual',0,positions,normalDeltas)
+                return copy:addMorphTarget(target.name,'Manual',0,positions,normalDeltas)
             end)
         end
         local targetSaved=result==true or type(result)=='number'
@@ -837,7 +837,7 @@ local function exportMorphTargets()
     end
     local exportedClipCount=0
     if #projectClips>0 then
-        local finalDataOk,finalData=dpCall(function() return copy:getFacialExportData() end)
+        local finalDataOk,finalData=dpCall(function() return copy:getMorphExportData() end)
         if not finalDataOk or type(finalData)~='table' then
             cleanup()
             setStatus(L('export_msh_clip_data_failed'),true)
@@ -859,10 +859,10 @@ local function exportMorphTargets()
             projectTargetsById[target.id]=target
         end
         local function findEmbeddedClipIndex(clipName)
-            local totalOk,total=dpCall(function() return copy:getTotalFacialClips() end)
+            local totalOk,total=dpCall(function() return copy:getTotalMorphClips() end)
             if not totalOk then return nil,false end
             for index=1,tonumber(total) or 0 do
-                local nameOk,name=dpCall(function() return copy:getFacialClipName(index) end)
+                local nameOk,name=dpCall(function() return copy:getMorphClipName(index) end)
                 if not nameOk then return nil,false end
                 if name==clipName then return index,true end
             end
@@ -876,7 +876,7 @@ local function exportMorphTargets()
                 return false
             end
             if oldIndex then
-                local removeOk,removed=dpCall(function() return copy:removeFacialClip(oldIndex) end)
+                local removeOk,removed=dpCall(function() return copy:removeMorphClip(oldIndex) end)
                 if not removeOk or removed~=true then
                     cleanup()
                     setStatus(string.format(L('export_msh_clip_failed'),clip.name or ''),true)
@@ -900,7 +900,7 @@ local function exportMorphTargets()
                 keys[#keys+1]={time=key.time,weights=weights}
             end
             local addOk,clipIndex=dpCall(function()
-                return copy:addFacialClip(clip.name,clip.duration,clip.loop==true,
+                return copy:addMorphClip(clip.name,clip.duration,clip.loop==true,
                     clip.interpolation==0 and 0 or 1,keys)
             end)
             if not addOk or type(clipIndex)~='number' then

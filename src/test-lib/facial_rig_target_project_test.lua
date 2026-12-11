@@ -34,16 +34,16 @@ local function target(id,name,positions)
 end
 local function mockMesh(targets,vertexCount)
     local mesh={targets=targets,vertexCount=vertexCount,nextId=20}
-    function mesh:getFacialExportData()
+    function mesh:getMorphExportData()
         return {targets=self.targets,vertexCount=#self.targets>0 and self.vertexCount or 0,
             hasNormals=false}
     end
-    function mesh:removeFacialTarget(index)
+    function mesh:removeMorphTarget(index)
         if self.hasClips and #self.targets<=1 then return false end
         table.remove(self.targets,index)
         return true
     end
-    function mesh:updateFacialTarget(index,name,convention,defaultWeight,positions,normals)
+    function mesh:updateMorphTarget(index,name,convention,defaultWeight,positions,normals)
         for other,entry in ipairs(self.targets) do
             if other~=index and entry.name==name then return false end
         end
@@ -55,7 +55,7 @@ local function mockMesh(targets,vertexCount)
         entry.normalDeltas=normals or {}
         return true
     end
-    function mesh:addFacialTarget(name,convention,defaultWeight,positions,normals)
+    function mesh:addMorphTarget(name,convention,defaultWeight,positions,normals)
         for _,entry in ipairs(self.targets) do
             if entry.name==name then return nil end
         end
@@ -65,7 +65,7 @@ local function mockMesh(targets,vertexCount)
             defaultWeight=defaultWeight,positionDeltas=positions,normalDeltas=normals or {}}
         return #self.targets
     end
-    function mesh:getFacialTargetInfo(index) return self.targets[index] end
+    function mesh:getMorphTargetInfo(index) return self.targets[index] end
     return mesh
 end
 
@@ -210,7 +210,7 @@ assert(Targets.brushStamp(combined,deformed,deformed[1],vec(0,0,1),0.2,1,
     vec(0,0,0.05),false,nil,{1,2})>0)
 assert(combined.positionDeltas[1].z>paintedAfterRotation)
 local combinedMesh=mockMesh({target('0000000000000001','combined',Targets.zeroDeltas(3))},3)
-assert(combinedMesh:updateFacialTarget(1,'combined','Manual',0,combined.positionDeltas))
+assert(combinedMesh:updateMorphTarget(1,'combined','Manual',0,combined.positionDeltas))
 local reloaded=Targets.catalogFromDebug(combinedMesh)
 assert(math.abs(reloaded[1].positionDeltas[1].z-combined.positionDeltas[1].z)<1e-6)
 

@@ -26,11 +26,11 @@ namespace mbm::facial
             buffer->sizeOfArrayVertex != asset.vertexCount)
             return false;
         if (backend->facialMorphTexture &&
-            backend->facialMorphTextureWidth == layout.textureWidth &&
-            backend->facialMorphTextureHeight == layout.textureHeight &&
-            backend->facialMorphRowsPerTarget == layout.rowsPerTarget &&
-            backend->facialMorphTargetCount == layout.targetCount &&
-            backend->facialMorphHasNormals == layout.hasNormals &&
+            backend->morphTextureWidth == layout.textureWidth &&
+            backend->morphTextureHeight == layout.textureHeight &&
+            backend->morphRowsPerTarget == layout.rowsPerTarget &&
+            backend->morphTargetCount == layout.targetCount &&
+            backend->morphHasNormals == layout.hasNormals &&
             (buffer->isIndexBuffer() ? backend->facialMorphVertexIdBufferIB != nullptr :
                                        backend->facialMorphVertexIdBufferVB.size() == buffer->totalSubset))
             return true;
@@ -138,11 +138,11 @@ namespace mbm::facial
         backend->facialMorphTexture = newTexture;
         backend->facialMorphVertexIdBufferIB = newIndexedIds;
         backend->facialMorphVertexIdBufferVB.swap(newSubsetIds);
-        backend->facialMorphTextureWidth = layout.textureWidth;
-        backend->facialMorphTextureHeight = layout.textureHeight;
-        backend->facialMorphRowsPerTarget = layout.rowsPerTarget;
-        backend->facialMorphTargetCount = layout.targetCount;
-        backend->facialMorphHasNormals = layout.hasNormals;
+        backend->morphTextureWidth = layout.textureWidth;
+        backend->morphTextureHeight = layout.textureHeight;
+        backend->morphRowsPerTarget = layout.rowsPerTarget;
+        backend->morphTargetCount = layout.targetCount;
+        backend->morphHasNormals = layout.hasNormals;
         return true;
     }
 }

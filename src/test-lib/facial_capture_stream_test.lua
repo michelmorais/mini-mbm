@@ -32,11 +32,11 @@ assert(not pcall(Stream.decodePacket, '{"timestamp":0,"weights":{"jawOpen":1},"e
 assert(not pcall(Stream.decodePacket, '{"timestamp":0,"weights":{"jawOpen":1,"jawOpen":0}}'))
 
 local mesh = {weights = {}, calls = 0, resets = 0}
-function mesh:setFacialWeight(name, value)
+function mesh:setMorphWeight(name, value)
     self.weights[name], self.calls = value, self.calls + 1
     return true
 end
-function mesh:resetFacialWeights()
+function mesh:resetMorphWeights()
     self.weights, self.resets = {}, self.resets + 1
     return true
 end

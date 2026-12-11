@@ -65,7 +65,7 @@ def payload() -> dict:
             "vertices": vertices,
             "subsets": [{"name": "Face", "texture": "", "indices": [1, 2, 3]}],
         },
-        "facial": {
+        "morph": {
             "meshId": "101",
             "geometrySignature": "202",
             "vertexCount": len(vertices),

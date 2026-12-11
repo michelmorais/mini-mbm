@@ -42,7 +42,7 @@ namespace mbm::facial
         std::vector<uint8_t> manualOverrides;
         std::vector<VEC3> morphPositions, morphNormals, positions, normals;
         std::vector<int> vertexStarts, vertexCounts;
-        std::string status = "no-facial-data";
+        std::string status = "no-morph-data";
         uint32_t targetCount = 0, clipCount = 0;
         uint32_t clipIndex = UINT32_MAX;
         float clipTime = 0.0f, clipSpeed = 1.0f;

@@ -91,8 +91,8 @@ enum SECTION_TYPE : uint16_t
     SECTION_SKELETAL_WEIGHTS   = 42,
     SECTION_SKELETAL_ANIMATION = 43,
     SECTION_AUTOPLAY_ANIMATION = 44,
-    SECTION_FACIAL_TARGETS     = 45, // dense frame-0 morph targets
-    SECTION_FACIAL_CLIPS       = 46, // sampled target weights
+    SECTION_MORPH_TARGETS     = 45, // dense frame-0 morph targets
+    SECTION_MORPH_CLIPS       = 46, // sampled target weights
     SECTION_SKELETAL_SOCKETS   = 47, // optional named skeletal attachment points
     SECTION_SKELETAL_WEIGHT_PROFILES = 48, // optional alternate per-instance weight profiles
     SECTION_RENDER_BOUNDS      = 49, // precomputed local-space render bounds
@@ -835,18 +835,18 @@ articulated, or skeletal clip. `SPRITE` starts frame and articulated selections.
 remains per instance. The editor stores the selected animation kind and name here without changing
 the existing animation payloads. An unset selection is represented by omitting the section.
 
-### Facial sections 45-46, version 1
+### Morph sections 45-46, version 1
 
-Facial data is optional and is associated with the frame-0 vertex order. It may coexist with the
+Morph data is optional and is associated with the frame-0 vertex order. It may coexist with the
 optional rigid/articulated sections 12-13; those sections remain storage-compatible even though
-the current runtime render dispatch does not compose rigid subset transforms with facial morphing.
+the current runtime render dispatch does not compose rigid subset transforms with morphing.
 At most one target section and one clip section may occur. The two sections carry the same nonzero `meshId`, and the target
 section's `geometrySignature` must match the loaded frame-0 positions, normals, and indices. The
 signature is a 64-bit FNV-1a hash over the vertex/index counts, normal-presence flag, little-endian
 float bit patterns (signed zero canonicalized), and 16-bit index values. It detects changes to the
-bind topology and vertex order before facial data is exposed to a mesh instance.
+bind topology and vertex order before morph data is exposed to a mesh instance.
 
-`SECTION_FACIAL_TARGETS = 45` stores dense deltas:
+`SECTION_MORPH_TARGETS = 45` stores dense deltas:
 
 ```text
 uint64 meshId
@@ -863,10 +863,10 @@ repeat targetCount times:
     float32 normalDelta[vertexCount][3] // present when flags bit 0 is set
 ```
 
-`SECTION_FACIAL_CLIPS = 46` stores sampled weights and references the target section:
+`SECTION_MORPH_CLIPS = 46` stores sampled weights and references the target section:
 
 ```text
-uint64 meshId                   // must match SECTION_FACIAL_TARGETS
+uint64 meshId                   // must match SECTION_MORPH_TARGETS
 uint32 clipCount                // 1..256
 repeat clipCount times:
     uint64 clipId               // nonzero and unique within this mesh
@@ -885,10 +885,10 @@ payloads are validated as UTF-8. Section payloads are capped at 64 MiB, target c
 vertex count at 1,000,000, clip count at 256, and total sampled weights at 1,000,000. Unsupported
 versions, duplicate/orphan sections, invalid identities, non-finite values, topology mismatches,
 and truncated payloads are fatal load errors. The presence of articulated sections is not itself a
-facial-load error. Facial edits that would reorder, resize, or otherwise
+morph-load error. Morph edits that would reorder, resize, or otherwise
 change frame-0 geometry are rejected until a remapping implementation exists; ordinary load/save
 preserves the sections byte-for-byte semantically.
-Adding a facial target to a MeshDebug candidate appends a zero weight to every existing facial
+Adding a morph target to a MeshDebug candidate appends a zero weight to every existing morph
 clip key, keeping each key's weight count aligned with the expanded target catalog. Removing a
 target removes its weight from every clip key.
 
@@ -904,11 +904,11 @@ remain owned by the shared cached mesh asset.
 
 Loaders require explicit support for each section type and version; unsupported
 sections are rejected rather than silently ignored. This applies to articulated sections 12-13,
-canonical skeletal sections 41–43, and autoplay section 44. Facial sections 45-46 may be loaded
+canonical skeletal sections 41–43, and autoplay section 44. Morph sections 45-46 may be loaded
 alongside articulated sections and are retained on save. When a runtime `MESH` contains both
-payload families, an effective facial pose takes precedence; if facial state is neutral and no
+payload families, an effective morph pose takes precedence; if morph state is neutral and no
 canonical skeletal animation is active, an active rigid-articulated clip may render. Mixed
-facial/rigid-articulated deformation in one draw remains unsupported.
+morph/rigid-articulated deformation in one draw remains unsupported.
 
 There is deliberately no legacy skeletal writer mode. Readers, writers, structs, enum members,
 storage, and public Mesh Debug APIs for retired numeric types 11 and 40 have been removed. A file

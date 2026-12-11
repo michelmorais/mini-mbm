@@ -30,7 +30,7 @@ namespace mbm::skeletal
     {
         if (!targetCount || !textureWidth || !textureHeight || !rowsPerTarget)
             return;
-        source += " attribute float aFacialVertexId; uniform sampler2D facialMorphTexture; uniform float facialMorphWeights[";
+        source += " attribute float aFacialVertexId; uniform sampler2D facialMorphTexture; uniform float morphWeights[";
         source += std::to_string(targetCount);
         source += "]; vec4 sampleFacialDelta(float vertexId,float target,float normalOffset) { float block=floor(vertexId/";
         source += std::to_string(textureWidth);
@@ -47,7 +47,7 @@ namespace mbm::skeletal
             source += ",inout vec3 facialNormal";
         source += ") { for (int facialTarget=0; facialTarget<";
         source += std::to_string(targetCount);
-        source += "; ++facialTarget) { float facialWeight=facialMorphWeights[facialTarget]; if (abs(facialWeight)>0.000001) { facialPosition += sampleFacialDelta(aFacialVertexId,float(facialTarget),0.0)*facialWeight;";
+        source += "; ++facialTarget) { float facialWeight=morphWeights[facialTarget]; if (abs(facialWeight)>0.000001) { facialPosition += sampleFacialDelta(aFacialVertexId,float(facialTarget),0.0)*facialWeight;";
         if (includeNormals)
         {
             source += " facialNormal += sampleFacialDelta(aFacialVertexId,float(facialTarget),";

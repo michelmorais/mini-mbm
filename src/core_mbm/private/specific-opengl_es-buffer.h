@@ -62,11 +62,11 @@ namespace mbm
         uint32_t vboFacialVertexIdIB;
         uint32_t *vboFacialVertexIdVB;
         uint32_t facialMorphSubsetCount;
-        uint32_t facialMorphTextureWidth;
-        uint32_t facialMorphTextureHeight;
-        uint32_t facialMorphRowsPerTarget;
-        uint32_t facialMorphTargetCount;
-        bool facialMorphHasNormals;
+        uint32_t morphTextureWidth;
+        uint32_t morphTextureHeight;
+        uint32_t morphRowsPerTarget;
+        uint32_t morphTargetCount;
+        bool morphHasNormals;
         void releaseFacialMorph();
 #if USE_NORMAL_MAPPING_3D
         std::vector<NORMAL_MAP_GPU_SUBSET> normalMapSubsets;

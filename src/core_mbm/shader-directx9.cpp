@@ -463,11 +463,11 @@ namespace mbm
         pIndexBuffer(nullptr),
         facialMorphTexture(nullptr),
         facialMorphVertexIdBufferIB(nullptr),
-        facialMorphTextureWidth(0),
-        facialMorphTextureHeight(0),
-        facialMorphRowsPerTarget(0),
-        facialMorphTargetCount(0),
-        facialMorphHasNormals(false)
+        morphTextureWidth(0),
+        morphTextureHeight(0),
+        morphRowsPerTarget(0),
+        morphTargetCount(0),
+        morphHasNormals(false)
     {
 
     }
@@ -486,11 +486,11 @@ namespace mbm
         facialMorphVertexIdBufferVB.clear();
         facialMorphTexture = nullptr;
         facialMorphVertexIdBufferIB = nullptr;
-        facialMorphTextureWidth = 0;
-        facialMorphTextureHeight = 0;
-        facialMorphRowsPerTarget = 0;
-        facialMorphTargetCount = 0;
-        facialMorphHasNormals = false;
+        morphTextureWidth = 0;
+        morphTextureHeight = 0;
+        morphRowsPerTarget = 0;
+        morphTargetCount = 0;
+        morphHasNormals = false;
     }
 
 #if USE_NORMAL_MAPPING_3D
@@ -1113,8 +1113,8 @@ namespace mbm
         mvpMatrixHandle(nullptr),
         mvMatrixHandle(nullptr),
         bonePaletteHandle(nullptr),
-        facialMorphWeightsHandle(nullptr),
-        facialMorphTargetCount(0),
+        morphWeightsHandle(nullptr),
+        morphTargetCount(0),
         facialMorphActive(false),
         skeletalPaletteSize(0),
         skeletalMethod(SKELETAL_SHADER_METHOD::NONE),
@@ -1162,8 +1162,8 @@ namespace mbm
         mvpMatrixHandle = nullptr;
         mvMatrixHandle  = nullptr;
         bonePaletteHandle = nullptr;
-        facialMorphWeightsHandle = nullptr;
-        facialMorphTargetCount = 0;
+        morphWeightsHandle = nullptr;
+        morphTargetCount = 0;
         facialMorphActive = false;
         skeletalPaletteSize = 0;
         skeletalMethod = SKELETAL_SHADER_METHOD::NONE;
@@ -1252,9 +1252,9 @@ namespace mbm
     bool SHADER::compileBackend(mbm::BASE_SHADER *ptrPshader, mbm::BASE_SHADER *ptrVshader,
                                mbm::FVF_PROVIDE_BY_ENGINE fvf, const uint32_t skeletalPaletteSize,
                                const SKELETAL_SHADER_METHOD skeletalMethod,
-                               const uint32_t facialMorphTargetCount, const uint32_t facialMorphTextureWidth,
-                               const uint32_t facialMorphTextureHeight, const uint32_t facialMorphRowsPerTarget,
-                               const bool facialMorphHasNormals)
+                               const uint32_t morphTargetCount, const uint32_t morphTextureWidth,
+                               const uint32_t morphTextureHeight, const uint32_t morphRowsPerTarget,
+                               const bool morphHasNormals)
     {
         if (fvf == FVF_PROVIDE_BY_ENGINE::FVF_NONE)
             return false;
@@ -1267,9 +1267,9 @@ namespace mbm
         }
         const bool hasNormal = (fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR || fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR_UV);
         const bool hasUV = (fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_UV || fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR_UV);
-        const bool usesFacialMorph = facialMorphTargetCount > 0 && facialMorphTextureWidth > 0 &&
-            facialMorphTextureHeight > 0 && facialMorphRowsPerTarget > 0;
-        const bool usesFacialMorphNormals = usesFacialMorph && facialMorphHasNormals && hasNormal;
+        const bool usesFacialMorph = morphTargetCount > 0 && morphTextureWidth > 0 &&
+            morphTextureHeight > 0 && morphRowsPerTarget > 0;
+        const bool usesFacialMorphNormals = usesFacialMorph && morphHasNormals && hasNormal;
         if (usesFacialMorph && ptrVshader != nullptr)
         {
             ERROR_AT(__LINE__, __FILE__, "canonical DirectX9 facial morph does not support a custom vertex shader");
@@ -1564,14 +1564,14 @@ namespace mbm
         if (skeletalPaletteSize > 0)
             skeletal::appendDirectX9SkeletalFunctions(defaultCodeVs, skeletalPaletteSize, skeletalMethod);
         if (usesFacialMorph)
-            skeletal::appendDirectXFacialMorphFunctions(defaultCodeVs, facialMorphTargetCount,
-                                                         facialMorphTextureWidth, facialMorphTextureHeight,
-                                                         facialMorphRowsPerTarget, usesFacialMorphNormals);
+            skeletal::appendDirectXFacialMorphFunctions(defaultCodeVs, morphTargetCount,
+                                                         morphTextureWidth, morphTextureHeight,
+                                                         morphRowsPerTarget, usesFacialMorphNormals);
         defaultCodeVs +=
             "struct VS_INPUT { float4 position : POSITION;";
         if (hasNormal) defaultCodeVs += " float3 normal : NORMAL;";
         if (hasUV) defaultCodeVs += " float2 texCoord : TEXCOORD0;";
-        if (usesFacialMorph) defaultCodeVs += " float facialVertexId : TEXCOORD1;";
+        if (usesFacialMorph) defaultCodeVs += " float morphVertexId : TEXCOORD1;";
         if (usesNormalMapping) defaultCodeVs += " float4 tangent : TANGENT0;";
         if (skeletalPaletteSize > 0)
             defaultCodeVs += " float4 boneIndices : BLENDINDICES0; float4 boneWeights : BLENDWEIGHT0;";
@@ -1593,7 +1593,7 @@ namespace mbm
             defaultCodeVs += "applyFacialMorph(facialPosition";
             if (usesFacialMorphNormals)
                 defaultCodeVs += ",facialNormal";
-            defaultCodeVs += ",input.facialVertexId);";
+            defaultCodeVs += ",input.morphVertexId);";
         }
         if (skeletalPaletteSize > 0)
             skeletal::appendDirectX9SkeletalDeformation(defaultCodeVs, skeletalMethod,
@@ -1754,8 +1754,8 @@ namespace mbm
             d3dPsVs->mvpMatrixHandle = d3dPsVs->constantTableVS->GetConstantByName(nullptr, "mvpMatrix");
             d3dPsVs->mvMatrixHandle  = d3dPsVs->constantTableVS->GetConstantByName(nullptr, "mvMatrix");
             d3dPsVs->bonePaletteHandle = d3dPsVs->constantTableVS->GetConstantByName(nullptr, "bonePalette");
-            d3dPsVs->facialMorphWeightsHandle = d3dPsVs->constantTableVS->GetConstantByName(
-                nullptr, "facialMorphWeights");
+            d3dPsVs->morphWeightsHandle = d3dPsVs->constantTableVS->GetConstantByName(
+                nullptr, "morphWeights");
 
             //D3DXCONSTANT_DESC desc;
             //UINT count = 1;
@@ -1773,8 +1773,8 @@ namespace mbm
             //}
         }
 
-        d3dPsVs->facialMorphTargetCount = usesFacialMorph ? facialMorphTargetCount : 0u;
-        d3dPsVs->facialMorphActive = usesFacialMorph && d3dPsVs->facialMorphWeightsHandle != nullptr;
+        d3dPsVs->morphTargetCount = usesFacialMorph ? morphTargetCount : 0u;
+        d3dPsVs->facialMorphActive = usesFacialMorph && d3dPsVs->morphWeightsHandle != nullptr;
 
         if (!usesFacialMorph && this->usesPureDefaultShaderPair())
         {
@@ -1867,7 +1867,7 @@ namespace mbm
     bool SHADER::renderBackend(const BUFFER_GL *pBufferId, const RENDERIZABLE *renderizableOwner,
                         const int32_t subsetIndex, const float *skeletalPaletteRows,
                         const uint32_t skeletalPaletteFloatCount,
-                        const float *facialMorphWeights, const uint32_t facialMorphWeightCount) const
+                        const float *morphWeights, const uint32_t morphWeightCount) const
     {
         const ScopedRenderizableContextD3D scopedRenderizableContext(renderizableOwner);
         BUFFER_SPECIFIC *backendBuffer = pBufferId ? pBufferId->getBackendBuffer() : nullptr;
@@ -1890,8 +1890,8 @@ namespace mbm
         void *backendShaderSpecific = getBackendShaderSpecific();
         D3D_PS_VS* d3dPsVs = static_cast<D3D_PS_VS*>(backendShaderSpecific);
         const bool facialMorph = d3dPsVs->facialMorphActive;
-        if (facialMorph && (!backendBuffer->facialMorphTexture || !facialMorphWeights ||
-                            facialMorphWeightCount != d3dPsVs->facialMorphTargetCount))
+        if (facialMorph && (!backendBuffer->facialMorphTexture || !morphWeights ||
+                            morphWeightCount != d3dPsVs->morphTargetCount))
             return false;
 #if USE_NORMAL_MAPPING_3D
         bool usingNormalMapBuffers = false;
@@ -1938,10 +1938,10 @@ namespace mbm
                         palette, d3dPsVs->skeletalPaletteSize * floatsPerBone)))
                     return false;
             }
-            if (facialMorph && (!d3dPsVs->facialMorphWeightsHandle ||
+            if (facialMorph && (!d3dPsVs->morphWeightsHandle ||
                                 FAILED(d3dPsVs->constantTableVS->SetFloatArray(pd3dDevice,
-                                    d3dPsVs->facialMorphWeightsHandle, facialMorphWeights,
-                                    facialMorphWeightCount))))
+                                    d3dPsVs->morphWeightsHandle, morphWeights,
+                                    morphWeightCount))))
                 return false;
         }
         else

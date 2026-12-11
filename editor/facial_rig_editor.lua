@@ -45,7 +45,7 @@ tFacialPolygonEditor = require "facial_rig_polygon_editor"
 tFacialActionTemplates = require "facial_rig_action_templates"
 tSurfaceControlEditor = require "facial_surface_control_editor"
 tSurfacePointGizmo = require "facial_surface_point_gizmo"
-tFacialPlayback = require "facial_mesh_playback"
+tMorphPlayback = require "morph_mesh_playback"
 tFacialCapture = require "facial_capture_editor"
 tBlender = require "blender_cli_wrapper"
 tMeshImporter = require "blender_mesh_importer"
@@ -131,7 +131,7 @@ local state = {
         pendingOutputEdits={},outputEdits={},previewDirty=true,previewWeights={},
         previewTargetRows={},previewReport=nil},
     clipEditor={selectedClip=1,keySelected=1,time=0,playing=false,nameDraft='',renameDraft='',dirty=true,sourceInitialized=false,timelineVisible=true},
-    preview={selectedPose=1,facialPlayback=nil,skeletalDirty=true,skeletalAnimations={},selectedSkeletal=1,
+    preview={selectedPose=1,morphPlayback=nil,skeletalDirty=true,skeletalAnimations={},selectedSkeletal=1,
         authoredClipSelected=1,authoredClipTime=0,authoredClipPlaying=false,authoredClipInitialized=false},
     blenderBridgePath=nil, blenderSourcePath=nil, blenderGeneratedBlendPath=nil,
     automatedTargetJob={status='idle',jsonPath=nil,sourceBlendPath=nil,blendPath=nil,mshPath=nil,
@@ -856,7 +856,7 @@ releaseMirrorPreview=function()
         for index=1,#authoring.targets do
             local weight=authoring.mode~=4 and index==authoring.selectedTarget and
                 (authoring.previewWeight or 1) or 0
-            dpCall(function() return state.mesh:setFacialWeight(index,weight) end)
+            dpCall(function() return state.mesh:setMorphWeight(index,weight) end)
         end
     end
     state.targetOverlay.dirty=true
@@ -1354,10 +1354,10 @@ local function materializeProjectFacialClips()
         return false
     end
     local function findEmbeddedClipIndex(clipName)
-        local ok,total=dpCall(function() return state.meshDebug:getTotalFacialClips() end)
+        local ok,total=dpCall(function() return state.meshDebug:getTotalMorphClips() end)
         if not ok then return nil,false end
         for index=1,tonumber(total) or 0 do
-            local nameOk,name=dpCall(function() return state.meshDebug:getFacialClipName(index) end)
+            local nameOk,name=dpCall(function() return state.meshDebug:getMorphClipName(index) end)
             if not nameOk then return nil,false end
             if name==clipName then return index,true end
         end
@@ -1377,7 +1377,7 @@ local function materializeProjectFacialClips()
             return false
         end
         if oldIndex then
-            local removed,removedOk=dpCall(function() return state.meshDebug:removeFacialClip(oldIndex) end)
+            local removed,removedOk=dpCall(function() return state.meshDebug:removeMorphClip(oldIndex) end)
             if not removed or removedOk==false then
                 setStatus(string.format(tLang.L('fre_export_clips_failed_fmt'),clip.name or ''),true)
                 return false
@@ -1392,7 +1392,7 @@ local function materializeProjectFacialClips()
             keys[#keys+1]={time=key.time,weights=weights}
         end
         local added,clipIndex=dpCall(function()
-            return state.meshDebug:addFacialClip(clip.name,clip.duration,clip.loop==true,
+            return state.meshDebug:addMorphClip(clip.name,clip.duration,clip.loop==true,
                 clip.interpolation==0 and 0 or 1,keys)
         end)
         if not added or not clipIndex then
@@ -1416,7 +1416,7 @@ local function canExportRuntimeMsh()
     if state.exportWindow.includeProjectFacialClips==false or #(state.project.clips or {})==0 then
         return false
     end
-    local ok,targetCount=dpCall(function() return state.meshDebug:getTotalFacialTargets() end)
+    local ok,targetCount=dpCall(function() return state.meshDebug:getTotalMorphTargets() end)
     return ok and (tonumber(targetCount) or 0)>0
 end
 
@@ -1915,10 +1915,10 @@ local function updateTargetPreviewWeights()
     for index=1,#authoring.targets do
         local weight=authoring.mode~=4 and not (mirror and mirror.mesh) and index==authoring.selectedTarget and
             (authoring.previewWeight or 1) or 0
-        dpCall(function() return state.mesh:setFacialWeight(index,weight) end)
+        dpCall(function() return state.mesh:setMorphWeight(index,weight) end)
     end
     if mirror and mirror.mesh and mirror.targetIndex then
-        dpCall(function() return state.mesh:setFacialWeight(mirror.targetIndex,authoring.previewWeight or 1) end)
+        dpCall(function() return state.mesh:setMorphWeight(mirror.targetIndex,authoring.previewWeight or 1) end)
     end
     authoring.previewTarget=authoring.selectedTarget
     setTargetOverlayVisible(true)
@@ -2028,7 +2028,7 @@ local function buildMirrorPreview(plan,selected)
     while taken[name] do name=name..'_' end
     local result=plan.result
     local addOk,index=dpCall(function()
-        return copy:addFacialTarget(name,selected.convention,selected.defaultWeight,
+        return copy:addMorphTarget(name,selected.convention,selected.defaultWeight,
             result.positions,#result.normals>0 and result.normals or nil)
     end)
     local outputOk,output=false,false
@@ -2152,7 +2152,7 @@ local function showTargets()
             else
                 local positions=tFacialTargets.zeroDeltas(authoring.vertexCount)
                 local callOk,newIndex=dpCall(function()
-                    return state.meshDebug:addFacialTarget(targetName,authoring.newConventionDraft or '',
+                    return state.meshDebug:addMorphTarget(targetName,authoring.newConventionDraft or '',
                         authoring.newDefaultWeight or 0,positions)
                 end)
                 if callOk and newIndex then
@@ -2280,7 +2280,7 @@ local function showTargets()
                 data.convention=authoring.conventionDraft or ''
                 data.defaultWeight=authoring.defaultWeight or 0
                 local callOk,updated=dpCall(function()
-                    return state.meshDebug:updateFacialTarget(authoring.selectedTarget,targetName,
+                    return state.meshDebug:updateMorphTarget(authoring.selectedTarget,targetName,
                         authoring.conventionDraft or '',authoring.defaultWeight or 0,
                         data.positionDeltas,#data.normalDeltas>0 and data.normalDeltas or nil)
                 end)
@@ -2488,7 +2488,7 @@ local function showTargets()
                     setStatus(tLang.L('fre_target_edit_no_vertices'),true)
                 else
                     local callOk,updated=dpCall(function()
-                        return state.meshDebug:updateFacialTarget(authoring.selectedTarget,edited.name,
+                        return state.meshDebug:updateMorphTarget(authoring.selectedTarget,edited.name,
                             edited.convention,edited.defaultWeight,edited.positionDeltas,
                             #edited.normalDeltas>0 and edited.normalDeltas or nil)
                     end)
@@ -2515,7 +2515,7 @@ local function showTargets()
         local callOk,restored=false,false
         if target and record then
             callOk,restored=dpCall(function()
-                return state.meshDebug:updateFacialTarget(record.index,record.before.name,record.before.convention,
+                return state.meshDebug:updateMorphTarget(record.index,record.before.name,record.before.convention,
                     record.before.defaultWeight,record.before.positionDeltas,
                     #record.before.normalDeltas>0 and record.before.normalDeltas or nil)
             end)
@@ -2542,7 +2542,7 @@ local function showTargets()
         local callOk,restored=false,false
         if target and record then
             callOk,restored=dpCall(function()
-                return state.meshDebug:updateFacialTarget(record.index,record.after.name,record.after.convention,
+                return state.meshDebug:updateMorphTarget(record.index,record.after.name,record.after.convention,
                     record.after.defaultWeight,record.after.positionDeltas,
                     #record.after.normalDeltas>0 and record.after.normalDeltas or nil)
             end)
@@ -2572,7 +2572,7 @@ local function showTargets()
             local targetName=(authoring.nameDraft or ''):match('^%s*(.-)%s*$') .. '_copy'
             if data then
                 local callOk,newIndex=dpCall(function()
-                    return state.meshDebug:addFacialTarget(targetName,data.convention,data.defaultWeight,
+                    return state.meshDebug:addMorphTarget(targetName,data.convention,data.defaultWeight,
                         data.positionDeltas,#data.normalDeltas>0 and data.normalDeltas or nil)
                 end)
                 if callOk and newIndex then
@@ -2604,7 +2604,7 @@ local function showTargets()
             else
                 local deletedId=selected and selected.id
                 local callOk,removed=dpCall(function()
-                    return state.meshDebug:removeFacialTarget(authoring.selectedTarget)
+                    return state.meshDebug:removeMorphTarget(authoring.selectedTarget)
                 end)
                 if callOk and removed~=false then
                     tFacialReferences.remove(state.project,selected.name)
@@ -2738,7 +2738,7 @@ local function showTargets()
             releaseMirrorPreview()
             local mirrored=plan.result
             local callOk,newIndex=dpCall(function()
-                return state.meshDebug:addFacialTarget(mirrorName,selected.convention,
+                return state.meshDebug:addMorphTarget(mirrorName,selected.convention,
                     selected.defaultWeight,mirrored.positions,
                     #mirrored.normals>0 and mirrored.normals or nil)
             end)
@@ -2787,14 +2787,14 @@ local function syncFacialComparisonWeights()
     local cached=state.facialComparison.weights or {}
     state.facialComparison.weights=cached
     for index,entry in ipairs(state.expressions.catalog or {}) do
-        local ok,value=dpCall(function() return state.mesh:getFacialWeight(entry.name) end)
+        local ok,value=dpCall(function() return state.mesh:getMorphWeight(entry.name) end)
         -- The Lua mesh binding accepts a target name or a 1-based target index
-        -- through setFacialWeight(), but it does not expose the C++ convenience
-        -- method setFacialWeightByName(). Keep the comparison path on the
+        -- through setMorphWeight(), but it does not expose the C++ convenience
+        -- method setMorphWeightByName(). Keep the comparison path on the
         -- public Lua API so project-clip playback cannot abort the editor loop.
         value=tonumber(value) or 0
         if ok and cached[index]~=value then
-            local applied,result=dpCall(function() return comparison:setFacialWeight(index,value) end)
+            local applied,result=dpCall(function() return comparison:setMorphWeight(index,value) end)
             if applied and result~=false then cached[index]=value end
         end
     end
@@ -2804,7 +2804,7 @@ local function applyFacialWeights(weights)
     if not state.mesh then return false end
     local success=true
     for _,entry in ipairs(state.expressions.catalog or {}) do
-        local ok,applied=dpCall(function() return state.mesh:setFacialWeight(entry.name,weights[entry.name] or 0) end)
+        local ok,applied=dpCall(function() return state.mesh:setMorphWeight(entry.name,weights[entry.name] or 0) end)
         if not ok or applied==false then success=false end
     end
     syncFacialComparisonWeights()
@@ -2930,7 +2930,7 @@ local function updateFacialComparisonVisibility()
                 dpCall(function() return comparison.mesh:stopSkeletalAnimation() end)
                 comparison.syncedClip=nil
             end
-            local reportOk,report=dpCall(function() return state.mesh:getFacialAnimationReport() end)
+            local reportOk,report=dpCall(function() return state.mesh:getMorphAnimationReport() end)
             if reportOk and report.playing and not report.paused then syncFacialComparisonWeights() end
         end
     end
@@ -3087,7 +3087,7 @@ local function loadMesh(path, preserveProject)
     end
     state.expressions={catalogDirty=true,catalog={},selectedTarget=state.project.expressions.selectedTarget or 1,
         selectedPose=state.project.expressions.selectedPose or 1,nameDraft='',renameDraft='',editMode=1,lastEditMode=1}
-    state.preview={selectedPose=state.project.expressions.selectedPose or 1,facialPlayback=nil,
+    state.preview={selectedPose=state.project.expressions.selectedPose or 1,morphPlayback=nil,
         skeletalDirty=true,skeletalAnimations={},selectedSkeletal=1,authoredClipSelected=1,
         authoredClipTime=0,authoredClipPlaying=false,authoredClipInitialized=false}
     state.clipEditor={selectedClip=state.project.selectedClip or 1,keySelected=1,time=0,playing=false,nameDraft='',renameDraft='',dirty=true,sourceInitialized=false,timelineVisible=true}
@@ -3138,7 +3138,7 @@ local function newProject()
     state.weightAssignment={dirty=true,data=nil,modified=false,facialWeightsApplied=false}
     state.targetAuthoring=tFacialTargets.new()
     state.expressions={catalogDirty=true,catalog={},selectedTarget=1,selectedPose=1,nameDraft='',renameDraft='',editMode=1,lastEditMode=1}
-    state.preview={selectedPose=1,facialPlayback=nil,skeletalDirty=true,skeletalAnimations={},selectedSkeletal=1,
+    state.preview={selectedPose=1,morphPlayback=nil,skeletalDirty=true,skeletalAnimations={},selectedSkeletal=1,
         authoredClipSelected=1,authoredClipTime=0,authoredClipPlaying=false,authoredClipInitialized=false}
     state.clipEditor={selectedClip=1,keySelected=1,time=0,playing=false,nameDraft='',renameDraft='',dirty=true,sourceInitialized=false,timelineVisible=true}
     setStatus(tLang.L('fre_new_project'),false)
@@ -3188,7 +3188,7 @@ local function openProject()
         state.targetAuthoring=tFacialTargets.new()
         state.expressions={catalogDirty=true,catalog={},selectedTarget=project.expressions.selectedTarget or 1,
             selectedPose=project.expressions.selectedPose or 1,nameDraft='',renameDraft='',editMode=1,lastEditMode=1}
-        state.preview={selectedPose=project.expressions.selectedPose or 1,facialPlayback=nil,
+        state.preview={selectedPose=project.expressions.selectedPose or 1,morphPlayback=nil,
             skeletalDirty=true,skeletalAnimations={},selectedSkeletal=1,authoredClipSelected=1,
             authoredClipTime=0,authoredClipPlaying=false,authoredClipInitialized=false}
         state.clipEditor={selectedClip=project.selectedClip or 1,keySelected=1,time=0,playing=false,nameDraft='',renameDraft='',dirty=true,sourceInitialized=false,timelineVisible=true}
@@ -5618,12 +5618,12 @@ local function showExpressions()
                 tImGui.TableNextRow(); tImGui.TableSetColumnIndex(0)
                 if tImGui.Selectable(entry.name,index==state.expressions.selectedTarget) then state.expressions.selectedTarget=index end
                 tImGui.TableSetColumnIndex(1)
-                local ok,current=dpCall(function() return state.mesh:getFacialWeight(entry.name) end)
+                local ok,current=dpCall(function() return state.mesh:getMorphWeight(entry.name) end)
                 current=ok and tonumber(current) or 0
                 tImGui.SetNextItemWidth(220)
                 local changed,value=tImGui.SliderFloat('##freExpressionWeight' .. tostring(index),current,0,1,'%.3f')
                 if changed then
-                    local callOk,applied=dpCall(function() return state.mesh:setFacialWeight(entry.name,value) end)
+                    local callOk,applied=dpCall(function() return state.mesh:setMorphWeight(entry.name,value) end)
                     if not callOk or applied==false then setStatus(tLang.L('fre_expression_apply_failed'),true) end
                 end
             end
@@ -5642,7 +5642,7 @@ local function showExpressions()
                 if pose then
                     local weights={}
                     for _,entry in ipairs(catalog) do
-                        local ok,value=dpCall(function() return state.mesh:getFacialWeight(entry.name) end)
+                        local ok,value=dpCall(function() return state.mesh:getMorphWeight(entry.name) end)
                         if ok then weights[entry.name]=tonumber(value) or 0 end
                     end
                     tFacialExpressions.capturePose(expressions,pose,weights)
@@ -5661,7 +5661,7 @@ local function showExpressions()
         if tImGui.Button(tLang.L('fre_expression_update'),{x=230,y=0}) then
             local weights={}
             for _,entry in ipairs(catalog) do
-                local ok,value=dpCall(function() return state.mesh:getFacialWeight(entry.name) end)
+                local ok,value=dpCall(function() return state.mesh:getMorphWeight(entry.name) end)
                 if ok then weights[entry.name]=tonumber(value) or 0 end
             end
             pushUndoSnapshot(); tFacialExpressions.capturePose(expressions,selectedPose,weights); markModified()
@@ -5831,7 +5831,7 @@ local function showFacialClipTimelineWindow()
         if tImGui.Button(tLang.L('fre_clip_capture_key')..'##freClipTimelineCapture',{x=190,y=0}) then
             local weights={}
             for _,entry in ipairs(state.expressions.catalog or {}) do
-                local ok,value=dpCall(function() return state.mesh:getFacialWeight(entry.name) end)
+                local ok,value=dpCall(function() return state.mesh:getMorphWeight(entry.name) end)
                 if ok then weights[entry.name]=tonumber(value) or 0 end
             end
             pushUndoSnapshot(); tFacialClips.insertKey(clip,state.clipEditor.time,weights); markModified(); state.clipEditor.dirty=true
@@ -5840,7 +5840,7 @@ local function showFacialClipTimelineWindow()
         tImGui.SameLine()
         tImGui.BeginDisabled(not state.mesh)
         if tImGui.Button(tLang.L('fre_clip_reset_weights')..'##freClipResetWeights',{x=190,y=0}) then
-            local ok,reset=dpCall(function() return state.mesh:resetFacialWeights() end)
+            local ok,reset=dpCall(function() return state.mesh:resetMorphWeights() end)
             if ok and reset~=false then
                 syncFacialComparisonWeights()
                 setStatus(tLang.L('fre_clip_weights_reset'),false)
@@ -5967,9 +5967,9 @@ local function showPreview()
         tImGui.TextWrapped(tLang.L(comparison.mode=='lbs_dqs' and
             'fre_preview_lbs_dqs_layout' or 'fre_preview_gpu_cpu_layout'))
         tImGui.Text(tLang.L('fre_preview_left'))
-        tFacialPlayback.drawReport(state.mesh,dpCall)
+        tMorphPlayback.drawReport(state.mesh,dpCall)
         tImGui.Text(tLang.L('fre_preview_right'))
-        tFacialPlayback.drawReport(comparison.mesh,dpCall)
+        tMorphPlayback.drawReport(comparison.mesh,dpCall)
     end
     tImGui.Text(tLang.L('fre_preview_skeletal_title'))
     local skeletalAnimations=state.preview.skeletalAnimations or {}
@@ -6032,7 +6032,7 @@ local function showPreview()
             end
             showHelpTooltip(tLang.L('fre_preview_apply_expression_tooltip'))
             if tImGui.Button(tLang.L('fre_preview_reset_expression') .. '##frePreviewResetExpression',{x=230,y=0}) then
-                local ok,reset=dpCall(function() return state.mesh:resetFacialWeights() end)
+                local ok,reset=dpCall(function() return state.mesh:resetMorphWeights() end)
                 if ok and reset~=false then syncFacialComparisonWeights() end
                 if ok and reset~=false then setStatus(tLang.L('fre_preview_reset'),false)
                 else setStatus(tLang.L('fre_expression_apply_failed'),true) end
@@ -6107,7 +6107,7 @@ local function showPreview()
     end
     tImGui.Separator()
     tImGui.Text(tLang.L('fre_preview_runtime_title'))
-    tFacialPlayback.draw(state.preview,nil,state.mesh,true,dpCall,syncFacialComparisonWeights)
+    tMorphPlayback.draw(state.preview,nil,state.mesh,true,dpCall,syncFacialComparisonWeights)
 end
 
 local function showRig()
@@ -6321,7 +6321,7 @@ local function showRig()
     tImGui.TextWrapped(tLang.L('fre_blender_workflow_limits_help'))
     local targetCount=0
     if state.mesh then
-        local ok,count=dpCall(function() return state.mesh:getTotalFacialTargets() end)
+        local ok,count=dpCall(function() return state.mesh:getTotalMorphTargets() end)
         if ok then targetCount=math.max(0,tonumber(count) or 0) end
     end
     if targetCount>0 then
@@ -8009,7 +8009,7 @@ local function finishTargetBrush()
     authoring.brushStroke=nil
     if not stroke or stroke.changed==0 then return end
     local ok,updated=dpCall(function()
-        return state.meshDebug:updateFacialTarget(stroke.index,stroke.edited.name,stroke.edited.convention,
+        return state.meshDebug:updateMorphTarget(stroke.index,stroke.edited.name,stroke.edited.convention,
             stroke.edited.defaultWeight,stroke.edited.positionDeltas,
             #stroke.edited.normalDeltas>0 and stroke.edited.normalDeltas or nil)
     end)

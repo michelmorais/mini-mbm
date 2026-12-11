@@ -33,11 +33,11 @@ namespace mbm::facial
         BUFFER_SPECIFIC *backend = buffer->getBackendBuffer();
         if (!backend || !buffer->sizeOfArrayVertex || buffer->sizeOfArrayVertex != asset.vertexCount)
             return false;
-        if (backend->facialMorphTexture && backend->facialMorphTextureWidth == layout.textureWidth &&
-            backend->facialMorphTextureHeight == layout.textureHeight &&
-            backend->facialMorphRowsPerTarget == layout.rowsPerTarget &&
-            backend->facialMorphTargetCount == layout.targetCount &&
-            backend->facialMorphHasNormals == layout.hasNormals)
+        if (backend->facialMorphTexture && backend->morphTextureWidth == layout.textureWidth &&
+            backend->morphTextureHeight == layout.textureHeight &&
+            backend->morphRowsPerTarget == layout.rowsPerTarget &&
+            backend->morphTargetCount == layout.targetCount &&
+            backend->morphHasNormals == layout.hasNormals)
             return true;
 
         const uint64_t texelCount = static_cast<uint64_t>(layout.textureWidth) * layout.textureHeight;
@@ -115,11 +115,11 @@ namespace mbm::facial
             }
         }
         GLBindBuffer(GL_ARRAY_BUFFER, 0);
-        backend->facialMorphTextureWidth = layout.textureWidth;
-        backend->facialMorphTextureHeight = layout.textureHeight;
-        backend->facialMorphRowsPerTarget = layout.rowsPerTarget;
-        backend->facialMorphTargetCount = layout.targetCount;
-        backend->facialMorphHasNormals = layout.hasNormals;
+        backend->morphTextureWidth = layout.textureWidth;
+        backend->morphTextureHeight = layout.textureHeight;
+        backend->morphRowsPerTarget = layout.rowsPerTarget;
+        backend->morphTargetCount = layout.targetCount;
+        backend->morphHasNormals = layout.hasNormals;
         return true;
     }
 }

@@ -23,7 +23,7 @@ namespace mbm::facial
                                              const uint32_t width, const uint32_t rows,
                                              const bool normals)
     {
-        source += "uint facialId=facialVertexId+facialVertexOffset;uint2 facialCoord=uint2(facialId%" +
+        source += "uint facialId=morphVertexId+facialVertexOffset;uint2 facialCoord=uint2(facialId%" +
             std::to_string(width) + ",facialId/" + std::to_string(width) + ");bool facialActive=false;\n";
         source += "for(uint t=0;t<" + std::to_string(targets) +
             ";++t){float w=facialWeights[t];if(w==0.0f)continue;facialActive=true;uint2 c=facialCoord+uint2(0,t*" +

@@ -242,19 +242,19 @@ function M.apply(meshD, operation, xf)
     -- centralize uses subset as an anchor but moves every subset in the selected frames.
     local whole = wholeMesh(xf) or (operation == 'centralize' and frame == 0)
     local skeletal = false
-    local facial = false
+    local morph = false
     if whole then
         local report = meshD:getSkeletonBindReport(false)
         skeletal = report ~= nil and report.canonical == true and (report.boneCount or 0) > 0
-        local facialData = meshD:getFacialExportData()
-        facial = type(facialData) == 'table' and type(facialData.targets) == 'table' and
-            #facialData.targets > 0 and (tonumber(facialData.vertexCount) or 0) > 0
+        local morphData = meshD:getMorphExportData()
+        morph = type(morphData) == 'table' and type(morphData.targets) == 'table' and
+            #morphData.targets > 0 and (tonumber(morphData.vertexCount) or 0) > 0
     end
     -- Preflight the entire combined operation before touching any geometry or skeletal data.
     if skeletal and (rotate or translate or centralize) then
         error('mesh_debug_skeletal_transform_blocked', 0)
     end
-    if (skeletal or facial) and positiveScale then
+    if (skeletal or morph) and positiveScale then
         local tolerance = math.max(1, scaleX, scaleY, scaleZ) * 0.000001
         if scaleX ~= scaleX or scaleY ~= scaleY or scaleZ ~= scaleZ or scaleX == math.huge or
                 scaleY == math.huge or scaleZ == math.huge or scaleX <= 0 or scaleY <= 0 or
@@ -274,7 +274,7 @@ function M.apply(meshD, operation, xf)
     end
     if rotate then rotateAroundSelectedCenter(meshD, frame, subset, xf) end
     if positiveScale then
-        if skeletal or facial then meshD:scaleSkeletalAsset(scaleX)
+        if skeletal or morph then meshD:scaleSkeletalAsset(scaleX)
         else meshD:scaleFrame(frame, scaleX, scaleY, scaleZ, subset) end
         if whole then scaleArticulatedData(meshD, scaleX, scaleY, scaleZ) end
     end

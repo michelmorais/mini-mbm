@@ -20,8 +20,8 @@
 #include <core_mbm/render-features.h>
 #include <mesh-manager.h>
 #include "mesh-manager-impl.h"
-#include "private/facial-render-state.h"
-#include "private/facial-gpu-upload.h"
+#include "private/morph-render-state.h"
+#include "private/morph-gpu-upload.h"
 #include "private/skeletal-parity-asset.h"
 #include "private/normal-map-upload.h"
 #include "private/mesh-simplifier.h"
@@ -1630,21 +1630,21 @@ namespace
     }
 
     template <typename Sections>
-    bool readFacialSections(const Sections &sections, mbm::facial::ASSET &asset, std::string &error)
+    bool readMorphSections(const Sections &sections, mbm::facial::ASSET &asset, std::string &error)
     {
         bool targets = false, clips = false;
         for (const auto &section : sections)
         {
-            if (section.header.type != util::SECTION_FACIAL_TARGETS) continue;
-            if (targets) { error = "duplicate facial target section"; return false; }
+            if (section.header.type != util::SECTION_MORPH_TARGETS) continue;
+            if (targets) { error = "duplicate morph target section"; return false; }
             targets = true;
             auto cursor = stage_payload_as_cursor(section.payload);
             if (!mbm::facial::readTargets(cursor, section.header.sectionVersion, asset, error)) return false;
         }
         for (const auto &section : sections)
         {
-            if (section.header.type != util::SECTION_FACIAL_CLIPS) continue;
-            if (!targets || clips) { error = "orphan or duplicate facial clip section"; return false; }
+            if (section.header.type != util::SECTION_MORPH_CLIPS) continue;
+            if (!targets || clips) { error = "orphan or duplicate morph clip section"; return false; }
             clips = true;
             auto cursor = stage_payload_as_cursor(section.payload);
             if (!mbm::facial::readClips(cursor, section.header.sectionVersion, asset, error)) return false;
@@ -1954,7 +1954,7 @@ namespace
             {
                 // Parsed in the order-independent pre-pass above.
             }
-            else if (staged.header.type == util::SECTION_FACIAL_TARGETS || staged.header.type == util::SECTION_FACIAL_CLIPS)
+            else if (staged.header.type == util::SECTION_MORPH_TARGETS || staged.header.type == util::SECTION_MORPH_CLIPS)
             {
                 // Resolve after the frame stream, independent of section ordering.
             }
@@ -1993,14 +1993,14 @@ namespace
         }
         if (!out.hasPhysicsColliders)
             out.physicsColliders = std::move(out.legacyPhysicsColliders);
-        if (!readFacialSections(sections, out.facialAsset, errorOut)) return false;
+        if (!readMorphSections(sections, out.facialAsset, errorOut)) return false;
         if (out.facialAsset.meshId)
         {
             // Facial and articulated payloads may coexist in the file. The runtime render path
             // still chooses facial rendering when targets are present, but parsing must preserve
             // the articulated sections for MeshDebug and round-trip editing.
             if (out.typeMe != util::TYPE_MESH_3D || out.frames.size() != 1)
-            { errorOut = "facial data requires one unchanged 3D frame"; return false; }
+            { errorOut = "morph data requires one unchanged 3D frame"; return false; }
             const auto &frame = out.frames[0];
             if (!mbm::facial::validateGeometry(out.facialAsset, frame.position.get(), frame.normal.get(),
                     frame.vertexCount, frame.index.get(), frame.indexCount, errorOut)) return false;
@@ -2349,7 +2349,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: addBuffer");
+            ERROR_LOG("morph geometry edit unsupported: addBuffer");
             return UINT32_MAX;
         }
 
@@ -2367,7 +2367,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: addSubset");
+            ERROR_LOG("morph geometry edit unsupported: addSubset");
             return UINT32_MAX;
         }
 
@@ -2969,7 +2969,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: calculateNormals");
+            ERROR_LOG("morph geometry edit unsupported: calculateNormals");
             return ;
         }
 
@@ -3053,7 +3053,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: removeNormals");
+            ERROR_LOG("morph geometry edit unsupported: removeNormals");
             return ;
         }
 
@@ -3073,7 +3073,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: addNormals");
+            ERROR_LOG("morph geometry edit unsupported: addNormals");
             return ;
         }
 
@@ -3089,7 +3089,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: simplify");
+            ERROR_LOG("morph geometry edit unsupported: simplify");
             return false;
         }
 
@@ -3990,7 +3990,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: startSimplify");
+            ERROR_LOG("morph geometry edit unsupported: startSimplify");
             return false;
         }
 
@@ -4263,7 +4263,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: removeBuffer");
+            ERROR_LOG("morph geometry edit unsupported: removeBuffer");
             return ;
         }
 
@@ -4288,7 +4288,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: removeSubset");
+            ERROR_LOG("morph geometry edit unsupported: removeSubset");
             return ;
         }
 
@@ -4398,7 +4398,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: moveSubsetUp");
+            ERROR_LOG("morph geometry edit unsupported: moveSubsetUp");
             return false;
         }
 
@@ -4434,7 +4434,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: mergeSubsets");
+            ERROR_LOG("morph geometry edit unsupported: mergeSubsets");
             return false;
         }
 
@@ -4636,7 +4636,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId || src.impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: copyBufferFrom");
+            ERROR_LOG("morph geometry edit unsupported: copyBufferFrom");
             return UINT32_MAX;
         }
 
@@ -4695,7 +4695,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId || src.impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: copySubsetFrom");
+            ERROR_LOG("morph geometry edit unsupported: copySubsetFrom");
             return UINT32_MAX;
         }
 
@@ -4734,7 +4734,7 @@ namespace mbm
         };
 
         if (impl->facialAsset.meshId || src.impl->facialAsset.meshId)
-            return fail("facial geometry edit unsupported");
+            return fail("morph geometry edit unsupported");
 
         if (targetFrame >= static_cast<uint32_t>(this->impl->buffer.size()))
             return fail("target frame is out of range");
@@ -5015,10 +5015,10 @@ namespace mbm
             std::string error;
             const auto &frame = *impl->buffer[0];
             // Facial and articulated sections are storage-compatible. The runtime currently
-            // selects the facial render path when facial targets are present, but that runtime
+            // selects the facial render path when morph targets are present, but that runtime
             // policy must not prevent a lossless MSH round-trip of the articulated payload.
             if (recalculateNormal || impl->buffer.size() != 1 || impl->typeMe != util::TYPE_MESH_3D)
-                error = "facial save requires unchanged one-frame 3D geometry and normals";
+                error = "morph save requires unchanged one-frame 3D geometry and normals";
             else facial::validateGeometry(impl->facialAsset, reinterpret_cast<const VEC3 *>(frame.position),
                 impl->headerMesh.hasNorText[0] == HAS_NOR_NO ? nullptr : reinterpret_cast<const VEC3 *>(frame.normal),
                 frame.headerFrame.sizeVertexBuffer, frame.indexBuffer, frame.headerFrame.sizeIndexBuffer, error);
@@ -5571,17 +5571,17 @@ namespace mbm
         if (impl->facialAsset.meshId)
         {
             util::SECTION_HEADER_V11 header;
-            header.type = util::SECTION_FACIAL_TARGETS;
+            header.type = util::SECTION_MORPH_TARGETS;
             header.sectionVersion = 1;
             header.compression = compress ? util::SECTION_COMPRESSION_DEFLATE : util::SECTION_COMPRESSION_NONE;
             if (!util::writeSectionV11Streamed(file, header, [this](FILE *fp) { return facial::writeTargets(fp, impl->facialAsset); }))
-                return log_util::onFailed(file, __FILE__, __LINE__, "failed to write facial targets");
+                return log_util::onFailed(file, __FILE__, __LINE__, "failed to write morph targets");
             if (!impl->facialAsset.clips.empty())
             {
-                header.type = util::SECTION_FACIAL_CLIPS;
+                header.type = util::SECTION_MORPH_CLIPS;
                 header.compression = compress ? util::SECTION_COMPRESSION_DEFLATE : util::SECTION_COMPRESSION_NONE;
                 if (!util::writeSectionV11Streamed(file, header, [this](FILE *fp) { return facial::writeClips(fp, impl->facialAsset); }))
-                    return log_util::onFailed(file, __FILE__, __LINE__, "failed to write facial clips");
+                    return log_util::onFailed(file, __FILE__, __LINE__, "failed to write morph clips");
             }
         }
 
@@ -6482,7 +6482,7 @@ namespace mbm
             {
                 // Parsed in the order-independent pre-pass above.
             }
-            else if (sectionHeader.type == util::SECTION_FACIAL_TARGETS || sectionHeader.type == util::SECTION_FACIAL_CLIPS)
+            else if (sectionHeader.type == util::SECTION_MORPH_TARGETS || sectionHeader.type == util::SECTION_MORPH_CLIPS)
             {
                 // Parsed transactionally after geometry.
             }
@@ -6531,14 +6531,14 @@ namespace mbm
         }
 
         std::string facialError;
-        if (!readFacialSections(sections, impl->facialAsset, facialError))
+        if (!readMorphSections(sections, impl->facialAsset, facialError))
             return log_util::onFailed(fp, __FILE__, __LINE__, "%s [%s]", facialError.c_str(), fileNamePath);
         if (impl->facialAsset.meshId)
         {
             // Keep articulated data available to MeshDebug and future mixed render paths. Facial
             // runtime rendering may still take precedence, but storage must preserve both payloads.
             if (impl->typeMe != util::TYPE_MESH_3D || impl->buffer.size() != 1)
-                return log_util::onFailed(fp, __FILE__, __LINE__, "facial data requires one unchanged 3D frame");
+                return log_util::onFailed(fp, __FILE__, __LINE__, "morph data requires one unchanged 3D frame");
             const auto &frame = *impl->buffer[0];
             if (!facial::validateGeometry(impl->facialAsset, reinterpret_cast<const VEC3 *>(frame.position),
                     hasNormalFlag == HAS_NOR_NO ? nullptr : reinterpret_cast<const VEC3 *>(frame.normal),
@@ -6726,7 +6726,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: centralizeFrame");
+            ERROR_LOG("morph geometry edit unsupported: centralizeFrame");
             return ;
         }
 
@@ -6856,7 +6856,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: centralizeFrameItself");
+            ERROR_LOG("morph geometry edit unsupported: centralizeFrameItself");
             return ;
         }
 
@@ -6951,7 +6951,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: rotateFrame");
+            ERROR_LOG("morph geometry edit unsupported: rotateFrame");
             return ;
         }
 
@@ -7015,7 +7015,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: scaleFrame");
+            ERROR_LOG("morph geometry edit unsupported: scaleFrame");
             return ;
         }
 
@@ -7067,7 +7067,7 @@ namespace mbm
         const bool hasFacialAsset = impl->facialAsset.meshId != 0;
         const bool hasSkeletalAsset = impl->canonicalSkeleton.skeletonId != 0;
         if (!hasFacialAsset && !hasSkeletalAsset)
-            return fail("mesh has no canonical skeleton or facial geometry to scale");
+            return fail("mesh has no canonical skeleton or morph geometry to scale");
 
         skeletal::CANONICAL_SKELETON scaledSkeleton;
         skeletal::CANONICAL_ANIMATIONS scaledAnimations;
@@ -7106,15 +7106,15 @@ namespace mbm
         {
             if (impl->buffer.size() != 1 || impl->typeMe != util::TYPE_MESH_3D ||
                 !impl->articulatedParts.empty())
-                return fail("facial geometry scale requires one unchanged 3D frame");
+                return fail("morph geometry scale requires one unchanged 3D frame");
             const util::BUFFER_MESH_DEBUG *frame = impl->buffer[0];
             if (!frame || !frame->position || frame->headerFrame.stride != 3 ||
                 frame->headerFrame.sizeVertexBuffer != static_cast<int32_t>(impl->facialAsset.vertexCount))
-                return fail("facial geometry scale requires matching frame topology");
+                return fail("morph geometry scale requires matching frame topology");
             const VEC3 *normals = impl->headerMesh.hasNorText[0] == HAS_NOR_NO ? nullptr :
                 reinterpret_cast<const VEC3 *>(frame->normal);
             if (impl->headerMesh.hasNorText[0] != HAS_NOR_NO && !normals)
-                return fail("facial geometry scale requires base normals");
+                return fail("morph geometry scale requires base normals");
             scaledFacial = impl->facialAsset;
             scaledFacialPositions.resize(impl->facialAsset.vertexCount);
             const VEC3 *positions = reinterpret_cast<const VEC3 *>(frame->position);
@@ -7125,7 +7125,7 @@ namespace mbm
                 if (!std::isfinite(scaledFacialPositions[vertex].x) ||
                     !std::isfinite(scaledFacialPositions[vertex].y) ||
                     !std::isfinite(scaledFacialPositions[vertex].z))
-                    return fail("scaled facial mesh vertex would not be finite");
+                    return fail("scaled morph mesh vertex would not be finite");
             }
             for (facial::TARGET &target : scaledFacial.targets)
             {
@@ -7133,7 +7133,7 @@ namespace mbm
                 {
                     delta.x *= scale; delta.y *= scale; delta.z *= scale;
                     if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z))
-                        return fail("scaled facial target delta would not be finite");
+                        return fail("scaled morph target delta would not be finite");
                 }
             }
             scaledFacial.geometrySignature = facial::geometrySignature(
@@ -7191,7 +7191,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: translateFrame");
+            ERROR_LOG("morph geometry edit unsupported: translateFrame");
             return ;
         }
 
@@ -7234,7 +7234,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: addIndex");
+            ERROR_LOG("morph geometry edit unsupported: addIndex");
             return false;
         }
 
@@ -7346,7 +7346,7 @@ namespace mbm
     {
         if (impl->facialAsset.meshId)
         {
-            ERROR_LOG("facial geometry edit unsupported: addVertex");
+            ERROR_LOG("morph geometry edit unsupported: addVertex");
             return false;
         }
 
@@ -7931,7 +7931,7 @@ namespace mbm
 
     namespace
     {
-        bool getFacialBaseGeometry(const MESH_MBM_DEBUG &mesh, const VEC3 *&positions,
+        bool getMorphBaseGeometry(const MESH_MBM_DEBUG &mesh, const VEC3 *&positions,
                                    const VEC3 *&normals, uint32_t &vertexCount,
                                    const uint16_t *&indices, uint32_t &indexCount,
                                    std::string &error)
@@ -7943,14 +7943,14 @@ namespace mbm
             indexCount = 0;
             if (mesh.getMeshType() != util::TYPE_MESH_3D || mesh.getTotalFrames() != 1)
             {
-                error = "facial target authoring requires one 3D frame";
+                error = "morph target authoring requires one 3D frame";
                 return false;
             }
             const util::BUFFER_MESH_DEBUG *frame = mesh.getFrameBuffer(0);
             if (!frame || !frame->position || frame->headerFrame.stride != 3 ||
                 frame->headerFrame.sizeVertexBuffer <= 0 || !frame->subset.size())
             {
-                error = "facial target authoring requires a valid frame-0 vertex buffer";
+                error = "morph target authoring requires a valid frame-0 vertex buffer";
                 return false;
             }
             positions = reinterpret_cast<const VEC3 *>(frame->position);
@@ -7961,7 +7961,7 @@ namespace mbm
             {
                 if (!frame->indexBuffer)
                 {
-                    error = "facial target authoring requires a valid frame-0 index buffer";
+                    error = "morph target authoring requires a valid frame-0 index buffer";
                     return false;
                 }
                 indices = frame->indexBuffer;
@@ -7970,7 +7970,7 @@ namespace mbm
             return true;
         }
 
-        uint64_t nextFacialTargetId(const std::vector<facial::TARGET> &targets)
+        uint64_t nextMorphTargetId(const std::vector<facial::TARGET> &targets)
         {
             uint64_t candidate = 1;
             for (;;)
@@ -7994,50 +7994,50 @@ namespace mbm
         }
     }
 
-    uint64_t MESH_MBM_DEBUG::getFacialMeshId() const noexcept
+    uint64_t MESH_MBM_DEBUG::getMorphMeshId() const noexcept
     {
         return impl->facialAsset.meshId;
     }
 
-    uint64_t MESH_MBM_DEBUG::getFacialGeometrySignature() const noexcept
+    uint64_t MESH_MBM_DEBUG::getMorphGeometrySignature() const noexcept
     {
         return impl->facialAsset.geometrySignature;
     }
 
-    uint32_t MESH_MBM_DEBUG::getFacialVertexCount() const noexcept
+    uint32_t MESH_MBM_DEBUG::getMorphVertexCount() const noexcept
     {
         return impl->facialAsset.vertexCount;
     }
 
-    uint32_t MESH_MBM_DEBUG::getTotalFacialTargets() const noexcept
+    uint32_t MESH_MBM_DEBUG::getTotalMorphTargets() const noexcept
     {
         return static_cast<uint32_t>(impl->facialAsset.targets.size());
     }
 
-    const char *MESH_MBM_DEBUG::getFacialTargetName(const uint32_t index) const noexcept
+    const char *MESH_MBM_DEBUG::getMorphTargetName(const uint32_t index) const noexcept
     {
         return index < impl->facialAsset.targets.size() ?
             impl->facialAsset.targets[index].name.c_str() : nullptr;
     }
 
-    uint64_t MESH_MBM_DEBUG::getFacialTargetId(const uint32_t index) const noexcept
+    uint64_t MESH_MBM_DEBUG::getMorphTargetId(const uint32_t index) const noexcept
     {
         return index < impl->facialAsset.targets.size() ? impl->facialAsset.targets[index].id : 0;
     }
 
-    const char *MESH_MBM_DEBUG::getFacialTargetConvention(const uint32_t index) const noexcept
+    const char *MESH_MBM_DEBUG::getMorphTargetConvention(const uint32_t index) const noexcept
     {
         return index < impl->facialAsset.targets.size() ?
             impl->facialAsset.targets[index].convention.c_str() : nullptr;
     }
 
-    float MESH_MBM_DEBUG::getFacialTargetDefaultWeight(const uint32_t index) const noexcept
+    float MESH_MBM_DEBUG::getMorphTargetDefaultWeight(const uint32_t index) const noexcept
     {
         return index < impl->facialAsset.targets.size() ?
             impl->facialAsset.targets[index].defaultWeight : 0.0f;
     }
 
-    bool MESH_MBM_DEBUG::getFacialTargetDelta(const uint32_t targetIndex, const uint32_t vertexIndex,
+    bool MESH_MBM_DEBUG::getMorphTargetDelta(const uint32_t targetIndex, const uint32_t vertexIndex,
                                                VEC3 *positionDelta, VEC3 *normalDelta) const noexcept
     {
         if (targetIndex >= impl->facialAsset.targets.size() ||
@@ -8062,7 +8062,7 @@ namespace mbm
         return true;
     }
 
-    bool MESH_MBM_DEBUG::addFacialTarget(const char *name, const char *convention,
+    bool MESH_MBM_DEBUG::addMorphTarget(const char *name, const char *convention,
                                           const float defaultWeight, const VEC3 *positionDeltas,
                                           const VEC3 *normalDeltas, const uint32_t vertexCount,
                                           uint32_t *newIndexOut, char *errorOut, const int errorOutLen)
@@ -8072,12 +8072,12 @@ namespace mbm
             if (errorOut && errorOutLen > 0) snprintf(errorOut, errorOutLen, "%s", message);
             return false;
         };
-        if (!name || !name[0]) return fail("facial target name must not be empty");
+        if (!name || !name[0]) return fail("morph target name must not be empty");
         if (targetNameExists(impl->facialAsset.targets, name))
-            return fail("facial target name must be unique");
-        if (!positionDeltas || !vertexCount) return fail("facial target position deltas are required");
+            return fail("morph target name must be unique");
+        if (!positionDeltas || !vertexCount) return fail("morph target position deltas are required");
         if (!std::isfinite(defaultWeight))
-            return fail("facial target default weight must be finite");
+            return fail("morph target default weight must be finite");
 
         const VEC3 *basePositions = nullptr;
         const VEC3 *baseNormals = nullptr;
@@ -8085,11 +8085,11 @@ namespace mbm
         uint32_t baseVertexCount = 0;
         uint32_t baseIndexCount = 0;
         std::string geometryError;
-        if (!getFacialBaseGeometry(*this, basePositions, baseNormals, baseVertexCount,
+        if (!getMorphBaseGeometry(*this, basePositions, baseNormals, baseVertexCount,
                                    baseIndices, baseIndexCount, geometryError))
             return fail(geometryError.c_str());
-        if (vertexCount != baseVertexCount) return fail("facial target vertex count mismatch");
-        if (normalDeltas && !baseNormals) return fail("facial normal deltas require base normals");
+        if (vertexCount != baseVertexCount) return fail("morph target vertex count mismatch");
+        if (normalDeltas && !baseNormals) return fail("morph normal deltas require base normals");
 
         facial::ASSET candidate = impl->facialAsset;
         const uint64_t signature = facial::geometrySignature(basePositions, baseNormals,
@@ -8101,11 +8101,11 @@ namespace mbm
             candidate.vertexCount = baseVertexCount;
         }
         if (candidate.geometrySignature != signature || candidate.vertexCount != baseVertexCount)
-            return fail("facial target geometry does not match frame 0");
+            return fail("morph target geometry does not match frame 0");
         if (candidate.targets.size() >= facial::MAX_TARGETS)
-            return fail("facial target limit reached");
-        const uint64_t targetId = nextFacialTargetId(candidate.targets);
-        if (!targetId) return fail("facial target ID space is exhausted");
+            return fail("morph target limit reached");
+        const uint64_t targetId = nextMorphTargetId(candidate.targets);
+        if (!targetId) return fail("morph target ID space is exhausted");
 
         facial::TARGET target;
         target.id = targetId;
@@ -8130,7 +8130,7 @@ namespace mbm
         return true;
     }
 
-    bool MESH_MBM_DEBUG::updateFacialTarget(const uint32_t targetIndex, const char *name,
+    bool MESH_MBM_DEBUG::updateMorphTarget(const uint32_t targetIndex, const char *name,
                                              const char *convention, const float defaultWeight,
                                              const VEC3 *positionDeltas, const VEC3 *normalDeltas,
                                              const uint32_t vertexCount, char *errorOut,
@@ -8141,11 +8141,11 @@ namespace mbm
             if (errorOut && errorOutLen > 0) snprintf(errorOut, errorOutLen, "%s", message);
             return false;
         };
-        if (targetIndex >= impl->facialAsset.targets.size()) return fail("facial target index is out of range");
-        if (!name || !name[0]) return fail("facial target name must not be empty");
+        if (targetIndex >= impl->facialAsset.targets.size()) return fail("morph target index is out of range");
+        if (!name || !name[0]) return fail("morph target name must not be empty");
         if (targetNameExists(impl->facialAsset.targets, name, targetIndex))
-            return fail("facial target name must be unique");
-        if (!positionDeltas || !vertexCount) return fail("facial target position deltas are required");
+            return fail("morph target name must be unique");
+        if (!positionDeltas || !vertexCount) return fail("morph target position deltas are required");
 
         const VEC3 *basePositions = nullptr;
         const VEC3 *baseNormals = nullptr;
@@ -8153,16 +8153,16 @@ namespace mbm
         uint32_t baseVertexCount = 0;
         uint32_t baseIndexCount = 0;
         std::string geometryError;
-        if (!getFacialBaseGeometry(*this, basePositions, baseNormals, baseVertexCount,
+        if (!getMorphBaseGeometry(*this, basePositions, baseNormals, baseVertexCount,
                                    baseIndices, baseIndexCount, geometryError))
             return fail(geometryError.c_str());
-        if (vertexCount != baseVertexCount) return fail("facial target vertex count mismatch");
-        if (normalDeltas && !baseNormals) return fail("facial normal deltas require base normals");
+        if (vertexCount != baseVertexCount) return fail("morph target vertex count mismatch");
+        if (normalDeltas && !baseNormals) return fail("morph normal deltas require base normals");
 
         facial::ASSET candidate = impl->facialAsset;
         if (candidate.geometrySignature != facial::geometrySignature(basePositions, baseNormals,
                 baseVertexCount, baseIndices, baseIndexCount) || candidate.vertexCount != baseVertexCount)
-            return fail("facial target geometry does not match frame 0");
+            return fail("morph target geometry does not match frame 0");
         facial::TARGET &target = candidate.targets[targetIndex];
         target.name = name;
         target.convention = convention ? convention : "";
@@ -8181,7 +8181,7 @@ namespace mbm
         return true;
     }
 
-    bool MESH_MBM_DEBUG::removeFacialTarget(const uint32_t targetIndex, char *errorOut,
+    bool MESH_MBM_DEBUG::removeMorphTarget(const uint32_t targetIndex, char *errorOut,
                                              const int errorOutLen)
     {
         const auto fail = [errorOut, errorOutLen](const char *message)
@@ -8189,11 +8189,11 @@ namespace mbm
             if (errorOut && errorOutLen > 0) snprintf(errorOut, errorOutLen, "%s", message);
             return false;
         };
-        if (targetIndex >= impl->facialAsset.targets.size()) return fail("facial target index is out of range");
+        if (targetIndex >= impl->facialAsset.targets.size()) return fail("morph target index is out of range");
         if (impl->facialAsset.targets.size() == 1)
         {
             if (!impl->facialAsset.clips.empty())
-                return fail("cannot remove the last facial target while clips exist");
+                return fail("cannot remove the last morph target while clips exist");
             impl->facialAsset = {};
             return true;
         }
@@ -8208,7 +8208,7 @@ namespace mbm
         uint32_t baseVertexCount = 0;
         uint32_t baseIndexCount = 0;
         std::string geometryError;
-        if (!getFacialBaseGeometry(*this, basePositions, baseNormals, baseVertexCount,
+        if (!getMorphBaseGeometry(*this, basePositions, baseNormals, baseVertexCount,
                                    baseIndices, baseIndexCount, geometryError))
             return fail(geometryError.c_str());
         std::string validationError;
@@ -8219,23 +8219,23 @@ namespace mbm
         return true;
     }
 
-    uint32_t MESH_MBM_DEBUG::getTotalFacialClips() const noexcept
+    uint32_t MESH_MBM_DEBUG::getTotalMorphClips() const noexcept
     {
         return static_cast<uint32_t>(impl->facialAsset.clips.size());
     }
 
-    const char *MESH_MBM_DEBUG::getFacialClipName(const uint32_t index) const noexcept
+    const char *MESH_MBM_DEBUG::getMorphClipName(const uint32_t index) const noexcept
     {
         return index < impl->facialAsset.clips.size() ?
             impl->facialAsset.clips[index].name.c_str() : nullptr;
     }
 
-    uint64_t MESH_MBM_DEBUG::getFacialClipId(const uint32_t index) const noexcept
+    uint64_t MESH_MBM_DEBUG::getMorphClipId(const uint32_t index) const noexcept
     {
         return index < impl->facialAsset.clips.size() ? impl->facialAsset.clips[index].id : 0;
     }
 
-    bool MESH_MBM_DEBUG::getFacialClipInfo(const uint32_t index, float *duration, bool *loop,
+    bool MESH_MBM_DEBUG::getMorphClipInfo(const uint32_t index, float *duration, bool *loop,
                                             uint8_t *interpolation, uint32_t *keyCount) const noexcept
     {
         if (index >= impl->facialAsset.clips.size()) return false;
@@ -8247,7 +8247,7 @@ namespace mbm
         return true;
     }
 
-    bool MESH_MBM_DEBUG::getFacialClipKey(const uint32_t clipIndex, const uint32_t keyIndex,
+    bool MESH_MBM_DEBUG::getMorphClipKey(const uint32_t clipIndex, const uint32_t keyIndex,
                                            float *time, float *weights,
                                            const uint32_t weightCapacity) const noexcept
     {
@@ -8263,7 +8263,7 @@ namespace mbm
         return true;
     }
 
-    bool MESH_MBM_DEBUG::addFacialClip(const char *name, const float duration, const bool loop,
+    bool MESH_MBM_DEBUG::addMorphClip(const char *name, const float duration, const bool loop,
                                         const uint8_t interpolation, const float *times,
                                         const float *weights, const uint32_t keyCount,
                                         uint32_t *newIndexOut, char *errorOut, const int errorOutLen)
@@ -8274,25 +8274,25 @@ namespace mbm
             return false;
         };
         if (!impl->facialAsset.meshId || impl->facialAsset.targets.empty())
-            return fail("mesh has no facial targets");
-        if (!name || !name[0]) return fail("facial clip name must not be empty");
+            return fail("mesh has no morph targets");
+        if (!name || !name[0]) return fail("morph clip name must not be empty");
         if (!std::isfinite(duration) || duration <= 0.0f)
-            return fail("facial clip duration must be finite and positive");
-        if (interpolation > 1) return fail("facial clip interpolation must be 0 or 1");
+            return fail("morph clip duration must be finite and positive");
+        if (interpolation > 1) return fail("morph clip interpolation must be 0 or 1");
         if (!times || !weights || keyCount < 2)
-            return fail("facial clip requires at least two keys");
+            return fail("morph clip requires at least two keys");
 
         facial::ASSET candidate = impl->facialAsset;
-        if (candidate.clips.size() >= facial::MAX_CLIPS) return fail("facial clip limit reached");
+        if (candidate.clips.size() >= facial::MAX_CLIPS) return fail("morph clip limit reached");
         for (const facial::CLIP &existing : candidate.clips)
-            if (existing.name == name) return fail("facial clip name must be unique");
+            if (existing.name == name) return fail("morph clip name must be unique");
 
         uint64_t nextId = 1;
         while (std::any_of(candidate.clips.begin(), candidate.clips.end(),
                            [nextId](const facial::CLIP &clip) { return clip.id == nextId; }))
         {
             if (nextId == std::numeric_limits<uint64_t>::max())
-                return fail("facial clip ID space is exhausted");
+                return fail("morph clip ID space is exhausted");
             ++nextId;
         }
         facial::CLIP clip;
@@ -8319,12 +8319,12 @@ namespace mbm
         return true;
     }
 
-    bool MESH_MBM_DEBUG::removeFacialClip(const uint32_t clipIndex, char *errorOut, const int errorOutLen)
+    bool MESH_MBM_DEBUG::removeMorphClip(const uint32_t clipIndex, char *errorOut, const int errorOutLen)
     {
         if (clipIndex >= impl->facialAsset.clips.size())
         {
             if (errorOut && errorOutLen > 0) snprintf(errorOut, errorOutLen, "%s",
-                                                       "facial clip index is out of range");
+                                                       "morph clip index is out of range");
             return false;
         }
         facial::ASSET candidate = impl->facialAsset;
@@ -14351,7 +14351,7 @@ namespace mbm
         return true;
     }
 
-    bool MESH_MBM::initializeFacial(facial::RENDER_STATE &state) const
+    bool MESH_MBM::initializeMorph(facial::RENDER_STATE &state) const
     {
         const auto &asset = impl->facialAsset;
         if (!asset.meshId) return true;
@@ -14373,12 +14373,12 @@ namespace mbm
         state.targetCount = static_cast<uint32_t>(asset.targets.size());
         state.clipCount = static_cast<uint32_t>(asset.clips.size());
         const auto fail = [&state](const char *reason) { state.status = reason; state.ready = false; return false; };
-        if (impl->info_mode.mode_draw != util::MODE_DRAW_TRIANGLES) return fail("facial-triangle-mode-required");
+        if (impl->info_mode.mode_draw != util::MODE_DRAW_TRIANGLES) return fail("morph-triangle-mode-required");
         if (!impl->normalMapMaterials.empty() || (impl->normalMapFrames && !impl->normalMapFrames->empty()))
-            return fail("facial-normal-mapping-unsupported");
+            return fail("morph-normal-mapping-unsupported");
         for (const auto &target : asset.targets)
         {
-            if (impl->skeletalBindHasNormals && target.normals.empty()) return fail("facial-normal-deltas-required");
+            if (impl->skeletalBindHasNormals && target.normals.empty()) return fail("morph-normal-deltas-required");
             state.weights.push_back(target.defaultWeight);
         }
         state.morphLayout = {};
@@ -14411,10 +14411,10 @@ namespace mbm
             state.vertexCounts.push_back(impl->buffer[0].subset[i].vertexCount);
         }
         state.ready = true;
-        return prepareFacial(state, nullptr, false);
+        return prepareMorph(state, nullptr, false);
     }
 
-    uint32_t MESH_MBM::findFacialTarget(const char *name) const noexcept
+    uint32_t MESH_MBM::findMorphTarget(const char *name) const noexcept
     {
         if (!name || !name[0]) return UINT32_MAX;
         for (uint32_t index = 0; index < impl->facialAsset.targets.size(); ++index)
@@ -14422,7 +14422,7 @@ namespace mbm
         return UINT32_MAX;
     }
 
-    uint32_t MESH_MBM::findFacialClip(const char *name) const noexcept
+    uint32_t MESH_MBM::findMorphClip(const char *name) const noexcept
     {
         if (!name || !name[0]) return UINT32_MAX;
         for (uint32_t index = 0; index < impl->facialAsset.clips.size(); ++index)
@@ -14430,54 +14430,54 @@ namespace mbm
         return UINT32_MAX;
     }
 
-    uint32_t MESH_MBM::getTotalFacialTargets() const noexcept
+    uint32_t MESH_MBM::getTotalMorphTargets() const noexcept
     {
         return static_cast<uint32_t>(impl->facialAsset.targets.size());
     }
 
-    const char *MESH_MBM::getFacialTargetName(const uint32_t index) const noexcept
+    const char *MESH_MBM::getMorphTargetName(const uint32_t index) const noexcept
     {
         return index < impl->facialAsset.targets.size() ? impl->facialAsset.targets[index].name.c_str() : nullptr;
     }
 
-    uint64_t MESH_MBM::getFacialTargetId(const uint32_t index) const noexcept
+    uint64_t MESH_MBM::getMorphTargetId(const uint32_t index) const noexcept
     {
         return index < impl->facialAsset.targets.size() ? impl->facialAsset.targets[index].id : 0;
     }
 
-    const char *MESH_MBM::getFacialTargetConvention(const uint32_t index) const noexcept
+    const char *MESH_MBM::getMorphTargetConvention(const uint32_t index) const noexcept
     {
         return index < impl->facialAsset.targets.size() ? impl->facialAsset.targets[index].convention.c_str() : nullptr;
     }
 
-    float MESH_MBM::getFacialTargetDefaultWeight(const uint32_t index) const noexcept
+    float MESH_MBM::getMorphTargetDefaultWeight(const uint32_t index) const noexcept
     {
         return index < impl->facialAsset.targets.size() ? impl->facialAsset.targets[index].defaultWeight : 0.0f;
     }
 
-    uint32_t MESH_MBM::getTotalFacialClips() const noexcept
+    uint32_t MESH_MBM::getTotalMorphClips() const noexcept
     {
         return static_cast<uint32_t>(impl->facialAsset.clips.size());
     }
 
-    const char *MESH_MBM::getFacialClipName(const uint32_t index) const noexcept
+    const char *MESH_MBM::getMorphClipName(const uint32_t index) const noexcept
     {
         return index < impl->facialAsset.clips.size() ? impl->facialAsset.clips[index].name.c_str() : nullptr;
     }
 
-    bool MESH_MBM::getFacialClipDuration(const uint32_t index, float *duration) const noexcept
+    bool MESH_MBM::getMorphClipDuration(const uint32_t index, float *duration) const noexcept
     {
         if (!duration || index >= impl->facialAsset.clips.size()) return false;
         *duration = impl->facialAsset.clips[index].duration;
         return true;
     }
 
-    float MESH_MBM::getFacialClipDurationValue(const uint32_t index) const noexcept
+    float MESH_MBM::getMorphClipDurationValue(const uint32_t index) const noexcept
     {
         return index < impl->facialAsset.clips.size() ? impl->facialAsset.clips[index].duration : 0.0f;
     }
 
-    bool MESH_MBM::refreshFacialWeights(facial::RENDER_STATE &state) const
+    bool MESH_MBM::refreshMorphWeights(facial::RENDER_STATE &state) const
     {
         if (!state.targetCount) return false;
         std::vector<float> &next = state.sampledWeights;
@@ -14504,7 +14504,7 @@ namespace mbm
         return true;
     }
 
-    bool MESH_MBM::advanceFacial(facial::RENDER_STATE &state, const float delta) const
+    bool MESH_MBM::advanceMorph(facial::RENDER_STATE &state, const float delta) const
     {
         if (!state.targetCount || state.clipIndex == UINT32_MAX || !state.clipPlaying || state.clipPaused)
             return true;
@@ -14515,7 +14515,7 @@ namespace mbm
         {
             state.clipTime = 0.0f;
             state.clipPlaying = false;
-            return refreshFacialWeights(state);
+            return refreshMorphWeights(state);
         }
         const float advance = delta * state.clipSpeed;
         if (!std::isfinite(advance)) return false;
@@ -14530,10 +14530,10 @@ namespace mbm
         }
         else
             state.clipTime = next;
-        return refreshFacialWeights(state);
+        return refreshMorphWeights(state);
     }
 
-    bool MESH_MBM::prepareFacial(facial::RENDER_STATE &state, const SKELETAL_ANIMATION_PLAYER *player,
+    bool MESH_MBM::prepareMorph(facial::RENDER_STATE &state, const SKELETAL_ANIMATION_PLAYER *player,
                                  const bool useGpuSkinning) const
     {
         if (!state.targetCount) return true;
@@ -14544,7 +14544,7 @@ namespace mbm
         const SKELETAL_SHADER_METHOD method = player ? player->impl->resolvedSkinningMethod :
             SKELETAL_SHADER_METHOD::NONE;
         if (useGpuSkinning && !facial::supportsGpuSkinningMethod(method))
-            return fail("facial-gpu-skeletal-unsupported");
+            return fail("morph-gpu-skeletal-unsupported");
         // CPU skinning needs CPU-morphed input; applying GPU morphs afterwards reverses the order.
         if (skin && !gpuSkin && state.gpuMorph)
         {
@@ -14570,7 +14570,7 @@ namespace mbm
                 ? skeletal::skinVerticesDqsRigidReference : skeletal::skinVerticesLbsReference;
             if (!skinVertices(impl->canonicalSkeleton, impl->canonicalWeights,
                     pose, state.morphPositions, state.morphNormals, state.positions, state.normals))
-                return fail("facial-cpu-skinning-evaluation-failed");
+                return fail("morph-cpu-skinning-evaluation-failed");
         }
         else if (geometryChanged)
         {
@@ -14586,7 +14586,7 @@ namespace mbm
             for (const VEC3 &p : state.positions)
             {
                 if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
-                    return fail("facial-skinned-position-overflow");
+                    return fail("morph-skinned-position-overflow");
                 extent.x = std::max(extent.x, std::fabs(p.x));
                 extent.y = std::max(extent.y, std::fabs(p.y));
                 extent.z = std::max(extent.z, std::fabs(p.z));
@@ -14596,7 +14596,7 @@ namespace mbm
                 for (const facial::TARGET &target : impl->facialAsset.targets)
                 {
                     if (target.positions.size() != impl->skeletalBindPositions.size())
-                        return fail("facial-gpu-bound-mismatch");
+                        return fail("morph-gpu-bound-mismatch");
                     for (size_t vertex = 0; vertex < impl->skeletalBindPositions.size(); ++vertex)
                     {
                         const VEC3 &base = impl->skeletalBindPositions[vertex];
@@ -14625,7 +14625,7 @@ namespace mbm
         return true;
     }
 
-    bool MESH_MBM::renderFacial(facial::RENDER_STATE &state, SHADER *shader, const RENDERIZABLE *owner) const
+    bool MESH_MBM::renderMorph(facial::RENDER_STATE &state, SHADER *shader, const RENDERIZABLE *owner) const
     {
         if (!state.ready || !shader || state.status != "ready") return false;
         const uint32_t vertexCount = static_cast<uint32_t>(state.positions.size());
@@ -14683,7 +14683,7 @@ namespace mbm
             if (!ok)
             {
                 state.buffer.release();
-                state.status = "facial-buffer-initialization-failed";
+                state.status = "morph-buffer-initialization-failed";
                 return false;
             }
             for (uint32_t subsetIndex = 0; subsetIndex < source.totalSubset; ++subsetIndex)
@@ -14768,7 +14768,7 @@ namespace mbm
         // indexed morph texture or the CPU-morphed positions before skeletal skinning.
         if (state.gpuSkinning && !impl->gpuSkinningInput.ready())
         {
-            state.status = "facial-gpu-skinning-input-unavailable";
+            state.status = "morph-gpu-skinning-input-unavailable";
             return false;
         }
         if (state.gpuSkinning && !state.gpuSkinningUploaded)
@@ -14776,7 +14776,7 @@ namespace mbm
             if (impl->skeletalBindFrameIndex != 0 ||
                 !skeletal::uploadSkinVertexStream(state.buffer.pBufferGL, impl->gpuSkinningInput))
             {
-                state.status = "facial-gpu-skinning-upload-failed";
+                state.status = "morph-gpu-skinning-upload-failed";
                 return false;
             }
             state.gpuSkinningUploaded = true;
@@ -14788,7 +14788,7 @@ namespace mbm
                     state.normals.empty() ? nullptr : state.normals.data(),
                     impl->skeletalBindHasUvs ? impl->skeletalBindUvs.data() : nullptr,
                     state.vertexStarts.data(), state.vertexCounts.data()))
-            { state.status = "facial-buffer-upload-failed"; return false; }
+            { state.status = "morph-buffer-upload-failed"; return false; }
             state.uploadDirty = false;
             ++state.uploads;
         }
@@ -14815,7 +14815,7 @@ namespace mbm
             shader->compileShader(nullptr, nullptr, state.buffer.pBufferGL->fvf, paletteSize,
                                   paletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE);
         }
-        if (!result) state.status = "facial-draw-failed";
+        if (!result) state.status = "morph-draw-failed";
         return result;
     }
 

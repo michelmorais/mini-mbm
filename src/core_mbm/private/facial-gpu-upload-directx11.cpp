@@ -29,11 +29,11 @@ namespace mbm::facial
             backend->facialMorphVertexIdBuffer != nullptr :
             backend->facialMorphVertexIdBufferVB.size() == buffer->totalSubset;
         if (backend->facialMorphTexture && backend->facialMorphTextureView && facialIdsReady &&
-            backend->facialMorphTextureWidth == layout.textureWidth &&
-            backend->facialMorphTextureHeight == layout.textureHeight &&
-            backend->facialMorphRowsPerTarget == layout.rowsPerTarget &&
-            backend->facialMorphTargetCount == layout.targetCount &&
-            backend->facialMorphHasNormals == layout.hasNormals)
+            backend->morphTextureWidth == layout.textureWidth &&
+            backend->morphTextureHeight == layout.textureHeight &&
+            backend->morphRowsPerTarget == layout.rowsPerTarget &&
+            backend->morphTargetCount == layout.targetCount &&
+            backend->morphHasNormals == layout.hasNormals)
             return true;
 
         const uint64_t texelCount = static_cast<uint64_t>(layout.textureWidth) * layout.textureHeight;
@@ -145,11 +145,11 @@ namespace mbm::facial
         backend->facialMorphTextureView = newView;
         backend->facialMorphVertexIdBuffer = newIndexedIdBuffer;
         backend->facialMorphVertexIdBufferVB.swap(newSubsetIdBuffers);
-        backend->facialMorphTextureWidth = layout.textureWidth;
-        backend->facialMorphTextureHeight = layout.textureHeight;
-        backend->facialMorphRowsPerTarget = layout.rowsPerTarget;
-        backend->facialMorphTargetCount = layout.targetCount;
-        backend->facialMorphHasNormals = layout.hasNormals;
+        backend->morphTextureWidth = layout.textureWidth;
+        backend->morphTextureHeight = layout.textureHeight;
+        backend->morphRowsPerTarget = layout.rowsPerTarget;
+        backend->morphTargetCount = layout.targetCount;
+        backend->morphHasNormals = layout.hasNormals;
         return true;
     }
 }

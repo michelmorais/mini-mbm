@@ -264,16 +264,16 @@ function M.buildBakeCmd(sourcePath, outputLuaPath, exporterScriptPath, options)
         table.insert(args, '--direct-msh-output')
     end
 
-    if options.includeFacial then
+    if options.includeMorph then
         table.insert(args, '--include-facial')
     end
 
-    if options.facialConvention and options.facialConvention ~= '' then
+    if options.morphConvention and options.morphConvention ~= '' then
         table.insert(args, '--facial-convention')
-        table.insert(args, shellQuote(options.facialConvention))
+        table.insert(args, shellQuote(options.morphConvention))
     end
 
-    if options.facialNormalDeltas then
+    if options.morphNormalDeltas then
         table.insert(args, '--facial-normal-deltas')
     end
 

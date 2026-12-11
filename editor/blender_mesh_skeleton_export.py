@@ -291,7 +291,7 @@ def build_facial_shape_keys(data: dict, mesh_obj, rotation_deg: tuple[float, flo
     """
     import bpy
 
-    facial = data.get("facial") or {}
+    facial = data.get("morph") or {}
     targets = facial.get("targets") or []
     if not targets:
         return [], 0
@@ -345,7 +345,7 @@ def build_facial_animation_actions(data: dict, mesh_obj, target_names: list[str]
     """Creates one shape-key Action per sampled facial clip using seconds -> frame conversion."""
     import bpy
 
-    facial = data.get("facial") or {}
+    facial = data.get("morph") or {}
     clips = facial.get("clips") or []
     if not clips or not target_names:
         return 0

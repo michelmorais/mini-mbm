@@ -54,11 +54,11 @@ namespace mbm
         std::vector<ID3D11Buffer *> facialMorphVertexIdBufferVB;
         UINT vertexStride;
         bool dynamicVertexBuffer;
-        std::uint32_t facialMorphTextureWidth;
-        std::uint32_t facialMorphTextureHeight;
-        std::uint32_t facialMorphRowsPerTarget;
-        std::uint32_t facialMorphTargetCount;
-        bool facialMorphHasNormals;
+        std::uint32_t morphTextureWidth;
+        std::uint32_t morphTextureHeight;
+        std::uint32_t morphRowsPerTarget;
+        std::uint32_t morphTargetCount;
+        bool morphHasNormals;
         BUFFER_SPECIFIC() noexcept;
         ~BUFFER_SPECIFIC();
         void releaseFacialMorph() noexcept;

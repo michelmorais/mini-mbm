@@ -292,9 +292,9 @@ function onInitScene()
         nReducePolygonRatio = 0.5,
         bImportPreferSkeletal = true,
         bImportIncludeBones = true, -- legacy state name kept for older saved sessions
-        bImportIncludeFacial = true,
-        bImportFacialNormalDeltas = true,
-        sImportFacialConvention = 'ARKit',
+        bImportIncludeMorph = true,
+        bImportMorphNormalDeltas = true,
+        sImportMorphConvention = 'ARKit',
         bNormalizeTextures = true,
         bIncludeTextureDiffuse = true,
         bIncludeTextureNormal = true,
@@ -2226,9 +2226,9 @@ local function blenderImportCoroutine()
         end
         importOptions.unweightedMeshMode = ({'fail', 'skip', 'bake'})[st.iUnweightedMeshMode or 1]
         importOptions.includeBones = tBlender.getPreferSkeletal()
-        importOptions.includeFacial = st.bImportIncludeFacial == true
-        importOptions.facialNormalDeltas = st.bImportFacialNormalDeltas == true
-        importOptions.facialConvention = st.sImportFacialConvention or ''
+        importOptions.includeMorph = st.bImportIncludeMorph == true
+        importOptions.morphNormalDeltas = st.bImportMorphNormalDeltas == true
+        importOptions.morphConvention = st.sImportMorphConvention or ''
         importOptions.normalizeTextures = st.bNormalizeTextures
         importOptions.includeTextureDiffuse = st.bIncludeTextureDiffuse
         importOptions.includeTextureNormal = st.bIncludeTextureNormal
@@ -3035,18 +3035,18 @@ function showBlenderImportDialog()
     tImGui.HelpMarker(tLang.L('blender_import_unweighted_help'))
     tImGui.EndDisabled()
     tImGui.BeginDisabled(st.bIntermediateOnly)
-    st.bImportIncludeFacial = tImGui.Checkbox(tLang.L('blender_import_include_facial'), st.bImportIncludeFacial == true)
+    st.bImportIncludeMorph = tImGui.Checkbox(tLang.L('blender_import_include_morph'), st.bImportIncludeMorph == true)
     tImGui.SameLine()
-    tImGui.HelpMarker(tLang.L('blender_import_include_facial_help'))
-    tImGui.BeginDisabled(not st.bImportIncludeFacial)
-    st.bImportFacialNormalDeltas = tImGui.Checkbox(
-        tLang.L('blender_import_facial_normal_deltas'), st.bImportFacialNormalDeltas == true)
+    tImGui.HelpMarker(tLang.L('blender_import_include_morph_help'))
+    tImGui.BeginDisabled(not st.bImportIncludeMorph)
+    st.bImportMorphNormalDeltas = tImGui.Checkbox(
+        tLang.L('blender_import_morph_normal_deltas'), st.bImportMorphNormalDeltas == true)
     tImGui.PushItemWidth(180)
     -- InputText's optional third argument is an ImGuiInputTextFlags value, not a max length.
-    local facialConventionChanged, facialConvention = tImGui.InputText(
-        tLang.L('blender_import_facial_convention'), st.sImportFacialConvention or '')
-    if facialConventionChanged and facialConvention then
-        st.sImportFacialConvention = facialConvention:sub(1, 128)
+    local morphConventionChanged, morphConvention = tImGui.InputText(
+        tLang.L('blender_import_morph_convention'), st.sImportMorphConvention or '')
+    if morphConventionChanged and morphConvention then
+        st.sImportMorphConvention = morphConvention:sub(1, 128)
     end
     tImGui.PopItemWidth()
     tImGui.EndDisabled()
@@ -3766,16 +3766,16 @@ end
 -- so animation/transform edits are visible at runtime without saving to file.
 local function configureMeshPreviewSkinning(object, meshD)
     local okClips, skeletalClips = dpCall(function() return meshD:getSkeletalAnimationReport() end)
-    local okTargets, facialTargetCount = dpCall(function() return meshD:getTotalFacialTargets() end)
+    local okTargets, morphTargetCount = dpCall(function() return meshD:getTotalMorphTargets() end)
     if (okClips and type(skeletalClips) == 'table' and #skeletalClips > 0) or
-            (okTargets and (tonumber(facialTargetCount) or 0) > 0) then
+            (okTargets and (tonumber(morphTargetCount) or 0) > 0) then
         object:setSkeletalSkinningMethod('auto')
     end
 end
 
-local function hasFacialGeometry(meshD)
-    local okTargets, facialTargetCount = dpCall(function() return meshD:getTotalFacialTargets() end)
-    return okTargets and (tonumber(facialTargetCount) or 0) > 0
+local function hasMorphGeometry(meshD)
+    local okTargets, morphTargetCount = dpCall(function() return meshD:getTotalMorphTargets() end)
+    return okTargets and (tonumber(morphTargetCount) or 0) > 0
 end
 
 function updatePreviewMesh()
@@ -4256,10 +4256,10 @@ function buildFilteredMesh(tEntry)
     -- Load a fresh copy from the saved file
     local tempD = meshDebug:new()
     if not tempD:load(tEntry.fileName) then return nil end
-    local facialGeometry = hasFacialGeometry(tempD)
-    local ignoredFacialFilter = false
-    if facialGeometry then
-        -- Facial geometry keeps canonical frame/subset storage owned by the facial asset.
+    local morphGeometry = hasMorphGeometry(tempD)
+    local ignoredMorphFilter = false
+    if morphGeometry then
+        -- Morph geometry keeps canonical frame/subset storage owned by the morph asset.
         -- The mesh-debug mutation API intentionally rejects removeFrame/removeSubset here.
         -- Keep the identity map so animation indices remain valid while the preview is built.
         oldToNew = {}
@@ -4291,7 +4291,7 @@ function buildFilteredMesh(tEntry)
     local tCR = tEntry.tCheckedRemove or {}
     local framesToRemove = {}
     for f = nFrames, 1, -1 do
-        if facialGeometry or tSel[f] ~= false then
+        if morphGeometry or tSel[f] ~= false then
             local okS, nSubs = dpCall(function() return tempD:getTotalSubset(f) end)
             if okS and nSubs then
                 -- Count checked vs unchecked subsets
@@ -4304,8 +4304,8 @@ function buildFilteredMesh(tEntry)
                         anyUnchecked = true
                     end
                 end
-                if anyUnchecked and facialGeometry then
-                    ignoredFacialFilter = true
+                if anyUnchecked and morphGeometry then
+                    ignoredMorphFilter = true
                 elseif anyUnchecked then
                     if not anyChecked then
                         -- All subsets unchecked: remove whole frame to avoid empty-frame error
@@ -4326,7 +4326,7 @@ function buildFilteredMesh(tEntry)
     -- Guard: if nothing survives after both frame + subset filters, bail out early
     local survivingFrames = 0
     for f = 1, nFrames do
-        if facialGeometry or (tSel[f] ~= false and not framesToRemove[f]) then
+        if morphGeometry or (tSel[f] ~= false and not framesToRemove[f]) then
             survivingFrames = survivingFrames + 1
         end
     end
@@ -4334,14 +4334,14 @@ function buildFilteredMesh(tEntry)
 
     -- Remove unselected frames (tFrameSelection) and all-subsets-unchecked frames
     for f = nFrames, 1, -1 do
-        if (tSel[f] == false or framesToRemove[f]) and facialGeometry then
-            ignoredFacialFilter = true
+        if (tSel[f] == false or framesToRemove[f]) and morphGeometry then
+            ignoredMorphFilter = true
         elseif tSel[f] == false or framesToRemove[f] then
             tempD:removeFrame(f)
         end
     end
-    if ignoredFacialFilter then
-        tUtil.showMessageWarn(tLang.L('mesh_debug_facial_subset_filter_unsupported'))
+    if ignoredMorphFilter then
+        tUtil.showMessageWarn(tLang.L('mesh_debug_morph_subset_filter_unsupported'))
     end
     return tempD
 end
@@ -5589,43 +5589,43 @@ local function writeMeshDebugJson(meshD, jsonPath)
         f:write('    ] }')
         f:write(clipIndex < #animations and ',\n' or '\n')
     end
-    local okFacial, facial = dpCall(function() return meshD:getFacialExportData() end)
-    if not okFacial then
-        return abortWrite(string.format('Facial export data failed: %s', tostring(facial)))
+    local okMorph, morph = dpCall(function() return meshD:getMorphExportData() end)
+    if not okMorph then
+        return abortWrite(string.format('Morph export data failed: %s', tostring(morph)))
     end
-    facial = type(facial) == 'table' and facial or nil
-    local facialTargets = facial and facial.targets or {}
-    local facialVertexCount = facial and tonumber(facial.vertexCount) or 0
-    if facial and #facialTargets > 0 and facialVertexCount > 0 then
-        f:write('  ] },\n  "facial": {\n')
+    morph = type(morph) == 'table' and morph or nil
+    local morphTargets = morph and morph.targets or {}
+    local morphVertexCount = morph and tonumber(morph.vertexCount) or 0
+    if morph and #morphTargets > 0 and morphVertexCount > 0 then
+        f:write('  ] },\n  "morph": {\n')
         f:write(string.format('    "meshId": %s, "geometrySignature": %s, "vertexCount": %d, ' ..
-            '"sampleRate": 30,\n', jsonStr(facial.meshId or '0'),
-            jsonStr(facial.geometrySignature or '0'), facialVertexCount))
+            '"sampleRate": 30,\n', jsonStr(morph.meshId or '0'),
+            jsonStr(morph.geometrySignature or '0'), morphVertexCount))
         f:write('    "targets": [\n')
-        for targetIndex, target in ipairs(facialTargets) do
+        for targetIndex, target in ipairs(morphTargets) do
             f:write(string.format('      { "id": %s, "name": %s, "convention": %s, "defaultWeight": %.9g,\n',
                 jsonStr(target.id or '0'), jsonStr(target.name or ''),
                 jsonStr(target.convention or ''), tonumber(target.defaultWeight) or 0))
-            local function writeFacialDeltaArray(fieldName)
+            local function writeMorphDeltaArray(fieldName)
                 f:write(string.format('        "%s": [', fieldName))
                 local values = target[fieldName] or {}
-                for vertexIndex = 1, facialVertexCount do
+                for vertexIndex = 1, morphVertexCount do
                     local value = values[vertexIndex] or {}
                     f:write(string.format('[%.9g, %.9g, %.9g]', tonumber(value.x) or 0,
                         tonumber(value.y) or 0, tonumber(value.z) or 0))
-                    if vertexIndex < facialVertexCount then f:write(', ') end
+                    if vertexIndex < morphVertexCount then f:write(', ') end
                 end
                 f:write(']')
             end
-            writeFacialDeltaArray('positionDeltas')
+            writeMorphDeltaArray('positionDeltas')
             f:write(',\n')
-            writeFacialDeltaArray('normalDeltas')
+            writeMorphDeltaArray('normalDeltas')
             f:write('\n      }')
-            f:write(targetIndex < #facialTargets and ',\n' or '\n')
+            f:write(targetIndex < #morphTargets and ',\n' or '\n')
         end
         f:write('    ],\n    "clips": [\n')
-        local facialClips = facial.clips or {}
-        for clipIndex, clip in ipairs(facialClips) do
+        local morphClips = morph.clips or {}
+        for clipIndex, clip in ipairs(morphClips) do
             f:write(string.format('      { "id": %s, "name": %s, "duration": %.9g, "loop": %s, ' ..
                 '"interpolation": %d, "keys": [\n',
                 jsonStr(clip.id or '0'), jsonStr(clip.name or ''), tonumber(clip.duration) or 0,
@@ -5636,7 +5636,7 @@ local function writeMeshDebugJson(meshD, jsonPath)
                 f:write(string.format('        { "time": %.9g, "weights": [%s] }',
                     tonumber(key.time) or 0, table.concat((function()
                         local serialized = {}
-                        for targetIndex = 1, #facialTargets do
+                        for targetIndex = 1, #morphTargets do
                             serialized[targetIndex] = string.format('%.9g', tonumber(weights[targetIndex]) or 0)
                         end
                         return serialized
@@ -5644,7 +5644,7 @@ local function writeMeshDebugJson(meshD, jsonPath)
                 f:write(keyIndex < #keys and ',\n' or '\n')
             end
             f:write('      ] }')
-            f:write(clipIndex < #facialClips and ',\n' or '\n')
+            f:write(clipIndex < #morphClips and ',\n' or '\n')
         end
         f:write('    ]\n  },\n  "mesh": {\n    "vertices": [\n')
     else
@@ -9207,8 +9207,8 @@ function showMeshOptions(tEntry, index)
         tImGui.TreePop()
     end
 
-    if openNode(tEntry, 'facial', tLang.L('mesh_debug_facial_animation'), 0, 'facial-' .. index) then
-        require('facial_mesh_playback').draw(tEntry,
+    if openNode(tEntry, 'morph', tLang.L('mesh_debug_morph_animation'), 0, 'morph-' .. index) then
+        require('morph_mesh_playback').draw(tEntry,
             meshD,
             index == iSelectedMeshIndex and tPreviewMesh or nil,
             index == iSelectedMeshIndex and tPreviewMesh ~= nil and not tEntry.modified, dpCall)

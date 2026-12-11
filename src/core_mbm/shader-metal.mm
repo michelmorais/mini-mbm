@@ -601,7 +601,7 @@ static NSString* defaultMSLSource(mbm::FVF_PROVIDE_BY_ENGINE fvf, const bool use
         [src appendFormat:@", device const float4* bonePalette [[buffer(%u)]]",
                           METAL_SKINNING_PALETTE_BUFFER_INDEX];
     if (facialTargets)
-        [src appendString:@", uint facialVertexId [[vertex_id]], texture2d<float, access::read> facialDeltas [[texture(6)]], constant float* facialWeights [[buffer(22)]], constant uint& facialVertexOffset [[buffer(23)]]"];
+        [src appendString:@", uint morphVertexId [[vertex_id]], texture2d<float, access::read> facialDeltas [[texture(6)]], constant float* facialWeights [[buffer(22)]], constant uint& facialVertexOffset [[buffer(23)]]"];
     [src appendString:@") {\n  VOut out;\n"];
     if (facialTargets)
     {

@@ -171,7 +171,7 @@ namespace util
         if (!readSectionHeaderV11(fp, header))
             return false;
 
-        if ((header.type == SECTION_FACIAL_TARGETS || header.type == SECTION_FACIAL_CLIPS) &&
+        if ((header.type == SECTION_MORPH_TARGETS || header.type == SECTION_MORPH_CLIPS) &&
             (header.sectionVersion != 1 || header.uncompressedLength > mbm::facial::MAX_SECTION_BYTES ||
              header.compressedLength > mbm::facial::MAX_SECTION_BYTES ||
              header.compression > SECTION_COMPRESSION_DEFLATE))

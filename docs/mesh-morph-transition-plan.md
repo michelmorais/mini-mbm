@@ -1,4 +1,4 @@
-# Mesh-to-Mesh Morph Transformation Prototype Plan
+# Mesh Morph Transition Plan
 
 Status: **Prototype iteration 1 implemented; asset evaluation pending**
 
@@ -50,7 +50,7 @@ be established with a real asset pair.
 
 Section 48 stores named alternate skeletal weight profiles for the same skeleton and frame-zero
 vertex count, with up to four influences per vertex. It changes skinning weights, not geometry.
-The current runtime switches profiles immediately and rejects a non-default profile while facial
+The current runtime switches profiles immediately and rejects a non-default profile while morph
 morph data is active. Profile blending alongside morphing is a possible later extension, not an
 MVP capability. See [Realtime skeletal animation](realtime-skeletal-animation.md).
 
@@ -69,12 +69,12 @@ cost proportional to the selected region. A sparse runtime section could reduce 
 data traffic, but only with corresponding renderer support; changing the MSH encoding alone would
 not guarantee faster rendering.
 
-The current render path remains facial/morph-active while a manual weight override or clip is
+The current render path remains morph-active while a manual weight override or clip is
 selected, including a manual override whose value is zero. Merely setting a target to weight `1`
 does not convert the asset into ordinary skeletal geometry. A transition-only design must hand off
 to a destination skeletal MSH and retire the temporary morph instance, or otherwise bake a new
 neutral destination asset. See `MESH::setSkeletalWeightProfile()` and
-`hasActiveFacialPose()` in `src/render/mesh.cpp` for the current profile and dispatch rules.
+`hasActiveMorphPose()` in `src/render/mesh.cpp` for the current profile and dispatch rules.
 
 ## 4. Proposed MVP direction
 
@@ -147,7 +147,7 @@ show that the existing single-target GPU/CPU paths miss the chosen budget.
    skeleton. Check alignment, output carrier density, and whether usable skin weights can be
    produced without manual retopology.
 2. **Correspondence experiment:** the first editor slice is available in
-   `editor/mesh_morph_transition_prototype.lua`. It loads both MSH files, lets the author select a
+   `editor/mesh_morph_transition.lua`. It loads both MSH files, lets the author select a
    source and destination render subset, builds a destination triangle BVH on demand, maps source
    vertices to closest destination-surface points in incremental batches, reports unmatched counts
    and distance statistics, and optionally limits projection distance. This is a geometric seed,

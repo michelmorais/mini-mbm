@@ -41,7 +41,7 @@ local function fixture(skeletal, facial)
         assert(dependencies == false)
         if skeletal then return {canonical=true, boneCount=2} end
         return nil
-    end, getFacialExportData = function()
+    end, getMorphExportData = function()
         if facial then return {vertexCount=3, targets={{name='jawOpen'}}} end
         return nil
     end,

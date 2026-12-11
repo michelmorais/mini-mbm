@@ -49,8 +49,8 @@ SECTION_SKELETAL_SKELETON = 41
 SECTION_SKELETAL_WEIGHTS = 42
 SECTION_SKELETAL_ANIMATION = 43
 SECTION_SKELETAL_SOCKETS = 47
-SECTION_FACIAL_TARGETS = 45
-SECTION_FACIAL_CLIPS = 46
+SECTION_MORPH_TARGETS = 45
+SECTION_MORPH_CLIPS = 46
 
 TEXTURE_ROLE_NORMAL = 2
 TEXTURE_ROLE_SPECULAR = 3
@@ -3352,9 +3352,9 @@ def build_direct_msh_output(args: argparse.Namespace, out_path: str) -> int:
         if canonical_sockets_payload is not None:
             section_count += 1  # SECTION_SKELETAL_SOCKETS
         if facial_asset is not None:
-            section_count += 1  # SECTION_FACIAL_TARGETS
+            section_count += 1  # SECTION_MORPH_TARGETS
             if facial_asset["clips"]:
-                section_count += 1  # SECTION_FACIAL_CLIPS
+                section_count += 1  # SECTION_MORPH_CLIPS
 
         check_cancel_requested(args.cancel_file)
         debug_print(args.debug_steps, "writing output")
@@ -3394,10 +3394,10 @@ def build_direct_msh_output(args: argparse.Namespace, out_path: str) -> int:
                 write_section_v11(fp, SECTION_SKELETAL_ANIMATION, 1, canonical_animations_payload, False)
 
             if facial_asset is not None:
-                write_section_v11(fp, SECTION_FACIAL_TARGETS, 1,
+                write_section_v11(fp, SECTION_MORPH_TARGETS, 1,
                                   build_facial_targets_payload_v11(facial_asset), True)
                 if facial_asset["clips"]:
-                    write_section_v11(fp, SECTION_FACIAL_CLIPS, 1,
+                    write_section_v11(fp, SECTION_MORPH_CLIPS, 1,
                                       build_facial_clips_payload_v11(facial_asset), False)
 
             fp.flush()

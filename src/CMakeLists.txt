@@ -2126,7 +2126,7 @@ if (${ENGINE_TARGET_PLATFORM} STREQUAL "Linux")
         COMMAND cmake -E echo "alias for interaction_animation_editor"
         COMMAND cmake -E echo "alias for attachments_editor"
         COMMAND cmake -E echo "alias for morph_editor"
-        COMMAND cmake -E echo "alias for mesh_morph_transition_prototype"
+        COMMAND cmake -E echo "alias for mesh_morph_transition"
         COMMAND cmake -E echo "alias for shader_editor"
         COMMAND cmake -E echo "alias for particle_editor"
         COMMAND cmake -E echo "alias for physic_editor"
@@ -2151,7 +2151,7 @@ if (${ENGINE_TARGET_PLATFORM} STREQUAL "Linux")
         COMMAND cmake -E echo "alias interaction_animation_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/interaction_animation_editor.lua --nosplash --name interaction_animation_editor'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias attachments_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/attachments_editor.lua --nosplash --name attachments_editor'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias morph_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/morph_region_editor.lua --nosplash --name morph_editor'" >> ${PATH_BIN}/shortcuts.sh
-        COMMAND cmake -E echo "alias mesh_morph_transition_prototype='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/mesh_morph_transition_prototype.lua --nosplash --name mesh_morph_transition_prototype'" >> ${PATH_BIN}/shortcuts.sh
+        COMMAND cmake -E echo "alias mesh_morph_transition='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/mesh_morph_transition.lua --nosplash --name mesh_morph_transition'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias mesh_to_sprite_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/mesh_to_sprite_editor.lua --nosplash --name mesh_to_sprite_editor'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias shader_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/shader_editor.lua  --nosplash --name shader_editor'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias particle_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/particle_editor.lua  --nosplash --name particle_editor'" >> ${PATH_BIN}/shortcuts.sh
@@ -2217,7 +2217,7 @@ elseif (${ENGINE_TARGET_PLATFORM} STREQUAL "MacOs")
         COMMAND cmake -E echo "alias for mesh_frame_editor"
         COMMAND cmake -E echo "alias for facial_rig_editor"
         COMMAND cmake -E echo "alias for morph_editor"
-        COMMAND cmake -E echo "alias for mesh_morph_transition_prototype"
+        COMMAND cmake -E echo "alias for mesh_morph_transition"
         COMMAND cmake -E echo "alias for shader_editor"
         COMMAND cmake -E echo "alias for particle_editor"
         COMMAND cmake -E echo "alias for physic_editor"
@@ -2242,7 +2242,7 @@ elseif (${ENGINE_TARGET_PLATFORM} STREQUAL "MacOs")
         COMMAND cmake -E echo "alias interaction_animation_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/interaction_animation_editor.lua -w 1470 -h 900 --nosplash --name interaction_animation_editor'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias attachments_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/attachments_editor.lua -w 1470 -h 900 --nosplash --name attachments_editor'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias morph_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/morph_region_editor.lua -w 1470 -h 900 --nosplash --name morph_editor'" >> ${PATH_BIN}/shortcuts.sh
-        COMMAND cmake -E echo "alias mesh_morph_transition_prototype='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/mesh_morph_transition_prototype.lua -w 1470 -h 900 --nosplash --name mesh_morph_transition_prototype'" >> ${PATH_BIN}/shortcuts.sh
+        COMMAND cmake -E echo "alias mesh_morph_transition='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/mesh_morph_transition.lua -w 1470 -h 900 --nosplash --name mesh_morph_transition'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias mesh_to_sprite_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/mesh_to_sprite_editor.lua -w 1470 -h 900 --nosplash --name mesh_to_sprite_editor'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias shader_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/shader_editor.lua -w 1470 -h 900 --nosplash --name shader_editor'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias particle_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/particle_editor.lua  -w 1470 -h 900 --nosplash --name particle_editor'" >> ${PATH_BIN}/shortcuts.sh

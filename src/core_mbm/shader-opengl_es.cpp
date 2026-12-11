@@ -520,13 +520,13 @@ namespace mbm
         if (!gles->facialMorphActive)
             return true;
         if (!buffer || !buffer->facialMorphTexture || !weights ||
-            weightCount != gles->facialMorphTargetCount || gles->facialMorphTextureHandle < 0 ||
-            gles->facialMorphWeightsHandle < 0)
+            weightCount != gles->morphTargetCount || gles->facialMorphTextureHandle < 0 ||
+            gles->morphWeightsHandle < 0)
             return false;
         GLActiveTexture(GL_TEXTURE6);
         GLBindTexture(GL_TEXTURE_2D, buffer->facialMorphTexture);
         GLUniform1i(gles->facialMorphTextureHandle, 6);
-        GLUniform1fv(gles->facialMorphWeightsHandle, static_cast<GLsizei>(weightCount), weights);
+        GLUniform1fv(gles->morphWeightsHandle, static_cast<GLsizei>(weightCount), weights);
         return true;
     }
 
@@ -589,10 +589,10 @@ namespace mbm
         const int tex = useTexCoord && gles->texCoordHandle >= 0 ? gles->texCoordHandle : -1;
         const int boneIndices = gles->boneIndicesHandle;
         const int boneWeights = gles->boneWeightsHandle;
-        const int facialVertexId = gles->facialMorphVertexIdHandle;
+        const int morphVertexId = gles->facialMorphVertexIdHandle;
         for (GLint a = 0; a < maxAttribs; ++a)
         {
-            if (a != pos && a != norm && a != tex && a != boneIndices && a != boneWeights && a != facialVertexId)
+            if (a != pos && a != norm && a != tex && a != boneIndices && a != boneWeights && a != morphVertexId)
                 glDisableVertexAttribArray(static_cast<GLuint>(a));
         }
     }
@@ -640,11 +640,11 @@ namespace mbm
         vboFacialVertexIdIB(0),
         vboFacialVertexIdVB(nullptr),
         facialMorphSubsetCount(0),
-        facialMorphTextureWidth(0),
-        facialMorphTextureHeight(0),
-        facialMorphRowsPerTarget(0),
-        facialMorphTargetCount(0),
-        facialMorphHasNormals(false)
+        morphTextureWidth(0),
+        morphTextureHeight(0),
+        morphRowsPerTarget(0),
+        morphTargetCount(0),
+        morphHasNormals(false)
     {
         memset(vboVertNorTexIB, 0, sizeof(vboVertNorTexIB));
     }
@@ -673,11 +673,11 @@ namespace mbm
         }
         vboFacialVertexIdVB = nullptr;
         facialMorphSubsetCount = 0;
-        facialMorphTextureWidth = 0;
-        facialMorphTextureHeight = 0;
-        facialMorphRowsPerTarget = 0;
-        facialMorphTargetCount = 0;
-        facialMorphHasNormals = false;
+        morphTextureWidth = 0;
+        morphTextureHeight = 0;
+        morphRowsPerTarget = 0;
+        morphTargetCount = 0;
+        morphHasNormals = false;
     }
 
 #if USE_NORMAL_MAPPING_3D
@@ -1186,11 +1186,11 @@ namespace mbm
           samplerHandle5(-1),
           facialMorphVertexIdHandle(-1),
           facialMorphTextureHandle(-1),
-          facialMorphTextureWidthHandle(-1),
-          facialMorphTextureHeightHandle(-1),
-          facialMorphRowsPerTargetHandle(-1),
-          facialMorphWeightsHandle(-1),
-          facialMorphTargetCount(0),
+          morphTextureWidthHandle(-1),
+          morphTextureHeightHandle(-1),
+          morphRowsPerTargetHandle(-1),
+          morphWeightsHandle(-1),
+          morphTargetCount(0),
           facialMorphActive(false),
           programObject(0),
           isSharedProgram(false)
@@ -1225,11 +1225,11 @@ namespace mbm
         samplerHandle5  = -1;
         facialMorphVertexIdHandle = -1;
         facialMorphTextureHandle = -1;
-        facialMorphTextureWidthHandle = -1;
-        facialMorphTextureHeightHandle = -1;
-        facialMorphRowsPerTargetHandle = -1;
-        facialMorphWeightsHandle = -1;
-        facialMorphTargetCount = 0;
+        morphTextureWidthHandle = -1;
+        morphTextureHeightHandle = -1;
+        morphRowsPerTargetHandle = -1;
+        morphWeightsHandle = -1;
+        morphTargetCount = 0;
         facialMorphActive = false;
         // A shared program is owned by SHADER's process-lifetime default-program cache (see
         // getDefaultProgramCache()), not by this instance -- deleting it here would leave every
@@ -1284,18 +1284,18 @@ namespace mbm
     bool SHADER::compileBackend(mbm::BASE_SHADER *ptrPshader, mbm::BASE_SHADER *ptrVshader,
                                mbm::FVF_PROVIDE_BY_ENGINE fvf, const uint32_t skeletalLbsPaletteSize,
                                const SKELETAL_SHADER_METHOD skeletalMethod,
-                               const uint32_t facialMorphTargetCount,
-                               const uint32_t facialMorphTextureWidth,
-                               const uint32_t facialMorphTextureHeight,
-                               const uint32_t facialMorphRowsPerTarget,
-                               const bool facialMorphHasNormals)
+                               const uint32_t morphTargetCount,
+                               const uint32_t morphTextureWidth,
+                               const uint32_t morphTextureHeight,
+                               const uint32_t morphRowsPerTarget,
+                               const bool morphHasNormals)
     {
         if (fvf == FVF_PROVIDE_BY_ENGINE::FVF_NONE)
             return false;
         this->pShader             = ptrPshader;
         this->vShader            = ptrVshader;
-        const bool useFacialMorph = facialMorphTargetCount > 0 && facialMorphTextureWidth > 0 &&
-            facialMorphTextureHeight > 0 && facialMorphRowsPerTarget > 0;
+        const bool useFacialMorph = morphTargetCount > 0 && morphTextureWidth > 0 &&
+            morphTextureHeight > 0 && morphRowsPerTarget > 0;
         if (useFacialMorph && ptrVshader != nullptr)
         {
             ERROR_AT(__LINE__, __FILE__, "facial GLES2 morph does not support a custom vertex shader");
@@ -1310,7 +1310,7 @@ namespace mbm
         const bool hasUV = (fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_UV || fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR_UV);
         const bool useReservedLightScaffolding = this->shouldCompileReservedLightDefault() ||
             (ptrVshader == nullptr && ptrPshader && ptrPshader->fileName == "lit textured.ps");
-        const bool useFacialMorphNormals = useFacialMorph && facialMorphHasNormals && hasNormal &&
+        const bool useFacialMorphNormals = useFacialMorph && morphHasNormals && hasNormal &&
             useReservedLightScaffolding;
         const bool canUsePointLight2D = useReservedLightScaffolding && (this->vShader == nullptr);
 
@@ -1319,7 +1319,7 @@ namespace mbm
         gles_shaderSpecific->skeletalLbsPaletteSize = skeletalLbsPaletteSize;
         gles_shaderSpecific->skeletalMethod = skeletalLbsPaletteSize > 0
             ? skeletalMethod : SKELETAL_SHADER_METHOD::NONE;
-        gles_shaderSpecific->facialMorphTargetCount = useFacialMorph ? facialMorphTargetCount : 0;
+        gles_shaderSpecific->morphTargetCount = useFacialMorph ? morphTargetCount : 0;
         gles_shaderSpecific->facialMorphActive = useFacialMorph;
 
         // Fast path: an earlier instance already compiled+linked this exact (fvf,
@@ -1612,9 +1612,9 @@ namespace mbm
         if (hasNormal) defaultCodeVs += " attribute vec3 aNormal;";
         if (hasUV) defaultCodeVs += " attribute vec2 aTextCoord;";
         if (useFacialMorph)
-            skeletal::appendGlesFacialMorphFunctions(defaultCodeVs, facialMorphTargetCount,
-                                                     facialMorphTextureWidth, facialMorphTextureHeight,
-                                                     facialMorphRowsPerTarget,
+            skeletal::appendGlesFacialMorphFunctions(defaultCodeVs, morphTargetCount,
+                                                     morphTextureWidth, morphTextureHeight,
+                                                     morphRowsPerTarget,
                                                      useFacialMorphNormals);
         if (skeletalLbsPaletteSize > 0)
         {
@@ -1786,12 +1786,12 @@ namespace mbm
                 GLGetAttribLocation(gles_shaderSpecific->programObject, "aFacialVertexId");
             gles_shaderSpecific->facialMorphTextureHandle =
                 GLGetUniformLocation(gles_shaderSpecific->programObject, "facialMorphTexture");
-            gles_shaderSpecific->facialMorphWeightsHandle =
-                GLGetUniformLocation(gles_shaderSpecific->programObject, "facialMorphWeights[0]");
+            gles_shaderSpecific->morphWeightsHandle =
+                GLGetUniformLocation(gles_shaderSpecific->programObject, "morphWeights[0]");
             gles_shaderSpecific->facialMorphActive =
                 gles_shaderSpecific->facialMorphVertexIdHandle >= 0 &&
                 gles_shaderSpecific->facialMorphTextureHandle >= 0 &&
-                gles_shaderSpecific->facialMorphWeightsHandle >= 0;
+                gles_shaderSpecific->morphWeightsHandle >= 0;
         }
         if (shaderCodeDeclaresTextureRole(bothShaderCode.c_str(), TEXTURE_ROLE_DIFFUSE, textureNaming))
         {
@@ -1965,7 +1965,7 @@ namespace mbm
     bool SHADER::renderBackend(const BUFFER_GL *pBufferId, const RENDERIZABLE *renderizableOwner,
                         const int32_t subsetIndex, const float *skeletalPaletteRows,
                         const uint32_t skeletalPaletteFloatCount,
-                        const float *facialMorphWeights, const uint32_t facialMorphWeightCount) const
+                        const float *morphWeights, const uint32_t morphWeightCount) const
     {
         const ScopedRenderizableContext scopedRenderizableContext(renderizableOwner);
         void *backendShaderSpecific = getBackendShaderSpecific();
@@ -2008,7 +2008,7 @@ namespace mbm
                                          skeletalPaletteRows, skeletalPaletteFloatCount))
                 return false;
             if (!bindFacialMorph(gles_shaderSpecific, backendBuffer,
-                                 facialMorphWeights, facialMorphWeightCount))
+                                 morphWeights, morphWeightCount))
                 return false;
             if (gles_shaderSpecific->facialMorphActive)
             {
@@ -2072,7 +2072,7 @@ namespace mbm
                 return false;
             GLUseProgram(gles_shaderSpecific->programObject);
             if (!bindFacialMorph(gles_shaderSpecific, backendBuffer,
-                                 facialMorphWeights, facialMorphWeightCount))
+                                 morphWeights, morphWeightCount))
                 return false;
             // See the index-buffer branch above - shared, not per-subset.
             bindTextureRoleOpenGlEs(pBufferId, 0, TEXTURE_ROLE_ANIMATION_EFFECT, gles_shaderSpecific->samplerHandle1);

@@ -110,7 +110,7 @@ shows the handles over the selected surface contour.
   selected Expression or a neutral pose at the current time, edit duration, frame rate, looping,
   and Step/Linear interpolation, then use Play, Stop, and the time slider to inspect the sampled
   composition. Clip preview uses the same in-memory target overlay and does not rewrite the source
-  MSH. Clips remain persisted in the project and can optionally be embedded as native facial clips
+  MSH. Clips remain persisted in the project and can optionally be embedded as native morph clips
   when exporting an MSH.
 
 The project stores the mesh path, a topology signature, shape type and mode, canonical surface
@@ -213,7 +213,7 @@ Changing them marks the project as modified.
 
 Expressions are generic Morph data. They do not evaluate FACS profiles and are not stored as a
 separate runtime object in MSH. The Clips worktree consumes the saved expressions as keyframe
-sources; exporting a clip serializes the resulting target weights as native facial clip keys.
+sources; exporting a clip serializes the resulting target weights as native morph clip keys.
 
 ## Clips
 
@@ -233,7 +233,7 @@ sources; exporting a clip serializes the resulting target weights as native faci
 
 Clips retain stable Morph Target IDs and report missing or stale target references. They do not
 introduce FACS metadata or modify saved Expressions or Morph Targets. The MSH export dialog can
-optionally convert valid project clips to native facial clips; existing embedded clips with the
+optionally convert valid project clips to native morph clips; existing embedded clips with the
 same name are replaced in the derived MSH.
 
 ## Preview
@@ -248,9 +248,9 @@ same name are replaced in the derived MSH.
    displaced mesh. This toggle applies to the static overlay path; runtime comparison and skeletal
    playback use the textured runtime MSH directly. Surface shapes and their selectors remain hidden
    in this worktree.
-5. Use **Runtime comparison** to inspect the loaded skeletal mesh with **facial CPU vs GPU** or
-   **facial LBS vs DQS**. The editor creates a runtime copy with the project Morph Targets loaded
-   as native facial targets, places the two resolved paths side by side, and reports the execution
+5. Use **Runtime comparison** to inspect the loaded skeletal mesh with **morph CPU vs GPU** or
+   **morph LBS vs DQS**. The editor creates a runtime copy with the project Morph Targets loaded
+   as native morph targets, places the two resolved paths side by side, and reports the execution
    path and skinning method for each copy. The selected Expression/Clip pose and preview weight are
    applied to both copies. LBS/DQS is available only on backends that support DQS and only when the
    mesh resolves a skeletal method.
@@ -274,14 +274,14 @@ Editor project remain unchanged. The
 export copies the source mesh, replaces existing targets with the same names, materializes the
 generic sparse deltas as dense position deltas, and appends new targets as `Manual` targets. All
 targets must be ready before export. The derived file removes optional normal-map data because the
-facial runtime uses the geometric normal path for meshes with morph targets. When such a facial MSH
+morph runtime uses the geometric normal path for meshes with morph targets. When such a morph MSH
 is loaded, the runtime also ignores optional tangent batches, normal-map material settings, and
 normal texture slots in its in-memory render copy; the source MSH is not rewritten.
 Existing articulated rigid-subset sections are preserved in the derived MSH. They are storage-
-compatible with the facial sections. At runtime, facial rendering takes precedence only while an
-effective facial pose exists; with neutral facial weights and no active canonical skeletal clip,
-an active articulated subset animation can render. Stopping/resetting the facial pose hands control
-back to the articulated path; a selected facial clip must be stopped, and manual weights must be
+compatible with the morph sections. At runtime, morph rendering takes precedence only while an
+effective morph pose exists; with neutral morph weights and no active canonical skeletal clip,
+an active articulated subset animation can render. Stopping/resetting the morph pose hands control
+back to the articulated path; a selected morph clip must be stopped, and manual weights must be
 cleared or reset.
 Texture files are not copied; their source references are preserved in the derived MSH. **Preserve
 existing** keeps normal deltas already stored in source targets and writes zero normal deltas for
@@ -290,7 +290,7 @@ for every exported target.
 
 When **Include project Morph clips in MSH** is enabled, the exporter validates every project clip,
 maps its stable target IDs to the final target order in the derived MSH, and writes its keys through
-the native facial clip format. Existing source clips are preserved unless a project clip has the
+the native morph clip format. Existing source clips are preserved unless a project clip has the
 same name, in which case the project clip replaces it. Expressions themselves remain in the
 `.morph.lua` project and are not embedded separately.
 
@@ -316,8 +316,8 @@ changes the authored point offsets; it does not regenerate the covered-vertex li
 
 Contours can be concave. The region uses the polygon selection algorithm from the shared surface
 modules; triangulation is not exposed as the meaning of the influence field. Morph targets and
-native facial clips can be loaded by MeshDebug and runtime mesh instances, including simultaneous
-facial and skeletal playback.
+native morph clips can be loaded by MeshDebug and runtime mesh instances, including simultaneous
+morph and skeletal playback.
 
 ## Future notes
 

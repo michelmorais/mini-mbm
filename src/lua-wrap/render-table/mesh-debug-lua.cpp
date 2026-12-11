@@ -232,7 +232,7 @@ namespace mbm
         return true;
     }
 
-    int onAddFacialTargetDebugLua(lua_State *lua)
+    int onAddMorphTargetDebugLua(lua_State *lua)
     {
         MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
         const char *name = luaL_checkstring(lua, 2);
@@ -245,7 +245,7 @@ namespace mbm
         const bool hasNormals = readFacialDeltaArray(lua, 6, "normalDeltas", vertexCount, normals, false);
         char errorOut[255] = "";
         uint32_t newIndex = 0;
-        if (!meshDebug->mesh.addFacialTarget(name, convention, defaultWeight, positions.data(),
+        if (!meshDebug->mesh.addMorphTarget(name, convention, defaultWeight, positions.data(),
                 hasNormals ? normals.data() : nullptr, vertexCount, &newIndex,
                 errorOut, static_cast<int>(sizeof(errorOut))))
             return lua_error_debug(lua, errorOut);
@@ -253,11 +253,11 @@ namespace mbm
         return 1;
     }
 
-    int onUpdateFacialTargetDebugLua(lua_State *lua)
+    int onUpdateMorphTargetDebugLua(lua_State *lua)
     {
         MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
         const lua_Integer index = luaL_checkinteger(lua, 2);
-        if (index <= 0) return luaL_error(lua, "facial target index must be one-based");
+        if (index <= 0) return luaL_error(lua, "morph target index must be one-based");
         const char *name = luaL_checkstring(lua, 3);
         const char *convention = luaL_optstring(lua, 4, "");
         const float defaultWeight = static_cast<float>(luaL_optnumber(lua, 5, 0.0));
@@ -267,7 +267,7 @@ namespace mbm
         readFacialDeltaArray(lua, 6, "positionDeltas", vertexCount, positions, true);
         const bool hasNormals = readFacialDeltaArray(lua, 7, "normalDeltas", vertexCount, normals, false);
         char errorOut[255] = "";
-        if (!meshDebug->mesh.updateFacialTarget(static_cast<uint32_t>(index - 1), name, convention,
+        if (!meshDebug->mesh.updateMorphTarget(static_cast<uint32_t>(index - 1), name, convention,
                 defaultWeight, positions.data(), hasNormals ? normals.data() : nullptr,
                 vertexCount, errorOut, static_cast<int>(sizeof(errorOut))))
             return lua_error_debug(lua, errorOut);
@@ -275,13 +275,13 @@ namespace mbm
         return 1;
     }
 
-    int onRemoveFacialTargetDebugLua(lua_State *lua)
+    int onRemoveMorphTargetDebugLua(lua_State *lua)
     {
         MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
         const lua_Integer index = luaL_checkinteger(lua, 2);
-        if (index <= 0) return luaL_error(lua, "facial target index must be one-based");
+        if (index <= 0) return luaL_error(lua, "morph target index must be one-based");
         char errorOut[255] = "";
-        if (!meshDebug->mesh.removeFacialTarget(static_cast<uint32_t>(index - 1), errorOut,
+        if (!meshDebug->mesh.removeMorphTarget(static_cast<uint32_t>(index - 1), errorOut,
                 static_cast<int>(sizeof(errorOut))))
             return lua_error_debug(lua, errorOut);
         lua_pushboolean(lua, 1);
@@ -3854,15 +3854,15 @@ namespace mbm
         return 1;
     }
 
-    int onGetFacialExportDataDebugLua(lua_State *lua)
+    int onGetMorphExportDataDebugLua(lua_State *lua)
     {
         MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
-        const uint32_t targetCount = meshDebug->mesh.getTotalFacialTargets();
-        const uint32_t vertexCount = meshDebug->mesh.getFacialVertexCount();
-        const uint32_t clipCount = meshDebug->mesh.getTotalFacialClips();
+        const uint32_t targetCount = meshDebug->mesh.getTotalMorphTargets();
+        const uint32_t vertexCount = meshDebug->mesh.getMorphVertexCount();
+        const uint32_t clipCount = meshDebug->mesh.getTotalMorphClips();
         lua_createtable(lua, 0, 6);
-        pushSkeletonBindId(lua, meshDebug->mesh.getFacialMeshId(), "meshId");
-        pushSkeletonBindId(lua, meshDebug->mesh.getFacialGeometrySignature(), "geometrySignature");
+        pushSkeletonBindId(lua, meshDebug->mesh.getMorphMeshId(), "meshId");
+        pushSkeletonBindId(lua, meshDebug->mesh.getMorphGeometrySignature(), "geometrySignature");
         lua_pushinteger(lua, static_cast<lua_Integer>(vertexCount));
         lua_setfield(lua, -2, "vertexCount");
         const util::BUFFER_MESH_DEBUG *baseFrame = meshDebug->mesh.getFrameBuffer(0);
@@ -3873,20 +3873,20 @@ namespace mbm
         for (uint32_t targetIndex = 0; targetIndex < targetCount; ++targetIndex)
         {
             lua_createtable(lua, 0, 6);
-            pushSkeletonBindId(lua, meshDebug->mesh.getFacialTargetId(targetIndex), "id");
-            lua_pushstring(lua, meshDebug->mesh.getFacialTargetName(targetIndex));
+            pushSkeletonBindId(lua, meshDebug->mesh.getMorphTargetId(targetIndex), "id");
+            lua_pushstring(lua, meshDebug->mesh.getMorphTargetName(targetIndex));
             lua_setfield(lua, -2, "name");
-            lua_pushstring(lua, meshDebug->mesh.getFacialTargetConvention(targetIndex));
+            lua_pushstring(lua, meshDebug->mesh.getMorphTargetConvention(targetIndex));
             lua_setfield(lua, -2, "convention");
-            lua_pushnumber(lua, meshDebug->mesh.getFacialTargetDefaultWeight(targetIndex));
+            lua_pushnumber(lua, meshDebug->mesh.getMorphTargetDefaultWeight(targetIndex));
             lua_setfield(lua, -2, "defaultWeight");
             lua_createtable(lua, static_cast<int>(vertexCount), 0);
             for (uint32_t vertexIndex = 0; vertexIndex < vertexCount; ++vertexIndex)
             {
                 VEC3 positionDelta, normalDelta;
-                if (!meshDebug->mesh.getFacialTargetDelta(targetIndex, vertexIndex,
+                if (!meshDebug->mesh.getMorphTargetDelta(targetIndex, vertexIndex,
                                                           &positionDelta, &normalDelta))
-                    return luaL_error(lua, "failed to read facial target delta");
+                    return luaL_error(lua, "failed to read morph target delta");
                 lua_createtable(lua, 0, 3);
                 lua_pushnumber(lua, positionDelta.x); lua_setfield(lua, -2, "x");
                 lua_pushnumber(lua, positionDelta.y); lua_setfield(lua, -2, "y");
@@ -3898,9 +3898,9 @@ namespace mbm
             for (uint32_t vertexIndex = 0; vertexIndex < vertexCount; ++vertexIndex)
             {
                 VEC3 normalDelta;
-                if (!meshDebug->mesh.getFacialTargetDelta(targetIndex, vertexIndex,
+                if (!meshDebug->mesh.getMorphTargetDelta(targetIndex, vertexIndex,
                                                           nullptr, &normalDelta))
-                    return luaL_error(lua, "failed to read facial normal delta");
+                    return luaL_error(lua, "failed to read morph normal delta");
                 lua_createtable(lua, 0, 3);
                 lua_pushnumber(lua, normalDelta.x); lua_setfield(lua, -2, "x");
                 lua_pushnumber(lua, normalDelta.y); lua_setfield(lua, -2, "y");
@@ -3919,12 +3919,12 @@ namespace mbm
             bool loop = false;
             uint8_t interpolation = 0;
             uint32_t keyCount = 0;
-            if (!meshDebug->mesh.getFacialClipInfo(clipIndex, &duration, &loop,
+            if (!meshDebug->mesh.getMorphClipInfo(clipIndex, &duration, &loop,
                                                    &interpolation, &keyCount))
-                return luaL_error(lua, "failed to read facial clip info");
+                return luaL_error(lua, "failed to read morph clip info");
             lua_createtable(lua, 0, 7);
-            pushSkeletonBindId(lua, meshDebug->mesh.getFacialClipId(clipIndex), "id");
-            lua_pushstring(lua, meshDebug->mesh.getFacialClipName(clipIndex)); lua_setfield(lua, -2, "name");
+            pushSkeletonBindId(lua, meshDebug->mesh.getMorphClipId(clipIndex), "id");
+            lua_pushstring(lua, meshDebug->mesh.getMorphClipName(clipIndex)); lua_setfield(lua, -2, "name");
             lua_pushnumber(lua, duration); lua_setfield(lua, -2, "duration");
             lua_pushboolean(lua, loop); lua_setfield(lua, -2, "loop");
             lua_pushinteger(lua, interpolation); lua_setfield(lua, -2, "interpolation");
@@ -3933,9 +3933,9 @@ namespace mbm
             for (uint32_t keyIndex = 0; keyIndex < keyCount; ++keyIndex)
             {
                 float time = 0.0f;
-                if (!meshDebug->mesh.getFacialClipKey(clipIndex, keyIndex, &time,
+                if (!meshDebug->mesh.getMorphClipKey(clipIndex, keyIndex, &time,
                                                        weights.data(), vertexCount))
-                    return luaL_error(lua, "failed to read facial clip key");
+                    return luaL_error(lua, "failed to read morph clip key");
                 lua_createtable(lua, 0, 2);
                 lua_pushnumber(lua, time); lua_setfield(lua, -2, "time");
                 lua_createtable(lua, static_cast<int>(targetCount), 0);
@@ -3954,32 +3954,32 @@ namespace mbm
         return 1;
     }
 
-    int onGetTotalFacialTargetsDebugLua(lua_State *lua)
+    int onGetTotalMorphTargetsDebugLua(lua_State *lua)
     {
         MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
-        lua_pushinteger(lua, static_cast<lua_Integer>(meshDebug->mesh.getTotalFacialTargets()));
+        lua_pushinteger(lua, static_cast<lua_Integer>(meshDebug->mesh.getTotalMorphTargets()));
         return 1;
     }
 
-    int onGetTotalFacialClipsDebugLua(lua_State *lua)
+    int onGetTotalMorphClipsDebugLua(lua_State *lua)
     {
         MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
-        lua_pushinteger(lua, static_cast<lua_Integer>(meshDebug->mesh.getTotalFacialClips()));
+        lua_pushinteger(lua, static_cast<lua_Integer>(meshDebug->mesh.getTotalMorphClips()));
         return 1;
     }
 
-    int onGetFacialClipNameDebugLua(lua_State *lua)
+    int onGetMorphClipNameDebugLua(lua_State *lua)
     {
         MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
         const lua_Integer index = luaL_checkinteger(lua, 2);
-        const uint32_t total = meshDebug->mesh.getTotalFacialClips();
+        const uint32_t total = meshDebug->mesh.getTotalMorphClips();
         const char *name = index > 0 && static_cast<uint64_t>(index) <= total
-            ? meshDebug->mesh.getFacialClipName(static_cast<uint32_t>(index - 1)) : nullptr;
+            ? meshDebug->mesh.getMorphClipName(static_cast<uint32_t>(index - 1)) : nullptr;
         if (name) lua_pushstring(lua, name); else lua_pushnil(lua);
         return 1;
     }
 
-    int onAddFacialClipDebugLua(lua_State *lua)
+    int onAddMorphClipDebugLua(lua_State *lua)
     {
         MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
         const char *name = luaL_checkstring(lua, 2);
@@ -3987,14 +3987,14 @@ namespace mbm
         const bool loop = lua_toboolean(lua, 4) != 0;
         const lua_Integer interpolation = luaL_checkinteger(lua, 5);
         if (interpolation < 0 || interpolation > 1)
-            return luaL_error(lua, "facial clip interpolation must be 0 or 1");
+            return luaL_error(lua, "morph clip interpolation must be 0 or 1");
         luaL_checktype(lua, 6, LUA_TTABLE);
         const lua_Integer keyCountLua = static_cast<lua_Integer>(lua_rawlen(lua, 6));
         if (keyCountLua < 0 || static_cast<uint64_t>(keyCountLua) > UINT32_MAX)
-            return luaL_error(lua, "too many facial clip keys");
+            return luaL_error(lua, "too many morph clip keys");
         const uint32_t keyCount = static_cast<uint32_t>(keyCountLua);
-        const uint32_t targetCount = meshDebug->mesh.getTotalFacialTargets();
-        if (targetCount == 0) return luaL_error(lua, "mesh has no facial targets");
+        const uint32_t targetCount = meshDebug->mesh.getTotalMorphTargets();
+        if (targetCount == 0) return luaL_error(lua, "mesh has no morph targets");
         std::vector<float> times;
         std::vector<float> weights;
         times.reserve(keyCount);
@@ -4009,7 +4009,7 @@ namespace mbm
             lua_getfield(lua, -1, "weights");
             luaL_checktype(lua, -1, LUA_TTABLE);
             if (lua_rawlen(lua, -1) != targetCount)
-                return luaL_error(lua, "facial clip key weight count does not match facial targets");
+                return luaL_error(lua, "morph clip key weight count does not match morph targets");
             for (uint32_t targetIndex = 0; targetIndex < targetCount; ++targetIndex)
             {
                 lua_rawgeti(lua, -1, static_cast<lua_Integer>(targetIndex + 1));
@@ -4021,7 +4021,7 @@ namespace mbm
         }
         char errorOut[255] = "";
         uint32_t index = 0;
-        if (!meshDebug->mesh.addFacialClip(name, duration, loop, static_cast<uint8_t>(interpolation),
+        if (!meshDebug->mesh.addMorphClip(name, duration, loop, static_cast<uint8_t>(interpolation),
                                            times.data(), weights.data(), keyCount, &index,
                                            errorOut, static_cast<int>(sizeof(errorOut))))
             return lua_error_debug(lua, errorOut);
@@ -4029,13 +4029,13 @@ namespace mbm
         return 1;
     }
 
-    int onRemoveFacialClipDebugLua(lua_State *lua)
+    int onRemoveMorphClipDebugLua(lua_State *lua)
     {
         MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
         const lua_Integer index = luaL_checkinteger(lua, 2);
-        if (index <= 0) return luaL_error(lua, "facial clip index must be one-based");
+        if (index <= 0) return luaL_error(lua, "morph clip index must be one-based");
         char errorOut[255] = "";
-        if (!meshDebug->mesh.removeFacialClip(static_cast<uint32_t>(index - 1), errorOut,
+        if (!meshDebug->mesh.removeMorphClip(static_cast<uint32_t>(index - 1), errorOut,
                                               static_cast<int>(sizeof(errorOut))))
             return lua_error_debug(lua, errorOut);
         lua_pushboolean(lua, true);
@@ -4842,15 +4842,15 @@ namespace mbm
                                           {"addSkeletalSocket", onAddSkeletalSocketDebugLua},
                                           {"updateSkeletalSocket", onUpdateSkeletalSocketDebugLua},
                                           {"removeSkeletalSocket", onRemoveSkeletalSocketDebugLua},
-                                          {"getFacialExportData", onGetFacialExportDataDebugLua},
-                                          {"getTotalFacialTargets", onGetTotalFacialTargetsDebugLua},
-                                          {"getTotalFacialClips", onGetTotalFacialClipsDebugLua},
-                                          {"getFacialClipName", onGetFacialClipNameDebugLua},
-                                          {"addFacialTarget", onAddFacialTargetDebugLua},
-                                          {"updateFacialTarget", onUpdateFacialTargetDebugLua},
-                                          {"removeFacialTarget", onRemoveFacialTargetDebugLua},
-                                          {"addFacialClip", onAddFacialClipDebugLua},
-                                          {"removeFacialClip", onRemoveFacialClipDebugLua},
+                                          {"getMorphExportData", onGetMorphExportDataDebugLua},
+                                          {"getTotalMorphTargets", onGetTotalMorphTargetsDebugLua},
+                                          {"getTotalMorphClips", onGetTotalMorphClipsDebugLua},
+                                          {"getMorphClipName", onGetMorphClipNameDebugLua},
+                                          {"addMorphTarget", onAddMorphTargetDebugLua},
+                                          {"updateMorphTarget", onUpdateMorphTargetDebugLua},
+                                          {"removeMorphTarget", onRemoveMorphTargetDebugLua},
+                                          {"addMorphClip", onAddMorphClipDebugLua},
+                                          {"removeMorphClip", onRemoveMorphClipDebugLua},
                                           {"renameSkeletalBone", onRenameSkeletalBoneDebugLua},
                                           {"reparentSkeletalBone", onReparentSkeletalBoneDebugLua},
                                           {"setSkeletalBoneBind", onSetSkeletalBoneBindDebugLua},

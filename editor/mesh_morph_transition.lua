@@ -17,7 +17,7 @@
 | OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
 |------------------------------------------------------------------------------------------------------------------------|
 
-   Offline prototype for mapping a destination surface onto a source MSH carrier.
+   Offline authoring tool for mapping a destination surface onto a source MSH carrier.
 ]]--
 
 tImGui = require 'ImGui'
@@ -31,7 +31,7 @@ local tSurfaceNormals = require 'morph_surface_normals'
 local function dpCall(fn, ...)
     local result = table.pack(pcall(fn, ...))
     if not result[1] then
-        print('[mesh_morph_transition_prototype] ' .. tostring(result[2]))
+        print('[mesh_morph_transition] ' .. tostring(result[2]))
     end
     return table.unpack(result, 1, result.n)
 end
@@ -60,7 +60,7 @@ local E = {
 }
 
 local function L(key)
-    return tLang.L('mmtp_' .. key)
+    return tLang.L('mmt_' .. key)
 end
 
 local function releaseRuntimeMesh(object)
@@ -258,9 +258,9 @@ local function buildCandidate()
     local name = E.targetName:match('^%s*(.-)%s*$')
     if name == '' then return nil, L('target_name_required') end
     local original = E.source.debug
-    local existingCount = original:getTotalFacialTargets()
+    local existingCount = original:getTotalMorphTargets()
     for index = 1, existingCount do
-        if original:getFacialTargetName(index) == name then
+        if original:getMorphTargetName(index) == name then
             return nil, L('target_name_exists')
         end
     end
@@ -283,7 +283,7 @@ local function buildCandidate()
         return nil, L('source_clone_failed')
     end
     local targetOk, targetIndex = dpCall(function()
-        return candidate:addFacialTarget(name, 'Manual', 0, deltas, normalDeltas)
+        return candidate:addMorphTarget(name, 'Manual', 0, deltas, normalDeltas)
     end)
     if not targetOk or type(targetIndex) ~= 'number' then
         candidate = nil
@@ -319,7 +319,7 @@ local function createPreview()
     end
     preview.alwaysRender = true
     preview.visible = false
-    local weightOk, weightSet = dpCall(function() return preview:setFacialWeight(name, E.morphWeight) end)
+    local weightOk, weightSet = dpCall(function() return preview:setMorphWeight(name, E.morphWeight) end)
     if not weightOk or weightSet ~= true then
         releaseRuntimeMesh(preview)
         os.remove(tempPath)
@@ -360,7 +360,7 @@ local function exportCandidate()
 end
 
 local function drawPanel()
-    tUtil.setInitialWindowPositionLeft('MeshMorphTransitionPrototype', 0, 25, 410)
+    tUtil.setInitialWindowPositionLeft('MeshMorphTransition', 0, 25, 410)
     local opened = tImGui.Begin(L('title') .. '##mmtpMain')
     if opened then
         if tImGui.Button(L('load_source') .. '##mmtpSource') then loadSide('source') end
@@ -443,7 +443,7 @@ local function drawPanel()
                 E.morphWeight = weight
                 if E.previewMesh then
                     local ok, result = dpCall(function()
-                        return E.previewMesh:setFacialWeight(E.previewTargetName, E.morphWeight)
+                        return E.previewMesh:setMorphWeight(E.previewTargetName, E.morphWeight)
                     end)
                     if not ok or result ~= true then E.status = L('preview_weight_failed') end
                 end
