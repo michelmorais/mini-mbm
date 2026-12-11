@@ -65,6 +65,7 @@ local E = {
     carrierApproxAnimationPlaying = false,
     exactEndpointAnimationPlaying = false,
     reverseAnimationPlaying = false,
+    midpointPosesFrozen = false,
     weightTransferJob = nil,
     weightTransferSourceWeights = nil,
     weightTransferMap = nil,
@@ -79,6 +80,15 @@ local E = {
     textureTransferStats = nil,
     textureTransferWidth = 0,
     textureTransferHeight = 0,
+    reverseTextureTransferJob = nil,
+    reverseTextureTransferPreviewInfo = nil,
+    reverseTextureTransferPreviewPath = nil,
+    reverseTextureTransferBytes = nil,
+    reverseTextureTransferCarrierPath = nil,
+    reverseTextureTransferTargetPath = nil,
+    reverseTextureTransferStats = nil,
+    reverseTextureTransferWidth = 0,
+    reverseTextureTransferHeight = 0,
     skeletalAnimationIndex = 1,
     destinationSkeletalAnimationIndex = 1,
     pairedAnimationNames = {},
@@ -142,14 +152,19 @@ local function detachExactEndpointPoseSharing()
 end
 
 local function setView(index)
+    if E.midpointPosesFrozen and index~=3 and index~=6 then
+        E.midpointPosesFrozen=false
+        stopHiddenSkeletalPreview(E.previewMesh,'previewAnimationPlaying')
+        stopHiddenSkeletalPreview(E.reversePreviewMesh,'reverseAnimationPlaying')
+    end
     if E.view~=index then
-        if E.view==3 and index~=3 then
+        if E.view==3 and index~=3 and not E.midpointPosesFrozen then
             stopHiddenSkeletalPreview(E.previewMesh,'previewAnimationPlaying')
         elseif E.view==4 and index~=4 then
             stopHiddenSkeletalPreview(E.carrierApproxMesh,'carrierApproxAnimationPlaying')
         elseif E.view==5 and index~=5 then
             stopHiddenSkeletalPreview(E.exactEndpointMesh,'exactEndpointAnimationPlaying')
-        elseif E.view==6 and index~=6 then
+        elseif E.view==6 and index~=6 and not E.midpointPosesFrozen then
             stopHiddenSkeletalPreview(E.reversePreviewMesh,'reverseAnimationPlaying')
         end
     end
@@ -165,6 +180,11 @@ local function setView(index)
 end
 
 local function clearPreview()
+    if E.midpointPosesFrozen and E.reversePreviewMesh then
+        dpCall(function() return E.reversePreviewMesh:stopSkeletalAnimation() end)
+        E.reverseAnimationPlaying=false
+    end
+    E.midpointPosesFrozen=false
     detachExactEndpointPoseSharing()
     releaseRuntimeMesh(E.previewMesh)
     E.previewMesh = nil
@@ -203,6 +223,9 @@ local function clearExactEndpointPreview()
 end
 
 local function clearReversePreview()
+    if E.midpointPosesFrozen and E.previewMesh then
+        dpCall(function() return E.previewMesh:setSkeletalAnimationPlaybackSpeed(1) end)
+    end
     releaseRuntimeMesh(E.reversePreviewMesh)
     E.reversePreviewMesh=nil
     if E.reversePreviewTempPath then
@@ -211,6 +234,7 @@ local function clearReversePreview()
     end
     E.reversePreviewTargetName=nil
     E.reverseAnimationPlaying=false
+    E.midpointPosesFrozen=false
     if E.view==6 then setView(E.previewMesh and 3 or E.destination and 2 or 1) end
 end
 
@@ -232,6 +256,27 @@ local function clearTextureTransfer()
     if E.textureTransferPreviewPath then
         os.remove(E.textureTransferPreviewPath)
         E.textureTransferPreviewPath=nil
+    end
+end
+
+local function clearReverseTextureTransfer()
+    E.reverseTextureTransferJob=nil
+    E.reverseTextureTransferBytes=nil
+    E.reverseTextureTransferCarrierPath=nil
+    E.reverseTextureTransferTargetPath=nil
+    E.reverseTextureTransferStats=nil
+    E.reverseTextureTransferWidth=0
+    E.reverseTextureTransferHeight=0
+    if E.reversePreviewMesh then
+        dpCall(function() return E.reversePreviewMesh:clearMorphTextureBlend() end)
+    end
+    if E.reverseTextureTransferPreviewInfo then
+        dpCall(function() E.reverseTextureTransferPreviewInfo:release() end)
+        E.reverseTextureTransferPreviewInfo=nil
+    end
+    if E.reverseTextureTransferPreviewPath then
+        os.remove(E.reverseTextureTransferPreviewPath)
+        E.reverseTextureTransferPreviewPath=nil
     end
 end
 
@@ -265,6 +310,7 @@ local function clearCorrespondence()
     clearExactEndpointPreview()
     clearReversePreview()
     clearTextureTransfer()
+    clearReverseTextureTransfer()
 end
 
 local function subsetLabels(topology, meshDebug)
@@ -518,6 +564,7 @@ local function startReverseMapping()
     E.reverseMappingStats=nil
     E.reverseSurfaceIndex=nil
     clearReversePreview()
+    clearReverseTextureTransfer()
 
     local sourceRegionWeights,destinationRegionWeights
     if E.useRegions then
@@ -1021,6 +1068,133 @@ local function exportTextureTransfer()
     E.status=string.format(L('texture_transfer_export_done_fmt'),outputPath)
 end
 
+local function startReverseTextureTransfer()
+    clearReverseTextureTransfer()
+    if not E.source or not E.destination or not E.reverseMapping or not E.reverseSurfaceIndex then
+        E.status=L('reverse_texture_transfer_mapping_required')
+        return
+    end
+    local carrierImage,carrierPath,carrierError=loadTextureTransferImage(E.destination)
+    if not carrierImage then
+        E.status=carrierError or L('texture_transfer_read_failed')
+        return
+    end
+    local targetImage,targetPath,targetError=loadTextureTransferImage(E.source)
+    if not targetImage then
+        E.status=targetError or L('texture_transfer_read_failed')
+        return
+    end
+    local createOk,job,jobError=dpCall(tTextureTransfer.newJob,E.destination.topology,
+        E.source.topology,E.reverseSurfaceIndex,E.reverseMapping,
+        E.useRegions and E.destinationRegionWeights or nil,
+        E.destinationSubset,carrierImage,targetImage)
+    if not createOk then
+        E.status=L('reverse_texture_transfer_start_failed')
+        return
+    end
+    if not job then
+        E.status=L('reverse_texture_transfer_start_failed')..': '..tostring(jobError)
+        return
+    end
+    E.reverseTextureTransferJob=job
+    E.reverseTextureTransferCarrierPath=carrierPath
+    E.reverseTextureTransferTargetPath=targetPath
+    E.status=L('reverse_texture_transfer_started')
+end
+
+local function updateReverseTextureTransfer()
+    local job=E.reverseTextureTransferJob
+    if not job then return end
+    local rowBudget=math.max(1,math.floor(4096/job.width))
+    local callOk,done,progress,stats,errorCode=dpCall(tTextureTransfer.step,job,rowBudget)
+    if not callOk then
+        E.reverseTextureTransferJob=nil
+        E.status=L('reverse_texture_transfer_failed')
+        return
+    end
+    if errorCode then
+        E.reverseTextureTransferJob=nil
+        E.status=L('reverse_texture_transfer_failed')..': '..tostring(errorCode)
+        return
+    end
+    if not done then
+        E.status=string.format(L('reverse_texture_transfer_progress_fmt'),
+            math.floor(progress*100),stats.coveredPixels)
+        return
+    end
+    local outputOk,bytes,outputError=dpCall(tTextureTransfer.output,job)
+    E.reverseTextureTransferJob=nil
+    if not outputOk or type(bytes)~='string' then
+        E.status=L('reverse_texture_transfer_failed')..': '..tostring(outputError or bytes)
+        return
+    end
+    local tempPath=tUtil.getTemporaryFilePath('_mesh_morph_transition_reverse_texture_target.png')
+    local saveOk,saved,saveError=dpCall(mbm.writeImagePixels,tempPath,bytes,job.width,job.height)
+    if not saveOk or saved~=true then
+        os.remove(tempPath)
+        E.status=L('texture_transfer_write_failed')..': '..tostring(saveError or saved)
+        return
+    end
+    local loadOk,textureInfo=dpCall(mbm.loadTexture,tempPath)
+    if not loadOk or not textureInfo then
+        os.remove(tempPath)
+        E.status=L('texture_transfer_preview_failed')
+        return
+    end
+    local isLoadedOk,isLoaded=dpCall(function() return textureInfo:isLoaded() end)
+    if not isLoadedOk or not isLoaded then
+        local reloadOk,reloaded=dpCall(function() return textureInfo:reload(tempPath) end)
+        if not reloadOk or not reloaded then
+            dpCall(function() textureInfo:release() end)
+            os.remove(tempPath)
+            E.status=L('texture_transfer_preview_failed')
+            return
+        end
+    end
+    E.reverseTextureTransferBytes=bytes
+    E.reverseTextureTransferPreviewInfo=textureInfo
+    E.reverseTextureTransferPreviewPath=tempPath
+    E.reverseTextureTransferStats=stats
+    E.reverseTextureTransferWidth=job.width
+    E.reverseTextureTransferHeight=job.height
+    E.status=string.format(L('reverse_texture_transfer_done_fmt'),stats.triangles,
+        stats.skippedTriangles,stats.coveredPixels)
+    if E.reversePreviewMesh and E.reversePreviewTargetName then
+        local attachOk,attached=dpCall(function()
+            return E.reversePreviewMesh:setMorphTextureBlend(
+                E.reversePreviewTargetName,tempPath)
+        end)
+        if not attachOk or attached~=true then
+            E.status=L('preview_texture_blend_failed')
+        end
+    end
+end
+
+local function exportReverseTextureTransfer()
+    if type(E.reverseTextureTransferBytes)~='string' then return end
+    local outputPath=mbm.saveFile('mesh_morph_transition_reverse_texture_target','png')
+    if not outputPath or outputPath=='' then return end
+    local outputFull=tAssetPaths.normalize(mbm.getFullPath(outputPath) or outputPath)
+    local carrierFull=tAssetPaths.normalize(mbm.getFullPath(E.reverseTextureTransferCarrierPath) or
+        E.reverseTextureTransferCarrierPath or '')
+    local targetFull=tAssetPaths.normalize(mbm.getFullPath(E.reverseTextureTransferTargetPath) or
+        E.reverseTextureTransferTargetPath or '')
+    if mbm.is('windows') or mbm.is('macos') then
+        outputFull,carrierFull,targetFull=outputFull:lower(),carrierFull:lower(),targetFull:lower()
+    end
+    if outputFull==carrierFull or outputFull==targetFull then
+        E.status=L('texture_transfer_output_input_same')
+        return
+    end
+    local saveOk,saved,saveError=dpCall(mbm.writeImagePixels,outputPath,
+        E.reverseTextureTransferBytes,E.reverseTextureTransferWidth,E.reverseTextureTransferHeight)
+    if not saveOk or saved~=true then
+        E.status=L('texture_transfer_write_failed')..': '..tostring(saveError or saved)
+        return
+    end
+    E.status=string.format(L('reverse_texture_transfer_export_done_fmt'),outputPath)
+end
+
 local function stripMorphData(meshDebug)
     local clipsOk,clipCount=dpCall(function() return meshDebug:getTotalMorphClips() end)
     if not clipsOk or type(clipCount)~='number' then return false end
@@ -1325,6 +1499,17 @@ local function createReversePreview()
         E.status=L('preview_weight_failed')
         return
     end
+    if E.reverseTextureTransferPreviewPath then
+        local textureOk,textureSet=dpCall(function()
+            return preview:setMorphTextureBlend(name,E.reverseTextureTransferPreviewPath)
+        end)
+        if not textureOk or textureSet~=true then
+            releaseRuntimeMesh(preview)
+            os.remove(tempPath)
+            E.status=L('preview_texture_blend_failed')
+            return
+        end
+    end
     E.reversePreviewMesh=preview
     E.reversePreviewTempPath=tempPath
     E.reversePreviewTargetName=name
@@ -1459,6 +1644,15 @@ local function playSkeletalAnimation(object,playingField)
         E[playingField]=false
         return false
     end
+    local speedOk,speedSet=dpCall(function()
+        return object:setSkeletalAnimationPlaybackSpeed(1)
+    end)
+    if not speedOk or speedSet~=true then
+        dpCall(function() return object:stopSkeletalAnimation() end)
+        E.status=L('preview_animation_failed')
+        E[playingField]=false
+        return false
+    end
     local startTime=isReverse and E.destinationStartTime or E.sourceHandoffTime
     if type(startTime)=='number' and startTime>0 then
         local seekOk,seeked=dpCall(function() return object:seekSkeletalAnimation(startTime) end)
@@ -1473,8 +1667,89 @@ local function playSkeletalAnimation(object,playingField)
     return true
 end
 
+local function applyMidpointPoseSamples()
+    if not E.previewMesh or not E.reversePreviewMesh or #E.pairedAnimationNames==0 then
+        E.status=L('midpoint_pose_requirements')
+        return false
+    end
+    E.morphWeight=0.5
+    E.reverseMorphWeight=0.5
+    local sourceWeightOk,sourceWeightSet=dpCall(function()
+        return E.previewMesh:setMorphWeight(E.previewTargetName,E.morphWeight)
+    end)
+    local destinationWeightOk,destinationWeightSet=dpCall(function()
+        return E.reversePreviewMesh:setMorphWeight(
+            E.reversePreviewTargetName,E.reverseMorphWeight)
+    end)
+    if not sourceWeightOk or sourceWeightSet~=true or not destinationWeightOk or
+            destinationWeightSet~=true then
+        E.status=L('preview_weight_failed')
+        return false
+    end
+    if not playSkeletalAnimation(E.previewMesh,'previewAnimationPlaying') or
+            not playSkeletalAnimation(E.reversePreviewMesh,'reverseAnimationPlaying') then
+        E.midpointPosesFrozen=false
+        dpCall(function() return E.previewMesh:stopSkeletalAnimation() end)
+        dpCall(function() return E.reversePreviewMesh:stopSkeletalAnimation() end)
+        E.previewAnimationPlaying=false
+        E.reverseAnimationPlaying=false
+        return false
+    end
+    local sourceOk,sourceFrozen=dpCall(function()
+        return E.previewMesh:setSkeletalAnimationPlaybackSpeed(0)
+    end)
+    local destinationOk,destinationFrozen=dpCall(function()
+        return E.reversePreviewMesh:setSkeletalAnimationPlaybackSpeed(0)
+    end)
+    if not sourceOk or sourceFrozen~=true or not destinationOk or destinationFrozen~=true then
+        dpCall(function() return E.previewMesh:setSkeletalAnimationPlaybackSpeed(1) end)
+        dpCall(function() return E.reversePreviewMesh:setSkeletalAnimationPlaybackSpeed(1) end)
+        E.status=L('midpoint_pose_samples_failed')
+        E.midpointPosesFrozen=false
+        return false
+    end
+    E.midpointPosesFrozen=true
+    if E.view~=3 and E.view~=6 then setView(3) end
+    local clipName=E.source.skeletalAnimations[E.skeletalAnimationIndex]
+    E.status=string.format(L('midpoint_pose_samples_ready_fmt'),
+        clipName,E.sourceHandoffTime,E.destinationStartTime)
+    return true
+end
+
+local function resumeMidpointPoseSamples()
+    if not E.midpointPosesFrozen then return false end
+    local sourceOk,sourceResumed=dpCall(function()
+        return E.previewMesh:setSkeletalAnimationPlaybackSpeed(1)
+    end)
+    local destinationOk,destinationResumed=dpCall(function()
+        return E.reversePreviewMesh:setSkeletalAnimationPlaybackSpeed(1)
+    end)
+    if not sourceOk or sourceResumed~=true or not destinationOk or destinationResumed~=true then
+        E.status=L('midpoint_pose_samples_failed')
+        return false
+    end
+    E.midpointPosesFrozen=false
+    E.status=L('midpoint_pose_samples_resumed')
+    return true
+end
+
 local function stopSkeletalAnimation(object,playingField)
     if not object then return end
+    if E.midpointPosesFrozen then
+        E.midpointPosesFrozen=false
+        local sourceOk,sourceStopped=dpCall(function()
+            return E.previewMesh:stopSkeletalAnimation()
+        end)
+        local destinationOk,destinationStopped=dpCall(function()
+            return E.reversePreviewMesh:stopSkeletalAnimation()
+        end)
+        E.previewAnimationPlaying=false
+        E.reverseAnimationPlaying=false
+        if not sourceOk or sourceStopped~=true or not destinationOk or destinationStopped~=true then
+            E.status=L('preview_animation_failed')
+        end
+        return
+    end
     local ok,stopped=dpCall(function() return object:stopSkeletalAnimation() end)
     if not ok or stopped~=true then
         E.status=L('preview_animation_failed')
@@ -1614,7 +1889,11 @@ local function drawPreviewAnimationControls()
         else
             setPairedAnimationFromSource(index,true)
         end
-        if E[playingField] then playSkeletalAnimation(preview,playingField) end
+        if E.midpointPosesFrozen then
+            applyMidpointPoseSamples()
+        elseif E[playingField] then
+            playSkeletalAnimation(preview,playingField)
+        end
     end
     local animationIndex=isReverse and E.destinationSkeletalAnimationIndex or E.skeletalAnimationIndex
     local duration=side.skeletalAnimationDurations[animationIndex] or 0
@@ -1625,7 +1904,9 @@ local function drawPreviewAnimationControls()
         '##mmtpSourceHandoffTime'),E[timeField],0,math.max(duration,0.001),'%.3f sec')
     if timeChanged then
         E[timeField]=time
-        if E[playingField] then
+        if E.midpointPosesFrozen then
+            applyMidpointPoseSamples()
+        elseif E[playingField] then
             local seekOk,seeked=dpCall(function() return preview:seekSkeletalAnimation(time) end)
             if not seekOk or seeked~=true then E.status=L('preview_animation_failed') end
         end
@@ -1823,6 +2104,39 @@ local function drawPanel()
                 end
             end
             tImGui.TextWrapped(L('reverse_carrier_note'))
+            tImGui.Separator()
+            tImGui.Text(L('reverse_texture_transfer_section'))
+            if E.reverseTextureTransferJob then
+                if tImGui.Button(L('cancel_reverse_texture_transfer')..
+                        '##mmtpCancelReverseTextureTransfer') then
+                    clearReverseTextureTransfer()
+                    E.status=L('reverse_texture_transfer_cancelled')
+                end
+                local job=E.reverseTextureTransferJob
+                tImGui.Text(string.format(L('reverse_texture_transfer_progress_fmt'),
+                    math.floor(job.nextRow/job.height*100),job.stats.coveredPixels))
+            else
+                tImGui.BeginDisabled(not E.reverseMapping)
+                if tImGui.Button(L('bake_reverse_texture_transfer')..
+                        '##mmtpBakeReverseTextureTransfer') then
+                    startReverseTextureTransfer()
+                end
+                tImGui.EndDisabled()
+            end
+            if E.reverseTextureTransferPreviewInfo then
+                tImGui.Text(string.format(L('texture_transfer_dimensions_fmt'),
+                    E.reverseTextureTransferWidth,E.reverseTextureTransferHeight))
+                local imageScale=math.min(350/E.reverseTextureTransferWidth,
+                    350/E.reverseTextureTransferHeight)
+                tImGui.Image(E.reverseTextureTransferPreviewInfo,{
+                    x=E.reverseTextureTransferWidth*imageScale,
+                    y=E.reverseTextureTransferHeight*imageScale})
+                if tImGui.Button(L('export_reverse_texture_transfer')..
+                        '##mmtpExportReverseTextureTransfer') then
+                    exportReverseTextureTransfer()
+                end
+            end
+            tImGui.TextWrapped(L('reverse_texture_transfer_note'))
         end
 
         if E.source and E.destination then
@@ -1869,6 +2183,22 @@ local function drawPanel()
         end
         drawPreviewAnimationControls()
 
+        if E.previewMesh or E.reversePreviewMesh then
+            tImGui.Separator()
+            tImGui.Text(L('midpoint_pose_section'))
+            tImGui.BeginDisabled(not E.previewMesh or not E.reversePreviewMesh or
+                #E.pairedAnimationNames==0)
+            if E.midpointPosesFrozen then
+                if tImGui.Button(L('resume_midpoint_clips')..'##mmtpResumeMidpointClips') then
+                    resumeMidpointPoseSamples()
+                end
+            elseif tImGui.Button(L('apply_midpoint_poses')..'##mmtpApplyMidpointPoses') then
+                applyMidpointPoseSamples()
+            end
+            tImGui.EndDisabled()
+            tImGui.TextWrapped(L('midpoint_pose_note'))
+        end
+
         local views={L('view_source'),L('view_destination'),L('view_preview')}
         local viewValues={1,2,3}
         if E.carrierApproxMesh then
@@ -1914,6 +2244,7 @@ function onLoop(delta)
     updateReverseMapping()
     updateWeightTransfer()
     updateTextureTransfer()
+    updateReverseTextureTransfer()
     drawPanel()
 end
 
