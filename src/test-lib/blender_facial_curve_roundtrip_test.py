@@ -139,13 +139,13 @@ def verify(path: Path) -> None:
 def verify_fbx(path: Path) -> None:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.fbx(filepath=str(path), use_custom_normals=False)
-    args = type("FacialArgs", (), {"include_facial": True, "debug_steps": False,
-                                    "facial_normal_deltas": False})()
-    source = IMPORTER.discover_facial_source(bpy.context.scene, args)
+    args = type("MorphArgs", (), {"include_morph": True, "debug_steps": False,
+                                   "morph_normal_deltas": False})()
+    source = IMPORTER.discover_morph_source(bpy.context.scene, args)
     if source is None or len(source.get("clipPayload", [])) != 2:
         raise AssertionError("FBX facial clip metadata was not restored")
-    specs = IMPORTER.facial_clip_specs(source, [], bpy.context.scene)
-    clips = IMPORTER.sample_facial_clips(bpy.context.scene, source, specs, 24.0, args)
+    specs = IMPORTER.morph_clip_specs(source, [], bpy.context.scene)
+    clips = IMPORTER.sample_morph_clips(bpy.context.scene, source, specs, 24.0, args)
     if len(clips) != 2 or clips[0]["id"] != 301 or clips[0]["keys"][1]["weights"] != [0.4, 0.2]:
         raise AssertionError("FBX facial weights were not restored")
     if clips[1]["id"] != 302 or clips[1]["interpolation"] != "step" or clips[1]["keys"][1]["weights"] != [1.0, 0.0]:
@@ -163,8 +163,8 @@ def main() -> int:
     bpy.ops.object.delete(use_global=False)
     data = payload()
     mesh_obj = EXPORTER.build_mesh(data, False)
-    target_names, target_count = EXPORTER.build_facial_shape_keys(data, mesh_obj, None, False)
-    action_count = EXPORTER.build_facial_animation_actions(data, mesh_obj, target_names, False)
+    target_names, target_count = EXPORTER.build_morph_shape_keys(data, mesh_obj, None, False)
+    action_count = EXPORTER.build_morph_animation_actions(data, mesh_obj, target_names, False)
     if target_count != 2 or action_count != 2:
         raise AssertionError(f"unexpected build counts: targets={target_count} actions={action_count}")
     bpy.ops.wm.save_as_mainfile(filepath=str(output))

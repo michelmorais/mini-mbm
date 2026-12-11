@@ -82,7 +82,7 @@ local function run()
         {time = 0, weights = {0}},
         {time = 1, weights = {1}},
     }) == 1)
-    local path = '/tmp/facial-target-authoring-smoke.msh'
+    local path = '/tmp/morph-target-authoring-smoke.msh'
     assert(author:save(path, false, false, true))
     local loaded = meshDebug:new()
     assert(loaded:load(path))
@@ -100,13 +100,13 @@ local function run()
     assert(loadedExport.clips[1].name == 'test')
     assert(math.abs(loadedExport.clips[1].keys[2].weights[1] - 0.5) < 1e-6)
     assert(math.abs(loadedExport.targets[1].positionDeltas[2].x - 0.2) < 1e-6)
-    print('FACIAL TARGET AUTHORING API / CLIP REMAP / MSH ROUNDTRIP OK')
+    print('MORPH TARGET AUTHORING API / CLIP REMAP / MSH ROUNDTRIP OK')
 end
 
 function onInitScene()
     local ok, errorMessage = pcall(run)
     if not ok then
-        print('FACIAL TARGET AUTHORING SMOKE FAIL '..tostring(errorMessage))
+        print('MORPH TARGET AUTHORING SMOKE FAIL '..tostring(errorMessage))
     end
     mbm.quit()
 end
