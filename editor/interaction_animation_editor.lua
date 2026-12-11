@@ -28,6 +28,7 @@
 tImGui = require 'ImGui'
 tUtil = require 'editor_utils'
 local Animation = require 'mesh_to_sprite_animation'
+local Camera = require 'interaction_animation_camera'
 local Branches = require 'interaction_animation_branches'
 local WeightProfiles = require 'skeletal_weight_profiles'
 
@@ -84,8 +85,15 @@ local S = {
     modified = false,
     lastAppliedTime = -1,
     camera = nil,
+    cameraRig = nil,
+    cameraVisual = {body = nil, focus = nil, frustum = nil},
+    cameraPreviewDirty = true,
+    cameraPreviewTime = -1,
+    cameraActorChoices = {ids = nil, names = nil, language = nil, dirty = true},
+    cameraSnapshotChoices = {values = nil, labels = nil, language = nil, dirty = true},
     cameraOrbit = {azimuth = 0.3, elevation = 0.3, distance = 800, fx = 80, fy = 50, fz = 0},
     selectedActor = nil,
+    selectedCamera = false,
     baseReference = nil,
     transformMode = 'move',
     gizmo = {axes = {}, rings = {}, origin = nil, length = nil, radius = nil, axesWorld = nil, drag = nil},
@@ -122,6 +130,7 @@ local L
 local projectDuration
 local transitionRange
 local seekAll
+local transformProgress
 
 local Bezier = {}
 
@@ -322,6 +331,7 @@ local function rebuildActorOrder()
     for _, id in ipairs(actorSlots) do
         if S.actors[id].active then table.insert(S.actorOrder, id) end
     end
+    S.cameraActorChoices.dirty = true
 end
 
 local function activeActorIds()
@@ -332,6 +342,7 @@ local function setAnchorActor(id)
     if not actor(id) then return end
     S.anchorActor = id
     S.gizmo.axesWorld = nil
+    seekAll(S.time, false)
 end
 
 local function setClockActor(id)
@@ -357,6 +368,9 @@ local function refreshBaseReferenceAtZero()
     S.baseReference = buildBaseReference()
 end
 
+local hideGizmo
+local newCameraRig
+
 local function addActor()
     local index = #actorSlots + 1
     local id = 'actor' .. index
@@ -375,6 +389,23 @@ local function addActor()
     S.selectedActor = id
     S.modified = true
     return id
+end
+
+local function addCameraRig()
+    if S.cameraRig then
+        S.selectedCamera = true
+        S.selectedActor = nil
+        S.selectedEvent = 0
+        hideGizmo()
+        return
+    end
+    S.cameraRig = newCameraRig()
+    S.cameraPreviewDirty = true
+    S.selectedCamera = true
+    S.selectedActor = nil
+    S.gizmo.drag = nil
+    S.modified = true
+    hideGizmo()
 end
 
 local function destroyActorPreview(entry)
@@ -413,6 +444,45 @@ local function cameraPosition()
     return c.fx + c.distance * math.cos(c.elevation) * math.sin(c.azimuth),
         c.fy + c.distance * math.sin(c.elevation),
         c.fz + c.distance * math.cos(c.elevation) * math.cos(c.azimuth)
+end
+
+newCameraRig = function()
+    local x, y, z = cameraPosition()
+    return {
+        base = {
+            position = {x = x, y = y, z = z},
+            focus = {x = S.cameraOrbit.fx, y = S.cameraOrbit.fy, z = S.cameraOrbit.fz},
+            up = {x = 0, y = 1, z = 0},
+            fieldOfView = 45,
+        },
+    }
+end
+
+local function normalizeCameraRig(cameraRig)
+    local fallback = newCameraRig()
+    local source = type(cameraRig) == 'table' and cameraRig.base or nil
+    source = type(source) == 'table' and source or fallback.base
+    local function point(value, default)
+        value = type(value) == 'table' and value or default
+        return {
+            x = tonumber(value.x) or default.x,
+            y = tonumber(value.y) or default.y,
+            z = tonumber(value.z) or default.z,
+        }
+    end
+    return {
+        base = {
+            position = point(source.position, fallback.base.position),
+            focus = point(source.focus, fallback.base.focus),
+            up = point(source.up, fallback.base.up),
+            fieldOfView = tonumber(source.fieldOfView) or fallback.base.fieldOfView,
+        },
+    }
+end
+
+local function serializedCameraRig()
+    if not S.cameraRig then return nil end
+    return {base = cloneTable(S.cameraRig.base)}
 end
 
 local function applyCamera()
@@ -717,6 +787,125 @@ local function eventHighlightVertices()
     return vertices
 end
 
+local function cameraEvaluationContext()
+    return {
+        actor = actor,
+        eventIsActive = eventIsActive,
+        transformProgress = transformProgress,
+        translationAtTime = Bezier.translationAtTime,
+        interactionAxes = interactionAxes,
+        anchorEulerRotation = anchorEulerRotation,
+        multiplyRotation = multiplyRotation,
+        eulerRotation = eulerRotation,
+        identityRotation = identityRotation,
+        axisRotation = axisRotation,
+        anchorActor = S.anchorActor,
+    }
+end
+
+local function evaluateCameraPose(time)
+    if not S.cameraRig then return nil end
+    return Camera.evaluate(S.cameraRig.base, S.events, time, cameraEvaluationContext())
+end
+
+local function updateCameraRigPreview()
+    if not S.cameraRig then
+        if S.cameraVisual.body then S.cameraVisual.body.visible = false end
+        if S.cameraVisual.focus then S.cameraVisual.focus.visible = false end
+        if S.cameraVisual.frustum then S.cameraVisual.frustum.visible = false end
+        S.cameraPreviewDirty = false
+        S.cameraPreviewTime = S.time
+        return
+    end
+    if not S.cameraPreviewDirty and S.cameraPreviewTime == S.time then return end
+    local pose = evaluateCameraPose(S.time)
+    if not pose then return end
+    S.cameraRig.preview = pose
+    local body = S.cameraVisual.body
+    if not body then
+        body = shape:new('3d', 0, 0, 0)
+        if not body:create(eventHighlightVertices(), nil, 'interaction_animation_camera_body') then
+            body:destroy()
+            body = nil
+        else
+            body:setColor(0.2, 0.85, 1, 1)
+            body.alwaysOnTop = true
+            body.alwaysOnTopPriority = 12
+            body.alwaysRender = true
+            S.cameraVisual.body = body
+        end
+    end
+    local focusMarker = S.cameraVisual.focus
+    if not focusMarker then
+        focusMarker = shape:new('3d', 0, 0, 0)
+        if focusMarker:create(eventHighlightVertices(), nil, 'interaction_animation_camera_focus') then
+            focusMarker:setColor(1, 0.7, 0.2, 1)
+            focusMarker.alwaysOnTop = true
+            focusMarker.alwaysOnTopPriority = 13
+            focusMarker.alwaysRender = true
+            S.cameraVisual.focus = focusMarker
+        else
+            focusMarker:destroy()
+            focusMarker = nil
+        end
+    end
+    local frustum = S.cameraVisual.frustum
+    if not frustum then
+        frustum = line:new('3d', 0, 0, 0)
+        frustum.alwaysOnTop = true
+        frustum.alwaysOnTopPriority = 11
+        frustum.alwaysRender = true
+        S.cameraVisual.frustum = frustum
+    end
+    if body then
+        body:setPos(pose.position.x, pose.position.y, pose.position.z)
+        body:setScale(12, 12, 12)
+        body.visible = true
+    end
+    if focusMarker then
+        focusMarker:setPos(pose.focus.x, pose.focus.y, pose.focus.z)
+        focusMarker:setScale(5, 5, 5)
+        focusMarker.visible = true
+    end
+    local view = Camera.subtract(pose.focus, pose.position)
+    local forward = Camera.normalize(view, {x = 0, y = 0, z = 1})
+    local right = Camera.normalize(Camera.cross(forward, pose.up), {x = 1, y = 0, z = 0})
+    local up = Camera.normalize(Camera.cross(right, forward), {x = 0, y = 1, z = 0})
+    local viewLength = math.max(30, math.min(180, math.sqrt(Camera.dot(view, view)) * 0.28))
+    local center = Camera.add(pose.position, Camera.scale(forward, viewLength))
+    local halfHeight = math.max(8, math.min(viewLength * 1.2,
+        viewLength * math.tan(math.rad(clamp(pose.fieldOfView or 45, 1, 178) * 0.5))))
+    local halfWidth = halfHeight * 0.72
+    local corners = {
+        Camera.add(Camera.add(center, Camera.scale(right, -halfWidth)), Camera.scale(up, -halfHeight)),
+        Camera.add(Camera.add(center, Camera.scale(right, -halfWidth)), Camera.scale(up, halfHeight)),
+        Camera.add(Camera.add(center, Camera.scale(right, halfWidth)), Camera.scale(up, halfHeight)),
+        Camera.add(Camera.add(center, Camera.scale(right, halfWidth)), Camera.scale(up, -halfHeight)),
+    }
+    local points = {}
+    local function segment(a, b)
+        points[#points + 1] = a.x
+        points[#points + 1] = a.y
+        points[#points + 1] = a.z
+        points[#points + 1] = b.x
+        points[#points + 1] = b.y
+        points[#points + 1] = b.z
+    end
+    segment(pose.position, pose.focus)
+    for index = 1, 4 do segment(pose.position, corners[index]) end
+    for index = 1, 4 do segment(corners[index], corners[index % 4 + 1]) end
+    frustum:setColor(0.2, 0.85, 1, 1)
+    if not S.cameraVisual.hasGeometry then
+        frustum:add(points)
+        S.cameraVisual.hasGeometry = true
+    else
+        frustum:set(points, 1)
+    end
+    frustum.visible = true
+    S.cameraPreviewDirty = false
+    S.cameraPreviewTime = S.time
+end
+
 local function ensurePlaceholderVisual(id, entry)
     if not isPlaceholder(entry) then return nil end
     if entry.previewObject then return entry.previewObject end
@@ -985,7 +1174,7 @@ local function updateEventHighlight(delta)
     highlight.line.visible = true
 end
 
-local function hideGizmo()
+hideGizmo = function()
     for _, object in pairs(S.gizmo.axes) do object.visible = false end
     for _, object in pairs(S.gizmo.rings) do object.visible = false end
     S.gizmo.origin = nil
@@ -1122,6 +1311,11 @@ local function pickActor(sx, sy)
     return bestId
 end
 
+local function pickCameraRig(sx, sy)
+    if not S.cameraRig or not S.cameraRig.preview then return nil end
+    return raySphereDistance(sx, sy, S.cameraRig.preview.position, 16)
+end
+
 local function pickGizmoAxis(sx, sy)
     local target = S.gizmo.target
     if (S.transformMode ~= 'move' and not (target and target.kind == 'bezier')) or
@@ -1185,9 +1379,21 @@ local function beginViewportInteraction(key, x, y)
             updateGizmo()
             return
         end
+        local cameraDistance = pickCameraRig(x, y)
+        if cameraDistance then
+            S.selectedCamera = true
+            S.selectedActor = nil
+            S.selectedEvent = 0
+            S.bezierOverlay.selectedPoint = -1
+            S.gizmo.drag = nil
+            hideGizmo()
+            return
+        end
         local picked = pickActor(x, y)
         if picked and picked ~= S.selectedActor then
             S.selectedActor = picked
+            S.selectedCamera = false
+            S.selectedEvent = 0
             S.bezierOverlay.selectedPoint = -1
             S.gizmo.drag = nil
             updateGizmo()
@@ -1270,11 +1476,14 @@ local function beginViewportInteraction(key, x, y)
         end
         if picked then
             S.selectedActor = picked
+            S.selectedCamera = false
+            S.selectedEvent = 0
             S.bezierOverlay.selectedPoint = -1
             updateGizmo()
             return
         end
         S.selectedActor = nil
+        S.selectedCamera = false
         S.bezierOverlay.selectedPoint = -1
         hideGizmo()
         S.cameraDrag = {kind = 'orbit', startX = x, startY = y}
@@ -1505,6 +1714,7 @@ applyTransform = function(entry)
         base.sz * scale.z * visualScale)
     object.visible = base.visible ~= false
     refreshBaseReferenceAtZero()
+    S.cameraPreviewDirty = true
 end
 
 local function stopSingleClip(entry)
@@ -1751,7 +1961,11 @@ end
 local function maximumEventTime()
     local maximum = 0
     for _, event in ipairs(S.events) do
-        maximum = math.max(maximum, tonumber(event.time) or 0)
+        local eventEnd = tonumber(event.time) or 0
+        if event.action == 'camera' and event.operation == 'effect' then
+            eventEnd = eventEnd + (tonumber(event.duration) or 0)
+        end
+        maximum = math.max(maximum, eventEnd)
     end
     return maximum
 end
@@ -1816,6 +2030,27 @@ end
 local function normalizeEventDefaults(event)
     if type(event) ~= 'table' then return end
     if event.timeline == nil or event.timeline == '' then event.timeline = 'main' end
+    if event.action == 'camera' then
+        if event.operation == nil then event.operation = 'transform' end
+        if event.transition == nil then event.transition = 'instant' end
+        if event.operation == 'transform' then
+            if event.offsetSpace == nil then event.offsetSpace = 'actor' end
+            if event.positionOffset == nil then event.positionOffset = {x = 0, y = 0, z = 0} end
+            if event.focusOffset == nil then event.focusOffset = {x = 0, y = 0, z = 0} end
+        elseif event.operation == 'restore' and event.snapshot == nil then
+            event.snapshot = 'initial'
+        elseif event.operation == 'effect' then
+            if event.effect == nil then event.effect = 'shake' end
+            if event.duration == nil then
+                event.duration = math.min(0.5, math.max(0.01,
+                    projectDuration() - (tonumber(event.time) or 0)))
+            end
+            if event.amplitude == nil then event.amplitude = 10 end
+            if event.frequency == nil then event.frequency = 8 end
+            if event.axis == nil then event.axis = 'up' end
+        end
+        return
+    end
     if event.action == 'conditional' then
         if event.condition == nil then event.condition = '' end
         if event.onTrue == nil then event.onTrue = '' end
@@ -1836,7 +2071,7 @@ local function normalizeEventDefaults(event)
     Bezier.ensure(event)
 end
 
-local function transformProgress(event, time)
+transformProgress = function(event, time)
     if event.transition == 'instant' then return 1 end
     local transitionStart, transitionEnd = transitionRange(event, projectDuration())
     if time < transitionStart then return 0 end
@@ -1966,6 +2201,8 @@ seekAll = function(time, keepPlaying)
         end
     end
     S.lastAppliedTime = S.time
+    S.cameraPreviewDirty = true
+    updateCameraRigPreview()
 end
 
 local function sortEvents()
@@ -2083,8 +2320,9 @@ local function serializeProject()
     local maximumTime = projectDuration()
     for _, event in ipairs(events) do normalizeTransition(event, maximumTime) end
     local project = {
-        version = 16,
+        version = 17,
         language = tLang.getLanguage(),
+        cameraRig = serializedCameraRig(),
         baseReference = cloneTable(S.baseReference),
         actors = {},
         actorOrder = cloneTable(S.actorOrder),
@@ -2120,11 +2358,16 @@ local function clearActorSlots()
     actorSlots = {}
     S.actors = {}
     S.actorOrder = {}
+    S.cameraActorChoices.dirty = true
     S.anchorActor = nil
     S.clockActor = nil
     S.clockKey = ''
     S.selectedActor = nil
+    S.selectedCamera = false
+    S.cameraRig = nil
+    S.cameraPreviewDirty = true
     S.baseReference = nil
+    S.cameraSnapshotChoices.dirty = true
     S.timelineDuration = 0.01
     S.timelineDurationExplicit = false
     S.continueClipsAfterTimeline = false
@@ -2140,7 +2383,11 @@ end
 
 local function applyProject(project)
     if type(project) ~= 'table' then error(L('invalid_project')) end
-    if tonumber(project.version) ~= 16 then error(L('invalid_project_version')) end
+    local projectVersion = tonumber(project.version)
+    if projectVersion ~= 16 and projectVersion ~= 17 then error(L('invalid_project_version')) end
+    if project.cameraRig ~= nil and type(project.cameraRig) ~= 'table' then
+        error(L('invalid_project'))
+    end
     if tonumber(project.duration) == nil or tonumber(project.duration) <= 0 then
         error(L('validation_duration'))
     end
@@ -2150,6 +2397,8 @@ local function applyProject(project)
     end
     S.playing = false
     clearActorSlots()
+    S.cameraRig = projectVersion >= 17 and project.cameraRig and
+        normalizeCameraRig(project.cameraRig) or nil
     local savedActors = project.actors or {}
     local savedOrder = project.actorOrder or {}
     local loaded = {}
@@ -2312,6 +2561,21 @@ local function validateProject(forExport)
     end
     if forExport and actorCount == 0 then return fail('validation_no_actors') end
 
+    if S.cameraRig then
+        local base = S.cameraRig.base
+        for _, pointName in ipairs({'position', 'focus', 'up'}) do
+            local point = base[pointName]
+            for _, axis in ipairs({'x', 'y', 'z'}) do
+                if not checkNumber(point and point[axis], 'validation_camera_number',
+                    pointName .. '.' .. axis) then return false end
+            end
+        end
+        if not checkNumber(base.fieldOfView, 'validation_camera_number', 'fieldOfView') or
+            base.fieldOfView <= 0 or base.fieldOfView >= 179 then
+            return fail('validation_camera_number', 'fieldOfView')
+        end
+    end
+
     if actorCount > 0 then
         if not actor(S.anchorActor) then return fail('validation_anchor') end
         if not actor(S.clockActor) then return fail('validation_clock_actor') end
@@ -2320,12 +2584,51 @@ local function validateProject(forExport)
         end
     end
 
+    local cameraSnapshots = {}
+    for index, event in ipairs(S.events) do
+        if event.action == 'camera' and event.operation == 'capture' then
+            local label = event.id and event.id ~= '' and event.id or tostring(index)
+            if not S.cameraRig then return fail('validation_camera_rig', label) end
+            if type(event.snapshot) ~= 'string' or event.snapshot == '' or event.snapshot == 'initial' then
+                return fail('validation_camera_snapshot', label)
+            end
+            if cameraSnapshots[event.snapshot] then
+                return fail('validation_camera_snapshot', label)
+            end
+            cameraSnapshots[event.snapshot] = event
+        end
+    end
+
+    local function cameraSnapshotReachable(capture, restore)
+        local path = Branches.pathTo(S.events, restore.timeline or 'main')
+        if not path then return false end
+        local captureTimeline = capture.timeline or 'main'
+        local capturePathIndex
+        for index, timeline in ipairs(path) do
+            if timeline == captureTimeline then capturePathIndex = index; break end
+        end
+        if not capturePathIndex then return false end
+        if capturePathIndex == #path then
+            return (capture.time or 0) < Camera.eventStartTime(restore)
+        end
+        local nextTimeline = path[capturePathIndex + 1]
+        for _, candidate in ipairs(S.events) do
+            if candidate.action == 'conditional' and
+                (candidate.timeline or 'main') == captureTimeline and
+                (candidate.onTrue == nextTimeline or candidate.onFalse == nextTimeline) then
+                return (capture.time or 0) < (candidate.time or 0)
+            end
+        end
+        return false
+    end
+
     for index, event in ipairs(S.events) do
         local label = event.id and event.id ~= '' and event.id or tostring(index)
         if type(event.action) ~= 'string' or
             (event.action ~= 'transform' and event.action ~= 'play' and
                 event.action ~= 'stop' and event.action ~= 'stop_all' and
                 event.action ~= 'notify' and event.action ~= 'visibility' and
+                event.action ~= 'camera' and
                 event.action ~= 'conditional') then
             return fail('validation_event_action', label)
         end
@@ -2333,7 +2636,8 @@ local function validateProject(forExport)
         if not checkNumber(time, 'validation_event_time', label) or time < 0 or time > duration then
             return fail('validation_event_time', label)
         end
-        if event.action ~= 'notify' and event.action ~= 'conditional' and not actor(event.target) then
+        if event.action ~= 'notify' and event.action ~= 'conditional' and
+            event.action ~= 'camera' and not actor(event.target) then
             return fail('validation_event_target', label)
         end
         if event.action == 'play' or event.action == 'stop' then
@@ -2398,6 +2702,91 @@ local function validateProject(forExport)
                         end
                     end
                 end
+            end
+        elseif event.action == 'camera' then
+            if not S.cameraRig then return fail('validation_camera_rig', label) end
+            if event.operation == 'capture' then
+                if type(event.snapshot) ~= 'string' or event.snapshot == '' or
+                    event.snapshot == 'initial' then
+                    return fail('validation_camera_snapshot', label)
+                end
+            elseif event.operation == 'transform' then
+                if not actor(event.positionActor) or not actor(event.lookAtActor) then
+                    return fail('validation_camera_actor', label)
+                end
+                if event.offsetSpace ~= 'actor' and event.offsetSpace ~= 'anchor' and
+                    event.offsetSpace ~= 'world' then
+                    return fail('validation_camera_operation', label)
+                end
+                if event.transition ~= 'instant' and event.transition ~= 'smooth' then
+                    return fail('validation_camera_transition', label)
+                end
+                if Camera.isTimed(event) then
+                    local start = tonumber(event.transitionStart)
+                    local finish = tonumber(event.transitionEnd or event.time)
+                    if not finite(start) or not finite(finish) or start < 0 or
+                        finish < start or finish > duration or math.abs(time - finish) > 1e-6 then
+                        return fail('validation_camera_transition', label)
+                    end
+                end
+                for _, pointName in ipairs({'positionOffset', 'focusOffset'}) do
+                    local point = event[pointName] or {x = 0, y = 0, z = 0}
+                    for _, axis in ipairs({'x', 'y', 'z'}) do
+                        if not checkNumber(point[axis], 'validation_camera_number',
+                            label .. '.' .. pointName .. '.' .. axis) then return false end
+                    end
+                end
+                if event.hasFieldOfView ~= false and event.fieldOfView ~= nil and
+                    (not checkNumber(event.fieldOfView, 'validation_camera_number', label .. '.fieldOfView') or
+                        event.fieldOfView <= 0 or event.fieldOfView >= 179) then
+                    return fail('validation_camera_number', label .. '.fieldOfView')
+                end
+            elseif event.operation == 'restore' then
+                local snapshot = event.snapshot or 'initial'
+                if snapshot ~= 'initial' then
+                    local capture = cameraSnapshots[snapshot]
+                    if not capture or not cameraSnapshotReachable(capture, event) then
+                        return fail('validation_camera_snapshot_reachability', label)
+                    end
+                end
+                if event.transition ~= 'instant' and event.transition ~= 'smooth' then
+                    return fail('validation_camera_transition', label)
+                end
+                if Camera.isTimed(event) then
+                    local start = tonumber(event.transitionStart)
+                    local finish = tonumber(event.transitionEnd or event.time)
+                    if not finite(start) or not finite(finish) or start < 0 or
+                        finish < start or finish > duration or math.abs(time - finish) > 1e-6 then
+                        return fail('validation_camera_transition', label)
+                    end
+                end
+            elseif event.operation == 'effect' then
+                local effect = event.effect
+                if effect ~= 'shake' and effect ~= 'orbit360' and effect ~= 'spin360' then
+                    return fail('validation_camera_effect', label)
+                end
+                local effectDuration = tonumber(event.duration)
+                if not checkNumber(effectDuration, 'validation_camera_effect', label) or
+                    effectDuration <= 0 or time + effectDuration > duration then
+                    return fail('validation_camera_effect', label)
+                end
+                if event.axis ~= 'up' and event.axis ~= 'forward' then
+                    return fail('validation_camera_effect', label)
+                end
+                if effect == 'shake' then
+                    if not checkNumber(tonumber(event.amplitude) or 10,
+                        'validation_camera_effect', label) or
+                        not checkNumber(tonumber(event.frequency) or 8,
+                            'validation_camera_effect', label) or
+                        (tonumber(event.amplitude) or 10) < 0 or
+                        (tonumber(event.frequency) or 8) <= 0 then
+                        return fail('validation_camera_effect', label)
+                    end
+                elseif effect == 'orbit360' and not actor(event.centerActor) then
+                    return fail('validation_camera_actor', label)
+                end
+            else
+                return fail('validation_camera_operation', label)
             end
         end
     end
@@ -2552,6 +2941,16 @@ end
 local function previewDriverSource(projectPath, conditionsSource)
     local cameraX, cameraY, cameraZ = cameraPosition()
     local focusX, focusY, focusZ = S.cameraOrbit.fx, S.cameraOrbit.fy, S.cameraOrbit.fz
+    local cameraUpX, cameraUpY, cameraUpZ, cameraFieldOfView = 0, 1, 0, 45
+    if S.cameraRig then
+        cameraX, cameraY, cameraZ = S.cameraRig.base.position.x,
+            S.cameraRig.base.position.y, S.cameraRig.base.position.z
+        focusX, focusY, focusZ = S.cameraRig.base.focus.x,
+            S.cameraRig.base.focus.y, S.cameraRig.base.focus.z
+        cameraUpX, cameraUpY, cameraUpZ = S.cameraRig.base.up.x,
+            S.cameraRig.base.up.y, S.cameraRig.base.up.z
+        cameraFieldOfView = S.cameraRig.base.fieldOfView
+    end
     local poseExampleActor = S.actorOrder[1] or ''
     return string.format([[
 %s
@@ -2593,6 +2992,8 @@ function onInitScene()
     local camera = mbm.getCamera('3d')
     camera:setPos(%.17g, %.17g, %.17g)
     camera:setFocus(%.17g, %.17g, %.17g)
+    camera:setUp(%.17g, %.17g, %.17g)
+    camera:setAngleOfView(%.17g)
     for _, id in ipairs(project.actorOrder or {}) do
         loadActor(id, project.actors[id])
     end
@@ -2630,6 +3031,7 @@ function onKeyDown(key)
     if key == mbm.getKeyCode('ESC') then mbm.quit() end
 end
 ]], conditionsSource, projectPath, cameraX, cameraY, cameraZ, focusX, focusY, focusZ,
+        cameraUpX, cameraUpY, cameraUpZ, cameraFieldOfView,
         poseExampleActor, poseExampleActor)
 end
 
@@ -2861,6 +3263,21 @@ end
 
 local function eventLabel(event, index)
     local timelineLabel = event.timeline and (' [' .. event.timeline .. ']') or ''
+    if event.action == 'camera' then
+        local operation = event.operation == 'capture' and L('camera_capture') or
+            event.operation == 'restore' and L('camera_restore') or
+            event.operation == 'effect' and L('camera_effect') or L('camera_transform')
+        local detail = event.operation == 'capture' and (event.snapshot or '') or
+            event.operation == 'restore' and (event.snapshot or 'initial') or
+            event.operation == 'effect' and (event.effect or '') or ''
+        local timeLabel = Camera.isTimed(event)
+            and string.format('%.3fs -> %.3fs', event.transitionStart or event.time or 0,
+                event.transitionEnd or event.time or 0)
+            or string.format('%.3fs', event.time or 0)
+        return string.format('%d: %s%s%s %s %s', index, timeLabel,
+            event.id and event.id ~= '' and (' [' .. event.id .. ']') or '',
+            timelineLabel, operation, detail)
+    end
     if event.action == 'conditional' then
         local identifier = event.id and event.id ~= '' and (' [' .. event.id .. ']') or ''
         return string.format('%d: %.3fs%s%s %s -> %s', index, event.time or 0,
@@ -2893,14 +3310,15 @@ local function eventEndTime(event)
         local _, finish = transitionRange(event, projectDuration())
         return finish
     end
+    if Camera.isTimed(event) then return tonumber(event.transitionEnd) or tonumber(event.time) or 0 end
     return tonumber(event.time) or 0
 end
 
-local function defaultSmoothTransition(timeline, finish)
+local function defaultSmoothTransition(timeline, finish, excludedEvent)
     local lastEnd = 0
     local foundPrevious = false
     for _, event in ipairs(S.events) do
-        if (event.timeline or 'main') == timeline then
+        if event ~= excludedEvent and (event.timeline or 'main') == timeline then
             local eventEnd = eventEndTime(event)
             if eventEnd <= finish then
                 lastEnd = math.max(lastEnd, eventEnd)
@@ -2910,6 +3328,25 @@ local function defaultSmoothTransition(timeline, finish)
     end
     local start = foundPrevious and lastEnd or math.max(0, finish - 0.2)
     return math.min(start, finish), finish
+end
+
+local function defaultCameraTransition(timeline, finish, excludedEvent)
+    local start, transitionEnd = defaultSmoothTransition(timeline, finish, excludedEvent)
+    local path = Branches.pathTo(S.events, timeline)
+    if path then
+        for pathIndex = 2, #path do
+            local parentTimeline = path[pathIndex - 1]
+            local destination = path[pathIndex]
+            for _, event in ipairs(S.events) do
+                if event.action == 'conditional' and (event.timeline or 'main') == parentTimeline and
+                    (event.onTrue == destination or event.onFalse == destination) then
+                    start = math.max(start, tonumber(event.time) or 0)
+                    break
+                end
+            end
+        end
+    end
+    return math.min(start, finish), transitionEnd
 end
 
 local function captureTransformEvent()
@@ -3067,7 +3504,60 @@ local function transformCaptureNeedsAttention(event)
     return entry and entry.previewBase ~= nil or false
 end
 
+local function addCameraEventAtTime(time, timeline)
+    if not S.cameraRig then
+        setStatus(L('camera_rig_missing'), true)
+        return
+    end
+    local eventTime = clamp(time or S.time, 0, projectDuration())
+    local eventTimeline = timeline or (S.selectedEventTimeline ~= '*' and S.selectedEventTimeline or
+        (S.activeTimelinePath[#S.activeTimelinePath] or 'main'))
+    local actorId = actor(S.actorOrder[1]) and S.actorOrder[1] or ''
+    local entry = actor(actorId)
+    local cameraPose = evaluateCameraPose(eventTime) or S.cameraRig.base
+    local positionOffset = {x = 0, y = 0, z = 0}
+    local focusOffset = {x = 0, y = 0, z = 0}
+    if entry then
+        local actorPose, basis = Camera.actorPoseAt(
+            actorId, eventTime, S.events, cameraEvaluationContext())
+        local base = displayBase(entry)
+        actorPose = actorPose or {x = base.x, y = base.y, z = base.z}
+        basis = basis or eulerRotation(math.rad(base.rx), math.rad(base.ry), math.rad(base.rz))
+        local positionDelta = {
+            x = cameraPose.position.x - actorPose.x,
+            y = cameraPose.position.y - actorPose.y,
+            z = cameraPose.position.z - actorPose.z,
+        }
+        local focusDelta = {
+            x = cameraPose.focus.x - actorPose.x,
+            y = cameraPose.focus.y - actorPose.y,
+            z = cameraPose.focus.z - actorPose.z,
+        }
+        positionOffset = Camera.inverseRotate(basis, positionDelta)
+        focusOffset = Camera.inverseRotate(basis, focusDelta)
+    end
+    local transitionStart, transitionEnd = defaultCameraTransition(eventTimeline, eventTime)
+    local event = {
+        id = nextEventId(), timeline = eventTimeline, time = eventTime,
+        action = 'camera', operation = 'transform',
+        positionActor = actorId, lookAtActor = actorId, offsetSpace = 'actor',
+        positionOffset = positionOffset, focusOffset = focusOffset,
+        fieldOfView = cameraPose.fieldOfView or S.cameraRig.base.fieldOfView,
+        transition = 'smooth', transitionStart = transitionStart,
+        transitionEnd = transitionEnd,
+    }
+    table.insert(S.events, event)
+    S.selectedEvent = #S.events
+    sortEvents()
+    S.modified = true
+    seekAll(eventTime, false)
+end
+
 local function addEventAtTime(time, target, timeline)
+    if S.selectedCamera then
+        addCameraEventAtTime(time, timeline)
+        return
+    end
     local eventTime = clamp(time or S.time, 0, projectDuration())
     local eventTimeline = timeline or (S.selectedEventTimeline ~= '*' and S.selectedEventTimeline or
         (S.activeTimelinePath[#S.activeTimelinePath] or 'main'))
@@ -3121,6 +3611,9 @@ end
 
 local function removeSelectedEvent()
     if S.selectedEvent < 1 or S.selectedEvent > #S.events then return end
+    if S.events[S.selectedEvent].action == 'camera' then
+        S.cameraSnapshotChoices.dirty = true
+    end
     table.remove(S.events, S.selectedEvent)
     S.selectedEvent = math.min(S.selectedEvent, #S.events)
     S.modified = true
@@ -3206,6 +3699,8 @@ local function updatePlayback(delta)
     for _, id in ipairs(S.actorOrder) do
         applyTransform(actor(id))
     end
+    S.cameraPreviewDirty = true
+    updateCameraRigPreview()
     if reachedTimelineEnd then S.playing = false end
     if not S.playing and not S.continueClipsAfterTimeline then seekAll(S.time, false) end
 end
@@ -3313,6 +3808,137 @@ local function actorPanel(id)
     end
 end
 
+local CameraUi = {
+    vectorFields = {'position', 'focus', 'up'},
+    vectorAxes = {'x', 'y', 'z'},
+    operations = {'capture', 'transform', 'restore', 'effect'},
+    transitions = {'instant', 'smooth'},
+    spaces = {'actor', 'anchor', 'world'},
+    effects = {'shake', 'orbit360', 'spin360'},
+    axes = {'up', 'forward'},
+    labels = {language = nil},
+}
+
+local function cameraUiLabels()
+    local language = tLang.getLanguage()
+    if CameraUi.labels.language == language then return CameraUi.labels end
+    CameraUi.labels = {
+        language = language,
+        operations = {L('camera_capture'), L('camera_transform'),
+            L('camera_restore'), L('camera_effect')},
+        transitions = {L('instant'), L('smooth')},
+        spaces = {L('camera_space_actor'), L('camera_space_anchor'), L('camera_space_world')},
+        effects = {L('camera_shake'), L('camera_orbit_360'), L('camera_spin_360')},
+        axes = {L('camera_axis_up'), L('camera_axis_forward')},
+        positionActor = L('camera_position_actor'),
+        focusActor = L('camera_focus_actor'),
+        positionOffset = L('camera_position_offset'),
+        focusOffset = L('camera_focus_offset'),
+    }
+    return CameraUi.labels
+end
+
+local function markCameraEventChanged()
+    S.modified = true
+    S.cameraPreviewDirty = true
+    S.cameraSnapshotChoices.dirty = true
+    if not S.timelineDurationExplicit then
+        S.timelineDuration = math.max(S.timelineDuration, maximumEventTime())
+    end
+    seekAll(S.time, false)
+end
+
+local function cameraActorChoices()
+    local choices = S.cameraActorChoices
+    local language = tLang.getLanguage()
+    if choices.dirty or choices.language ~= language then
+        choices.ids = S.actorOrder
+        choices.names = {}
+        choices.indexById = {}
+        for index, id in ipairs(S.actorOrder) do
+            choices.names[index] = actorName(id, actor(id))
+            choices.indexById[id] = index
+        end
+        choices.language = language
+        choices.dirty = false
+    end
+    return choices.ids or S.actorOrder, choices.names or {}, choices.indexById or {}
+end
+
+local function cameraSnapshotChoices()
+    local choices = S.cameraSnapshotChoices
+    local language = tLang.getLanguage()
+    if choices.dirty or choices.language ~= language then
+        choices.values = {'initial'}
+        choices.labels = {L('camera_initial_snapshot')}
+        choices.indexByValue = {initial = 1}
+        for _, event in ipairs(S.events) do
+            if event.action == 'camera' and event.operation == 'capture' and
+                event.snapshot and event.snapshot ~= '' then
+                choices.values[#choices.values + 1] = event.snapshot
+                choices.labels[#choices.labels + 1] = event.snapshot
+                choices.indexByValue[event.snapshot] = #choices.values
+            end
+        end
+        choices.language = language
+        choices.dirty = false
+    end
+    return choices.values, choices.labels, choices.indexByValue
+end
+
+local function cameraActorField(event, field, label)
+    local ids, names, indexById = cameraActorChoices()
+    local current = indexById[event[field]] or 1
+    if #ids == 0 then tImGui.Text(L('add_actor_hint')); return end
+    tImGui.SetNextItemWidth(230)
+    local changed, nextIndex = tImGui.Combo(label, current, names)
+    if changed then event[field] = ids[nextIndex]; markCameraEventChanged() end
+end
+
+local function cameraPointFields(event, field, label)
+    event[field] = type(event[field]) == 'table' and event[field] or {x = 0, y = 0, z = 0}
+    tImGui.Text(label)
+    for _, axis in ipairs(CameraUi.vectorAxes) do
+        tImGui.SetNextItemWidth(105)
+        local changed, value = tImGui.InputFloat(
+            string.upper(axis) .. '##iae_' .. field .. '_' .. axis, event[field][axis] or 0)
+        if changed then
+            event[field][axis] = value
+            markCameraEventChanged()
+        end
+        if axis ~= 'z' then tImGui.SameLine() end
+    end
+end
+
+local function cameraRigPanel()
+    tImGui.Separator()
+    tImGui.Text(L('selected_camera'))
+    local base = S.cameraRig.base
+    for _, field in ipairs(CameraUi.vectorFields) do
+        tImGui.Text(L('camera_' .. field))
+        local point = base[field]
+        for _, axis in ipairs(CameraUi.vectorAxes) do
+            tImGui.SetNextItemWidth(105)
+            local changed, value = tImGui.InputFloat(
+                string.upper(axis) .. '##iae_camera_' .. field .. '_' .. axis, point[axis])
+            if changed then
+                point[axis] = value
+                S.cameraPreviewDirty = true
+                S.modified = true
+            end
+            if axis ~= 'z' then tImGui.SameLine() end
+        end
+    end
+    tImGui.SetNextItemWidth(150)
+    local changed, value = tImGui.InputFloat(L('camera_fov'), base.fieldOfView)
+    if changed then
+        base.fieldOfView = clamp(value, 1, 178)
+        S.cameraPreviewDirty = true
+        S.modified = true
+    end
+    tImGui.TextWrapped(L('camera_rig_note'))
+end
+
 local function showActors()
     tUtil.setInitialWindowPositionLeft(S.windows.actors, 0, 20, 400, 420, 600)
     local opened = tImGui.Begin(S.windows.actors, true, 0)
@@ -3320,6 +3946,20 @@ local function showActors()
         tImGui.Text(L('actors'))
         if tImGui.Button(L('add_actor')) then
             addActor()
+        end
+        if not S.cameraRig then
+            tImGui.SameLine()
+            if tImGui.Button(L('add_camera_rig')) then addCameraRig() end
+        else
+            local selected = tImGui.Selectable(
+                L('camera_rig') .. '##iae_camera_rig', S.selectedCamera)
+            if selected then
+                S.selectedCamera = true
+                S.selectedActor = nil
+                S.selectedEvent = 0
+                S.gizmo.drag = nil
+                hideGizmo()
+            end
         end
         if #S.actorOrder == 0 then tImGui.TextWrapped(L('add_actor_hint')) end
         tImGui.Separator()
@@ -3365,7 +4005,9 @@ local function showActors()
             S.transformMode = modeIndex == 2 and 'rotate' or 'move'
             S.gizmo.drag = nil
         end
-        if S.selectedActor and actor(S.selectedActor) then
+        if S.selectedCamera and S.cameraRig then
+            cameraRigPanel()
+        elseif S.selectedActor and actor(S.selectedActor) then
             local selected = actor(S.selectedActor)
             tImGui.Separator()
             tImGui.Text(string.format('%s: %s', L('selected_actor'), actorName(S.selectedActor, selected)))
@@ -3432,6 +4074,209 @@ local function showCameraPanel()
     tImGui.End()
 end
 
+local function showCameraEventEditor(event)
+    local labels = cameraUiLabels()
+    local operationIndex = 1
+    for index, operation in ipairs(CameraUi.operations) do
+        if event.operation == operation then operationIndex = index end
+    end
+    tImGui.SetNextItemWidth(230)
+    local operationChanged, nextOperation = tImGui.Combo(
+        L('camera_operation'), operationIndex, labels.operations)
+    if operationChanged then
+        event.operation = CameraUi.operations[nextOperation]
+        event.time = S.time
+        event.transition = 'instant'
+        event.transitionStart = nil
+        event.transitionEnd = nil
+        if event.operation == 'capture' then
+            event.snapshot = event.snapshot or ('camera_snapshot_' .. tostring(#S.events + 1))
+        elseif event.operation == 'transform' then
+            local actorId = S.actorOrder[1] or ''
+            event.positionActor = event.positionActor or actorId
+            event.lookAtActor = event.lookAtActor or actorId
+            event.offsetSpace = event.offsetSpace or 'actor'
+            event.positionOffset = event.positionOffset or {x = 0, y = 0, z = 0}
+            event.focusOffset = event.focusOffset or {x = 0, y = 0, z = 0}
+            event.fieldOfView = event.fieldOfView or S.cameraRig.base.fieldOfView
+            event.hasFieldOfView = event.hasFieldOfView ~= false
+            event.transition = 'smooth'
+            event.transitionStart, event.transitionEnd = defaultCameraTransition(
+                event.timeline or 'main', event.time, event)
+        elseif event.operation == 'restore' then
+            event.snapshot = event.snapshot or 'initial'
+            event.transition = 'smooth'
+            event.transitionStart, event.transitionEnd = defaultCameraTransition(
+                event.timeline or 'main', event.time, event)
+        else
+            event.effect = event.effect or 'shake'
+            event.duration = event.duration or
+                math.min(0.5, math.max(0.01, projectDuration() - (event.time or S.time)))
+            event.amplitude = event.amplitude or 10
+            event.frequency = event.frequency or 8
+            event.axis = event.axis or 'up'
+            event.centerActor = event.centerActor or S.actorOrder[1] or ''
+        end
+        S.modified = true
+        S.cameraSnapshotChoices.dirty = true
+        sortEvents()
+        if not S.timelineDurationExplicit then
+            S.timelineDuration = math.max(S.timelineDuration, maximumEventTime())
+        end
+        seekAll(S.time, false)
+    end
+
+    if event.operation == 'transform' or event.operation == 'restore' then
+        local transitionIndex = event.transition == 'smooth' and 2 or 1
+        tImGui.SetNextItemWidth(230)
+        local transitionChanged, nextTransition = tImGui.Combo(
+            L('transition'), transitionIndex, labels.transitions)
+        if transitionChanged then
+            event.transition = nextTransition == 2 and 'smooth' or 'instant'
+            if event.transition == 'smooth' then
+                event.transitionStart, event.transitionEnd = defaultCameraTransition(
+                    event.timeline or 'main', event.time or S.time, event)
+                event.time = event.transitionEnd
+            else
+                event.time = event.transitionEnd or event.time or S.time
+                event.transitionStart = nil
+                event.transitionEnd = nil
+            end
+            sortEvents()
+            markCameraEventChanged()
+        end
+        if Camera.isTimed(event) then
+            local start = tonumber(event.transitionStart) or event.time or S.time
+            local finish = tonumber(event.transitionEnd) or event.time or S.time
+            tImGui.SetNextItemWidth(250)
+            local rangeChanged, range = tImGui.SliderFloat2(
+                L('transition_interval'), {start, finish}, 0, projectDuration())
+            if rangeChanged then
+                start = clamp(range[1], 0, projectDuration())
+                finish = clamp(range[2], start, projectDuration())
+                event.transitionStart = start
+                event.transitionEnd = finish
+                event.time = finish
+                sortEvents()
+                markCameraEventChanged()
+            end
+        else
+            tImGui.SetNextItemWidth(105)
+            local changed, value = tImGui.InputFloat(L('event_time'), event.time or 0, 0.05)
+            if changed then
+                event.time = clamp(value, 0, projectDuration())
+                sortEvents()
+                markCameraEventChanged()
+            end
+            if tImGui.Button(L('set_event_time_current'), {x = 210, y = 0}) then
+                event.time = S.time
+                sortEvents()
+                markCameraEventChanged()
+            end
+        end
+    else
+        tImGui.SetNextItemWidth(105)
+        local changed, value = tImGui.InputFloat(L('event_time'), event.time or 0, 0.05)
+        if changed then
+            event.time = clamp(value, 0, projectDuration())
+            sortEvents()
+            markCameraEventChanged()
+        end
+        if tImGui.Button(L('set_event_time_current'), {x = 210, y = 0}) then
+            event.time = S.time
+            sortEvents()
+            markCameraEventChanged()
+        end
+    end
+
+    if event.operation == 'capture' then
+        tImGui.SetNextItemWidth(230)
+        local changed, value = tImGui.InputText(L('camera_snapshot'), event.snapshot or '')
+        if changed then
+            event.snapshot = value:gsub('[%z\1-\31\127]', '')
+            markCameraEventChanged()
+        end
+        return
+    end
+
+    if event.operation == 'restore' then
+        local values, snapshotLabels, indexByValue = cameraSnapshotChoices()
+        local current = indexByValue[event.snapshot or 'initial'] or 1
+        tImGui.SetNextItemWidth(230)
+        local changed, index = tImGui.Combo(L('camera_snapshot'), current, snapshotLabels)
+        if changed then event.snapshot = values[index]; markCameraEventChanged() end
+        return
+    end
+
+    if event.operation == 'transform' then
+        cameraActorField(event, 'positionActor', labels.positionActor)
+        cameraActorField(event, 'lookAtActor', labels.focusActor)
+        local spaceIndex = event.offsetSpace == 'anchor' and 2 or event.offsetSpace == 'world' and 3 or 1
+        tImGui.SetNextItemWidth(230)
+        local spaceChanged, nextSpace = tImGui.Combo(
+            L('camera_offset_space'), spaceIndex, labels.spaces)
+        if spaceChanged then event.offsetSpace = CameraUi.spaces[nextSpace]; markCameraEventChanged() end
+        cameraPointFields(event, 'positionOffset', labels.positionOffset)
+        cameraPointFields(event, 'focusOffset', labels.focusOffset)
+        local hasFov = event.hasFieldOfView ~= false
+        local nextHasFov = tImGui.Checkbox(L('camera_change_fov'), hasFov)
+        if nextHasFov ~= hasFov then
+            event.hasFieldOfView = nextHasFov
+            if nextHasFov then event.fieldOfView = event.fieldOfView or S.cameraRig.base.fieldOfView end
+            markCameraEventChanged()
+        end
+        if event.hasFieldOfView ~= false then
+            tImGui.SetNextItemWidth(150)
+            local changed, value = tImGui.InputFloat(L('camera_fov'), event.fieldOfView or 45)
+            if changed then
+                event.fieldOfView = clamp(value, 1, 178)
+                markCameraEventChanged()
+            end
+        else
+            event.fieldOfView = nil
+        end
+        return
+    end
+
+    if event.operation == 'effect' then
+        local effectIndex = event.effect == 'orbit360' and 2 or event.effect == 'spin360' and 3 or 1
+        tImGui.SetNextItemWidth(230)
+        local effectChanged, nextEffect = tImGui.Combo(
+            L('camera_effect_type'), effectIndex, labels.effects)
+        if effectChanged then event.effect = CameraUi.effects[nextEffect]; markCameraEventChanged() end
+        tImGui.SetNextItemWidth(150)
+        local changed, value = tImGui.InputFloat(L('camera_effect_duration'), event.duration or 0.5)
+        if changed then
+            event.duration = clamp(value, 0.01, math.max(0.01, projectDuration() - (event.time or 0)))
+            markCameraEventChanged()
+        end
+        if event.effect == 'shake' then
+            tImGui.SetNextItemWidth(150)
+            changed, value = tImGui.InputFloat(L('camera_shake_amplitude'), event.amplitude or 10)
+            if changed then event.amplitude = math.max(0, value); markCameraEventChanged() end
+            tImGui.SetNextItemWidth(150)
+            changed, value = tImGui.InputFloat(L('camera_shake_frequency'), event.frequency or 8)
+            if changed then event.frequency = math.max(0.01, value); markCameraEventChanged() end
+        else
+            if event.effect == 'orbit360' then
+                local ids, names, indexById = cameraActorChoices()
+                local current = indexById[event.centerActor] or 1
+                if #ids > 0 then
+                    tImGui.SetNextItemWidth(230)
+                    local centerChanged, centerIndex = tImGui.Combo(
+                        L('camera_center_actor'), current, names)
+                    if centerChanged then event.centerActor = ids[centerIndex]; markCameraEventChanged() end
+                end
+            end
+            local axisIndex = event.axis == 'forward' and 2 or 1
+            tImGui.SetNextItemWidth(230)
+            local axisChanged, nextAxis = tImGui.Combo(
+                L('camera_effect_axis'), axisIndex, labels.axes)
+            if axisChanged then event.axis = CameraUi.axes[nextAxis]; markCameraEventChanged() end
+        end
+    end
+end
+
 local function showEvents()
     local screenWidth, screenHeight = mbm.getRealSizeScreen()
     local menuHeight = tImGui.GetMainMenuBarHeight()
@@ -3467,12 +4312,14 @@ local function showEvents()
         if S.selectedEventTimeline ~= '*' then
             tImGui.TextWrapped(L('flow_preview_override'))
         end
-        if tImGui.Button(L('add_event')) then addEvent() end
+        if tImGui.Button(L(S.selectedCamera and 'add_camera_event' or 'add_event')) then addEvent() end
         tImGui.SameLine()
         if tImGui.Button(L('remove_event')) then removeSelectedEvent() end
         local pendingEvent = {}
         for index, event in ipairs(S.events) do
-            if eventBelongsToSelectedTimeline(event) then
+            if eventBelongsToSelectedTimeline(event) and
+                ((S.selectedCamera and event.action == 'camera') or
+                    (not S.selectedCamera and event.action ~= 'camera')) then
                 if tImGui.Selectable(eventLabel(event, index), index == S.selectedEvent) then
                     S.selectedEvent = index
                     if S.selectedEventTimeline == '*' then
@@ -3519,7 +4366,9 @@ local function showEvents()
                 S.modified = true
                 seekAll(S.time, false)
             end
-            if Bezier.isTimed(event) then
+            if event.action == 'camera' then
+                -- Camera events edit their timing with their operation-specific controls below.
+            elseif Bezier.isTimed(event) then
                 local _, finish = transitionRange(event, projectDuration())
                 tImGui.Text(string.format(L('transition_end_value'), finish))
                 tImGui.SameLine()
@@ -3539,7 +4388,8 @@ local function showEvents()
                     setEventTimeToTimeline(event)
                 end
             end
-            if event.action ~= 'notify' and event.action ~= 'conditional' then
+            if event.action ~= 'notify' and event.action ~= 'conditional' and
+                event.action ~= 'camera' then
                 local targetIds, targetNames, targetIndex = activeActorIds(), {}, 1
                 for index, id in ipairs(targetIds) do
                     targetNames[index] = actorName(id, actor(id))
@@ -3556,16 +4406,17 @@ local function showEvents()
                     end
                 end
             end
-            tImGui.SetNextItemWidth(210)
-            local actionIndex = event.action == 'play' and 2 or
-                event.action == 'stop' and 3 or event.action == 'stop_all' and 4 or
-                event.action == 'notify' and 5 or event.action == 'visibility' and 6 or
-                event.action == 'conditional' and 7 or 1
-            local actionChanged, nextActionIndex = tImGui.Combo(
-                L('event_action'), actionIndex,
-                {L('transform'), L('play'), L('stop_animation'), L('stop_all_animation'),
-                    L('notify_event'), L('visibility'), L('conditional_event')})
-            if actionChanged then
+            if event.action ~= 'camera' then
+                tImGui.SetNextItemWidth(210)
+                local actionIndex = event.action == 'play' and 2 or
+                    event.action == 'stop' and 3 or event.action == 'stop_all' and 4 or
+                    event.action == 'notify' and 5 or event.action == 'visibility' and 6 or
+                    event.action == 'conditional' and 7 or 1
+                local actionChanged, nextActionIndex = tImGui.Combo(
+                    L('event_action'), actionIndex,
+                    {L('transform'), L('play'), L('stop_animation'), L('stop_all_animation'),
+                        L('notify_event'), L('visibility'), L('conditional_event')})
+                if actionChanged then
                 event.action = nextActionIndex == 2 and 'play' or
                     nextActionIndex == 3 and 'stop' or
                     nextActionIndex == 4 and 'stop_all' or
@@ -3637,9 +4488,12 @@ local function showEvents()
                 end
                 S.modified = true
                 seekAll(S.time, false)
-                showEventHighlight(event)
+                    showEventHighlight(event)
+                end
             end
-            if event.action == 'conditional' then
+            if event.action == 'camera' then
+                showCameraEventEditor(event)
+            elseif event.action == 'conditional' then
                 tImGui.SetNextItemWidth(210)
                 local conditionChanged, conditionName = tImGui.InputText(
                     L('condition') .. '##iae_condition_name', event.condition or '')
@@ -3987,6 +4841,7 @@ function onLoop(delta)
     showActors()
     showCameraPanel()
     showEvents()
+    updateCameraRigPreview()
     showPreviewSelectionWindow()
     showTimeline()
     updateBezierOverlay()
@@ -4003,6 +4858,7 @@ function onKeyDown(key)
     end
     if key == mbm.getKeyCode('ESC') then
         S.selectedActor = nil
+        S.selectedCamera = false
         S.gizmo.drag = nil
         S.cameraDrag = nil
         hideGizmo()
@@ -4067,6 +4923,10 @@ function onFinalizeScene()
     for _, object in pairs(S.gizmo.rings) do
         if object then object:destroy() end
     end
+    if S.cameraVisual.body then S.cameraVisual.body:destroy(); S.cameraVisual.body = nil end
+    if S.cameraVisual.focus then S.cameraVisual.focus:destroy(); S.cameraVisual.focus = nil end
+    if S.cameraVisual.frustum then S.cameraVisual.frustum:destroy(); S.cameraVisual.frustum = nil end
+    S.cameraVisual.hasGeometry = false
     for _, id in ipairs(S.actorOrder) do
         local entry = actor(id)
         if entry.object then entry.object:destroy(); entry.object = nil end

@@ -2205,6 +2205,20 @@ It consumes the definition exported by the [Interaction Animation Editor](intera
 and operates on bound `mesh` objects. It does not load mesh files; the game owns the
 mesh instances and supplies them in `actors`.
 
+The runtime accepts definition versions 16 and 17. Version 17 adds an optional
+`cameraRig` and `action = "camera"` events; version 16 remains supported for
+definitions without camera data. The camera rig is not a mesh actor and does not
+need an `actors` binding. At `runtime.start`, the plugin captures the live main
+3D camera as the automatic `initial` snapshot. Camera transforms support
+actor-relative position and focus offsets, optional field of view, `capture`,
+`restore`, and the `shake`, `orbit360` and `spin360` effects. A camera-enabled
+interaction exclusively owns the main camera until it stops or its timeline
+finishes. A second interaction that requests ownership raises a Lua error.
+`stop()` and `restart()` restore the captured initial state while the instance
+owns the camera; natural timeline completion releases ownership and retains the
+last pose. See the [camera event reference](interaction-animation-editor.md#camera)
+for event fields and examples.
+
 ```lua
 local definition = require "chomp_eat-interaction"
 local runtime = require "interaction_animation_runtime"

@@ -14,6 +14,10 @@ The runtime is included whenever the Lua build is enabled. On platforms where
 plugins are embedded, the engine resolves the same module through its embedded
 `require` loader.
 
+The runtime accepts interaction definition versions 16 and 17. Version 17 adds
+the optional camera rig and camera events; version 16 remains valid for existing
+interactions without camera data.
+
 ## Basic usage
 
 ```lua
@@ -91,6 +95,54 @@ starting the clip. When absent, the current profile is preserved. This allows a
 base locomotion profile and a different profile for a later detached-part
 animation in the same interaction.
 
+## Camera rig and events
+
+A version-17 definition can include one optional `cameraRig` table. Camera
+events require that table, but the rig is not an actor and does not need an entry
+in `actors`. The editor's `cameraRig.base` pose is for authoring and the `F5`
+preview. In a game, `runtime.start` captures the main 3D camera's live position,
+focus, up vector, field of view, near plane and far plane as the `initial`
+snapshot. Set the scene camera before `runtime.start` when that pose should be
+the interaction's return point.
+
+Camera events use `action = "camera"` and an `operation`:
+
+- `capture` saves the live camera state in a uniquely named `snapshot`. The
+  `initial` snapshot is captured automatically. Manual snapshots are cleared
+  when the instance restarts.
+- `transform` uses `positionActor` and `lookAtActor`, with optional
+  `positionOffset` and `focusOffset` vectors. `offsetSpace` is `"actor"`
+  (position actor rotation), `"anchor"` (interaction anchor rotation), or
+  `"world"` (world axes). Offsets follow their selected actor origins, and the
+  actor poses are evaluated as the interaction runs. `fieldOfView`, in degrees,
+  is optional. `transition` can be `"instant"` or `"smooth"`; a smooth event
+  uses `transitionStart` and `transitionEnd`, with `time` equal to its end.
+- `restore` selects `snapshot = "initial"` or a named capture, with the same
+  transition choices as `transform`. The editor and runtime reject unknown or
+  branch-unreachable snapshots.
+- `effect` supports `shake`, `orbit360` and `spin360`, each with a positive
+  `duration` that must finish within the interaction timeline. Shake uses
+  `amplitude` in world units and `frequency` in cycles per second. Orbit requires
+  `centerActor` and keeps focus on that actor. `axis = "up"` means world Y for
+  orbit; `axis = "forward"` means the starting view direction. For spin,
+  `"up"` turns the viewing direction around the camera up vector and `"forward"`
+  rolls around the view direction. One full turn returns to the starting
+  orientation.
+
+Position, focus and field of view are the transform fields. Up, near plane and
+far plane are preserved by transforms and are included in snapshots and
+restores. At a camera event's trigger instant, the runtime samples the current
+camera and actor poses at that exact timeline time, even if a frame advances
+past it.
+
+An interaction with a camera rig exclusively owns the scene's main 3D camera
+from `runtime.start` until it stops or reaches the end of its timeline. Starting
+or restarting another camera-enabled interaction during that period raises a
+Lua error. Calling `stop()` while the instance owns the camera restores the
+captured initial state. `restart()` also resets to that state and reacquires
+ownership when available. Natural completion releases ownership and leaves the
+last camera pose in place, so the game's camera code can take over again.
+
 ## Playback direction
 
 The runtime plays interactions forward from time zero. The interaction
@@ -116,6 +168,10 @@ nested branch timelines. A `conditional` event additionally includes
 `condition`, `conditionValue` and `selectedTimeline`. Events are dispatched at
 lifecycle or event boundaries, not once per interpolation step.
 
+Camera event callback tables also include `operation`, `snapshot`, actor
+references, offsets, transition values and effect parameters from the definition.
+For `orbit360`, `centerActor` is included as the event's center actor.
+
 At equal global times, conditional events are processed before ordinary events;
 conditionals at the same time preserve authored order. The runtime supports
 nested branches without an artificial branch-count limit, but the current
@@ -124,7 +180,7 @@ format rejects cycles and reconvergence.
 ## Authoring reference
 
 The project format, actor slots, global timeline, conditional/
-transform/bezier/play/notify/visibility events and the editor workflow are documented in
+transform/bezier/play/notify/visibility/camera events and the editor workflow are documented in
 `interaction-animation-editor.md`. The complete Lua API contract is also in
 the Interaction Animation Runtime section of `lua-api.md`.
 

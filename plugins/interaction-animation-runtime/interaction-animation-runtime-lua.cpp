@@ -21,6 +21,8 @@
 
 #include <plugin-helper/plugin-helper.h>
 #include <core_mbm/animation.h>
+#include <core_mbm/camera.h>
+#include <core_mbm/device.h>
 #include <core_mbm/plugin-callback.h>
 #include <core_mbm/util-interface.h>
 #include <render/mesh.h>
@@ -73,6 +75,16 @@ struct TRANSFORM
     bool visible = true;
 };
 
+struct CAMERA_STATE
+{
+    VEC3D position;
+    VEC3D focus;
+    VEC3D up{0.0, 1.0, 0.0};
+    double fieldOfView = 45.0;
+    double nearPlane = 1.0;
+    double farPlane = 1000.0;
+};
+
 enum class ACTION : uint8_t
 {
     TRANSFORM,
@@ -82,6 +94,7 @@ enum class ACTION : uint8_t
     NOTIFY,
     VISIBILITY,
     CONDITIONAL,
+    CAMERA,
 };
 
 struct EVENT
@@ -93,6 +106,13 @@ struct EVENT
     std::string condition;
     std::string onTrue;
     std::string onFalse;
+    std::string cameraOperation;
+    std::string snapshot;
+    std::string positionActor;
+    std::string lookAtActor;
+    std::string offsetSpace = "actor";
+    std::string effect;
+    std::string effectAxis = "up";
     std::string playAs = "base";
     std::string weightProfile;
     double layerWeight = 1.0;
@@ -112,7 +132,14 @@ struct EVENT
     double sz = 1.0;
     VEC3D bezierP1;
     VEC3D bezierP2;
+    VEC3D positionOffset;
+    VEC3D focusOffset;
+    double fieldOfView = 45.0;
+    double effectDuration = 0.0;
+    double effectAmplitude = 0.0;
+    double effectFrequency = 1.0;
     bool visible = true;
+    bool hasFieldOfView = false;
 };
 
 struct ACTIVE_CLIP
@@ -140,6 +167,7 @@ struct DEFINITION
     std::string anchorActor;
     std::string clockActor;
     std::string clockKey;
+    bool hasCameraRig = false;
     double duration = 0.0;
     bool continueClipsAfterTimeline = false;
 };
@@ -306,8 +334,13 @@ VEC3D bezierPosition(const EVENT &event, const double parameter)
 
 double eventTriggerTime(const EVENT &event)
 {
-    return event.action == ACTION::TRANSFORM && event.transition != "instant"
-        ? event.transitionStart : event.time;
+    if (event.action == ACTION::TRANSFORM && event.transition != "instant")
+        return event.transitionStart;
+    if (event.action == ACTION::CAMERA &&
+        (event.cameraOperation == "transform" || event.cameraOperation == "restore") &&
+        event.transition != "instant")
+        return event.transitionStart;
+    return event.time;
 }
 
 const char *actionName(const ACTION action)
@@ -321,8 +354,87 @@ const char *actionName(const ACTION action)
         case ACTION::NOTIFY: return "notify";
         case ACTION::VISIBILITY: return "visibility";
         case ACTION::CONDITIONAL: return "conditional";
+        case ACTION::CAMERA: return "camera";
     }
     return "unknown";
+}
+
+VEC3D addVector(const VEC3D &left, const VEC3D &right)
+{
+    return {left.x + right.x, left.y + right.y, left.z + right.z};
+}
+
+VEC3D subtractVector(const VEC3D &left, const VEC3D &right)
+{
+    return {left.x - right.x, left.y - right.y, left.z - right.z};
+}
+
+VEC3D scaleVector(const VEC3D &value, const double scale)
+{
+    return {value.x * scale, value.y * scale, value.z * scale};
+}
+
+VEC3D normalizedVector(const VEC3D &value, const VEC3D &fallback)
+{
+    const double length = std::sqrt(value.x * value.x + value.y * value.y + value.z * value.z);
+    if (length <= 0.000001) return fallback;
+    return scaleVector(value, 1.0 / length);
+}
+
+VEC3D rotateVector(const VEC3D &value, const VEC3D &axis, const double radians)
+{
+    const VEC3D safeAxis = normalizedVector(axis, {0.0, 1.0, 0.0});
+    return transformVector(axisRotation(safeAxis, radians), value);
+}
+
+CAMERA_STATE readCameraState()
+{
+    mbm::DEVICE *device = mbm::DEVICE::getInstance();
+    mbm::CAMERA &camera = device->getCamera();
+    return {
+        {camera.position.x, camera.position.y, camera.position.z},
+        {camera.focus.x, camera.focus.y, camera.focus.z},
+        {camera.up.x, camera.up.y, camera.up.z},
+        camera.getAngleOfView(),
+        camera.getNearPlane(),
+        camera.getFarPlane(),
+    };
+}
+
+void writeCameraState(const CAMERA_STATE &state)
+{
+    mbm::DEVICE *device = mbm::DEVICE::getInstance();
+    mbm::CAMERA &camera = device->getCamera();
+    camera.position = mbm::VEC3(static_cast<float>(state.position.x),
+                                static_cast<float>(state.position.y),
+                                static_cast<float>(state.position.z));
+    camera.focus = mbm::VEC3(static_cast<float>(state.focus.x),
+                              static_cast<float>(state.focus.y),
+                              static_cast<float>(state.focus.z));
+    camera.up = mbm::VEC3(static_cast<float>(state.up.x),
+                          static_cast<float>(state.up.y),
+                          static_cast<float>(state.up.z));
+    camera.setAngleOfView(static_cast<float>(state.fieldOfView));
+    camera.setNearPlane(static_cast<float>(state.nearPlane));
+    camera.setFarPlane(static_cast<float>(state.farPlane));
+}
+
+CAMERA_STATE interpolateCameraState(const CAMERA_STATE &start, const CAMERA_STATE &end,
+                                    const double progress)
+{
+    const double amount = std::max(0.0, std::min(1.0, progress));
+    const auto interpolateVector = [amount](const VEC3D &left, const VEC3D &right)
+    {
+        return addVector(left, scaleVector(subtractVector(right, left), amount));
+    };
+    CAMERA_STATE result;
+    result.position = interpolateVector(start.position, end.position);
+    result.focus = interpolateVector(start.focus, end.focus);
+    result.up = normalizedVector(interpolateVector(start.up, end.up), start.up);
+    result.fieldOfView = start.fieldOfView + (end.fieldOfView - start.fieldOfView) * amount;
+    result.nearPlane = start.nearPlane + (end.nearPlane - start.nearPlane) * amount;
+    result.farPlane = start.farPlane + (end.farPlane - start.farPlane) * amount;
+    return result;
 }
 
 void setTransform(mbm::MESH *mesh, const TRANSFORM &transform)
@@ -386,7 +498,7 @@ class INTERACTION_INSTANCE
     ~INTERACTION_INSTANCE();
 
     void update(const double delta);
-    void restart();
+    bool restart();
     void stop();
     bool isFinished() const noexcept { return finished; }
 
@@ -408,6 +520,11 @@ class INTERACTION_INSTANCE
     std::vector<int8_t> conditionResults;
     std::unordered_map<std::string, bool> conditions;
     std::vector<std::string> activeTimelinePath;
+    CAMERA_STATE initialCamera;
+    std::vector<CAMERA_STATE> cameraEventStartStates;
+    std::vector<bool> cameraEventStartCaptured;
+    std::unordered_map<std::string, CAMERA_STATE> cameraSnapshots;
+    bool cameraOwnershipActive = false;
 
     INTERACTION_RUNTIME_PLUGIN *runtime = nullptr;
     bool destroyedByRuntime = false;
@@ -421,12 +538,15 @@ class INTERACTION_INSTANCE
     void pauseClip(ACTOR_INSTANCE &actor, const std::string &key, const std::string &playAs);
     void applyTransforms();
     void applyVisibility();
+    void applyCamera();
+    void restoreInitialCamera();
     void rebaseToAnchor(bool applyPosition, bool applyRotation);
     void processEvents(double previousTime, double currentTime, bool includeInitial);
     bool isTimelineActive(const std::string &timeline) const noexcept;
     void selectTimeline(const EVENT &event, std::size_t eventIndex);
     void resetInstance();
     void finish();
+    void releaseCameraOwnership();
     void callCallback(int reference, const EVENT *event, std::size_t eventIndex);
     void callUpdateCallback(double delta);
     void pushInstanceTable();
@@ -697,6 +817,132 @@ void INTERACTION_INSTANCE::applyVisibility()
     }
 }
 
+void INTERACTION_INSTANCE::applyCamera()
+{
+    if (!definition.hasCameraRig || !cameraOwnershipActive) return;
+    CAMERA_STATE result = initialCamera;
+    for (const std::size_t index : definition.schedule)
+    {
+        const EVENT &event = definition.events[index];
+        if (event.action != ACTION::CAMERA || !isTimelineActive(event.timeline) ||
+            !fired[index]) continue;
+        if (event.cameraOperation != "transform" && event.cameraOperation != "restore") continue;
+
+        const CAMERA_STATE &start = cameraEventStartCaptured[index]
+            ? cameraEventStartStates[index] : result;
+        CAMERA_STATE target = start;
+        if (event.cameraOperation == "restore")
+        {
+            if (event.snapshot == "initial")
+                target = initialCamera;
+            else
+            {
+                const auto snapshot = cameraSnapshots.find(event.snapshot);
+                if (snapshot != cameraSnapshots.end()) target = snapshot->second;
+            }
+        }
+        else
+        {
+            const auto positionFound = actorIndex.find(event.positionActor);
+            const auto focusFound = actorIndex.find(event.lookAtActor);
+            if (positionFound == actorIndex.end() || focusFound == actorIndex.end()) continue;
+            const ACTOR_INSTANCE &positionActor = actors[positionFound->second];
+            const ACTOR_INSTANCE &focusActor = actors[focusFound->second];
+            MATRIX3 offsetBasis = identityMatrix();
+            if (event.offsetSpace == "actor")
+                offsetBasis = eulerRotation(positionActor.current.angle);
+            else if (event.offsetSpace == "anchor")
+            {
+                const auto anchorFound = actorIndex.find(definition.anchorActor);
+                if (anchorFound != actorIndex.end())
+                    offsetBasis = eulerRotation(actors[anchorFound->second].current.angle);
+            }
+            const VEC3D worldPositionOffset = transformVector(offsetBasis, event.positionOffset);
+            const VEC3D worldFocusOffset = transformVector(offsetBasis, event.focusOffset);
+            target.position = addVector(positionActor.current.position, worldPositionOffset);
+            target.focus = addVector(focusActor.current.position, worldFocusOffset);
+            if (event.hasFieldOfView) target.fieldOfView = event.fieldOfView;
+        }
+
+        double progress = transitionParameter(event, time);
+        if (event.transition == "smooth") progress = progress * progress * (3.0 - 2.0 * progress);
+        result = interpolateCameraState(start, target, progress);
+    }
+
+    for (const std::size_t index : definition.schedule)
+    {
+        const EVENT &event = definition.events[index];
+        if (event.action != ACTION::CAMERA || event.cameraOperation != "effect" ||
+            !isTimelineActive(event.timeline) || !fired[index] ||
+            time < event.time || time > event.time + event.effectDuration)
+            continue;
+        const double parameter = clamp((time - event.time) / event.effectDuration, 0.0, 1.0);
+        const CAMERA_STATE &start = cameraEventStartCaptured[index]
+            ? cameraEventStartStates[index] : result;
+        if (event.effect == "shake")
+        {
+            const VEC3D forward = normalizedVector(subtractVector(result.focus, result.position),
+                                                   {0.0, 0.0, 1.0});
+            const VEC3D up = normalizedVector(result.up, {0.0, 1.0, 0.0});
+            const VEC3D right = normalizedVector({up.y * forward.z - up.z * forward.y,
+                                                   up.z * forward.x - up.x * forward.z,
+                                                   up.x * forward.y - up.y * forward.x},
+                                                  {1.0, 0.0, 0.0});
+            const double envelope = std::sin(PI * parameter);
+            const double elapsed = time - event.time;
+            const double horizontal = std::sin(2.0 * PI * event.effectFrequency * elapsed) *
+                event.effectAmplitude * envelope;
+            const double vertical = std::sin(2.0 * PI * event.effectFrequency * 1.37 * elapsed + 0.9) *
+                event.effectAmplitude * envelope;
+            const VEC3D offset = addVector(scaleVector(right, horizontal), scaleVector(up, vertical));
+            result.position = addVector(result.position, offset);
+            result.focus = addVector(result.focus, offset);
+            continue;
+        }
+
+        if (event.effect == "orbit360")
+        {
+            const auto centerFound = actorIndex.find(event.positionActor);
+            if (centerFound == actorIndex.end()) continue;
+            const VEC3D center = actors[centerFound->second].current.position;
+            const VEC3D initialOffset = subtractVector(start.position, center);
+            const VEC3D axis = event.effectAxis == "forward"
+                ? normalizedVector(subtractVector(start.focus, start.position), {0.0, 0.0, 1.0})
+                : VEC3D{0.0, 1.0, 0.0};
+            result.position = addVector(center, rotateVector(initialOffset, axis, 2.0 * PI * parameter));
+            result.focus = center;
+            result.up = start.up;
+            continue;
+        }
+
+        if (event.effect == "spin360")
+        {
+            result = start;
+            const double angle = 2.0 * PI * parameter;
+            if (event.effectAxis == "forward")
+            {
+                const VEC3D forward = normalizedVector(
+                    subtractVector(start.focus, start.position), {0.0, 0.0, 1.0});
+                result.up = rotateVector(start.up, forward, angle);
+            }
+            else
+            {
+                const VEC3D up = normalizedVector(start.up, {0.0, 1.0, 0.0});
+                const VEC3D direction = rotateVector(
+                    subtractVector(start.focus, start.position), up, angle);
+                result.focus = addVector(start.position, direction);
+            }
+        }
+    }
+    writeCameraState(result);
+}
+
+void INTERACTION_INSTANCE::restoreInitialCamera()
+{
+    if (definition.hasCameraRig && cameraOwnershipActive)
+        writeCameraState(initialCamera);
+}
+
 void INTERACTION_INSTANCE::rebaseToAnchor(const bool applyPosition,
                                           const bool applyRotation)
 {
@@ -782,6 +1028,28 @@ void INTERACTION_INSTANCE::processEvents(const double previousTime, const double
                 continue;
             }
 
+            if (event.action == ACTION::CAMERA && !fired[index])
+            {
+                const double evaluationTime = time;
+                time = triggerTime;
+                applyTransforms();
+                applyCamera();
+                if (event.cameraOperation == "capture")
+                {
+                    cameraSnapshots[event.snapshot] = readCameraState();
+                }
+                else
+                {
+                    cameraEventStartStates[index] = readCameraState();
+                    cameraEventStartCaptured[index] = true;
+                }
+                time = evaluationTime;
+                applyTransforms();
+                fired[index] = true;
+                applyCamera();
+                repeat = true;
+            }
+
             if ((event.action == ACTION::PLAY || event.action == ACTION::STOP ||
                  event.action == ACTION::STOP_ALL) && !fired[index])
             {
@@ -826,6 +1094,32 @@ void INTERACTION_INSTANCE::callCallback(const int reference, const EVENT *event,
         lua_pushstring(lua, actionName(event->action)); lua_setfield(lua, -2, "action");
         lua_pushstring(lua, event->target.c_str()); lua_setfield(lua, -2, "target");
         lua_pushstring(lua, event->clipKey.c_str()); lua_setfield(lua, -2, "clipKey");
+        lua_pushstring(lua, event->cameraOperation.c_str()); lua_setfield(lua, -2, "operation");
+        lua_pushstring(lua, event->snapshot.c_str()); lua_setfield(lua, -2, "snapshot");
+        lua_pushstring(lua, event->positionActor.c_str()); lua_setfield(lua, -2, "positionActor");
+        lua_pushstring(lua, event->positionActor.c_str()); lua_setfield(lua, -2, "centerActor");
+        lua_pushstring(lua, event->lookAtActor.c_str()); lua_setfield(lua, -2, "lookAtActor");
+        lua_pushstring(lua, event->offsetSpace.c_str()); lua_setfield(lua, -2, "offsetSpace");
+        lua_pushstring(lua, event->effect.c_str()); lua_setfield(lua, -2, "effect");
+        lua_pushstring(lua, event->effectAxis.c_str()); lua_setfield(lua, -2, "axis");
+        pushLuaNumber(lua, event->effectDuration); lua_setfield(lua, -2, "duration");
+        pushLuaNumber(lua, event->effectAmplitude); lua_setfield(lua, -2, "amplitude");
+        pushLuaNumber(lua, event->effectFrequency); lua_setfield(lua, -2, "frequency");
+        if (event->hasFieldOfView)
+        {
+            pushLuaNumber(lua, event->fieldOfView);
+            lua_setfield(lua, -2, "fieldOfView");
+        }
+        lua_newtable(lua);
+        pushLuaNumber(lua, event->positionOffset.x); lua_setfield(lua, -2, "x");
+        pushLuaNumber(lua, event->positionOffset.y); lua_setfield(lua, -2, "y");
+        pushLuaNumber(lua, event->positionOffset.z); lua_setfield(lua, -2, "z");
+        lua_setfield(lua, -2, "positionOffset");
+        lua_newtable(lua);
+        pushLuaNumber(lua, event->focusOffset.x); lua_setfield(lua, -2, "x");
+        pushLuaNumber(lua, event->focusOffset.y); lua_setfield(lua, -2, "y");
+        pushLuaNumber(lua, event->focusOffset.z); lua_setfield(lua, -2, "z");
+        lua_setfield(lua, -2, "focusOffset");
         lua_pushstring(lua, event->playAs.c_str()); lua_setfield(lua, -2, "playAs");
         lua_pushstring(lua, event->weightProfile.c_str()); lua_setfield(lua, -2, "weightProfile");
         pushLuaNumber(lua, event->layerWeight); lua_setfield(lua, -2, "layerWeight");
@@ -912,6 +1206,11 @@ void INTERACTION_INSTANCE::pushInstanceTable()
 
 void INTERACTION_INSTANCE::resetInstance()
 {
+    cameraSnapshots.clear();
+    cameraEventStartStates.assign(definition.events.size(), initialCamera);
+    cameraEventStartCaptured.assign(definition.events.size(), false);
+    if (definition.hasCameraRig && cameraOwnershipActive)
+        writeCameraState(initialCamera);
     for (ACTOR_INSTANCE &actor : actors)
     {
         stopAllClips(actor);
@@ -937,14 +1236,7 @@ void INTERACTION_INSTANCE::resetInstance()
     processEvents(-0.0001, 0.0, true);
     applyTransforms();
     applyVisibility();
-}
-
-void INTERACTION_INSTANCE::finish()
-{
-    if (finished) return;
-    finished = true;
-    running = false;
-    callCallback(onFinishReference, nullptr, 0);
+    applyCamera();
 }
 
 void INTERACTION_INSTANCE::update(const double delta)
@@ -952,6 +1244,11 @@ void INTERACTION_INSTANCE::update(const double delta)
     if (!running || finished) return;
     if (invalidateDeadActors())
     {
+        if (cameraOwnershipActive)
+        {
+            restoreInitialCamera();
+            releaseCameraOwnership();
+        }
         running = false;
         finished = true;
         return;
@@ -963,6 +1260,7 @@ void INTERACTION_INSTANCE::update(const double delta)
     applyTransforms();
     applyVisibility();
     callUpdateCallback(amount);
+    applyCamera();
     if (time >= definition.duration)
     {
         if (!definition.continueClipsAfterTimeline)
@@ -972,24 +1270,6 @@ void INTERACTION_INSTANCE::update(const double delta)
         }
         finish();
     }
-}
-
-void INTERACTION_INSTANCE::restart()
-{
-    resetInstance();
-    callCallback(onStartReference, nullptr, 0);
-}
-
-void INTERACTION_INSTANCE::stop()
-{
-    for (ACTOR_INSTANCE &actor : actors)
-    {
-        stopAllClips(actor);
-        actor.base = actor.initialBase;
-        actor.current = actor.base;
-        setTransform(actor.mesh, actor.base);
-    }
-    finish();
 }
 
 class INTERACTION_RUNTIME_PLUGIN final : public PLUGIN
@@ -1044,6 +1324,7 @@ class INTERACTION_RUNTIME_PLUGIN final : public PLUGIN
             if (instance) instance->shutdownForScene();
         }
         instances.clear();
+        cameraOwner = nullptr;
         destroying = false;
     }
 
@@ -1051,6 +1332,9 @@ class INTERACTION_RUNTIME_PLUGIN final : public PLUGIN
     {
         return active;
     }
+
+    bool acquireCamera(INTERACTION_INSTANCE *instance) noexcept;
+    void releaseCamera(INTERACTION_INSTANCE *instance) noexcept;
 
     void addInstance(INTERACTION_INSTANCE *instance)
     {
@@ -1073,13 +1357,34 @@ class INTERACTION_RUNTIME_PLUGIN final : public PLUGIN
 
   private:
     std::list<INTERACTION_INSTANCE *> instances;
+    INTERACTION_INSTANCE *cameraOwner = nullptr;
     bool active = false;
     bool destroying = false;
 };
 
+bool INTERACTION_RUNTIME_PLUGIN::acquireCamera(INTERACTION_INSTANCE *instance) noexcept
+{
+    if (!active || !instance || (cameraOwner && cameraOwner != instance)) return false;
+    cameraOwner = instance;
+    return true;
+}
+
+void INTERACTION_RUNTIME_PLUGIN::releaseCamera(INTERACTION_INSTANCE *instance) noexcept
+{
+    if (cameraOwner == instance) cameraOwner = nullptr;
+}
+
 INTERACTION_INSTANCE::~INTERACTION_INSTANCE()
 {
-    if (runtime) runtime->removeInstance(this);
+    if (runtime)
+    {
+        if (cameraOwnershipActive)
+        {
+            restoreInitialCamera();
+            runtime->releaseCamera(this);
+        }
+        runtime->removeInstance(this);
+    }
     releaseLuaReferences();
 }
 
@@ -1114,12 +1419,63 @@ void INTERACTION_INSTANCE::releaseLuaReferences()
 void INTERACTION_INSTANCE::shutdownForScene()
 {
     if (destroyedByRuntime) return;
+    cameraOwnershipActive = false;
     releaseLuaReferences();
     lua = nullptr;
     runtime = nullptr;
     running = false;
     finished = true;
     destroyedByRuntime = true;
+}
+
+void INTERACTION_INSTANCE::finish()
+{
+    if (finished) return;
+    finished = true;
+    running = false;
+    if (cameraOwnershipActive && runtime)
+    {
+        runtime->releaseCamera(this);
+        cameraOwnershipActive = false;
+    }
+    callCallback(onFinishReference, nullptr, 0);
+}
+
+void INTERACTION_INSTANCE::releaseCameraOwnership()
+{
+    if (!cameraOwnershipActive) return;
+    if (runtime) runtime->releaseCamera(this);
+    cameraOwnershipActive = false;
+}
+
+bool INTERACTION_INSTANCE::restart()
+{
+    if (definition.hasCameraRig && !cameraOwnershipActive)
+    {
+        if (!runtime || !runtime->acquireCamera(this)) return false;
+        cameraOwnershipActive = true;
+    }
+    resetInstance();
+    callCallback(onStartReference, nullptr, 0);
+    return true;
+}
+
+void INTERACTION_INSTANCE::stop()
+{
+    if (cameraOwnershipActive) restoreInitialCamera();
+    for (ACTOR_INSTANCE &actor : actors)
+    {
+        stopAllClips(actor);
+        actor.base = actor.initialBase;
+        actor.current = actor.base;
+        setTransform(actor.mesh, actor.base);
+    }
+    if (cameraOwnershipActive && runtime)
+    {
+        runtime->releaseCamera(this);
+        cameraOwnershipActive = false;
+    }
+    finish();
 }
 
 double numberField(lua_State *lua, const int table, const char *field, const double fallback)
@@ -1239,6 +1595,7 @@ void parseEvent(lua_State *lua, const int table, const double duration, EVENT &e
     else if (action == "notify") event.action = ACTION::NOTIFY;
     else if (action == "visibility") event.action = ACTION::VISIBILITY;
     else if (action == "conditional") event.action = ACTION::CONDITIONAL;
+    else if (action == "camera") event.action = ACTION::CAMERA;
     else luaL_error(lua, "Unknown interaction event action: %s", action.c_str());
     event.id = stringField(lua, table, "id");
     event.timeline = stringField(lua, table, "timeline", "main");
@@ -1302,6 +1659,94 @@ void parseEvent(lua_State *lua, const int table, const double duration, EVENT &e
     }
     if (event.action == ACTION::VISIBILITY)
         event.visible = booleanField(lua, table, "visible", true);
+    if (event.action == ACTION::CAMERA)
+    {
+        event.cameraOperation = stringField(lua, table, "operation");
+        event.snapshot = stringField(lua, table, "snapshot");
+        event.transition = stringField(lua, table, "transition", "instant");
+        if (event.cameraOperation == "capture")
+        {
+            if (event.snapshot.empty())
+                luaL_error(lua, "Interaction camera capture event '%s' has no snapshot name",
+                           event.id.c_str());
+        }
+        else if (event.cameraOperation == "transform" || event.cameraOperation == "restore")
+        {
+            if (event.transition != "instant" && event.transition != "smooth")
+                luaL_error(lua, "Interaction camera event '%s' has an invalid transition",
+                           event.id.c_str());
+            event.transitionEnd = numberField(lua, table, "transitionEnd", event.time);
+            event.transitionStart = numberField(lua, table, "transitionStart",
+                                                event.transitionEnd);
+            if (event.transition == "instant")
+            {
+                event.transitionStart = event.time;
+                event.transitionEnd = event.time;
+            }
+            else
+            {
+                event.time = event.transitionEnd;
+                if (event.transitionStart < 0.0 ||
+                    event.transitionEnd < event.transitionStart ||
+                    event.transitionEnd > duration)
+                    luaL_error(lua, "Interaction camera event '%s' has an invalid transition interval",
+                               event.id.c_str());
+            }
+            if (event.cameraOperation == "transform")
+            {
+                event.positionActor = stringField(lua, table, "positionActor");
+                event.lookAtActor = stringField(lua, table, "lookAtActor");
+                event.offsetSpace = stringField(lua, table, "offsetSpace", "actor");
+                event.positionOffset = pointField(lua, table, "positionOffset", {});
+                event.focusOffset = pointField(lua, table, "focusOffset", {});
+                lua_getfield(lua, table, "fieldOfView");
+                event.hasFieldOfView = !lua_isnil(lua, -1);
+                lua_pop(lua, 1);
+                if (event.hasFieldOfView)
+                {
+                    event.fieldOfView = numberField(lua, table, "fieldOfView", 45.0);
+                    if (event.fieldOfView <= 0.0 || event.fieldOfView >= 179.0)
+                        luaL_error(lua, "Interaction camera event '%s' has an invalid field of view",
+                                   event.id.c_str());
+                }
+                if (event.offsetSpace != "actor" && event.offsetSpace != "anchor" &&
+                    event.offsetSpace != "world")
+                    luaL_error(lua, "Interaction camera event '%s' has an invalid offset space",
+                               event.id.c_str());
+            }
+            else if (event.snapshot.empty())
+            {
+                event.snapshot = "initial";
+            }
+        }
+        else if (event.cameraOperation == "effect")
+        {
+            event.effect = stringField(lua, table, "effect");
+            event.effectDuration = numberField(lua, table, "duration", 0.0);
+            event.effectAmplitude = numberField(lua, table, "amplitude", 10.0);
+            event.effectFrequency = numberField(lua, table, "frequency", 8.0);
+            event.effectAxis = stringField(lua, table, "axis", "up");
+            event.positionActor = stringField(lua, table, "centerActor");
+            if (event.effectDuration <= 0.0 || event.time + event.effectDuration > duration)
+                luaL_error(lua, "Interaction camera effect '%s' has an invalid duration",
+                           event.id.c_str());
+            if (event.effect != "shake" && event.effect != "orbit360" &&
+                event.effect != "spin360")
+                luaL_error(lua, "Interaction camera event '%s' has an invalid effect",
+                           event.id.c_str());
+            if (event.effectAmplitude < 0.0 || event.effectFrequency <= 0.0)
+                luaL_error(lua, "Interaction camera effect '%s' has invalid parameters",
+                           event.id.c_str());
+            if (event.effectAxis != "up" && event.effectAxis != "forward")
+                luaL_error(lua, "Interaction camera effect '%s' has an invalid axis",
+                           event.id.c_str());
+        }
+        else
+        {
+            luaL_error(lua, "Interaction camera event '%s' has an invalid operation",
+                       event.id.c_str());
+        }
+    }
     if (event.action == ACTION::CONDITIONAL)
     {
         event.condition = stringField(lua, table, "condition");
@@ -1318,8 +1763,17 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
     const int definitionTable = lua_absindex(lua, table);
     luaL_checktype(lua, definitionTable, LUA_TTABLE);
     const double version = numberField(lua, definitionTable, "version", -1.0);
-    if (version != 16.0)
+    if (version != 16.0 && version != 17.0)
         luaL_error(lua, "Unsupported interaction definition version: %g", version);
+    lua_getfield(lua, definitionTable, "cameraRig");
+    if (!lua_isnil(lua, -1))
+    {
+        luaL_checktype(lua, -1, LUA_TTABLE);
+        definition.hasCameraRig = true;
+    }
+    lua_pop(lua, 1);
+    if (version < 17.0 && definition.hasCameraRig)
+        luaL_error(lua, "Interaction camera rigs require definition version 17");
     lua_getfield(lua, definitionTable, "actors");
     const int actorsTable = lua_absindex(lua, -1);
     luaL_checktype(lua, actorsTable, LUA_TTABLE);
@@ -1419,6 +1873,9 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
     for (const EVENT &event : definition.events)
     {
         timelines.insert(event.timeline);
+        if (event.action == ACTION::CAMERA && !definition.hasCameraRig)
+            luaL_error(lua, "Interaction camera event '%s' requires a camera rig",
+                       event.id.c_str());
         if (event.action == ACTION::CONDITIONAL)
         {
             timelines.insert(event.onTrue);
@@ -1427,6 +1884,7 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
     }
 
     std::unordered_map<std::string, double> timelineEntryTime;
+    std::unordered_map<std::string, std::string> timelineParent;
     std::unordered_set<std::string> visitedTimelines;
     std::vector<std::string> pendingTimelines{"main"};
     while (!pendingTimelines.empty())
@@ -1460,6 +1918,7 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
                     luaL_error(lua, "Interaction timeline '%s' has multiple incoming branches or a cycle",
                                destination);
                 timelineEntryTime.emplace(destination, event.time);
+                timelineParent.emplace(destination, timeline);
                 pendingTimelines.emplace_back(destination);
             }
         }
@@ -1478,10 +1937,22 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
     if (visitedTimelines.size() != timelines.size())
         luaL_error(lua, "Interaction definition contains an unreachable timeline");
 
+    std::unordered_map<std::string, const EVENT *> cameraCaptures;
+    for (const EVENT &event : definition.events)
+    {
+        if (event.action != ACTION::CAMERA || event.cameraOperation != "capture") continue;
+        if (event.snapshot == "initial" || !cameraCaptures.emplace(event.snapshot, &event).second)
+            luaL_error(lua, "Interaction camera snapshot name '%s' is reserved or duplicated",
+                       event.snapshot.c_str());
+    }
+
     for (EVENT &event : definition.events)
     {
         if (event.time > definition.duration ||
-            (event.action == ACTION::TRANSFORM && event.transitionEnd > definition.duration))
+            ((event.action == ACTION::TRANSFORM ||
+              (event.action == ACTION::CAMERA &&
+               (event.cameraOperation == "transform" || event.cameraOperation == "restore"))) &&
+             event.transitionEnd > definition.duration))
             luaL_error(lua, "Interaction event '%s' is outside the interaction timeline", event.id.c_str());
         if (event.action == ACTION::TRANSFORM || event.action == ACTION::PLAY ||
             event.action == ACTION::STOP || event.action == ACTION::STOP_ALL ||
@@ -1494,6 +1965,73 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
                  event.action == ACTION::STOP_ALL) &&
                 definition.actors[targetIndex].kind == "placeholder")
                 luaL_error(lua, "Interaction event '%s' targets a placeholder", event.id.c_str());
+        }
+        if (event.action == ACTION::CAMERA)
+        {
+            if (!definition.hasCameraRig)
+                luaL_error(lua, "Interaction camera event '%s' requires a camera rig",
+                           event.id.c_str());
+            if (event.cameraOperation == "effect" &&
+                event.time + event.effectDuration > definition.duration)
+                luaL_error(lua, "Interaction camera effect '%s' ends outside the interaction timeline",
+                           event.id.c_str());
+            if (event.cameraOperation == "transform")
+            {
+                if (findActor(definition, event.positionActor) ==
+                        std::numeric_limits<std::size_t>::max() ||
+                    findActor(definition, event.lookAtActor) ==
+                        std::numeric_limits<std::size_t>::max())
+                    luaL_error(lua, "Interaction camera event '%s' references an invalid actor",
+                               event.id.c_str());
+            }
+            else if (event.cameraOperation == "effect" && event.effect == "orbit360" &&
+                     findActor(definition, event.positionActor) ==
+                         std::numeric_limits<std::size_t>::max())
+            {
+                luaL_error(lua, "Interaction camera effect '%s' references an invalid center actor",
+                           event.id.c_str());
+            }
+            else if (event.cameraOperation == "restore" && event.snapshot != "initial")
+            {
+                const auto captured = cameraCaptures.find(event.snapshot);
+                if (captured == cameraCaptures.end())
+                    luaL_error(lua, "Interaction camera restore '%s' references an unknown snapshot '%s'",
+                               event.id.c_str(), event.snapshot.c_str());
+                const EVENT *capture = captured->second;
+                std::string timeline = event.timeline;
+                bool reachable = false;
+                while (true)
+                {
+                    if (timeline == capture->timeline)
+                    {
+                        const double restoreStart = eventTriggerTime(event);
+                        reachable = capture->time < restoreStart;
+                        break;
+                    }
+                    const auto parent = timelineParent.find(timeline);
+                    if (parent == timelineParent.end()) break;
+                    const std::string parentTimeline = parent->second;
+                    if (parentTimeline == capture->timeline)
+                    {
+                        const EVENT *branch = nullptr;
+                        for (const EVENT &candidate : definition.events)
+                        {
+                            if (candidate.timeline == parentTimeline &&
+                                candidate.action == ACTION::CONDITIONAL)
+                            {
+                                branch = &candidate;
+                                break;
+                            }
+                        }
+                        reachable = branch && capture->time < branch->time;
+                        break;
+                    }
+                    timeline = parentTimeline;
+                }
+                if (!reachable)
+                    luaL_error(lua, "Interaction camera restore '%s' cannot reach snapshot '%s' on timeline '%s'",
+                               event.id.c_str(), event.snapshot.c_str(), event.timeline.c_str());
+            }
         }
         if (event.action == ACTION::PLAY || event.action == ACTION::STOP)
         {
@@ -1527,8 +2065,10 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
         {
             const EVENT &leftEvent = definition.events[left];
             const EVENT &rightEvent = definition.events[right];
-            if (leftEvent.time != rightEvent.time)
-                return leftEvent.time < rightEvent.time;
+            const double leftTrigger = eventTriggerTime(leftEvent);
+            const double rightTrigger = eventTriggerTime(rightEvent);
+            if (leftTrigger != rightTrigger)
+                return leftTrigger < rightTrigger;
             const bool leftConditional = leftEvent.action == ACTION::CONDITIONAL;
             const bool rightConditional = rightEvent.action == ACTION::CONDITIONAL;
             if (leftConditional != rightConditional) return leftConditional;
@@ -1637,7 +2177,8 @@ int onInstanceGc(lua_State *lua)
 int onInstanceRestart(lua_State *lua)
 {
     INTERACTION_INSTANCE *instance = getInstance(lua);
-    instance->restart();
+    if (!instance->restart())
+        return luaL_error(lua, "Another interaction is already controlling the camera");
     lua_pushvalue(lua, 1);
     return 1;
 }
@@ -1826,6 +2367,16 @@ int onStartInteractionLua(lua_State *lua)
         else lua_pop(lua, 1);
     }
     lua_pop(lua, 1);
+    if (instance->definition.hasCameraRig)
+    {
+        if (!plugin->acquireCamera(instance))
+        {
+            delete instance;
+            return luaL_error(lua, "Another interaction is already controlling the camera");
+        }
+        instance->cameraOwnershipActive = true;
+        instance->initialCamera = readCameraState();
+    }
     instance->initializeAxes();
     instance->fired.assign(instance->definition.events.size(), false);
     instance->notified.assign(instance->definition.events.size(), false);
