@@ -1,6 +1,6 @@
 # Mesh Morph Transition Plan
 
-Status: **Paired surface-region authoring and animated morph preview added; runtime validation, endpoint bake, and texture transition pending**
+Status: **Paired regions, animated morph preview, and skeletal-only geometry bake added; runtime validation and Cyclops texture transition pending**
 
 This document records the requirements, technical direction, and current implementation state for
 authoring a continuous transformation between two MSH meshes with different topology. The first
@@ -221,10 +221,15 @@ and avoid color bleeding; the runtime shader must support the texture blend on e
    supplied pair. Multiple named region pairs, mask visualization, a saved authoring sidecar, and
    manual map-point correction remain future work. The editor still supports whole MSH render
    subsets as a second filter.
-4. **Runtime round trip:** the editor now lists skeletal clips from the source MSH and can play or
-   stop one on the runtime morph preview while the morph weight changes. Visually confirm that the
-   carrier geometry and source skeleton work together. Then bake the full-weight endpoint and
-   transferred texture to a skeletal-only MSH, reload it, and compare it at weight `1`. When both
+4. **Runtime round trip:** the editor lists source skeletal clips and can play or stop one on the
+   runtime morph preview while the morph weight changes. It can also build a skeletal-only endpoint
+   preview by applying the full-weight mapped geometry to a clone of the source carrier, recomputing
+   endpoint normals, removing morph clips/targets, saving a temporary MSH, and loading it through the
+   runtime mesh path. The endpoint retains the source rig, weights, skeletal clips, and currently the
+   source texture. Morph authoring and endpoint baking require the source MSH to have one geometry
+   frame. Compare the morph preview at weight `1` with the skeletal endpoint and play the
+   same source clip on each. Verify visually that the endpoint MSH export reloads and both paths
+   deform consistently. Transferring and blending the Cyclops texture remains pending. When both
    meshes are loaded, test whether pose sharing preserves the animated pose on the target backend.
 5. **Handoff and performance:** compare skeletal-only rendering with morph-plus-skeletal rendering
    on representative devices for the platforms/backends intended for the first game. No single
@@ -240,13 +245,14 @@ and avoid color bleeding; the runtime shader must support the texture blend on e
    is part of this delivery, not an optional extension.
 
 The editor is registered in the Linux, macOS, and Windows developer launchers. It preserves the
-source carrier MSH data when baking a morph target, including its existing skeletal data. It does
-not yet bake the endpoint to skeletal-only geometry, blend section-48 profiles, or inspect whether
-the destination uses the same canonical bind pose. The viewport can inspect source, destination,
-and runtime morph preview separately; the preview now has controls for playing source MSH skeletal
-clips. The supplied pair has been inspected from its MSH data and through the geometric
-correspondence module; the paired-region UI and animated runtime round-trip still need visual
-verification.
+source carrier MSH data when baking a morph target, including its existing skeletal data. The
+endpoint export and runtime preview now bake mapped geometry and remove morph data, but keep the
+source texture until texture transfer is implemented. The editor does not yet blend section-48
+profiles or inspect whether the destination uses the same canonical bind pose. The viewport can
+inspect source, destination, runtime morph preview, and skeletal-only endpoint preview separately;
+both runtime previews have controls for playing source MSH skeletal clips. The supplied pair has
+been inspected from its MSH data and through the geometric correspondence module; paired-region
+mapping, endpoint round-trip, and visual consistency still need visual verification.
 
 Before optimizing, define which costs have budgets: CPU time, GPU time, peak memory while both
 transition and destination assets are available, asset load/handoff latency, and packaged asset

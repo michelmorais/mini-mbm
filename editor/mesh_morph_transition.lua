@@ -47,7 +47,10 @@ local E = {
     previewMesh = nil,
     previewTempPath = nil,
     previewTargetName = nil,
+    endpointMesh = nil,
+    endpointTempPath = nil,
     previewAnimationPlaying = false,
+    endpointAnimationPlaying = false,
     skeletalAnimationIndex = 1,
     status = '',
     targetName = 'morph_to_destination',
@@ -88,11 +91,26 @@ local function applyCamera()
     camera:setFocus(c.fx, c.fy, c.fz)
 end
 
+local function stopHiddenSkeletalPreview(object,playingField)
+    if not object or not E[playingField] then return end
+    local ok,stopped=dpCall(function() return object:stopSkeletalAnimation() end)
+    E[playingField]=false
+    if not ok or stopped~=true then E.status=L('preview_animation_failed') end
+end
+
 local function setView(index)
+    if E.view~=index then
+        if E.view==3 and index~=3 then
+            stopHiddenSkeletalPreview(E.previewMesh,'previewAnimationPlaying')
+        elseif E.view==4 and index~=4 then
+            stopHiddenSkeletalPreview(E.endpointMesh,'endpointAnimationPlaying')
+        end
+    end
     E.view = index
     if E.source and E.source.mesh then E.source.mesh.visible = index == 1 end
     if E.destination and E.destination.mesh then E.destination.mesh.visible = index == 2 end
     if E.previewMesh then E.previewMesh.visible = index == 3 end
+    if E.endpointMesh then E.endpointMesh.visible = index == 4 end
     local regionSide = E.useRegions and (index == 1 and 'source' or index == 2 and 'destination') or nil
     tRegionEditor.setVisible(E.regions, regionSide)
 end
@@ -109,6 +127,17 @@ local function clearPreview()
     if E.view == 3 then setView(1) end
 end
 
+local function clearEndpointPreview()
+    releaseRuntimeMesh(E.endpointMesh)
+    E.endpointMesh=nil
+    if E.endpointTempPath then
+        os.remove(E.endpointTempPath)
+        E.endpointTempPath=nil
+    end
+    E.endpointAnimationPlaying=false
+    if E.view==4 then setView(E.previewMesh and 3 or 1) end
+end
+
 local function clearCorrespondence()
     if E.mappingJob and not E.mappingJob.done then
         tCorrespondence.cancelMapping(E.mappingJob)
@@ -120,6 +149,7 @@ local function clearCorrespondence()
     E.sourceRegionWeights = nil
     E.destinationRegionWeights = nil
     clearPreview()
+    clearEndpointPreview()
 end
 
 local function subsetLabels(topology, meshDebug)
@@ -312,19 +342,11 @@ local function updateMapping()
     end
 end
 
-local function buildCandidate()
+local function buildMappedGeometry()
     if not E.source or not E.mapping then return nil, L('mapping_required') end
     if not E.mappingStats or E.mappingStats.matched == 0 then return nil, L('mapping_empty') end
-    local name = E.targetName:match('^%s*(.-)%s*$')
-    if name == '' then return nil, L('target_name_required') end
-    local original = E.source.debug
-    local existingCount = original:getTotalMorphTargets()
-    for index = 1, existingCount do
-        if original:getMorphTargetName(index) == name then
-            return nil, L('target_name_exists')
-        end
-    end
-
+    local frameOk,frameCount=dpCall(function() return E.source.debug:getTotalFrame() end)
+    if not frameOk or frameCount~=1 then return nil,L('single_frame_required') end
     local deltas = tCorrespondence.buildDenseDeltas(E.source.topology, E.mapping,
         E.useRegions and E.sourceRegionWeights or nil)
     if not deltas then return nil, L('bake_failed') end
@@ -333,9 +355,27 @@ local function buildCandidate()
         local delta = deltas[index]
         positions[index] = {x = point.x + delta.x, y = point.y + delta.y, z = point.z + delta.z}
     end
+    local original=E.source.debug
     local baseNormals = tSurfaceNormals.readBaseNormals(original, E.source.topology)
     local normalDeltas = baseNormals and tSurfaceNormals.recomputeDeltas(
         E.source.topology, positions, baseNormals) or nil
+    return {deltas=deltas,positions=positions,baseNormals=baseNormals,
+        normalDeltas=normalDeltas}
+end
+
+local function buildCandidate()
+    local name = E.targetName:match('^%s*(.-)%s*$')
+    if name == '' then return nil, L('target_name_required') end
+    local original = E.source and E.source.debug
+    if not original then return nil,L('mapping_required') end
+    local existingCount = original:getTotalMorphTargets()
+    for index = 1, existingCount do
+        if original:getMorphTargetName(index) == name then
+            return nil, L('target_name_exists')
+        end
+    end
+    local data,errorMessage=buildMappedGeometry()
+    if not data then return nil,errorMessage end
 
     local candidate = meshDebug:new()
     local loadedOk, loaded = dpCall(function() return candidate:load(E.source.path) end)
@@ -344,13 +384,108 @@ local function buildCandidate()
         return nil, L('source_clone_failed')
     end
     local targetOk, targetIndex = dpCall(function()
-        return candidate:addMorphTarget(name, 'Manual', 0, deltas, normalDeltas)
+        return candidate:addMorphTarget(name, 'Manual', 0, data.deltas, data.normalDeltas)
     end)
     if not targetOk or type(targetIndex) ~= 'number' then
         candidate = nil
         return nil, L('bake_failed')
     end
     return candidate, nil, name
+end
+
+local function buildSkeletalEndpointCandidate()
+    local data,errorMessage=buildMappedGeometry()
+    if not data then return nil,errorMessage end
+    local candidate=meshDebug:new()
+    local loadedOk,loaded=dpCall(function() return candidate:load(E.source.path) end)
+    if not loadedOk or loaded~=true then
+        candidate=nil
+        return nil,L('source_clone_failed')
+    end
+
+    local subsetOk,subsetCount=dpCall(function() return candidate:getTotalSubset(1) end)
+    if not subsetOk or type(subsetCount)~='number' or subsetCount<1 then
+        candidate=nil
+        return nil,L('endpoint_bake_failed')
+    end
+    local verticesBySubset={}
+    for subset=1,subsetCount do
+        local countOk,count=dpCall(function() return candidate:getTotalVertex(1,subset) end)
+        if not countOk or type(count)~='number' or count<1 then
+            candidate=nil
+            return nil,L('endpoint_bake_failed')
+        end
+        local verticesOk,vertices=dpCall(function()
+            return candidate:getVertex(1,subset,1,count)
+        end)
+        if not verticesOk or type(vertices)~='table' then
+            candidate=nil
+            return nil,L('endpoint_bake_failed')
+        end
+        if count==1 then vertices={vertices} end
+        verticesBySubset[subset]=vertices
+    end
+
+    local assigned={}
+    for index,ref in ipairs(E.source.topology.refs) do
+        local subsetVertices=verticesBySubset[ref.subset]
+        local vertex=subsetVertices and subsetVertices[ref.vertex]
+        local position=data.positions[index]
+        if not vertex or not position then
+            candidate=nil
+            return nil,L('endpoint_bake_failed')
+        end
+        vertex.x,vertex.y,vertex.z=position.x,position.y,position.z
+        local baseNormal=data.baseNormals and data.baseNormals[index]
+        local normalDelta=data.normalDeltas and data.normalDeltas[index]
+        if baseNormal and normalDelta then
+            vertex.nx=baseNormal.x+normalDelta.x
+            vertex.ny=baseNormal.y+normalDelta.y
+            vertex.nz=baseNormal.z+normalDelta.z
+        end
+        assigned[index]=true
+    end
+    for index=1,#data.positions do
+        if not assigned[index] then
+            candidate=nil
+            return nil,L('endpoint_bake_failed')
+        end
+    end
+    for subset=1,subsetCount do
+        local setOk=dpCall(function()
+            candidate:setVertex(1,subset,1,verticesBySubset[subset])
+        end)
+        if not setOk then
+            candidate=nil
+            return nil,L('endpoint_bake_failed')
+        end
+    end
+
+    local clipsOk,clipCount=dpCall(function() return candidate:getTotalMorphClips() end)
+    if not clipsOk or type(clipCount)~='number' then
+        candidate=nil
+        return nil,L('endpoint_bake_failed')
+    end
+    for index=clipCount,1,-1 do
+        local removeOk,removed=dpCall(function() return candidate:removeMorphClip(index) end)
+        if not removeOk or removed~=true then
+            candidate=nil
+            return nil,L('endpoint_bake_failed')
+        end
+    end
+    local targetsOk,targetCount=dpCall(function() return candidate:getTotalMorphTargets() end)
+    if not targetsOk or type(targetCount)~='number' then
+        candidate=nil
+        return nil,L('endpoint_bake_failed')
+    end
+    for index=targetCount,1,-1 do
+        local removeOk,removed=dpCall(function() return candidate:removeMorphTarget(index) end)
+        if not removeOk or removed~=true then
+            candidate=nil
+            return nil,L('endpoint_bake_failed')
+        end
+    end
+    return candidate
 end
 
 local function createPreview()
@@ -396,30 +531,6 @@ local function createPreview()
     E.status = L('preview_ready')
 end
 
-local function playPreviewSkeletalAnimation()
-    local clips=E.source and E.source.skeletalAnimations
-    local clip=clips and clips[E.skeletalAnimationIndex]
-    if not E.previewMesh or not clip then return false end
-    local ok,started=dpCall(function() return E.previewMesh:playSkeletalAnimation(clip) end)
-    if not ok or started~=true then
-        E.status=L('preview_animation_failed')
-        E.previewAnimationPlaying=false
-        return false
-    end
-    E.previewAnimationPlaying=true
-    return true
-end
-
-local function stopPreviewSkeletalAnimation()
-    if not E.previewMesh then return end
-    local ok,stopped=dpCall(function() return E.previewMesh:stopSkeletalAnimation() end)
-    if not ok or stopped~=true then
-        E.status=L('preview_animation_failed')
-        return
-    end
-    E.previewAnimationPlaying=false
-end
-
 local function exportCandidate()
     local outputPath = mbm.saveFile('mesh_morph_transition', 'msh')
     if not outputPath or outputPath == '' then return end
@@ -444,6 +555,91 @@ local function exportCandidate()
         return
     end
     E.status = string.format(L('export_done_fmt'), outputPath)
+end
+
+local function exportSkeletalEndpoint()
+    local outputPath=mbm.saveFile('mesh_morph_transition_endpoint','msh')
+    if not outputPath or outputPath=='' then return end
+    local sourceFull=mbm.getFullPath(E.source.path) or E.source.path
+    local destinationFull=mbm.getFullPath(E.destination.path) or E.destination.path
+    local outputFull=mbm.getFullPath(outputPath) or outputPath
+    if outputFull==sourceFull or outputFull==destinationFull then
+        E.status=L('endpoint_output_input_same')
+        return
+    end
+    local candidate,errorMessage=buildSkeletalEndpointCandidate()
+    if not candidate then
+        E.status=errorMessage or L('endpoint_bake_failed')
+        return
+    end
+    local saveOk,saved=dpCall(function()
+        return candidate:save(outputPath,false,false,true,false,false,false)
+    end)
+    candidate=nil
+    if not saveOk or saved~=true then
+        E.status=L('endpoint_export_failed')
+        return
+    end
+    E.status=string.format(L('endpoint_export_done_fmt'),outputPath)
+end
+
+local function createSkeletalEndpointPreview()
+    clearEndpointPreview()
+    local candidate,errorMessage=buildSkeletalEndpointCandidate()
+    if not candidate then
+        E.status=errorMessage or L('endpoint_bake_failed')
+        return
+    end
+    local tempPath=tUtil.getTemporaryFilePath('_mesh_morph_transition_endpoint_preview.msh')
+    local saveOk,saved=dpCall(function()
+        return candidate:save(tempPath,false,false,true,false,false,false)
+    end)
+    candidate=nil
+    if not saveOk or saved~=true then
+        os.remove(tempPath)
+        E.status=L('endpoint_preview_save_failed')
+        return
+    end
+    local preview=mesh:new('3d')
+    local loadOk,loaded=dpCall(function() return preview:load(tempPath) end)
+    if not loadOk or loaded==false then
+        releaseRuntimeMesh(preview)
+        os.remove(tempPath)
+        E.status=L('endpoint_preview_load_failed')
+        return
+    end
+    preview.alwaysRender=true
+    preview.visible=false
+    dpCall(function() preview:stopSkeletalAnimation() end)
+    E.endpointMesh=preview
+    E.endpointTempPath=tempPath
+    E.endpointAnimationPlaying=false
+    setView(4)
+    E.status=L('endpoint_preview_ready')
+end
+
+local function playSkeletalAnimation(object,playingField)
+    local clips=E.source and E.source.skeletalAnimations
+    local clip=clips and clips[E.skeletalAnimationIndex]
+    if not object or not clip then return false end
+    local ok,started=dpCall(function() return object:playSkeletalAnimation(clip) end)
+    if not ok or started~=true then
+        E.status=L('preview_animation_failed')
+        E[playingField]=false
+        return false
+    end
+    E[playingField]=true
+    return true
+end
+
+local function stopSkeletalAnimation(object,playingField)
+    if not object then return end
+    local ok,stopped=dpCall(function() return object:stopSkeletalAnimation() end)
+    if not ok or stopped~=true then
+        E.status=L('preview_animation_failed')
+        return
+    end
+    E[playingField]=false
 end
 
 local function drawRegionControls()
@@ -537,7 +733,13 @@ local function drawRegionControls()
 end
 
 local function drawPreviewAnimationControls()
-    if not E.previewMesh then return end
+    local preview,playingField
+    if E.view==3 then
+        preview,playingField=E.previewMesh,'previewAnimationPlaying'
+    elseif E.view==4 then
+        preview,playingField=E.endpointMesh,'endpointAnimationPlaying'
+    end
+    if not preview then return end
     tImGui.Separator()
     tImGui.Text(L('skeletal_animation'))
     local clips=E.source and E.source.skeletalAnimations or {}
@@ -549,14 +751,14 @@ local function drawPreviewAnimationControls()
         E.skeletalAnimationIndex,clips)
     if changed then
         E.skeletalAnimationIndex=index
-        if E.previewAnimationPlaying then playPreviewSkeletalAnimation() end
+        if E[playingField] then playSkeletalAnimation(preview,playingField) end
     end
-    if E.previewAnimationPlaying then
+    if E[playingField] then
         if tImGui.Button(L('stop_skeletal_animation')..'##mmtpStopSkeletalAnimation') then
-            stopPreviewSkeletalAnimation()
+            stopSkeletalAnimation(preview,playingField)
         end
     elseif tImGui.Button(L('play_skeletal_animation')..'##mmtpPlaySkeletalAnimation') then
-        playPreviewSkeletalAnimation()
+        playSkeletalAnimation(preview,playingField)
     end
 end
 
@@ -651,13 +853,24 @@ local function drawPanel()
                     if not ok or result ~= true then E.status = L('preview_weight_failed') end
                 end
             end
+            tImGui.Separator()
+            if tImGui.Button(L('preview_endpoint')..'##mmtpPreviewEndpoint') then
+                createSkeletalEndpointPreview()
+            end
+            tImGui.SameLine()
+            if tImGui.Button(L('export_endpoint')..'##mmtpEndpoint') then
+                exportSkeletalEndpoint()
+            end
+            tImGui.TextWrapped(L('endpoint_texture_note'))
         end
         drawPreviewAnimationControls()
 
-        local viewChanged, view = tImGui.Combo(L('view') .. '##mmtpView', E.view,
-            {L('view_source'), L('view_destination'), L('view_preview')})
+        local views={L('view_source'),L('view_destination'),L('view_preview')}
+        if E.endpointMesh then views[4]=L('view_endpoint') end
+        local viewChanged, view = tImGui.Combo(L('view') .. '##mmtpView', E.view, views)
         if viewChanged then
             if view == 3 and not E.previewMesh then view = 1 end
+            if view == 4 and not E.endpointMesh then view = 1 end
             setView(view)
         end
         tImGui.Separator()
