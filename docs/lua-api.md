@@ -2498,13 +2498,14 @@ It is rejected if the destination already contains canonical skin weights.
 Morph target authoring is transactional and currently operates on the in-memory MeshDebug
 candidate. `addMorphTarget`, `updateMorphTarget`, and `removeMorphTarget` preserve the previous
 valid candidate when validation fails. Position and normal delta arrays use the canonical frame-0
-vertex order and contain `{x,y,z}` tables. The first native Facial Rig Editor worktree uses these
-APIs for target identity and batch data operations. Its first sculpt-foundation controls apply
+vertex order and contain `{x,y,z}` tables. The native target-authoring worktree uses these APIs for
+target identity and batch data operations. Its sculpt controls apply
 translation, rotation around a target-specific 3D pivot, or reset to all vertices or to an
 existing project mask; the controls commit only on explicit Apply and have local undo/redo. The
-rotation gizmo provides X/Y/Z rings to set draft angles and axes to move the pivot. The pivot
-defaults to the placed face origin or mesh center and is stored as editor project metadata, keyed
-by target ID; only the resulting vertex deltas are written to the MSH. The displacement overlay
+rotation gizmo provides X/Y/Z rings to set draft angles and axes to move the pivot. The pivot is
+derived from the target selection's weighted center, falling back to the mesh bounds center when no
+selection point is available. An edited pivot is stored as editor project metadata with its target
+ID; only the resulting vertex deltas are written to the MSH. The displacement overlay
 updates its dynamic vertex buffers during a ring drag or angle input changes, before the candidate
 is committed. Entering Rotate enables this overlay; changing Preview weight hides it and shows the
 textured runtime mesh at the chosen weight. A new neutral target opens Edit with preview weight 1,
@@ -2514,9 +2515,9 @@ move/smooth brush, optionally filtered through a project mask. The editor stages
 calls
 `updateMorphTarget` once on release, and refreshes its runtime preview through a temporary MSH
 when the candidate changes. The brush currently preserves existing normal deltas; deformed-surface
-picking and normal recomputation remain future work. The Facial Rig Editor now saves changed/new
-targets and deletions as sparse project edits relative to the source MSH; export a new MSH when the
-target payload is ready for runtime use.
+picking and normal recomputation remain future work. The authoring editor saves changed/new targets
+and deletions as sparse project edits relative to the source MSH; export a new MSH when the target
+payload is ready for runtime use.
 
 Mesh Debug can also mark one animation to start on each newly loaded instance of the saved V11
 asset:

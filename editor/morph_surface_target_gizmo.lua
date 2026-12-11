@@ -20,7 +20,7 @@
    Rotation and pivot gizmo for generic Morph Editor targets.
 ]]--
 
--- Keep the viewport gizmo independent of the Facial Rig project and its pivot metadata.
+-- Keep viewport interaction generic; the caller supplies pivot and target state.
 local tGizmoMath=require 'morph_target_gizmo_math'
 local M={}
 for key,value in pairs(tGizmoMath) do M[key]=value end

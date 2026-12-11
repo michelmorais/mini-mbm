@@ -138,12 +138,12 @@ def source_object_catalog_path(mesh_path: str) -> str:
 
 
 def msh_topology_signature(subsets: list[dict[str, Any]]) -> str:
-    """Mirror facial_rig_landmarks.inspect()'s topology signature for sidecar validation."""
+    """Mirror the Lua authoring-sidecar topology signature for sidecar validation."""
     hash_value = 2166136261
 
     def hash_byte(value: int) -> None:
         nonlocal hash_value
-        # facial_rig_landmarks.lua runs in the bundled 32-bit-integer Lua build. Its
+        # The Lua sidecar calculation runs in the bundled 32-bit-integer build. Its
         # math.tointeger() conversion of an out-of-range positive modulo result saturates to
         # -2147483648, so preserve that historical signature exactly for sidecar validation.
         mixed = ((int(hash_value) & 0xFFFFFFFF) ^ (value & 0xFF)) & 0xFFFFFFFF

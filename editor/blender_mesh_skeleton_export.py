@@ -485,11 +485,11 @@ def build_armature(data: dict, debug: bool, rotation_deg: tuple[float, float, fl
     # the cause of severe Mixamo retargeting artifacts (arms crossing, deformed shoulders/groin) on
     # a real round-tripped character.
     #
-    # A bone with SEVERAL children (Hand's 5 fingers, Head's ~40 facial bones) has no single
+    # A bone with SEVERAL children (Hand's 5 fingers, Head's dense detail-bone hierarchy) has no single
     # unambiguous child to point toward -- "first child" (this function's own earlier approach) is
     # order-dependent and was confirmed, via direct user comparison against a real Mixamo FBX loaded
     # side by side in Blender, to visibly misrepresent these joints (LeftHand's tail pointing
-    # straight at LeftHandThumb1 instead of a neutral hand direction; Head's ~40 facial bones all
+    # straight at LeftHandThumb1 instead of a neutral hand direction; Head's detail bones all
     # skewed toward whichever one happened to be listed first). The source rig's own convention for
     # these, confirmed directly against the same real FBX, is instead to continue the direction the
     # bone arrived from at its own length (e.g. LeftHand's own tail is a plain continuation of the
@@ -973,7 +973,7 @@ def _assign_nearest_bone_to_unweighted(mesh_obj, armature_obj, exclude_names=fro
     testing that this concentrates almost entirely in the shoulder/chest/neck region, where Spine2/
     shoulder bones are short relative to how wide the torso actually is). Tuning the radius scale
     higher to cover this would just reintroduce cross-talk between other close-together bones
-    (fingers, facial detail) that the current scale was tuned to avoid -- a uniform scale can't
+    (fingers and other narrow detail joints) that the current scale was tuned to avoid -- a uniform scale can't
     solve both at once. A completely unweighted vertex doesn't deform with the skeleton at all,
     which reads as the mesh tearing away from its neighbors during animation -- worse than a rough
     but present weight -- so any vertex envelope weighting missed entirely gets rigidly assigned

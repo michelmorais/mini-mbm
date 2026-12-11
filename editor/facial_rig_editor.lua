@@ -48,6 +48,7 @@ tSurfacePointGizmo = require "facial_surface_point_gizmo"
 tMorphPlayback = require "morph_mesh_playback"
 tFacialCapture = require "facial_capture_editor"
 tBlender = require "blender_cli_wrapper"
+tFacialBlenderCli = require "facial_rig_blender_cli"
 tMeshImporter = require "blender_mesh_importer"
 tFacialMeshExport = require "facial_rig_blender_mesh_export"
 tSurfaceRelationships = require "facial_surface_relationships"
@@ -3344,7 +3345,7 @@ local function launchBlenderFacialRig()
         setStatus(tLang.L('fre_blender_not_found'),true)
         return false
     end
-    local command=tBlender.buildFacialRigPreviewCmd(sourcePath,addonPath,state.blenderBridgePath)
+    local command=tFacialBlenderCli.buildPreviewCmd(sourcePath,addonPath,state.blenderBridgePath)
     if not command then
         failAutomatedFacialTargetGeneration(tLang.L('fre_blender_command_failed'))
         return false
@@ -3378,7 +3379,7 @@ local function launchBlenderFacialTargetGeneration()
         setStatus(tLang.L('fre_blender_not_found'),true)
         return false
     end
-    local command=tBlender.buildFacialTargetGenerationCmd(sourcePath,addonPath,state.blenderBridgePath,outputPath)
+    local command=tFacialBlenderCli.buildTargetGenerationCmd(sourcePath,addonPath,state.blenderBridgePath,outputPath)
     if not command then
         setStatus(tLang.L('fre_blender_command_failed'),true)
         return false
@@ -3462,7 +3463,7 @@ local function startAutomatedFacialTargetGenerationFromBlend()
         failAutomatedFacialTargetGeneration(tLang.L('fre_blender_addon_missing'))
         return false
     end
-    local command=tBlender.buildFacialTargetGenerationHeadlessCmd(sourcePath,addonPath,
+    local command=tFacialBlenderCli.buildTargetGenerationHeadlessCmd(sourcePath,addonPath,
         state.blenderBridgePath,generatedBlend)
     if not command then
         failAutomatedFacialTargetGeneration(tLang.L('fre_blender_command_failed'))
