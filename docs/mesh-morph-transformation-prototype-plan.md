@@ -23,6 +23,9 @@ other MSH-backed objects and should not depend on manual retopology of both inpu
 - The authoring tool is offline and may perform expensive correspondence, transfer, and baking.
 - A single canonical skeleton is shared by the source and destination transformation states.
 - The runtime mesh remains deformable by that skeleton during and after the transform.
+- A frame may contain multiple mesh instances with an active morph transition. “Concurrent” here
+  means active in the same frame, not rendered in parallel; draw calls may remain sequential. The
+  expected maximum number of active instances is still to be measured or specified.
 - The author can limit a transformation to one or more selected regions.
 - The current meaning of “subset” is a surface region for morph authoring. It should not be
   conflated with an MSH render/material subset, whose descriptors partition vertex and index data.
@@ -57,6 +60,14 @@ reference path is selected, changing morph weights evaluates per-vertex deltas a
 deformed buffer; CPU skeletal skinning adds its own per-vertex work. Actual cost depends on backend,
 execution path, vertex count, and the number of active targets, so “slightly slower” is a hypothesis
 to measure on representative devices.
+
+The current GPU morph texture layout is sized from the full carrier vertex count and stored target
+count, even when most deltas are zero. The CPU evaluator can skip zero-delta vertices while adding
+sparse targets, but it still copies the base arrays and processes normals across the mesh when
+weights change. Therefore, a subset morph does not automatically make the current render/deform
+cost proportional to the selected region. A sparse runtime section could reduce storage and GPU
+data traffic, but only with corresponding renderer support; changing the MSH encoding alone would
+not guarantee faster rendering.
 
 The current render path remains facial/morph-active while a manual weight override or clip is
 selected, including a manual override whose value is zero. Merely setting a target to weight `1`
@@ -125,6 +136,10 @@ already store the baked transition target and its weight clip; a new section is 
 the prototype needs a different runtime representation, such as sampled transition geometry or
 runtime correspondence data. Whichever representation is chosen, the transition object should stop
 rendering after the handoff so ordinary destination rendering no longer pays morph-specific work.
+Precomputed transition samples are another possible tradeoff if profiling identifies morph
+evaluation as a bottleneck: they may reduce per-frame interpolation work, at the cost of larger
+assets, more resident memory, and possible geometry-buffer updates. Defer this until measurements
+show that the existing single-target GPU/CPU paths miss the chosen budget.
 
 ## 5. Prototype stages
 
@@ -138,11 +153,22 @@ rendering after the handoff so ordinary destination rendering no longer pays mor
 4. **Runtime round trip:** export a derived MSH, reload it, apply the morph while playing a skeletal
    clip, and confirm that the carrier geometry and skeleton work together.
 5. **Handoff and performance:** compare skeletal-only rendering with morph-plus-skeletal rendering
-   on representative target devices. Record CPU/GPU paths, vertex count, active target count, and
-   frame cost during transition. Complete the handoff to the destination MSH and confirm that the
-   temporary morph path is no longer rendered.
+   on representative devices for the platforms/backends intended for the first game. No single
+   restrictive device has been identified, so report results per device and path rather than
+   selecting an arbitrary universal worst case. Compare the same character, scene, skeleton, and
+   camera in Release mode. Record CPU/GPU paths, carrier vertex count, affected vertex count, active
+   target count, peak memory, and frame cost during transition. Increase the number of morph-active
+   mesh instances in the same frame in steps to find the supported workload for each device/path.
+   Draw calls may execute sequentially; record the total frame cost. Complete the handoff to the
+   destination MSH and confirm that the temporary morph path is no longer rendered.
 6. **Evaluate extensions:** decide whether the prototype needs multiple staged morph targets,
    material/texture transitions, blended section-48 profiles, or topology-changing secondary parts.
+
+Before optimizing, define which costs have budgets: CPU time, GPU time, peak memory while both
+transition and destination assets are available, asset load/handoff latency, and packaged asset
+size. These costs trade off against one another, so “lowest cost” needs a target device and workload.
+Also choose whether the destination is preloaded to avoid a handoff hitch or loaded on demand to
+reduce peak memory.
 
 Expensive mapping and baking should run only after inputs or authoring controls change. Viewport
 preview may update per frame, but an idle editor must not continuously recompute correspondence,
@@ -183,6 +209,13 @@ rebuild full meshes, or rewrite MSH data.
 
 ## 8. Open decisions
 
+- Which platform/backend/device matrix should the first performance pass cover? No single
+  restrictive target has been identified so far.
+- How many mesh instances may have an active morph transition in the same frame, and what carrier
+  vertex/target counts represent the expected worst case? This is a frame workload count, not a
+  parallel-rendering requirement; the cap has not been specified.
+- What are the acceptable CPU/GPU time, peak-memory, asset-size, and handoff-latency budgets?
+- Should the destination MSH be preloaded before transformation or loaded on demand?
 - Does the measured morph cost justify switching to a skeletal-only destination MSH immediately
   after the transition?
 - Should the carrier be fixed to the source for the MVP, or should the author choose between source,
