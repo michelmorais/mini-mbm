@@ -1,0 +1,163 @@
+# Mesh-to-Mesh Morph Transformation Prototype Plan
+
+Status: **Prototype proposal; scope decisions remain open**
+
+This document records the requirements and technical direction discussed for authoring a
+continuous transformation between two MSH meshes with different topology. It is a guide for
+prototyping, not a claim that the proposed editor or runtime behavior is implemented.
+
+## 1. Goal
+
+Provide an offline editor workflow for shaping a runtime mesh from a source MSH toward an
+approximation of a destination MSH. Source and destination may have different vertex counts,
+indices, and render subsets. The transformation may affect selected surface regions rather than
+the entire character. One canonical skeleton is shared and continues to deform the runtime mesh.
+
+The working example is a character body transformation. The workflow should remain useful for
+other MSH-backed objects and should not depend on manual retopology of both input assets.
+
+## 2. Agreed requirements
+
+- The source and destination input meshes do not need matching topology or vertex order.
+- A visually useful approximation of the destination is acceptable at the end of the transform.
+- The authoring tool is offline and may perform expensive correspondence, transfer, and baking.
+- A single canonical skeleton is shared by the source and destination transformation states.
+- The runtime mesh remains deformable by that skeleton during and after the transform.
+- The author can limit a transformation to one or more selected regions.
+- The current meaning of “subset” is a surface region for morph authoring. It should not be
+  conflated with an MSH render/material subset, whose descriptors partition vertex and index data.
+
+## 3. Existing engine capabilities and limits
+
+The generic [Morph Editor](morph-editor.md) authors targets on one opened mesh. MSH V11 sections
+45 and 46 store per-vertex position/normal deltas and sampled target weights. The runtime applies
+the morph to frame-zero geometry before skeletal skinning. The target data must match the output
+mesh's frame-zero geometry signature and vertex order. See [Mesh V11 format](mesh-v11-format.md)
+and the [Lua API](lua-api.md).
+
+This suggests that the runtime can consume a baked result without requiring the two *input* meshes
+to share topology: the editor can map the destination surface onto an output mesh, then serialize
+deltas that match that output mesh. The current Morph Editor does not load a second mesh as a
+destination or compute that mapping.
+
+Canonical skeletal weights in section 42 also belong to frame-zero vertices. The output mesh must
+therefore have valid weights for the shared skeleton. The editor may transfer or generate those
+weights, or use an already weighted output mesh; acceptable authoring effort and quality need to
+be established with a real asset pair.
+
+Section 48 stores named alternate skeletal weight profiles for the same skeleton and frame-zero
+vertex count, with up to four influences per vertex. It changes skinning weights, not geometry.
+The current runtime switches profiles immediately and rejects a non-default profile while facial
+morph data is active. Profile blending alongside morphing is a possible later extension, not an
+MVP capability. See [Realtime skeletal animation](realtime-skeletal-animation.md).
+
+## 4. Proposed MVP direction
+
+### 4.1 Output mesh and correspondence
+
+Use a fixed-topology **carrier mesh** as the runtime output. The initial prototype should try the
+source mesh as the carrier so the transform begins at the exact source state. At full weight, the
+carrier approximates the destination. If the source lacks enough vertices to represent the target
+shape, evaluate a denser carrier before expanding the format or runtime.
+
+The editor loads both inputs in the canonical skeleton's reference pose, lets the author identify
+source and destination regions, and computes a surface correspondence. A candidate automatic seed
+is projection from each selected carrier vertex to a point on a destination triangle, with
+region and bone constraints to reduce incorrect matches. The editor must show the mapping and let
+the author correct poor or ambiguous correspondences. Nearest-surface projection alone is not a
+reliable semantic match when surfaces are close together, such as an arm beside a torso.
+
+The mapped target positions become deltas on the carrier mesh. Vertices outside a selected region
+keep zero delta. Region falloff and optional intermediate targets can be used to control how the
+change spreads and how it progresses. The output remains one weighted mesh driven by the canonical
+skeleton.
+
+### 4.2 Authoring project and runtime MSH
+
+Keep source/destination paths, asset signatures, region pairs, correspondence edits, and editor
+settings in an authoring project sidecar. Bake the resulting targets into a derived runtime MSH.
+
+For the first prototype, reuse MSH sections 45/46 for the baked geometry targets and their weight
+clips. Their frame-zero topology check remains useful because the baked deltas are authored against
+the carrier mesh. Do not add a new MSH section solely to preserve the two original input meshes or
+the editor's correspondence recipe.
+
+Consider a new MSH section only if a later runtime requirement needs to evaluate correspondence or
+rebuild the mapping from the two input meshes. The default runtime should consume baked data and
+should not repeat editor work.
+
+### 4.3 Weight profiles
+
+Start with one valid carrier weight profile. If testing shows that a single skinning weight set
+causes artifacts as the body changes, investigate blending a source and destination profile using
+the same transformation progress. That would require runtime support to blend profiles while
+morphing; section 48 by itself cannot do it. Each stored profile currently has up to four
+influences, so a blended profile must define how to combine, reduce, and normalize the influences.
+
+## 5. Prototype stages
+
+1. **Asset feasibility:** choose one representative source/destination MSH pair and one canonical
+   skeleton. Check alignment, output carrier density, and whether usable skin weights can be
+   produced without manual retopology.
+2. **Correspondence experiment:** load both meshes in an offline editor prototype, select paired
+   regions, seed a surface map, and visualize distances, bone constraints, and invalid matches.
+3. **Morph authoring:** bake the map into carrier deltas, provide preview at neutral, intermediate,
+   and full weights, and support targeted corrections without rebuilding unrelated regions.
+4. **Runtime round trip:** export a derived MSH, reload it, apply the morph while playing a skeletal
+   clip, and confirm that the carrier geometry and skeleton work together.
+5. **Evaluate extensions:** decide whether the prototype needs multiple staged morph targets,
+   material/texture transitions, blended section-48 profiles, or topology-changing secondary parts.
+
+Expensive mapping and baking should run only after inputs or authoring controls change. Viewport
+preview may update per frame, but an idle editor must not continuously recompute correspondence,
+rebuild full meshes, or rewrite MSH data.
+
+## 6. MVP acceptance criteria
+
+- Source and destination fixtures with different vertex counts and index layouts can be loaded.
+- The authoring pipeline makes no assumption that source vertex `i` corresponds to destination
+  vertex `i`.
+- A selected region transforms while unselected regions remain unchanged, apart from intentional
+  falloff.
+- The output is an approximation of the destination at full weight and preserves the exact source
+  state at zero weight when the source is the carrier.
+- The morph continues to follow the canonical skeleton at intermediate weights.
+- Poor or ambiguous correspondence is visible and correctable in the editor; it is not silently
+  accepted as a valid map.
+- The derived MSH can be saved, loaded, and previewed through the runtime morph and skeletal paths.
+- Expensive editor work is event-driven or explicitly requested, not repeated continuously while idle.
+
+## 7. Risks and out-of-scope behavior
+
+- **Correspondence quality:** geometric proximity can select the wrong anatomical surface. Bone
+  constraints, paired regions, visual diagnostics, and manual corrections are part of the proposed
+  workflow, not optional polish.
+- **Carrier resolution:** the carrier topology limits how closely the endpoint can match the target.
+  A low-density or poor-quality source may require a denser carrier.
+- **Rig weights:** sharing a skeleton does not automatically provide valid weights for an unrigged
+  generated mesh. Weight generation/transfer quality is an early feasibility question.
+- **Topology changes:** a fixed carrier cannot faithfully create or remove holes, disconnected
+  pieces, or newly appearing geometry. Represent these as separate meshes/effects for the MVP, or
+  evaluate an implicit/level-set approach as a separate project.
+- **Appearance:** destination materials, UVs, and texture changes are not yet specified. The first
+  prototype should record whether geometry-only results are sufficient.
+
+## 8. Open decisions
+
+- Should the carrier be fixed to the source for the MVP, or should the author choose between source,
+  destination, or a separately prepared carrier?
+- Are separate meshes/effects acceptable for tears, accessories, and other topology-changing parts?
+- Must the editor generate/transfer skin weights for unrigged inputs, or may the prototype require a
+  pre-weighted carrier?
+- Should material and texture appearance change with the transformation, or is geometry plus the
+  source material sufficient for the first proof of concept?
+- Is one linear source-to-destination target enough initially, or are multiple authored stages
+  required for acceptable intermediate shapes?
+
+## 9. References
+
+- [Morph Editor](morph-editor.md)
+- [Mesh V11 format](mesh-v11-format.md)
+- [Realtime skeletal animation](realtime-skeletal-animation.md)
+- [Mesh surface correspondence research](https://onlinelibrary.wiley.com/doi/full/10.1111/cgf.13624)
+- [OpenVDB level-set morphing](https://www.openvdb.org/documentation/doxygen/classopenvdb_1_1v13__1_1_1tools_1_1LevelSetMorphing.html)
