@@ -1,6 +1,6 @@
 # Mesh Morph Transition Plan
 
-Status: **The morph is transition-only and the original destination MSH with its native rig is the final state. A two-carrier midpoint handoff with independently selected animation times is under design review; runtime handoff, visual validation, and performance remain pending.**
+Status: **The MVP uses two topology-specific carriers, switches at progress 0.5, and hands off to the original destination MSH with its native rig at progress 1. The editor now generates and previews the reverse geometric carrier and offers paired same-name clips with independent entry times. Reverse texture baking, visual validation, runtime handoff, and performance measurements remain pending.**
 
 This document records the product behavior and technical direction for transitioning between two MSH meshes with different topology and potentially different skeletons. The source-topology carrier is temporary. The destination MSH remains the final asset.
 
@@ -15,11 +15,11 @@ The feature must not require the source and destination to share topology, verte
 The latest design direction is:
 
 - At transition weight 0, render the source state exactly.
-- For weights strictly between 0 and 1, render a temporary carrier with morph deformation and the transition texture blend. A candidate design uses a source-topology carrier before progress 0.5 and a destination-topology carrier after 0.5.
+- For weights strictly between 0 and 1, render a temporary carrier with morph deformation and the transition texture blend. Use a source-topology carrier before progress 0.5 and a destination-topology carrier after 0.5.
 - At progress 0.5, both carriers should represent a similar intermediate shape and appearance before the runtime switches between them.
 - At weight 1, stop rendering the carrier and activate the original destination MSH.
 - The destination keeps its original geometry, indices, UVs, material, textures, skeletal weights, skeleton, and animation clips.
-- In the two-carrier candidate, the source rig drives the first half and the destination rig drives the second half. The destination rig also drives the final destination MSH.
+- The source rig drives the first half and the destination rig drives the second half. The destination rig also drives the final destination MSH.
 - The MVP pairs source and destination clips by identical name, but their durations may differ. The editor selects the source time to hold at the 0.5 handoff and the destination clip time to start from, independently. Each defaults to 50% of its own clip duration.
 - Morphing is transition-only. Steady source and destination states use ordinary skeletal rendering.
 - A transition MSH should describe which destination MSH receives the handoff. It should reference that asset rather than embed a duplicate destination mesh.
@@ -52,11 +52,11 @@ The runtime morph texture association is currently per mesh instance. The editor
 
 MSH V11 readers reject unknown section types. If transition metadata is added to MSH, both runtime and editor readers and writers need explicit support.
 
-## 4. Proposed MVP design
+## 4. Chosen MVP design
 
 ### 4.1 Two topology-specific carriers
 
-Evaluate a bidirectional carrier approach. The forward carrier uses source topology, UVs, weights, and rig; its morph target projects selected source vertices toward the destination. The reverse carrier uses destination topology, UVs, weights, and rig; its morph target projects selected destination vertices toward the source. Neither carrier needs weights transferred to the other rig.
+Use a bidirectional carrier approach. The forward carrier uses source topology, UVs, weights, and rig; its morph target projects selected source vertices toward the destination. The reverse carrier uses destination topology, UVs, weights, and rig; its morph target projects selected destination vertices toward the source. Neither carrier needs weights transferred to the other rig.
 
 Let p be the overall transition progress from 0 to 1. For the default crossover at 0.5:
 
@@ -66,7 +66,7 @@ Let p be the overall transition progress from 0 to 1. For the default crossover 
 - For 0.5<p<1, show the reverse carrier with morph weight 1-p. This plays the destination-to-source target backward, returning the destination-based carrier toward its original shape.
 - At p=1, show the original destination MSH and retire the reverse carrier.
 
-The midpoint should represent approximately the same surface from both carrier directions. This is not guaranteed by nearest-surface mapping: the maps are not necessarily reciprocal, one-to-one, or anatomically correct. Inspect and correct both maps. A short crossfade around p=0.5 is an option if a direct carrier switch is visible.
+The MVP crossover is p=0.5. The midpoint should represent approximately the same surface from both carrier directions. This is not guaranteed by nearest-surface mapping: the maps are not necessarily reciprocal, one-to-one, or anatomically correct. Inspect and correct both maps. A short crossfade around p=0.5 is a fallback if a direct carrier switch is visible.
 
 For this asset pair, the destination-based carrier has about twice as many vertices as the source-based carrier (11,567 versus 5,768). Only one carrier needs to render at a time except during an optional midpoint crossfade, but the second half may have higher morph cost and both carriers increase memory if preloaded.
 
@@ -105,7 +105,7 @@ The forward carrier uses source skeletal animation; the reverse carrier and fina
 
 **Recommended low-cost MVP:** pair source and destination clips by identical name, while allowing their durations to differ. Independently select the source time to reach at progress 0.5 and the destination time to seek to at that handoff. Default both values to 50% of their own clip durations, but let the author adjust them to find a better visual fit. Continue the destination clip from that point on the reverse carrier and then the original destination MSH at progress 1. Do not add general runtime retargeting. Matching clip names alone do not guarantee matching motion, so review both poses and carrier shapes at the midpoint.
 
-The source handoff time and destination start time are independent authored values; they do not need to match in seconds or normalized phase. The controller must make progress 0.5 land on those selected animation samples. After the switch, the destination clip advances normally and continues across the final handoff into the original destination MSH.
+The source handoff time and destination start time are independent authored values in seconds; they do not need to match. Each defaults to half of its own clip duration. The controller must make progress 0.5 land on those selected animation samples. After the switch, the destination clip advances normally and continues across the final handoff into the original destination MSH.
 
 If a hard midpoint switch still pops, evaluate a short crossfade between carriers. That overlap costs extra rendering briefly and may show ghosting when the geometry or poses differ. General pose retargeting is a larger feature and should be measured against this authored-pose approach.
 
@@ -122,13 +122,13 @@ The atlas bake projects covered carrier texels to the filtered destination surfa
 1. **Asset feasibility:** the supplied pair has different topology and rigs. Rat-to-be-saved has 5,768 vertices, 5,204 triangles, and 34 bones; Rat-cyclops has 11,567 vertices, 10,405 triangles, and 28 bones. Both have one render subset, so render-subset controls cannot isolate arms or face. The editor's paired surface masks can do this by region. Existing correspondence statistics are geometric proximity only and do not prove semantic matches.
 2. **Correspondence:** the editor loads both MSH files, selects source and destination subsets, builds a destination triangle BVH on demand, maps carrier vertices in batches, reports distances/unmatched counts, and can limit projection distance. This is a seed map. Coordinate alignment, bone constraints, mask visualization, and manual map correction remain future work.
 3. **Morph authoring:** the editor can bake a target onto the source carrier, recompute normals when available, preview weights 0 to 1, and export without overwriting the source. One polygon region on each input can limit affected source vertices and destination triangles. Curved-region quality and correspondence still need review. Multiple named region pairs and manual map correction remain future work.
-4. **Bidirectional carrier experiment:** build a reverse correspondence from destination vertices to the source surface and a reverse texture atlas. Pair clips by name, allow different durations, and set separate source handoff and destination start times. At progress 0.5, hold/seek those selected samples and inspect shape, texture, and rig-pose continuity. Confirm the curve reaches source at progress 0 and native destination at progress 1. Compare this with the current single-carrier path before choosing the MVP.
+4. **Bidirectional carrier validation:** the editor now builds a destination-to-source geometric mapping, generates a reverse morph carrier, and previews it at a selectable weight that defaults to 0.5. It also pairs clips with identical names and exposes independent source handoff and destination start times, each defaulting to half of its own duration. The reverse texture atlas and synchronized midpoint pose rehearsal remain to be implemented. Compare both carriers at progress 0.5 and inspect geometry, texture, and rig-pose continuity; correct poor mappings before the runtime handoff work.
 5. **Native destination handoff:** revise the current endpoint workflow. The product endpoint is the original destination MSH, not a copy weighted to the source rig. The transition metadata should reference the original destination and any reverse carrier. Implement source/carrier/destination visibility switching and verify exact source appearance at 0 and exact destination appearance at 1. Continue the destination clip from the reverse carrier into the original destination at 1. The existing exact-destination geometry export may remain a diagnostic, but it must not be presented as the final native-rig endpoint.
-6. **Runtime texture and backend validation:** the atlas preview/export and per-instance texture blend exist for the source-based carrier. If the bidirectional design is selected, bake and validate the source appearance in destination UV space as well. Confirm each transferred atlas is used only by its carrier and the destination's original material appears at progress 1.
+6. **Runtime texture and backend validation:** the atlas preview/export and per-instance texture blend exist for the source-based carrier. Bake and validate the source appearance in destination UV space for the reverse carrier as well. Confirm each transferred atlas is used only by its carrier and the destination's original material appears at progress 1.
 7. **Performance:** compare source-only, each morph-plus-skeletal carrier, and destination-only rendering in Release mode. Record backend, execution paths, vertex/target counts, setup/load and handoff latency, CPU/GPU frame cost, peak memory, and package size. Increase active transitions in one frame by steps, including 1, 2, 4, and 8. Record the cost of the midpoint overlap too if a crossfade is needed. No restrictive target device has been selected. A Linux Release build with OpenGL ES succeeded locally on 2026-12-11, but the runtime benchmark could not start because the process could not connect to X11 display :1. No frame-time or memory measurements were collected.
 8. **Evaluate extensions:** consider reversible playback across the full transition, staged morph targets, or separate meshes for topology-changing parts only after visual review.
 
-The editor currently includes source-topology approximation and exact-destination geometry export with transferred source-rig weights, plus a handoff rehearsal that assumes compatible rigs. The latest design supersedes the transferred-weight endpoint and pose-sharing parts. The editor supports one carrier texture atlas and runtime texture blend; it does not yet build or coordinate a reverse carrier. The next implementation should compare the bidirectional experiment with the simpler one-carrier handoff, then revise endpoint selection and the runtime contract.
+The editor includes source-topology mapping and preview, a destination-to-source mapping and reverse-carrier preview, source-to-destination texture baking, and diagnostic source-rig weight-transfer tools. The transferred-weight endpoint and pose-sharing rehearsal are legacy diagnostics; they are not the product endpoint. The editor does not yet bake the reverse texture atlas, rehearse the two selected animation samples together, or coordinate the runtime handoff. The next implementation should complete and inspect those parts, then define the transition-session metadata and runtime contract.
 
 Before optimizing, define budgets for CPU time, GPU time, peak memory, asset load/handoff latency, and packaged asset size. Preloading the destination avoids a load at handoff but keeps both assets resident. Loading on demand reduces peak memory but may hitch.
 
@@ -138,7 +138,7 @@ Expensive mapping and baking should run only after inputs or authoring controls 
 
 - Source and destination meshes with different topology and rigs load without topology or rig normalization.
 - Weight 0 renders the exact source state through the ordinary skeletal path.
-- If the bidirectional design is selected, the forward carrier is visible from progress 0 to 0.5 at morph weights 0 to 0.5; the reverse carrier is visible from 0.5 to 1 at morph weights 0.5 to 0.
+- The forward carrier is visible from progress 0 to 0.5 at morph weights 0 to 0.5; the reverse carrier is visible from 0.5 to 1 at morph weights 0.5 to 0.
 - The midpoint carrier switch preserves approximately the same geometry, texture appearance, scene transform, and authored transition pose.
 - Weight 1 hands off to the original destination MSH with its exact geometry, indices, UVs, texture, weights, native skeleton, and clips.
 - The carrier stops rendering and incurs no steady-state morph cost after handoff.
@@ -162,9 +162,6 @@ Expensive mapping and baking should run only after inputs or authoring controls 
 
 ## 8. Open decisions
 
-- Should the editor store these two selections as absolute seconds, normalized phases, or offer both views?
-- Should the two-carrier approach be the MVP, or should the first delivery use one source carrier and accept a final switch to the destination?
-- Should the crossover stay at 0.5, or be adjustable per transition based on the quality of the two maps?
 - What source exit pose and destination entry pose should meet at the crossover?
 - Should the destination be preloaded before the transition, or loaded on demand at handoff?
 - Is a short forward/reverse carrier crossfade acceptable if the two midpoint approximations or poses do not match closely enough?
