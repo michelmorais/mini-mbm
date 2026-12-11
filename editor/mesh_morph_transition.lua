@@ -27,6 +27,7 @@ tLang = require 'lang.language'
 local tTopology = require 'morph_surface_topology'
 local tCorrespondence = require 'mesh_morph_correspondence'
 local tSurfaceNormals = require 'morph_surface_normals'
+local tRegionEditor = require 'mesh_morph_transition_regions'
 
 local function dpCall(fn, ...)
     local result = table.pack(pcall(fn, ...))
@@ -50,6 +51,12 @@ local E = {
     targetName = 'morph_to_destination',
     sourceSubset = 1,
     destinationSubset = 1,
+    useRegions = false,
+    regionSide = 1,
+    regionEditing = false,
+    regions = tRegionEditor.new(),
+    sourceRegionWeights = nil,
+    destinationRegionWeights = nil,
     limitDistance = false,
     maxDistance = 1,
     morphWeight = 0,
@@ -84,6 +91,8 @@ local function setView(index)
     if E.source and E.source.mesh then E.source.mesh.visible = index == 1 end
     if E.destination and E.destination.mesh then E.destination.mesh.visible = index == 2 end
     if E.previewMesh then E.previewMesh.visible = index == 3 end
+    local regionSide = E.useRegions and (index == 1 and 'source' or index == 2 and 'destination') or nil
+    tRegionEditor.setVisible(E.regions, regionSide)
 end
 
 local function clearPreview()
@@ -105,6 +114,8 @@ local function clearCorrespondence()
     E.mapping = nil
     E.mappingStats = nil
     E.surfaceIndex = nil
+    E.sourceRegionWeights = nil
+    E.destinationRegionWeights = nil
     clearPreview()
 end
 
@@ -172,7 +183,13 @@ local function loadSide(side)
         subsets = subsetLabels(topology, debugMesh)
     }
     if side == 'source' then E.sourceSubset = 1 else E.destinationSubset = 1 end
+    E.regionEditing=false
+    tRegionEditor.reset(E.regions,side)
     clearCorrespondence()
+    tRegionEditor.refreshOverlay(E.regions,{
+        source=E.source and E.source.topology,
+        destination=E.destination and E.destination.topology
+    })
     if side == 'source' or not E.source then
         local bounds = topology.bounds
         E.camera.fx = (bounds.minX + bounds.maxX) * 0.5
@@ -199,8 +216,26 @@ end
 local function startMapping()
     if not E.source or not E.destination then return end
     clearCorrespondence()
+    local sourceRegionWeights,destinationRegionWeights
+    if E.useRegions then
+        local sourceStatus,destinationStatus
+        sourceRegionWeights,sourceStatus=tRegionEditor.copyWeights(E.regions.source,E.source.topology)
+        destinationRegionWeights,destinationStatus=tRegionEditor.copyWeights(
+            E.regions.destination,E.destination.topology)
+        if not sourceRegionWeights or not destinationRegionWeights then
+            E.status=string.format(L('regions_required_fmt'),
+                L('region_status_'..(sourceStatus or 'invalid_region')),
+                L('region_status_'..(destinationStatus or 'invalid_region')))
+            return
+        end
+    end
     local targetSubset = E.destinationSubset
     local targetAllowed = allowedDestinationVertices(E.destination.topology, targetSubset)
+    if destinationRegionWeights then
+        for vertexIndex in pairs(targetAllowed) do
+            targetAllowed[vertexIndex]=destinationRegionWeights[vertexIndex]~=nil
+        end
+    end
     local function includeTriangle(triangle)
         return targetAllowed[triangle.indices[1]] and targetAllowed[triangle.indices[2]] and
             targetAllowed[triangle.indices[3]]
@@ -213,6 +248,7 @@ local function startMapping()
     end
     local sourceSubset = E.sourceSubset
     local function includeSourceVertex(vertexIndex)
+        if sourceRegionWeights and not sourceRegionWeights[vertexIndex] then return false end
         if sourceSubset == 1 then return true end
         local ref = E.source.topology.refs[vertexIndex]
         return ref and ref.subset == sourceSubset - 1
@@ -228,6 +264,8 @@ local function startMapping()
     end
     E.surfaceIndex = surfaceIndex
     E.mappingJob = job
+    E.sourceRegionWeights = sourceRegionWeights
+    E.destinationRegionWeights = destinationRegionWeights
     E.status = L('mapping_started')
 end
 
@@ -265,7 +303,8 @@ local function buildCandidate()
         end
     end
 
-    local deltas = tCorrespondence.buildDenseDeltas(E.source.topology, E.mapping)
+    local deltas = tCorrespondence.buildDenseDeltas(E.source.topology, E.mapping,
+        E.useRegions and E.sourceRegionWeights or nil)
     if not deltas then return nil, L('bake_failed') end
     local positions = {}
     for index, point in ipairs(E.source.topology.vertices) do
@@ -359,6 +398,95 @@ local function exportCandidate()
     E.status = string.format(L('export_done_fmt'), outputPath)
 end
 
+local function drawRegionControls()
+    local changed,useRegions=tImGui.Checkbox(L('use_regions')..'##mmtpUseRegions',E.useRegions)
+    if changed then
+        E.useRegions=useRegions
+        E.regionEditing=false
+        clearCorrespondence()
+        setView(E.view)
+    end
+    if not E.useRegions then return end
+    if not E.source or not E.destination then
+        tImGui.TextWrapped(L('regions_need_both'))
+        return
+    end
+
+    local sideChanged,regionSide=tImGui.Combo(L('region_side')..'##mmtpRegionSide',E.regionSide,
+        {L('region_source'),L('region_destination')})
+    if sideChanged then
+        E.regionSide=regionSide
+        E.regionEditing=false
+        setView(regionSide)
+    end
+    local side=E.regionSide==2 and 'destination' or 'source'
+    local owner=E[side]
+    local region=tRegionEditor.get(E.regions,side)
+    local editingChanged,editing=tImGui.Checkbox(L('region_editing')..'##mmtpRegionEditing',
+        E.regionEditing)
+    if editingChanged then
+        E.regionEditing=editing
+        if editing then setView(E.regionSide) end
+    end
+    tImGui.TextWrapped(L('region_help'))
+    local pointCount=#(region.points or {})
+    local weightCount=#(region.derivedVertexWeights or {})
+    tImGui.Text(string.format(L('region_counts_fmt'),pointCount,weightCount))
+    local status=tRegionEditor.status(region,owner.topology)
+    tImGui.Text(L('region_status')..': '..L('region_status_'..status))
+
+    tImGui.BeginDisabled(pointCount<3 or region.closed)
+    if tImGui.Button(L('region_close')..'##mmtpRegionClose') then
+        local ok,errorCode=tRegionEditor.close(region)
+        if ok then
+            E.regionEditing=false
+            clearCorrespondence()
+            tRegionEditor.refreshOverlay(E.regions,{
+                source=E.source.topology,destination=E.destination.topology
+            })
+            setView(E.view)
+        else
+            E.status=L('region_close_failed')..': '..tostring(errorCode)
+        end
+    end
+    tImGui.EndDisabled()
+    tImGui.SameLine()
+    tImGui.BeginDisabled(pointCount==0)
+    if tImGui.Button(L('region_undo')..'##mmtpRegionUndo') then
+        tRegionEditor.removeLastPoint(region)
+        E.regionEditing=false
+        clearCorrespondence()
+        tRegionEditor.refreshOverlay(E.regions,{
+            source=E.source.topology,destination=E.destination.topology
+        })
+        setView(E.view)
+    end
+    tImGui.EndDisabled()
+    tImGui.SameLine()
+    tImGui.BeginDisabled(pointCount==0)
+    if tImGui.Button(L('region_clear')..'##mmtpRegionClear') then
+        tRegionEditor.clear(E.regions,side)
+        E.regionEditing=false
+        clearCorrespondence()
+        tRegionEditor.refreshOverlay(E.regions,{
+            source=E.source.topology,destination=E.destination.topology
+        })
+        setView(E.view)
+    end
+    tImGui.EndDisabled()
+    tImGui.BeginDisabled(not region.closed or pointCount<3)
+    if tImGui.Button(L('region_build_mask')..'##mmtpRegionBuild') then
+        local ok,errorCode=tRegionEditor.rebuild(region,owner.topology)
+        if not ok then
+            E.status=L('region_build_failed')..': '..tostring(errorCode)
+        else
+            clearCorrespondence()
+            E.status=L('region_mask_ready')
+        end
+    end
+    tImGui.EndDisabled()
+end
+
 local function drawPanel()
     tUtil.setInitialWindowPositionLeft('MeshMorphTransition', 0, 25, 410)
     local opened = tImGui.Begin(L('title') .. '##mmtpMain')
@@ -389,6 +517,7 @@ local function drawPanel()
                 E.destinationSubset = destinationSubset
                 clearCorrespondence()
             end
+            drawRegionControls()
             local distanceChanged, limited = tImGui.Checkbox(L('limit_distance') .. '##mmtpLimitDistance',
                 E.limitDistance)
             if distanceChanged then
@@ -478,6 +607,30 @@ end
 
 function onTouchDown(key, x, y)
     if tImGui.GetWantCaptureMouse() then return end
+    if E.useRegions and E.regionEditing then
+        if key==0 and E.view==E.regionSide then
+            local side=E.regionSide==2 and 'destination' or 'source'
+            local owner=E[side]
+            local ok,ox,oy,oz,dx,dy,dz=dpCall(mbm.getPickRay,x,y)
+            if ok and ox and dx then
+                local added,errorCode=tRegionEditor.addPoint(tRegionEditor.get(E.regions,side),
+                    owner.topology,{x=ox,y=oy,z=oz},{x=dx,y=dy,z=dz})
+                if added then
+                    clearCorrespondence()
+                    tRegionEditor.refreshOverlay(E.regions,{
+                        source=E.source.topology,destination=E.destination.topology
+                    })
+                    setView(E.view)
+                    E.status=L('region_point_added')
+                else
+                    E.status=L('region_point_failed')..': '..tostring(errorCode)
+                end
+            end
+            return
+        end
+        if key==2 then E.cameraPan={x=x,y=y} end
+        return
+    end
     if key == 0 or key == 1 then E.cameraDrag = {x = x, y = y} end
     if key == 2 then E.cameraPan = {x = x, y = y} end
 end
@@ -512,6 +665,7 @@ end
 
 function onEndScene()
     clearCorrespondence()
+    tRegionEditor.destroy(E.regions)
     if E.source then releaseRuntimeMesh(E.source.mesh); E.source = nil end
     if E.destination then releaseRuntimeMesh(E.destination.mesh); E.destination = nil end
 end
