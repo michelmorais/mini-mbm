@@ -584,6 +584,7 @@ local function updateWeightTransfer()
         return
     end
     E.weightTransferStats.mapped=editStats.mapped
+    E.weightTransferStats.total=editStats.total
     E.weightTransferStats.unmatched=editStats.unmatched
     E.weightTransferEdits=E.weightTransferStats.unmatched==0 and edits or nil
     if E.weightTransferEdits then
