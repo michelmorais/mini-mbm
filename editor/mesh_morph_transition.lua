@@ -28,6 +28,7 @@ local tTopology = require 'morph_surface_topology'
 local tCorrespondence = require 'mesh_morph_correspondence'
 local tSurfaceNormals = require 'morph_surface_normals'
 local tRegionEditor = require 'mesh_morph_transition_regions'
+local tWeightTransfer = require 'mesh_morph_weight_transfer'
 
 local function dpCall(fn, ...)
     local result = table.pack(pcall(fn, ...))
@@ -49,8 +50,16 @@ local E = {
     previewTargetName = nil,
     carrierApproxMesh = nil,
     carrierApproxTempPath = nil,
+    exactEndpointMesh = nil,
+    exactEndpointTempPath = nil,
     previewAnimationPlaying = false,
     carrierApproxAnimationPlaying = false,
+    exactEndpointAnimationPlaying = false,
+    weightTransferJob = nil,
+    weightTransferSourceWeights = nil,
+    weightTransferMap = nil,
+    weightTransferStats = nil,
+    weightTransferEdits = nil,
     skeletalAnimationIndex = 1,
     status = '',
     targetName = 'morph_to_destination',
@@ -104,6 +113,8 @@ local function setView(index)
             stopHiddenSkeletalPreview(E.previewMesh,'previewAnimationPlaying')
         elseif E.view==4 and index~=4 then
             stopHiddenSkeletalPreview(E.carrierApproxMesh,'carrierApproxAnimationPlaying')
+        elseif E.view==5 and index~=5 then
+            stopHiddenSkeletalPreview(E.exactEndpointMesh,'exactEndpointAnimationPlaying')
         end
     end
     E.view = index
@@ -111,6 +122,7 @@ local function setView(index)
     if E.destination and E.destination.mesh then E.destination.mesh.visible = index == 2 end
     if E.previewMesh then E.previewMesh.visible = index == 3 end
     if E.carrierApproxMesh then E.carrierApproxMesh.visible = index == 4 end
+    if E.exactEndpointMesh then E.exactEndpointMesh.visible = index == 5 end
     local regionSide = E.useRegions and (index == 1 and 'source' or index == 2 and 'destination') or nil
     tRegionEditor.setVisible(E.regions, regionSide)
 end
@@ -138,11 +150,32 @@ local function clearCarrierApproxPreview()
     if E.view==4 then setView(E.previewMesh and 3 or 1) end
 end
 
+local function clearExactEndpointPreview()
+    releaseRuntimeMesh(E.exactEndpointMesh)
+    E.exactEndpointMesh=nil
+    if E.exactEndpointTempPath then
+        os.remove(E.exactEndpointTempPath)
+        E.exactEndpointTempPath=nil
+    end
+    E.exactEndpointAnimationPlaying=false
+    if E.view==5 then
+        setView(E.previewMesh and 3 or E.carrierApproxMesh and 4 or 1)
+    end
+end
+
 local function clearCorrespondence()
     if E.mappingJob and not E.mappingJob.done then
         tCorrespondence.cancelMapping(E.mappingJob)
     end
     E.mappingJob = nil
+    if E.weightTransferJob and not E.weightTransferJob.done then
+        tCorrespondence.cancelMapping(E.weightTransferJob)
+    end
+    E.weightTransferJob=nil
+    E.weightTransferSourceWeights=nil
+    E.weightTransferMap=nil
+    E.weightTransferStats=nil
+    E.weightTransferEdits=nil
     E.mapping = nil
     E.mappingStats = nil
     E.surfaceIndex = nil
@@ -150,6 +183,7 @@ local function clearCorrespondence()
     E.destinationRegionWeights = nil
     clearPreview()
     clearCarrierApproxPreview()
+    clearExactEndpointPreview()
 end
 
 local function subsetLabels(topology, meshDebug)
@@ -488,6 +522,242 @@ local function buildCarrierApproxCandidate()
     return candidate
 end
 
+local function startWeightTransfer()
+    if not E.source or not E.destination then return end
+    if E.weightTransferJob and not E.weightTransferJob.done then
+        tCorrespondence.cancelMapping(E.weightTransferJob)
+    end
+    clearExactEndpointPreview()
+    E.weightTransferJob=nil
+    E.weightTransferMap=nil
+    E.weightTransferStats=nil
+    E.weightTransferEdits=nil
+    local sourceWeights,weightError=tWeightTransfer.readSourceWeights(E.source.debug,E.source.topology)
+    if not sourceWeights then
+        E.weightTransferSourceWeights=nil
+        E.status=L('weight_transfer_start_failed')..': '..tostring(weightError)
+        return
+    end
+    local surfaceIndex,indexError=tCorrespondence.buildSurfaceIndex(E.source.topology,12)
+    if not surfaceIndex then
+        E.weightTransferSourceWeights=nil
+        E.status=L('weight_transfer_start_failed')..': '..tostring(indexError)
+        return
+    end
+    local job,jobError=tCorrespondence.newMappingJob(E.destination.topology,surfaceIndex,{
+        maxDistance=E.limitDistance and E.maxDistance or math.huge
+    })
+    if not job then
+        E.weightTransferSourceWeights=nil
+        E.status=L('weight_transfer_start_failed')..': '..tostring(jobError)
+        return
+    end
+    E.weightTransferSourceWeights=sourceWeights
+    E.weightTransferJob=job
+    E.status=L('weight_transfer_started')
+end
+
+local function updateWeightTransfer()
+    local job=E.weightTransferJob
+    if not job then return end
+    local done,progress,stats,message=tCorrespondence.stepMapping(job,160)
+    if message=='cancelled' then
+        E.weightTransferJob=nil
+        E.weightTransferSourceWeights=nil
+        E.status=L('weight_transfer_cancelled')
+        return
+    end
+    if not done then
+        E.status=string.format(L('weight_transfer_progress_fmt'),math.floor(progress*100),
+            stats.matched,stats.eligible)
+        return
+    end
+    E.weightTransferJob=nil
+    E.weightTransferMap=job.mapping
+    E.weightTransferStats=stats
+    local edits,editStats,errorMessage=tWeightTransfer.buildDestinationEdits(
+        E.destination.topology,E.weightTransferMap,E.weightTransferSourceWeights)
+    E.weightTransferSourceWeights=nil
+    if not edits then
+        E.weightTransferEdits=nil
+        E.status=L('weight_transfer_failed')..': '..tostring(errorMessage)
+        return
+    end
+    E.weightTransferStats.mapped=editStats.mapped
+    E.weightTransferStats.unmatched=editStats.unmatched
+    E.weightTransferEdits=E.weightTransferStats.unmatched==0 and edits or nil
+    if E.weightTransferEdits then
+        E.status=string.format(L('weight_transfer_done_fmt'),editStats.mapped,editStats.total,
+            stats.meanDistance,stats.p95Distance)
+    else
+        E.status=string.format(L('weight_transfer_incomplete_fmt'),editStats.mapped,
+            editStats.total,E.weightTransferStats.unmatched)
+    end
+end
+
+local function stripMorphData(meshDebug)
+    local clipsOk,clipCount=dpCall(function() return meshDebug:getTotalMorphClips() end)
+    if not clipsOk or type(clipCount)~='number' then return false end
+    for index=clipCount,1,-1 do
+        local ok,removed=dpCall(function() return meshDebug:removeMorphClip(index) end)
+        if not ok or removed~=true then return false end
+    end
+    local targetsOk,targetCount=dpCall(function() return meshDebug:getTotalMorphTargets() end)
+    if not targetsOk or type(targetCount)~='number' then return false end
+    for index=targetCount,1,-1 do
+        local ok,removed=dpCall(function() return meshDebug:removeMorphTarget(index) end)
+        if not ok or removed~=true then return false end
+    end
+    return true
+end
+
+local function buildExactEndpointCandidate()
+    if not E.source or not E.destination or not E.weightTransferEdits then
+        return nil,L('weight_transfer_required')
+    end
+    local sourceFrameOk,sourceFrames=dpCall(function() return E.source.debug:getTotalFrame() end)
+    local destinationFrameOk,destinationFrames=dpCall(function() return E.destination.debug:getTotalFrame() end)
+    local sourceStrideOk,sourceStride=dpCall(function() return E.source.debug:getStride() end)
+    local destinationStrideOk,destinationStride=dpCall(function() return E.destination.debug:getStride() end)
+    if not sourceFrameOk or sourceFrames~=1 or not destinationFrameOk or destinationFrames~=1 or
+            not sourceStrideOk or not destinationStrideOk or sourceStride~=destinationStride then
+        return nil,L('exact_endpoint_geometry_unsupported')
+    end
+
+    local candidate=meshDebug:new()
+    local loadedOk,loaded=dpCall(function() return candidate:load(E.source.path) end)
+    if not loadedOk or loaded~=true then return nil,L('source_clone_failed') end
+    if not stripMorphData(candidate) then return nil,L('exact_endpoint_build_failed') end
+
+    local destination=meshDebug:new()
+    local destinationLoadedOk,destinationLoaded=dpCall(function()
+        return destination:load(E.destination.path)
+    end)
+    if not destinationLoadedOk or destinationLoaded~=true or not stripMorphData(destination) then
+        return nil,L('exact_endpoint_build_failed')
+    end
+
+    local profileOk,profileCount=dpCall(function() return candidate:getTotalSkeletalWeightProfiles() end)
+    if not profileOk or type(profileCount)~='number' then return nil,L('exact_endpoint_build_failed') end
+    -- Alternate profiles are indexed by the source topology, so they cannot survive geometry replacement.
+    for index=profileCount,1,-1 do
+        local ok,removed=dpCall(function() return candidate:removeSkeletalWeightProfile(index) end)
+        if not ok or removed~=true then return nil,L('exact_endpoint_build_failed') end
+    end
+    local hasWeightsOk,hasWeights=dpCall(function() return candidate:hasSkeletalVertexWeights() end)
+    if not hasWeightsOk or hasWeights~=true then return nil,L('exact_endpoint_build_failed') end
+    local removeWeightsOk=dpCall(function() candidate:removeSkeletalVertexWeights() end)
+    if not removeWeightsOk then return nil,L('exact_endpoint_build_failed') end
+
+    local subsetOk,sourceSubsetCount=dpCall(function() return candidate:getTotalSubset(1) end)
+    if not subsetOk or type(sourceSubsetCount)~='number' then return nil,L('exact_endpoint_build_failed') end
+    for subset=sourceSubsetCount,1,-1 do
+        local removedOk=dpCall(function() candidate:removeSubset(1,subset) end)
+        if not removedOk then return nil,L('exact_endpoint_build_failed') end
+    end
+    local emptyOk,emptyCount=dpCall(function() return candidate:getTotalSubset(1) end)
+    if not emptyOk or emptyCount~=0 then return nil,L('exact_endpoint_build_failed') end
+
+    local destinationSubsetOk,destinationSubsetCount=dpCall(function()
+        return destination:getTotalSubset(1)
+    end)
+    if not destinationSubsetOk or type(destinationSubsetCount)~='number' or destinationSubsetCount<1 then
+        return nil,L('exact_endpoint_build_failed')
+    end
+    for subset=1,destinationSubsetCount do
+        local copiedOk,copiedCount=dpCall(function()
+            return candidate:copySubsetFromUnskinned(1,destination,1,subset)
+        end)
+        if not copiedOk or copiedCount~=subset then return nil,L('exact_endpoint_build_failed') end
+    end
+    local destinationInfoOk,destinationInfo=dpCall(function()
+        return meshDebug:getInfo(E.destination.path)
+    end)
+    if not destinationInfoOk or type(destinationInfo)~='table' then
+        return nil,L('exact_endpoint_build_failed')
+    end
+    local geometryFlagsOk=dpCall(function()
+        candidate:enableNormal(destinationInfo.hasNormal==true)
+        candidate:enableUv(destinationInfo.hasTexture==true)
+    end)
+    if not geometryFlagsOk then return nil,L('exact_endpoint_build_failed') end
+    local materialOk,material=dpCall(function() return destination:getMaterial() end)
+    if not materialOk or type(material)~='table' then return nil,L('exact_endpoint_build_failed') end
+    local setMaterialOk=dpCall(function() candidate:setMaterial(material) end)
+    if not setMaterialOk then return nil,L('exact_endpoint_build_failed') end
+
+    local initializedOk,initializedCount=dpCall(function() return candidate:initializeSkeletalVertexWeights(1) end)
+    if not initializedOk or initializedCount~=#E.destination.topology.vertices then
+        return nil,L('exact_endpoint_build_failed')
+    end
+    local setWeightsOk,setWeights=dpCall(function()
+        return candidate:setSkeletalVertexWeightsBatch(E.weightTransferEdits)
+    end)
+    if not setWeightsOk or setWeights~=true then return nil,L('exact_endpoint_build_failed') end
+    return candidate
+end
+
+local function createExactEndpointPreview()
+    clearExactEndpointPreview()
+    local candidate,errorMessage=buildExactEndpointCandidate()
+    if not candidate then
+        E.status=errorMessage or L('exact_endpoint_build_failed')
+        return
+    end
+    local tempPath=tUtil.getTemporaryFilePath('_mesh_morph_transition_exact_endpoint.msh')
+    local saveOk,saved=dpCall(function()
+        return candidate:save(tempPath,false,false,true,false,false,false)
+    end)
+    candidate=nil
+    if not saveOk or saved~=true then
+        os.remove(tempPath)
+        E.status=L('exact_endpoint_preview_save_failed')
+        return
+    end
+    local preview=mesh:new('3d')
+    local loadOk,loaded=dpCall(function() return preview:load(tempPath) end)
+    if not loadOk or loaded==false then
+        releaseRuntimeMesh(preview)
+        os.remove(tempPath)
+        E.status=L('exact_endpoint_preview_load_failed')
+        return
+    end
+    preview.alwaysRender=true
+    preview.visible=false
+    dpCall(function() preview:stopSkeletalAnimation() end)
+    E.exactEndpointMesh=preview
+    E.exactEndpointTempPath=tempPath
+    E.exactEndpointAnimationPlaying=false
+    setView(5)
+    E.status=L('exact_endpoint_preview_ready')
+end
+
+local function exportExactEndpoint()
+    local outputPath=mbm.saveFile('mesh_morph_transition_exact_destination','msh')
+    if not outputPath or outputPath=='' then return end
+    local sourceFull=mbm.getFullPath(E.source.path) or E.source.path
+    local destinationFull=mbm.getFullPath(E.destination.path) or E.destination.path
+    local outputFull=mbm.getFullPath(outputPath) or outputPath
+    if outputFull==sourceFull or outputFull==destinationFull then
+        E.status=L('exact_endpoint_output_input_same')
+        return
+    end
+    local candidate,errorMessage=buildExactEndpointCandidate()
+    if not candidate then
+        E.status=errorMessage or L('exact_endpoint_build_failed')
+        return
+    end
+    local saveOk,saved=dpCall(function()
+        return candidate:save(outputPath,false,false,true,false,false,false)
+    end)
+    candidate=nil
+    if not saveOk or saved~=true then
+        E.status=L('exact_endpoint_export_failed')
+        return
+    end
+    E.status=string.format(L('exact_endpoint_export_done_fmt'),outputPath)
+end
+
 local function createPreview()
     clearPreview()
     local candidate, errorMessage, name = buildCandidate()
@@ -738,6 +1008,8 @@ local function drawPreviewAnimationControls()
         preview,playingField=E.previewMesh,'previewAnimationPlaying'
     elseif E.view==4 then
         preview,playingField=E.carrierApproxMesh,'carrierApproxAnimationPlaying'
+    elseif E.view==5 then
+        preview,playingField=E.exactEndpointMesh,'exactEndpointAnimationPlaying'
     end
     if not preview then return end
     tImGui.Separator()
@@ -862,15 +1134,61 @@ local function drawPanel()
             end
             tImGui.TextWrapped(L('carrier_approx_note'))
         end
+        if E.source and E.destination then
+            tImGui.Separator()
+            tImGui.Text(L('exact_endpoint_section'))
+            if E.weightTransferJob then
+                if tImGui.Button(L('cancel_weight_transfer')..'##mmtpCancelWeightTransfer') then
+                    tCorrespondence.cancelMapping(E.weightTransferJob)
+                    updateWeightTransfer()
+                end
+            else
+                if tImGui.Button(L('compute_weight_transfer')..'##mmtpComputeWeightTransfer') then
+                    startWeightTransfer()
+                end
+            end
+            if E.weightTransferStats and not E.weightTransferJob then
+                local stats=E.weightTransferStats
+                if stats.unmatched==0 then
+                    tImGui.Text(string.format(L('weight_transfer_summary_fmt'),stats.mapped,
+                        stats.total,stats.meanDistance or 0,stats.p95Distance or 0))
+                else
+                    tImGui.Text(string.format(L('weight_transfer_incomplete_fmt'),stats.mapped,
+                        stats.total,stats.unmatched))
+                end
+            end
+            tImGui.BeginDisabled(not E.weightTransferEdits or E.weightTransferJob~=nil)
+            if tImGui.Button(L('preview_exact_endpoint')..'##mmtpPreviewExactEndpoint') then
+                createExactEndpointPreview()
+            end
+            if tImGui.Button(L('export_exact_endpoint')..'##mmtpExportExactEndpoint') then
+                exportExactEndpoint()
+            end
+            tImGui.EndDisabled()
+            tImGui.TextWrapped(L('exact_endpoint_note'))
+        end
         drawPreviewAnimationControls()
 
         local views={L('view_source'),L('view_destination'),L('view_preview')}
-        if E.carrierApproxMesh then views[4]=L('view_carrier_approx') end
-        local viewChanged, view = tImGui.Combo(L('view') .. '##mmtpView', E.view, views)
+        local viewValues={1,2,3}
+        if E.carrierApproxMesh then
+            views[#views+1]=L('view_carrier_approx')
+            viewValues[#viewValues+1]=4
+        end
+        if E.exactEndpointMesh then
+            views[#views+1]=L('view_exact_endpoint')
+            viewValues[#viewValues+1]=5
+        end
+        local selectedView=1
+        for index,value in ipairs(viewValues) do
+            if value==E.view then selectedView=index break end
+        end
+        local viewChanged, view = tImGui.Combo(L('view') .. '##mmtpView', selectedView, views)
         if viewChanged then
-            if view == 3 and not E.previewMesh then view = 1 end
-            if view == 4 and not E.carrierApproxMesh then view = 1 end
-            setView(view)
+            local nextView=viewValues[view] or 1
+            if nextView==2 and not E.destination then nextView=1 end
+            if nextView==3 and not E.previewMesh then nextView=1 end
+            setView(nextView)
         end
         tImGui.Separator()
         tImGui.TextWrapped(E.status)
@@ -889,6 +1207,7 @@ end
 
 function onLoop(delta)
     updateMapping()
+    updateWeightTransfer()
     drawPanel()
 end
 

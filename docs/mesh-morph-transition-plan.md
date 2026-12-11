@@ -1,6 +1,6 @@
 # Mesh Morph Transition Plan
 
-Status: **Paired regions and animated carrier morph preview added; exact destination endpoint, weight transfer, runtime handoff, and Cyclops texture transition pending**
+Status: **Paired regions, animated carrier preview, and exact-geometry endpoint bake with initial weight transfer added; visual validation, runtime handoff, and Cyclops texture transition pending**
 
 This document records the requirements, technical direction, and current implementation state for
 authoring a continuous transformation between two MSH meshes with different topology. The first
@@ -68,8 +68,8 @@ switching to a skeletal-only endpoint mesh afterward. An earlier carrier bake ap
 positions to the source topology and removes morph data. It is a diagnostic approximation only: it
 cannot preserve details absent from the source topology and does not copy destination UVs or texture.
 The product endpoint must instead retain destination geometry and UVs, then use the canonical source
-skeleton with weights transferred to destination vertices. That endpoint workflow remains to be
-implemented and validated.
+skeleton with weights transferred to destination vertices. The editor now implements this bake with
+an initial nearest-triangle transfer; it still needs visual and animated validation.
 
 The current GPU morph texture layout is sized from the full carrier vertex count and stored target
 count, even when most deltas are zero. The CPU evaluator can skip zero-delta vertices while adding
@@ -143,12 +143,18 @@ triangle's source bone weights with barycentric coordinates, combine duplicate i
 the four strongest, and normalize. Bone-aware regions and manual review/painting are needed where
 nearest-surface transfer chooses the wrong anatomical part or where the destination adds new shapes.
 
-The engine currently has APIs to remove canonical weights, import unskinned destination subsets, and
-set validated per-vertex weight batches. A candidate offline build can clone the source MSH to retain
-its exact skeleton and clips, replace its geometry with the destination subsets and materials, then
-apply transferred weights in destination vertex order. This needs validation for vertex ordering,
-material/UV preservation, and animation deformation. The existing automatic bone-weight generator
-uses distances to the destination mesh's own bones; it does not transfer weights to another skeleton.
+The engine APIs remove canonical weights, import unskinned destination subsets, and set validated
+per-vertex weight batches. The editor clones the source MSH to retain its exact skeleton and clips,
+replaces its geometry with destination subsets/materials, then applies transferred weights in
+destination vertex order. Validate vertex ordering, material/UV preservation, and animation
+deformation. After copying subsets, the endpoint adopts the destination's normal and UV-presence
+flags rather than retaining the source clone's flags. The existing automatic bone-weight generator
+uses distances to the destination mesh's own bones; it does not transfer weights to another
+skeleton.
+
+The endpoint removes section-48 alternate weight profiles from the source clone because those
+profiles are indexed by the source topology and vertex order. Preserving them requires a separate
+transfer for each profile; this milestone transfers only the canonical section-42 weights.
 
 Section 48 stores alternate weight profiles for the same skeleton and vertex count. It changes
 skinning weights, not geometry, and cannot transfer destination weights or make incompatible rigs
@@ -249,17 +255,17 @@ and avoid color bleeding; the runtime shader must support the texture blend on e
    one on the runtime morph preview while the morph weight changes. It can also build and export a
    approximation by baking mapped positions into a source clone and removing morph data. This is a
    diagnostic output only: the screenshots show that its detail is insufficient for the final
-   Cyclops endpoint. Compare the morph preview at weight `1` and the baked preview under the same
-   pose and lighting to distinguish carrier/correspondence loss from a possible normal-bake issue.
-   The next endpoint implementation must preserve destination
-   geometry, indices, UVs, materials, and texture while applying the canonical source skeleton and
-   transferred destination-vertex weights. Clone the source MSH as the skeleton/clip owner, replace
-   its geometry with destination subsets, transfer weights, and load/export that exact-geometry
-   endpoint through the ordinary skeletal path. Compare destination geometry/UV signatures before
-   and after, inspect transferred weights, and play the same source clip on both the morph preview
-   and endpoint. Morph authoring uses one geometry frame; verify endpoint import/export frame and
-   subset constraints separately. The texture blend on the temporary carrier remains pending.
-   Confirm pose sharing with the exact endpoint when both meshes are loaded.
+   Cyclops endpoint. The editor now maps every destination vertex to the nearest source triangle,
+   interpolates its three source weight records barycentrically, retains the four strongest
+   influences, and normalizes them. It clones the source MSH for the canonical skeleton and clips,
+   replaces its geometry with destination subsets/material data, applies those weights, and offers
+   exact-endpoint preview/export controls. This first transfer is a geometric seed and has not been
+   visually validated or corrected. Compare the morph preview at weight `1` and both baked outputs
+   under the same pose and lighting to distinguish carrier/correspondence loss from a possible
+   normal-bake issue. Compare destination geometry/UV signatures before and after; inspect the
+   transferred weight heatmap and test source clips. Morph authoring and endpoint baking currently
+   require one geometry frame and matching vertex strides. The texture blend on the temporary
+   carrier remains pending. Confirm pose sharing with the exact endpoint when both meshes are loaded.
 5. **Handoff and performance:** compare skeletal-only rendering with morph-plus-skeletal rendering
    on representative devices for the platforms/backends intended for the first game. No single
    restrictive device has been identified, so report results per device and path rather than
@@ -275,14 +281,14 @@ and avoid color bleeding; the runtime shader must support the texture blend on e
 
 The editor is registered in the Linux, macOS, and Windows developer launchers. It preserves the
 source carrier MSH data when baking a morph target, including its existing skeletal data. Its
-current skeletal-only carrier bake is explicitly a diagnostic approximation and retains source
-UVs, texture, rig, weights, and clips. The final endpoint with exact destination geometry/UVs and
-transferred weights on the canonical source rig is not implemented. The editor does not yet blend
-section-48 profiles or show weight-transfer diagnostics. The viewport can inspect source,
-destination, runtime morph preview, and approximation baked from the source carrier separately. The supplied pair
-has been inspected from its MSH data and through the geometric correspondence module; paired-region
-mapping, weight transfer, exact endpoint round-trip, texture blend, and visual continuity still need
-validation.
+source-topology bake is explicitly a diagnostic approximation and retains source UVs, texture, rig,
+weights, and clips. The editor now also builds an exact-destination-geometry endpoint with copied
+destination subsets/material data, the canonical source rig/clips, and barycentrically transferred
+weights. That transfer has no manual correction UI and needs visual and animated validation. The
+editor does not yet blend section-48 profiles or transition the texture on the carrier. The viewport
+can inspect source, destination, morph preview, source-topology approximation, and exact endpoint
+separately. Paired-region mapping, weight transfer, endpoint round-trip, texture blend, and visual
+continuity still need validation.
 
 Before optimizing, define which costs have budgets: CPU time, GPU time, peak memory while both
 transition and destination assets are available, asset load/handoff latency, and packaged asset
