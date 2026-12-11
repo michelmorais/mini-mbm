@@ -280,7 +280,11 @@ not supported in this slice.
    one on the runtime morph preview while the morph weight changes. It can also build and export a
    approximation by baking mapped positions into a source clone and removing morph data. This is a
    diagnostic output only: the screenshots show that its detail is insufficient for the final
-   Cyclops endpoint. The editor now maps every destination vertex to the nearest source triangle,
+   Cyclops endpoint. A local binary inspection of `mesh_morph_transition_endpoint.msh` found
+   5,768 vertices and 5,204 triangles, matching the source carrier's topology; the Cyclops
+   destination has 11,567 vertices and 10,405 triangles. That file is therefore the diagnostic
+   approximation, not the exact-destination endpoint. The editor now maps every destination vertex
+   to the nearest source triangle,
    interpolates its three source weight records barycentrically, retains the four strongest
    influences, and normalizes them. It clones the source MSH for the canonical skeleton and clips,
    replaces its geometry with destination subsets/material data, applies those weights, and offers
@@ -308,7 +312,10 @@ not supported in this slice.
    mesh instances in the same frame in steps to find the supported workload for each device/path.
    Draw calls may execute sequentially; record the total frame cost. Confirm the skeletal-only
    endpoint uses the ordinary render path and the destroyed carrier no longer renders. Performance
-   measurements remain pending until representative devices are available.
+   measurements remain pending until representative devices are available. A Linux Release build
+   with the OpenGL ES backend succeeded locally on 2026-12-11, but the runtime benchmark could not
+   start because the process could not connect to X11 display `:1`. No frame-time, memory, or
+   runtime execution-path measurements were collected in that attempt.
 6. **Evaluate extensions:** decide whether the implementation needs multiple staged morph targets,
    blended section-48 profiles, or topology-changing secondary parts. The Cyclops texture transition
    is part of this delivery, not an optional extension.
