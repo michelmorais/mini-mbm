@@ -63,6 +63,7 @@ coverage but no dedicated guide in this repository.
 - [Issue list](Issue-list.md)
 - [Future features](future-features.md)
 - [Future investigation](future_investigation.md)
+- [Interaction Animation Camera design](interaction-animation-camera-plan.md)
 - [Mesh Morph Transition plan](mesh-morph-transition-plan.md)
 - [Realtime skeletal animation future work](realtime-skeletal-animation-future-work-plan.md)
 
