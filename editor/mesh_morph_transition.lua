@@ -2007,6 +2007,11 @@ local function drawViewportControls()
             E.transitionProgress<=0.5 and 'transition_stage_forward' or
             'transition_stage_reverse'
         tImGui.TextWrapped(L(stageKey))
+        if E.transitionProgress>0 and E.transitionProgress<1 then
+            local carrierWeight=E.transitionProgress<=0.5 and E.transitionProgress or
+                1-E.transitionProgress
+            tImGui.Text(string.format(L('transition_carrier_weight_fmt'),carrierWeight))
+        end
         tImGui.TextWrapped(L('transition_rehearsal_note'))
     end
 end

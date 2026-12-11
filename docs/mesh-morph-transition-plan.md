@@ -66,7 +66,7 @@ Let p be the overall transition progress from 0 to 1. For the default crossover 
 - For 0.5<p<1, show the reverse carrier with morph weight 1-p. This plays the destination-to-source target backward, returning the destination-based carrier toward its original shape.
 - At p=1, show the original destination MSH and retire the reverse carrier.
 
-The MVP crossover is p=0.5. The midpoint should represent approximately the same surface from both carrier directions. This is not guaranteed by nearest-surface mapping: the maps are not necessarily reciprocal, one-to-one, or anatomically correct. Inspect and correct both maps. A short crossfade around p=0.5 is a fallback if a direct carrier switch is visible.
+The MVP crossover is p=0.5. The forward carrier's local morph weight is p on [0, 0.5]; the reverse carrier's local morph weight is 1-p on [0.5, 1]. Thus global progress 1 corresponds to reverse-carrier weight 0, where its base geometry matches the destination shape; runtime then switches to the exact destination MSH. The midpoint should represent approximately the same surface from both carrier directions. This is not guaranteed by nearest-surface mapping: the maps are not necessarily reciprocal, one-to-one, or anatomically correct. Inspect and correct both maps. A short crossfade around p=0.5 is a fallback if a direct carrier switch is visible.
 
 For this asset pair, the destination-based carrier has about twice as many vertices as the source-based carrier (11,567 versus 5,768). Only one carrier needs to render at a time except during an optional midpoint crossfade, but the second half may have higher morph cost and both carriers increase memory if preloaded.
 
