@@ -29,6 +29,7 @@ guides.
 - [Mesh Debug automatic capture](mesh-debug-auto-capture.md)
 - [Mesh Debug normals](mesh-debug-normals.md)
 - [Mesh simplification](mesh-simplification.md)
+- [Mesh-to-mesh morph transformation prototype](mesh-morph-transformation-prototype-plan.md)
 - [Mesh Texture Paint Editor](mesh-texture-paint-editor.md)
 - [Mesh-to-Sprite Editor](mesh-to-sprite-editor.md)
 - [Morph Editor](morph-editor.md)
@@ -37,7 +38,7 @@ guides.
 - [Skeletal Animation Editor](skeletal-animation-editor.md)
 - [Interaction Animation Editor](interaction-animation-editor.md) (implementado; limitado inicialmente a dois atores)
 
-The [editor inventory](editors.md) is the source of truth for all 24 launchers, aliases,
+The [editor inventory](editors.md) is the source of truth for all 25 launchers, aliases,
 dedicated guides, and known guide gaps. The ordinary Font, GUI, Particle, Physics, Scene,
 Shader, Sprite, Texture Packer, Tilemap, and Asset Packager workflows currently have inventory
 coverage but no dedicated guide in this repository.

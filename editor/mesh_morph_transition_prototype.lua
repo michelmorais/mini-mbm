@@ -1,0 +1,517 @@
+--[[
+-------------------------------------------------------------------------------------------------------------------------|
+| MIT License (MIT)                                                                                                      |
+| Copyright (C) 2026      by Michel Braz de Morais  <michel.braz.morais@gmail.com>                                        |
+|                                                                                                                        |
+| Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated           |
+| documentation files (the "Software"), to deal in the Software without restriction, including without limitation       |
+| the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to     |
+| permit persons to whom the Software is furnished to do so, subject to the following conditions:                         |
+|                                                                                                                        |
+| The above copyright notice and this permission notice shall be included in all copies or substantial portions of the   |
+| Software.                                                                                                              |
+|                                                                                                                        |
+| THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE   |
+| WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR  |
+| COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR        |
+| OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
+|------------------------------------------------------------------------------------------------------------------------|
+
+   Offline prototype for mapping a destination surface onto a source MSH carrier.
+]]--
+
+tImGui = require 'ImGui'
+tUtil = require 'editor_utils'
+tLang = require 'lang.language'
+
+local tTopology = require 'morph_surface_topology'
+local tCorrespondence = require 'mesh_morph_correspondence'
+local tSurfaceNormals = require 'morph_surface_normals'
+
+local function dpCall(fn, ...)
+    local result = table.pack(pcall(fn, ...))
+    if not result[1] then
+        print('[mesh_morph_transition_prototype] ' .. tostring(result[2]))
+    end
+    return table.unpack(result, 1, result.n)
+end
+
+local E = {
+    source = nil,
+    destination = nil,
+    mappingJob = nil,
+    mapping = nil,
+    mappingStats = nil,
+    surfaceIndex = nil,
+    previewMesh = nil,
+    previewTempPath = nil,
+    previewTargetName = nil,
+    status = '',
+    targetName = 'morph_to_destination',
+    sourceSubset = 1,
+    destinationSubset = 1,
+    limitDistance = false,
+    maxDistance = 1,
+    morphWeight = 0,
+    view = 1,
+    camera = {fx = 0, fy = 0, fz = 0, distance = 10, azimuth = 0.45, elevation = 0.22},
+    cameraDrag = nil,
+    cameraPan = nil
+}
+
+local function L(key)
+    return tLang.L('mmtp_' .. key)
+end
+
+local function releaseRuntimeMesh(object)
+    if not object then return end
+    object.alwaysRender = false
+    dpCall(function() object:destroy() end)
+end
+
+local function applyCamera()
+    local camera = mbm.getCamera('3d')
+    local c = E.camera
+    local horizontal = math.cos(c.elevation) * c.distance
+    camera:setPos(c.fx + math.sin(c.azimuth) * horizontal,
+        c.fy + math.sin(c.elevation) * c.distance,
+        c.fz + math.cos(c.azimuth) * horizontal)
+    camera:setFocus(c.fx, c.fy, c.fz)
+end
+
+local function setView(index)
+    E.view = index
+    if E.source and E.source.mesh then E.source.mesh.visible = index == 1 end
+    if E.destination and E.destination.mesh then E.destination.mesh.visible = index == 2 end
+    if E.previewMesh then E.previewMesh.visible = index == 3 end
+end
+
+local function clearPreview()
+    releaseRuntimeMesh(E.previewMesh)
+    E.previewMesh = nil
+    if E.previewTempPath then
+        os.remove(E.previewTempPath)
+        E.previewTempPath = nil
+    end
+    E.previewTargetName = nil
+    if E.view == 3 then setView(1) end
+end
+
+local function clearCorrespondence()
+    if E.mappingJob and not E.mappingJob.done then
+        tCorrespondence.cancelMapping(E.mappingJob)
+    end
+    E.mappingJob = nil
+    E.mapping = nil
+    E.mappingStats = nil
+    E.surfaceIndex = nil
+    clearPreview()
+end
+
+local function subsetLabels(topology, meshDebug)
+    local labels = {L('all_subsets')}
+    local counts = {}
+    for _, ref in ipairs(topology.refs or {}) do
+        counts[ref.subset] = (counts[ref.subset] or 0) + 1
+    end
+    local total = meshDebug:getTotalSubset(1)
+    for subset = 1, total do
+        labels[#labels + 1] = string.format(L('subset_fmt'), subset, counts[subset] or 0)
+    end
+    return labels
+end
+
+local function describeMesh(topology)
+    if not topology then return L('not_loaded') end
+    return string.format(L('mesh_info_fmt'), topology.vertexCount or #topology.vertices,
+        #topology.triangles)
+end
+
+local function loadSide(side)
+    local current = E[side]
+    local path = mbm.openFile(current and current.path or '', '*.msh')
+    if not path or path == '' then return end
+    local directory = path:match('^(.*)[/\\][^/\\]+$')
+    if directory then mbm.addPath(directory) end
+
+    local debugMesh = meshDebug:new()
+    local debugOk, debugLoaded = dpCall(function() return debugMesh:load(path) end)
+    if not debugOk or debugLoaded ~= true then
+        debugMesh = nil
+        E.status = L('load_failed')
+        return
+    end
+    local topologyOk, topology = dpCall(tTopology.inspect, debugMesh)
+    if not topologyOk or not topology or not topology.bounds or #topology.triangles == 0 then
+        debugMesh = nil
+        E.status = L('mesh_invalid')
+        return
+    end
+
+    local runtimeMesh = mesh:new('3d')
+    local loadOk, loaded = dpCall(function() return runtimeMesh:load(path) end)
+    if not loadOk or loaded == false then
+        releaseRuntimeMesh(runtimeMesh)
+        debugMesh = nil
+        E.status = L('load_failed')
+        return
+    end
+    dpCall(function() runtimeMesh:stopSkeletalAnimation() end)
+    runtimeMesh.alwaysRender = true
+    runtimeMesh.visible = false
+
+    if E[side] then
+        releaseRuntimeMesh(E[side].mesh)
+        E[side] = nil
+    end
+    E[side] = {
+        path = path,
+        debug = debugMesh,
+        mesh = runtimeMesh,
+        topology = topology,
+        subsets = subsetLabels(topology, debugMesh)
+    }
+    if side == 'source' then E.sourceSubset = 1 else E.destinationSubset = 1 end
+    clearCorrespondence()
+    if side == 'source' or not E.source then
+        local bounds = topology.bounds
+        E.camera.fx = (bounds.minX + bounds.maxX) * 0.5
+        E.camera.fy = (bounds.minY + bounds.maxY) * 0.5
+        E.camera.fz = (bounds.minZ + bounds.maxZ) * 0.5
+        local dx, dy, dz = bounds.maxX - bounds.minX, bounds.maxY - bounds.minY, bounds.maxZ - bounds.minZ
+        E.camera.distance = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz) * 2)
+        applyCamera()
+    end
+    setView(side == 'source' and 1 or E.view)
+    E.status = string.format(L(side .. '_loaded_fmt'), path)
+end
+
+local function allowedDestinationVertices(topology, selectedSubset)
+    local allowed = {}
+    for index, ref in ipairs(topology.refs or {}) do
+        if selectedSubset == 1 or ref.subset == selectedSubset - 1 then
+            allowed[index] = true
+        end
+    end
+    return allowed
+end
+
+local function startMapping()
+    if not E.source or not E.destination then return end
+    clearCorrespondence()
+    local targetSubset = E.destinationSubset
+    local targetAllowed = allowedDestinationVertices(E.destination.topology, targetSubset)
+    local function includeTriangle(triangle)
+        return targetAllowed[triangle.indices[1]] and targetAllowed[triangle.indices[2]] and
+            targetAllowed[triangle.indices[3]]
+    end
+    local surfaceIndex, indexError = tCorrespondence.buildSurfaceIndex(
+        E.destination.topology, 12, includeTriangle)
+    if not surfaceIndex then
+        E.status = L('surface_index_failed') .. ': ' .. tostring(indexError)
+        return
+    end
+    local sourceSubset = E.sourceSubset
+    local function includeSourceVertex(vertexIndex)
+        if sourceSubset == 1 then return true end
+        local ref = E.source.topology.refs[vertexIndex]
+        return ref and ref.subset == sourceSubset - 1
+    end
+    local options = {
+        includeSourceVertex = includeSourceVertex,
+        maxDistance = E.limitDistance and E.maxDistance or math.huge
+    }
+    local job, jobError = tCorrespondence.newMappingJob(E.source.topology, surfaceIndex, options)
+    if not job then
+        E.status = L('mapping_failed') .. ': ' .. tostring(jobError)
+        return
+    end
+    E.surfaceIndex = surfaceIndex
+    E.mappingJob = job
+    E.status = L('mapping_started')
+end
+
+local function updateMapping()
+    if not E.mappingJob then return end
+    local done, progress, stats, message = tCorrespondence.stepMapping(E.mappingJob, 192)
+    if message == 'cancelled' then
+        E.mappingJob = nil
+        E.surfaceIndex = nil
+        E.status = L('mapping_cancelled')
+        return
+    end
+    if done then
+        E.mapping = E.mappingJob.mapping
+        E.mappingStats = stats
+        E.mappingJob = nil
+        clearPreview()
+        E.status = string.format(L('mapping_done_fmt'), stats.matched, stats.eligible, stats.unmatched)
+    else
+        E.status = string.format(L('mapping_progress_fmt'), math.floor(progress * 100),
+            stats.matched, stats.eligible)
+    end
+end
+
+local function buildCandidate()
+    if not E.source or not E.mapping then return nil, L('mapping_required') end
+    if not E.mappingStats or E.mappingStats.matched == 0 then return nil, L('mapping_empty') end
+    local name = E.targetName:match('^%s*(.-)%s*$')
+    if name == '' then return nil, L('target_name_required') end
+    local original = E.source.debug
+    local existingCount = original:getTotalFacialTargets()
+    for index = 1, existingCount do
+        if original:getFacialTargetName(index) == name then
+            return nil, L('target_name_exists')
+        end
+    end
+
+    local deltas = tCorrespondence.buildDenseDeltas(E.source.topology, E.mapping)
+    if not deltas then return nil, L('bake_failed') end
+    local positions = {}
+    for index, point in ipairs(E.source.topology.vertices) do
+        local delta = deltas[index]
+        positions[index] = {x = point.x + delta.x, y = point.y + delta.y, z = point.z + delta.z}
+    end
+    local baseNormals = tSurfaceNormals.readBaseNormals(original, E.source.topology)
+    local normalDeltas = baseNormals and tSurfaceNormals.recomputeDeltas(
+        E.source.topology, positions, baseNormals) or nil
+
+    local candidate = meshDebug:new()
+    local loadedOk, loaded = dpCall(function() return candidate:load(E.source.path) end)
+    if not loadedOk or loaded ~= true then
+        candidate = nil
+        return nil, L('source_clone_failed')
+    end
+    local targetOk, targetIndex = dpCall(function()
+        return candidate:addFacialTarget(name, 'Manual', 0, deltas, normalDeltas)
+    end)
+    if not targetOk or type(targetIndex) ~= 'number' then
+        candidate = nil
+        return nil, L('bake_failed')
+    end
+    return candidate, nil, name
+end
+
+local function createPreview()
+    clearPreview()
+    local candidate, errorMessage, name = buildCandidate()
+    if not candidate then
+        E.status = errorMessage or L('bake_failed')
+        return
+    end
+    local tempPath = tUtil.getTemporaryFilePath('_mesh_morph_transition_preview.msh')
+    local saveOk, saved = dpCall(function()
+        return candidate:save(tempPath, false, false, true, false, false, false)
+    end)
+    candidate = nil
+    if not saveOk or saved ~= true then
+        os.remove(tempPath)
+        E.status = L('preview_save_failed')
+        return
+    end
+    local preview = mesh:new('3d')
+    local loadOk, loaded = dpCall(function() return preview:load(tempPath) end)
+    if not loadOk or loaded == false then
+        releaseRuntimeMesh(preview)
+        os.remove(tempPath)
+        E.status = L('preview_load_failed')
+        return
+    end
+    preview.alwaysRender = true
+    preview.visible = false
+    local weightOk, weightSet = dpCall(function() return preview:setFacialWeight(name, E.morphWeight) end)
+    if not weightOk or weightSet ~= true then
+        releaseRuntimeMesh(preview)
+        os.remove(tempPath)
+        E.status = L('preview_weight_failed')
+        return
+    end
+    E.previewMesh = preview
+    E.previewTempPath = tempPath
+    E.previewTargetName = name
+    setView(3)
+    E.status = L('preview_ready')
+end
+
+local function exportCandidate()
+    local outputPath = mbm.saveFile('mesh_morph_transition', 'msh')
+    if not outputPath or outputPath == '' then return end
+    local sourceFull = mbm.getFullPath(E.source.path) or E.source.path
+    local outputFull = mbm.getFullPath(outputPath) or outputPath
+    local destinationFull = mbm.getFullPath(E.destination.path) or E.destination.path
+    if sourceFull == outputFull or destinationFull == outputFull then
+        E.status = L('output_input_same')
+        return
+    end
+    local candidate, errorMessage = buildCandidate()
+    if not candidate then
+        E.status = errorMessage or L('bake_failed')
+        return
+    end
+    local saveOk, saved = dpCall(function()
+        return candidate:save(outputPath, false, false, true, false, false, false)
+    end)
+    candidate = nil
+    if not saveOk or saved ~= true then
+        E.status = L('export_failed')
+        return
+    end
+    E.status = string.format(L('export_done_fmt'), outputPath)
+end
+
+local function drawPanel()
+    tUtil.setInitialWindowPositionLeft('MeshMorphTransitionPrototype', 0, 25, 410)
+    local opened = tImGui.Begin(L('title') .. '##mmtpMain')
+    if opened then
+        if tImGui.Button(L('load_source') .. '##mmtpSource') then loadSide('source') end
+        tImGui.SameLine()
+        tImGui.TextWrapped(E.source and E.source.path or L('not_loaded'))
+        tImGui.Text(L('source_info') .. ': ' .. describeMesh(E.source and E.source.topology))
+
+        if tImGui.Button(L('load_destination') .. '##mmtpDestination') then loadSide('destination') end
+        tImGui.SameLine()
+        tImGui.TextWrapped(E.destination and E.destination.path or L('not_loaded'))
+        tImGui.Text(L('destination_info') .. ': ' .. describeMesh(E.destination and E.destination.topology))
+
+        tImGui.Separator()
+        tImGui.TextWrapped(L('alignment_note'))
+        if E.source and E.destination then
+            local sourceChanged, sourceSubset = tImGui.Combo(L('source_subset') .. '##mmtpSourceSubset',
+                E.sourceSubset, E.source.subsets)
+            if sourceChanged then
+                E.sourceSubset = sourceSubset
+                clearCorrespondence()
+            end
+            local destinationChanged, destinationSubset = tImGui.Combo(
+                L('destination_subset') .. '##mmtpDestinationSubset', E.destinationSubset,
+                E.destination.subsets)
+            if destinationChanged then
+                E.destinationSubset = destinationSubset
+                clearCorrespondence()
+            end
+            local distanceChanged, limited = tImGui.Checkbox(L('limit_distance') .. '##mmtpLimitDistance',
+                E.limitDistance)
+            if distanceChanged then
+                E.limitDistance = limited
+                clearCorrespondence()
+            end
+            if E.limitDistance then
+                local maxExtent = 1
+                for _, side in ipairs({E.source, E.destination}) do
+                    local b = side.topology.bounds
+                    maxExtent = math.max(maxExtent, b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ)
+                end
+                local changed, value = tImGui.SliderFloat(L('max_distance') .. '##mmtpMaxDistance',
+                    E.maxDistance, 0, maxExtent * 2, '%.4f')
+                if changed then
+                    E.maxDistance = value
+                    clearCorrespondence()
+                end
+            end
+            if E.mappingJob then
+                if tImGui.Button(L('cancel_mapping') .. '##mmtpCancel') then
+                    tCorrespondence.cancelMapping(E.mappingJob)
+                    updateMapping()
+                end
+            else
+                local canMap = E.surfaceIndex ~= nil
+                tImGui.BeginDisabled(canMap)
+                if tImGui.Button(L('compute_mapping') .. '##mmtpMap') then startMapping() end
+                tImGui.EndDisabled()
+            end
+        end
+
+        if E.mapping then
+            if E.mappingStats then
+                local stats = E.mappingStats
+                tImGui.Text(string.format(L('mapping_done_fmt'), stats.matched,
+                    stats.eligible, stats.unmatched))
+                tImGui.Text(string.format(L('mapping_distances_fmt'), stats.meanDistance,
+                    stats.rmsDistance, stats.p95Distance, stats.maxDistance))
+            end
+            local changed, name = tImGui.InputText(L('target_name') .. '##mmtpTargetName', E.targetName)
+            if changed then
+                E.targetName = name
+                clearPreview()
+            end
+            if tImGui.Button(L('create_preview') .. '##mmtpPreview') then createPreview() end
+            tImGui.SameLine()
+            if tImGui.Button(L('export_msh') .. '##mmtpExport') then exportCandidate() end
+            local weightChanged, weight = tImGui.SliderFloat(L('morph_weight') .. '##mmtpWeight',
+                E.morphWeight, 0, 1, '%.3f')
+            if weightChanged then
+                E.morphWeight = weight
+                if E.previewMesh then
+                    local ok, result = dpCall(function()
+                        return E.previewMesh:setFacialWeight(E.previewTargetName, E.morphWeight)
+                    end)
+                    if not ok or result ~= true then E.status = L('preview_weight_failed') end
+                end
+            end
+        end
+
+        local viewChanged, view = tImGui.Combo(L('view') .. '##mmtpView', E.view,
+            {L('view_source'), L('view_destination'), L('view_preview')})
+        if viewChanged then
+            if view == 3 and not E.previewMesh then view = 1 end
+            setView(view)
+        end
+        tImGui.Separator()
+        tImGui.TextWrapped(E.status)
+        tImGui.TextWrapped(L('method_note'))
+    end
+    tImGui.End()
+end
+
+function onInitScene()
+    mbm.setColor(0.12, 0.12, 0.14)
+    local camera = mbm.getCamera('3d')
+    camera:setFar(9999999)
+    applyCamera()
+    tUtil.sMessageOverlay = false
+end
+
+function onLoop(delta)
+    updateMapping()
+    drawPanel()
+end
+
+function onTouchDown(key, x, y)
+    if tImGui.GetWantCaptureMouse() then return end
+    if key == 0 or key == 1 then E.cameraDrag = {x = x, y = y} end
+    if key == 2 then E.cameraPan = {x = x, y = y} end
+end
+
+function onTouchMove(key, x, y)
+    if E.cameraDrag then
+        local dx, dy = x - E.cameraDrag.x, y - E.cameraDrag.y
+        E.cameraDrag.x, E.cameraDrag.y = x, y
+        E.camera.azimuth = E.camera.azimuth + dx * 0.006
+        E.camera.elevation = math.max(-1.45, math.min(1.45, E.camera.elevation + dy * 0.006))
+        applyCamera()
+    elseif E.cameraPan then
+        local dx, dy = x - E.cameraPan.x, y - E.cameraPan.y
+        E.cameraPan.x, E.cameraPan.y = x, y
+        local scale = E.camera.distance * 0.002
+        E.camera.fx = E.camera.fx - dx * scale
+        E.camera.fy = E.camera.fy + dy * scale
+        applyCamera()
+    end
+end
+
+function onTouchUp(key)
+    if key == 0 or key == 1 then E.cameraDrag = nil end
+    if key == 2 then E.cameraPan = nil end
+end
+
+function onTouchZoom(zoom)
+    if tImGui.IsAnyWindowHovered() then return end
+    E.camera.distance = math.max(0.01, E.camera.distance * (zoom > 0 and 0.9 or 1.1))
+    applyCamera()
+end
+
+function onEndScene()
+    clearCorrespondence()
+    if E.source then releaseRuntimeMesh(E.source.mesh); E.source = nil end
+    if E.destination then releaseRuntimeMesh(E.destination.mesh); E.destination = nil end
+end

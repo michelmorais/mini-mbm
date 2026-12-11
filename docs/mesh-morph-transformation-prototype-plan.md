@@ -1,10 +1,10 @@
 # Mesh-to-Mesh Morph Transformation Prototype Plan
 
-Status: **Prototype proposal; scope decisions remain open**
+Status: **Prototype iteration 1 implemented; asset evaluation pending**
 
-This document records the requirements and technical direction discussed for authoring a
-continuous transformation between two MSH meshes with different topology. It is a guide for
-prototyping, not a claim that the proposed editor or runtime behavior is implemented.
+This document records the requirements, technical direction, and current prototype state for
+authoring a continuous transformation between two MSH meshes with different topology. The first
+editor slice is implemented; runtime handoff and production asset feasibility remain open.
 
 ## 1. Goal
 
@@ -143,13 +143,22 @@ show that the existing single-target GPU/CPU paths miss the chosen budget.
 
 ## 5. Prototype stages
 
-1. **Asset feasibility:** choose one representative source/destination MSH pair and one canonical
+1. **Asset feasibility:** pending. Choose one representative source/destination MSH pair and one canonical
    skeleton. Check alignment, output carrier density, and whether usable skin weights can be
    produced without manual retopology.
-2. **Correspondence experiment:** load both meshes in an offline editor prototype, select paired
-   regions, seed a surface map, and visualize distances, bone constraints, and invalid matches.
-3. **Morph authoring:** bake the map into carrier deltas, provide preview at neutral, intermediate,
-   and full weights, and support targeted corrections without rebuilding unrelated regions.
+2. **Correspondence experiment:** the first editor slice is available in
+   `editor/mesh_morph_transition_prototype.lua`. It loads both MSH files, lets the author select a
+   source and destination render subset, builds a destination triangle BVH on demand, maps source
+   vertices to closest destination-surface points in incremental batches, reports unmatched counts
+   and distance statistics, and optionally limits projection distance. This is a geometric seed,
+   not a semantic or anatomical correspondence. The editor currently has no coordinate adjustment,
+   bone constraints, arbitrary polygon masks, or manual correction UI. Evaluate it with a real pair
+   before choosing the next correspondence method.
+3. **Morph authoring:** the editor can bake the current map as one target on the source carrier,
+   recompute target normal deltas when source normals are available, preview runtime weights from 0
+   to 1, and export a derived MSH without overwriting the source. The current subset choice is an
+   MSH render subset; arbitrary painted/landmark regions, feathering, intermediate targets, and a
+   saved authoring sidecar remain future work.
 4. **Runtime round trip:** export a derived MSH, reload it, apply the morph while playing a skeletal
    clip, and confirm that the carrier geometry and skeleton work together.
 5. **Handoff and performance:** compare skeletal-only rendering with morph-plus-skeletal rendering
@@ -163,6 +172,12 @@ show that the existing single-target GPU/CPU paths miss the chosen budget.
    destination MSH and confirm that the temporary morph path is no longer rendered.
 6. **Evaluate extensions:** decide whether the prototype needs multiple staged morph targets,
    material/texture transitions, blended section-48 profiles, or topology-changing secondary parts.
+
+The initial editor is registered in the Linux, macOS, and Windows developer launchers. It preserves
+the source carrier MSH data when baking a target, including its existing skeletal data. It does not
+blend section-48 profiles or inspect whether the destination uses the same canonical bind pose.
+The viewport can inspect source, destination, and runtime morph preview separately. This first
+iteration has not yet been exercised with the team's production asset pair.
 
 Before optimizing, define which costs have budgets: CPU time, GPU time, peak memory while both
 transition and destination assets are available, asset load/handoff latency, and packaged asset
