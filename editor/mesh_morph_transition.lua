@@ -112,6 +112,7 @@ local E = {
     maxDistance = 1,
     morphWeight = 0,
     reverseMorphWeight = 0.5,
+    transitionProgress = 0.5,
     view = 1,
     camera = {fx = 0, fy = 0, fz = 0, distance = 10, azimuth = 0.45, elevation = 0.22},
     cameraDrag = nil,
@@ -151,6 +152,25 @@ local function detachExactEndpointPoseSharing()
     end
 end
 
+local function applyTransitionCarrierWeights()
+    local progress=math.max(0,math.min(1,E.transitionProgress))
+    E.morphWeight=progress
+    E.reverseMorphWeight=1-progress
+    if E.previewMesh and E.previewTargetName then
+        local ok,result=dpCall(function()
+            return E.previewMesh:setMorphWeight(E.previewTargetName,E.morphWeight)
+        end)
+        if not ok or result~=true then E.status=L('preview_weight_failed') end
+    end
+    if E.reversePreviewMesh and E.reversePreviewTargetName then
+        local ok,result=dpCall(function()
+            return E.reversePreviewMesh:setMorphWeight(
+                E.reversePreviewTargetName,E.reverseMorphWeight)
+        end)
+        if not ok or result~=true then E.status=L('preview_weight_failed') end
+    end
+end
+
 local function setView(index)
     if E.midpointPosesFrozen and index~=3 and index~=6 then
         E.midpointPosesFrozen=false
@@ -168,13 +188,23 @@ local function setView(index)
             stopHiddenSkeletalPreview(E.reversePreviewMesh,'reverseAnimationPlaying')
         end
     end
+    if index==7 then applyTransitionCarrierWeights() end
     E.view = index
-    if E.source and E.source.mesh then E.source.mesh.visible = index == 1 end
-    if E.destination and E.destination.mesh then E.destination.mesh.visible = index == 2 end
-    if E.previewMesh then E.previewMesh.visible = index == 3 end
+    local progress=E.transitionProgress
+    local transitionSource=index==7 and progress<=0
+    local transitionDestination=index==7 and progress>=1
+    local transitionForward=index==7 and progress>0 and progress<=0.5
+    local transitionReverse=index==7 and progress>0.5 and progress<1
+    if E.source and E.source.mesh then E.source.mesh.visible = index == 1 or transitionSource end
+    if E.destination and E.destination.mesh then
+        E.destination.mesh.visible = index == 2 or transitionDestination
+    end
+    if E.previewMesh then E.previewMesh.visible = index == 3 or transitionForward end
     if E.carrierApproxMesh then E.carrierApproxMesh.visible = index == 4 end
     if E.exactEndpointMesh then E.exactEndpointMesh.visible = index == 5 end
-    if E.reversePreviewMesh then E.reversePreviewMesh.visible = index == 6 end
+    if E.reversePreviewMesh then
+        E.reversePreviewMesh.visible = index == 6 or transitionReverse
+    end
     local regionSide = E.useRegions and (index == 1 and 'source' or index == 2 and 'destination') or nil
     tRegionEditor.setVisible(E.regions, regionSide)
 end
@@ -194,7 +224,7 @@ local function clearPreview()
     end
     E.previewTargetName = nil
     E.previewAnimationPlaying = false
-    if E.view == 3 then setView(1) end
+    if E.view == 3 or E.view==7 then setView(1) end
 end
 
 local function clearCarrierApproxPreview()
@@ -235,7 +265,8 @@ local function clearReversePreview()
     E.reversePreviewTargetName=nil
     E.reverseAnimationPlaying=false
     E.midpointPosesFrozen=false
-    if E.view==6 then setView(E.previewMesh and 3 or E.destination and 2 or 1) end
+    if E.view==6 then setView(E.previewMesh and 3 or E.destination and 2 or 1)
+    elseif E.view==7 then setView(E.source and 1 or E.destination and 2 or 1) end
 end
 
 local function clearTextureTransfer()
@@ -1922,6 +1953,64 @@ local function drawPreviewAnimationControls()
     end
 end
 
+local function drawViewportControls()
+    local views={L('view_source')}
+    local viewValues={1}
+    if E.destination then
+        views[#views+1]=L('view_destination')
+        viewValues[#viewValues+1]=2
+    end
+    if E.previewMesh then
+        views[#views+1]=L('view_preview')
+        viewValues[#viewValues+1]=3
+    end
+    if E.carrierApproxMesh then
+        views[#views+1]=L('view_carrier_approx')
+        viewValues[#viewValues+1]=4
+    end
+    if E.exactEndpointMesh then
+        views[#views+1]=L('view_exact_endpoint')
+        viewValues[#viewValues+1]=5
+    end
+    if E.reversePreviewMesh then
+        views[#views+1]=L('view_reverse_preview')
+        viewValues[#viewValues+1]=6
+    end
+    if E.previewMesh and E.reversePreviewMesh then
+        views[#views+1]=L('view_transition_rehearsal')
+        viewValues[#viewValues+1]=7
+    end
+
+    local selectedView=1
+    for index,value in ipairs(viewValues) do
+        if value==E.view then selectedView=index break end
+    end
+    local viewChanged,view=tImGui.Combo(L('view')..'##mmtpView',selectedView,views)
+    if viewChanged then setView(viewValues[view] or 1) end
+
+    if E.source and E.destination and not (E.previewMesh and E.reversePreviewMesh) then
+        tImGui.TextWrapped(L('transition_rehearsal_requirements'))
+    end
+
+    if E.view==7 then
+        tImGui.Separator()
+        tImGui.Text(L('transition_rehearsal_section'))
+        local progressChanged,progress=tImGui.SliderFloat(
+            L('transition_progress')..'##mmtpTransitionProgress',
+            E.transitionProgress,0,1,'%.3f')
+        if progressChanged then
+            E.transitionProgress=progress
+            setView(7)
+        end
+        local stageKey=E.transitionProgress<=0 and 'transition_stage_source' or
+            E.transitionProgress>=1 and 'transition_stage_destination' or
+            E.transitionProgress<=0.5 and 'transition_stage_forward' or
+            'transition_stage_reverse'
+        tImGui.TextWrapped(L(stageKey))
+        tImGui.TextWrapped(L('transition_rehearsal_note'))
+    end
+end
+
 local function drawPanel()
     tUtil.setInitialWindowPositionLeft('MeshMorphTransition', 0, 25, 410)
     local opened = tImGui.Begin(L('title') .. '##mmtpMain')
@@ -1938,6 +2027,7 @@ local function drawPanel()
 
         tImGui.Separator()
         tImGui.TextWrapped(L('alignment_note'))
+        drawViewportControls()
         if E.source and E.destination then
             local sourceChanged, sourceSubset = tImGui.Combo(L('source_subset') .. '##mmtpSourceSubset',
                 E.sourceSubset, E.source.subsets)
@@ -2199,31 +2289,6 @@ local function drawPanel()
             tImGui.TextWrapped(L('midpoint_pose_note'))
         end
 
-        local views={L('view_source'),L('view_destination'),L('view_preview')}
-        local viewValues={1,2,3}
-        if E.carrierApproxMesh then
-            views[#views+1]=L('view_carrier_approx')
-            viewValues[#viewValues+1]=4
-        end
-        if E.exactEndpointMesh then
-            views[#views+1]=L('view_exact_endpoint')
-            viewValues[#viewValues+1]=5
-        end
-        if E.reversePreviewMesh then
-            views[#views+1]=L('view_reverse_preview')
-            viewValues[#viewValues+1]=6
-        end
-        local selectedView=1
-        for index,value in ipairs(viewValues) do
-            if value==E.view then selectedView=index break end
-        end
-        local viewChanged, view = tImGui.Combo(L('view') .. '##mmtpView', selectedView, views)
-        if viewChanged then
-            local nextView=viewValues[view] or 1
-            if nextView==2 and not E.destination then nextView=1 end
-            if nextView==3 and not E.previewMesh then nextView=1 end
-            setView(nextView)
-        end
         tImGui.Separator()
         tImGui.TextWrapped(E.status)
         tImGui.TextWrapped(L('method_note'))
