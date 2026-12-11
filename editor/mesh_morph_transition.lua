@@ -89,6 +89,14 @@ local E = {
     reverseTextureTransferStats = nil,
     reverseTextureTransferWidth = 0,
     reverseTextureTransferHeight = 0,
+    workspace = 1,
+    timelinePlaying = false,
+    timelineDuration = 2,
+    timelineElapsed = 0,
+    timelineHeight = 190,
+    panelRight = 410,
+    uiFlags = {},
+    animationSampleStates = {},
     skeletalAnimationIndex = 1,
     destinationSkeletalAnimationIndex = 1,
     pairedAnimationNames = {},
@@ -118,6 +126,10 @@ local E = {
     cameraDrag = nil,
     cameraPan = nil
 }
+
+local setWorkspace
+local setView
+local applyWorkspaceAnimationSamples
 
 local function L(key)
     return tLang.L('mmt_' .. key)
@@ -171,7 +183,20 @@ local function applyTransitionCarrierWeights()
     end
 end
 
-local function setView(index)
+local function morphPreviewReady()
+    return E.source~=nil and E.destination~=nil and E.previewMesh~=nil and
+        E.reversePreviewMesh~=nil
+end
+
+local function restoreWorkspaceAfterCarrierRemoval()
+    E.timelinePlaying=false
+    if E.workspace==3 and not morphPreviewReady() then
+        E.workspace=E.source and 1 or E.destination and 2 or 1
+        setView(E.workspace)
+    end
+end
+
+setView = function(index)
     if E.midpointPosesFrozen and index~=3 and index~=6 then
         E.midpointPosesFrozen=false
         stopHiddenSkeletalPreview(E.previewMesh,'previewAnimationPlaying')
@@ -225,6 +250,7 @@ local function clearPreview()
     E.previewTargetName = nil
     E.previewAnimationPlaying = false
     if E.view == 3 or E.view==7 then setView(1) end
+    restoreWorkspaceAfterCarrierRemoval()
 end
 
 local function clearCarrierApproxPreview()
@@ -267,6 +293,7 @@ local function clearReversePreview()
     E.midpointPosesFrozen=false
     if E.view==6 then setView(E.previewMesh and 3 or E.destination and 2 or 1)
     elseif E.view==7 then setView(E.source and 1 or E.destination and 2 or 1) end
+    restoreWorkspaceAfterCarrierRemoval()
 end
 
 local function clearTextureTransfer()
@@ -462,6 +489,7 @@ local function loadSide(side)
         skeletalAnimations = skeletalAnimations,
         skeletalAnimationDurations = skeletalAnimationDurations
     }
+    E.animationSampleStates={}
     if side == 'source' then
         E.sourceSubset = 1
         E.skeletalAnimationIndex=1
@@ -494,7 +522,14 @@ local function loadSide(side)
         E.camera.distance = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz) * 2)
         applyCamera()
     end
-    setView(side == 'source' and 1 or E.view)
+    if E.workspace==1 then setView(1)
+    elseif E.workspace==2 then setView(2)
+    else setView(1) end
+    if E.workspace==1 and side=='source' then
+        applyWorkspaceAnimationSamples('source')
+    elseif E.workspace==2 and side=='destination' then
+        applyWorkspaceAnimationSamples('destination')
+    end
     E.status = string.format(L(side .. '_loaded_fmt'), path)
 end
 
@@ -1489,7 +1524,7 @@ local function createPreview()
     E.previewTempPath = tempPath
     E.previewTargetName = name
     E.previewAnimationPlaying = false
-    setView(3)
+    setView(E.workspace==2 and 2 or E.workspace==3 and 7 or 1)
     E.status = L('preview_ready')
 end
 
@@ -1545,7 +1580,7 @@ local function createReversePreview()
     E.reversePreviewTempPath=tempPath
     E.reversePreviewTargetName=name
     E.reverseAnimationPlaying=false
-    setView(6)
+    setView(E.workspace==2 and 2 or E.workspace==3 and 7 or 1)
     E.status=L('reverse_preview_ready')
 end
 
@@ -1789,14 +1824,93 @@ local function stopSkeletalAnimation(object,playingField)
     E[playingField]=false
 end
 
-local function drawRegionControls()
+local function sampleSkeletalAnimation(object,side,time,stateKey)
+    local owner=E[side]
+    if not object or not owner then return true end
+    local sourceIndex=E.skeletalAnimationIndex
+    local destinationIndex=E.pairedDestinationBySource[sourceIndex]
+    if not destinationIndex then return true end
+    local animationIndex=side=='source' and sourceIndex or destinationIndex
+    local clip=owner.skeletalAnimations[animationIndex]
+    if not clip then return true end
+    local duration=owner.skeletalAnimationDurations[animationIndex] or 0
+    local sampleTime=math.max(0,math.min(duration,time or 0))
+    local state=E.animationSampleStates[stateKey]
+    if not state or state.object~=object or state.clip~=clip then
+        local playOk,started=dpCall(function() return object:playSkeletalAnimation(clip) end)
+        if not playOk or started~=true then
+            E.status=L('preview_animation_failed')
+            E.animationSampleStates[stateKey]=nil
+            return false
+        end
+        state={object=object,clip=clip}
+        E.animationSampleStates[stateKey]=state
+    end
+    local seekOk,seeked=dpCall(function() return object:seekSkeletalAnimation(sampleTime) end)
+    if not seekOk or seeked~=true then
+        E.status=L('preview_animation_failed')
+        return false
+    end
+    local speedOk,frozen=dpCall(function() return object:setSkeletalAnimationPlaybackSpeed(0) end)
+    if not speedOk or frozen~=true then
+        E.status=L('preview_animation_failed')
+        return false
+    end
+    return true
+end
+
+applyWorkspaceAnimationSamples=function(side)
+    if side=='source' or side==nil then
+        sampleSkeletalAnimation(E.source and E.source.mesh,'source',E.sourceHandoffTime,'source')
+        sampleSkeletalAnimation(E.previewMesh,'source',E.sourceHandoffTime,'forward')
+    end
+    if side=='destination' or side==nil then
+        sampleSkeletalAnimation(E.destination and E.destination.mesh,'destination',
+            E.destinationStartTime,'destination')
+        sampleSkeletalAnimation(E.reversePreviewMesh,'destination',
+            E.destinationStartTime,'reverse')
+    end
+end
+
+setWorkspace=function(index)
+    if index==3 and not morphPreviewReady() then return false end
+    E.timelinePlaying=false
+    E.regionEditing=false
+    E.workspace=index
+    if index==1 then
+        E.regionSide=1
+        applyWorkspaceAnimationSamples('source')
+        setView(1)
+        return true
+    end
+    if index==2 then
+        E.regionSide=2
+        applyWorkspaceAnimationSamples('destination')
+        setView(2)
+        return true
+    end
+    E.regionSide=1
+    E.transitionProgress=0
+    E.timelineElapsed=0
+    applyWorkspaceAnimationSamples()
+    setView(7)
+    return true
+end
+
+local function setTransitionProgress(progress)
+    E.transitionProgress=math.max(0,math.min(1,progress or 0))
+    E.timelineElapsed=E.transitionProgress*E.timelineDuration
+    if E.workspace==3 then setView(7) end
+end
+
+local function drawRegionControls(side)
     local previousUseRegions=E.useRegions
     local useRegions=tImGui.Checkbox(L('use_regions')..'##mmtpUseRegions',previousUseRegions)
     if useRegions~=previousUseRegions then
         E.useRegions=useRegions
         E.regionEditing=false
         clearCorrespondence()
-        setView(E.view)
+        setView(E.workspace==2 and 2 or 1)
     end
     if not E.useRegions then return end
     if not E.source or not E.destination then
@@ -1804,21 +1918,15 @@ local function drawRegionControls()
         return
     end
 
-    local sideChanged,regionSide=tImGui.Combo(L('region_side')..'##mmtpRegionSide',E.regionSide,
-        {L('region_source'),L('region_destination')})
-    if sideChanged then
-        E.regionSide=regionSide
-        E.regionEditing=false
-        setView(regionSide)
-    end
-    local side=E.regionSide==2 and 'destination' or 'source'
+    local regionSide=side=='destination' and 2 or 1
+    E.regionSide=regionSide
     local owner=E[side]
     local region=tRegionEditor.get(E.regions,side)
     local previousEditing=E.regionEditing
     local editing=tImGui.Checkbox(L('region_editing')..'##mmtpRegionEditing',previousEditing)
     if editing~=previousEditing then
         E.regionEditing=editing
-        if editing then setView(E.regionSide) end
+        if editing then setView(regionSide) end
     end
     tImGui.TextWrapped(L('region_help'))
     local pointCount=#(region.points or {})
@@ -1836,7 +1944,7 @@ local function drawRegionControls()
             tRegionEditor.refreshOverlay(E.regions,{
                 source=E.source.topology,destination=E.destination.topology
             })
-            setView(E.view)
+            setView(E.workspace==2 and 2 or 1)
         else
             E.status=L('region_close_failed')..': '..tostring(errorCode)
         end
@@ -1851,7 +1959,7 @@ local function drawRegionControls()
         tRegionEditor.refreshOverlay(E.regions,{
             source=E.source.topology,destination=E.destination.topology
         })
-        setView(E.view)
+        setView(E.workspace==2 and 2 or 1)
     end
     tImGui.EndDisabled()
     tImGui.SameLine()
@@ -1863,7 +1971,7 @@ local function drawRegionControls()
         tRegionEditor.refreshOverlay(E.regions,{
             source=E.source.topology,destination=E.destination.topology
         })
-        setView(E.view)
+        setView(E.workspace==2 and 2 or 1)
     end
     tImGui.EndDisabled()
     tImGui.BeginDisabled(not region.closed or pointCount<3)
@@ -1877,6 +1985,331 @@ local function drawRegionControls()
         end
     end
     tImGui.EndDisabled()
+end
+
+local function drawPairedAnimationControls(side)
+    if not E.source or not E.destination then
+        tImGui.TextWrapped(L('load_both_for_animation'))
+        return
+    end
+    if #E.pairedAnimationNames==0 then
+        tImGui.TextWrapped(L('matching_skeletal_animation_none'))
+        return
+    end
+    local selectedPair=1
+    for pairIndex,sourceIndex in ipairs(E.pairedSourceAnimationIndices) do
+        if sourceIndex==E.skeletalAnimationIndex then selectedPair=pairIndex break end
+    end
+    local clipChanged,clipIndex=tImGui.Combo(L('paired_skeletal_animation_clip')..
+        '##mmtpStagePairedClip',selectedPair,E.pairedAnimationNames)
+    if clipChanged then
+        local sourceIndex=E.pairedSourceAnimationIndices[clipIndex]
+        setPairedAnimationFromSource(sourceIndex,true)
+        E.animationSampleStates={}
+        applyWorkspaceAnimationSamples()
+    end
+    local isSource=side=='source'
+    local sideData=isSource and E.source or E.destination
+    local animationIndex=isSource and E.skeletalAnimationIndex or E.destinationSkeletalAnimationIndex
+    local duration=sideData.skeletalAnimationDurations[animationIndex] or 0
+    local timeField=isSource and 'sourceHandoffTime' or 'destinationStartTime'
+    local timeLabel=isSource and L('source_handoff_time') or L('destination_start_time')
+    tImGui.SetNextItemWidth(280)
+    local timeChanged,time=tImGui.SliderFloat(timeLabel..'##mmtpStageTransitionTime',
+        E[timeField],0,math.max(duration,0.001),'%.3f sec')
+    if timeChanged then
+        E[timeField]=time
+        applyWorkspaceAnimationSamples(side)
+    end
+    tImGui.TextWrapped(L('paired_animation_time_note'))
+end
+
+local function drawMappingOptions(side)
+    if not E.source or not E.destination then
+        tImGui.TextWrapped(L('load_both_for_mapping'))
+        return
+    end
+    local isSource=side=='source'
+    local sideData=isSource and E.source or E.destination
+    local subsetField=isSource and 'sourceSubset' or 'destinationSubset'
+    local subsetLabel=isSource and L('source_subset') or L('destination_subset')
+    local subsetChanged,subset=tImGui.Combo(subsetLabel..'##mmtpStageSubset',
+        E[subsetField],sideData.subsets)
+    if subsetChanged then
+        E[subsetField]=subset
+        clearCorrespondence()
+        setView(E.workspace==2 and 2 or 1)
+    end
+    drawRegionControls(side)
+    local oldLimit=E.limitDistance
+    local limited=tImGui.Checkbox(L('limit_distance')..'##mmtpStageLimitDistance',oldLimit)
+    if limited~=oldLimit then
+        E.limitDistance=limited
+        clearCorrespondence()
+        setView(E.workspace==2 and 2 or 1)
+    end
+    if E.limitDistance then
+        local maxExtent=1
+        for _,meshSide in ipairs({E.source,E.destination}) do
+            local bounds=meshSide.topology.bounds
+            maxExtent=math.max(maxExtent,bounds.maxX-bounds.minX,
+                bounds.maxY-bounds.minY,bounds.maxZ-bounds.minZ)
+        end
+        tImGui.SetNextItemWidth(280)
+        local changed,value=tImGui.SliderFloat(L('max_distance')..'##mmtpStageMaxDistance',
+            E.maxDistance,0,maxExtent*2,'%.4f')
+        if changed then
+            E.maxDistance=value
+            clearCorrespondence()
+            setView(E.workspace==2 and 2 or 1)
+        end
+    end
+end
+
+local function drawMappingStats(stats,doneKey)
+    if not stats then return end
+    tImGui.Text(string.format(L(doneKey),stats.matched,stats.eligible,stats.unmatched))
+    tImGui.Text(string.format(L('mapping_distances_fmt'),stats.meanDistance,
+        stats.rmsDistance,stats.p95Distance,stats.maxDistance))
+end
+
+local function drawTextureAtlasControls(reverse)
+    local job=reverse and E.reverseTextureTransferJob or E.textureTransferJob
+    local info=reverse and E.reverseTextureTransferPreviewInfo or E.textureTransferPreviewInfo
+    local width=reverse and E.reverseTextureTransferWidth or E.textureTransferWidth
+    local height=reverse and E.reverseTextureTransferHeight or E.textureTransferHeight
+    if reverse then tImGui.Text(L('reverse_texture_transfer_section'))
+    else tImGui.Text(L('texture_transfer_section')) end
+    if job then
+        local cancelKey=reverse and 'cancel_reverse_texture_transfer' or 'cancel_texture_transfer'
+        if tImGui.Button(L(cancelKey)..(reverse and '##mmtpStageCancelReverseAtlas' or
+                '##mmtpStageCancelAtlas')) then
+            if reverse then clearReverseTextureTransfer() else clearTextureTransfer() end
+            E.status=L(reverse and 'reverse_texture_transfer_cancelled' or 'texture_transfer_cancelled')
+        end
+        local progressKey=reverse and 'reverse_texture_transfer_progress_fmt' or
+            'texture_transfer_progress_fmt'
+        tImGui.Text(string.format(L(progressKey),math.floor(job.nextRow/job.height*100),
+            job.stats.coveredPixels))
+    else
+        local canBake=reverse and E.reverseMapping~=nil or not reverse and E.mapping~=nil
+        local bakeKey=reverse and 'bake_reverse_texture_transfer' or 'bake_texture_transfer'
+        local buttonId=reverse and '##mmtpStageBakeReverseAtlas' or '##mmtpStageBakeAtlas'
+        tImGui.BeginDisabled(not canBake)
+        if tImGui.Button(L(bakeKey)..buttonId) then
+            if reverse then startReverseTextureTransfer() else startTextureTransfer() end
+        end
+        tImGui.EndDisabled()
+    end
+    if info then
+        tImGui.Text(string.format(L('texture_transfer_dimensions_fmt'),width,height))
+        if tImGui.TreeNode(L('texture_atlas_preview')..
+                (reverse and '##mmtpReverseAtlasPreview' or '##mmtpAtlasPreview')) then
+            local scale=math.min(280/width,280/height)
+            tImGui.Image(info,{x=width*scale,y=height*scale})
+            tImGui.TreePop()
+        end
+        local exportKey=reverse and 'export_reverse_texture_transfer' or 'export_texture_transfer'
+        if tImGui.Button(L(exportKey)..(reverse and '##mmtpStageExportReverseAtlas' or
+                '##mmtpStageExportAtlas')) then
+            if reverse then exportReverseTextureTransfer() else exportTextureTransfer() end
+        end
+    end
+end
+
+local function drawSourceWorkspace()
+    if tImGui.Button(L('load_source')..'##mmtpSource') then loadSide('source') end
+    tImGui.SameLine()
+    tImGui.TextWrapped(E.source and E.source.path or L('not_loaded'))
+    tImGui.Text(L('source_info')..': '..describeMesh(E.source and E.source.topology))
+    if not E.source then return end
+    tImGui.Separator()
+    tImGui.Text(L('paired_skeletal_animation_clip'))
+    drawPairedAnimationControls('source')
+    tImGui.Separator()
+    tImGui.Text(L('mapping_options_section'))
+    drawMappingOptions('source')
+    tImGui.Separator()
+    tImGui.Text(L('forward_carrier_section'))
+    if E.mappingJob then
+        if tImGui.Button(L('cancel_mapping')..'##mmtpStageCancelMapping') then
+            tCorrespondence.cancelMapping(E.mappingJob)
+            updateMapping()
+        end
+        local job=E.mappingJob
+        tImGui.Text(string.format(L('mapping_progress_fmt'),
+            math.floor((job.nextVertex-1)/math.max(1,job.totalVertices)*100),
+            job.stats.matched,job.stats.eligible))
+    else
+        tImGui.BeginDisabled(not E.destination)
+        if tImGui.Button(L('compute_mapping')..'##mmtpStageMap') then startMapping() end
+        tImGui.EndDisabled()
+    end
+    drawMappingStats(E.mappingStats,'mapping_done_fmt')
+    local targetChanged,targetName=tImGui.InputText(L('target_name')..'##mmtpStageTargetName',
+        E.targetName)
+    if targetChanged then
+        E.targetName=targetName
+        clearPreview()
+    end
+    tImGui.BeginDisabled(not E.mapping or E.mappingJob~=nil)
+    if tImGui.Button(L('create_preview')..'##mmtpStageBuildForward') then createPreview() end
+    tImGui.SameLine()
+    if tImGui.Button(L('export_msh')..'##mmtpStageExportForward') then exportCandidate() end
+    tImGui.EndDisabled()
+    if E.previewMesh then tImGui.TextWrapped(L('forward_carrier_ready')) end
+    tImGui.Separator()
+    drawTextureAtlasControls(false)
+    tImGui.TextWrapped(L('texture_transfer_note'))
+end
+
+local function drawDestinationWorkspace()
+    if tImGui.Button(L('load_destination')..'##mmtpDestination') then loadSide('destination') end
+    tImGui.SameLine()
+    tImGui.TextWrapped(E.destination and E.destination.path or L('not_loaded'))
+    tImGui.Text(L('destination_info')..': '..describeMesh(E.destination and E.destination.topology))
+    if not E.destination then return end
+    tImGui.Separator()
+    tImGui.Text(L('paired_skeletal_animation_clip'))
+    drawPairedAnimationControls('destination')
+    tImGui.Separator()
+    tImGui.Text(L('mapping_options_section'))
+    drawMappingOptions('destination')
+    tImGui.Separator()
+    tImGui.Text(L('reverse_carrier_section'))
+    if E.reverseMappingJob then
+        if tImGui.Button(L('cancel_reverse_mapping')..'##mmtpStageCancelReverse') then
+            tCorrespondence.cancelMapping(E.reverseMappingJob)
+            updateReverseMapping()
+        end
+        local job=E.reverseMappingJob
+        tImGui.Text(string.format(L('reverse_mapping_progress_fmt'),
+            math.floor((job.nextVertex-1)/math.max(1,job.totalVertices)*100),
+            job.stats.matched,job.stats.eligible))
+    else
+        tImGui.BeginDisabled(not E.source)
+        if tImGui.Button(L('compute_reverse_mapping')..'##mmtpStageReverseMap') then
+            startReverseMapping()
+        end
+        tImGui.EndDisabled()
+    end
+    drawMappingStats(E.reverseMappingStats,'reverse_mapping_done_fmt')
+    local targetChanged,targetName=tImGui.InputText(
+        L('reverse_target_name')..'##mmtpStageReverseTargetName',E.reverseTargetName)
+    if targetChanged then
+        E.reverseTargetName=targetName
+        clearReversePreview()
+    end
+    tImGui.BeginDisabled(not E.reverseMapping or E.reverseMappingJob~=nil)
+    if tImGui.Button(L('preview_reverse_carrier')..'##mmtpStageBuildReverse') then
+        createReversePreview()
+    end
+    tImGui.SameLine()
+    if tImGui.Button(L('export_reverse_carrier')..'##mmtpStageExportReverse') then
+        exportReverseCarrier()
+    end
+    tImGui.EndDisabled()
+    if E.reversePreviewMesh then tImGui.TextWrapped(L('reverse_carrier_ready')) end
+    tImGui.Separator()
+    drawTextureAtlasControls(true)
+    tImGui.TextWrapped(L('reverse_texture_transfer_note'))
+end
+
+local function drawMorphWorkspace()
+    if not morphPreviewReady() then
+        tImGui.TextWrapped(L('morph_requirements'))
+        return
+    end
+    tImGui.TextWrapped(L('morph_workspace_ready'))
+    if #E.pairedAnimationNames>0 then
+        local clip=E.pairedAnimationNames[1]
+        for pairIndex,sourceIndex in ipairs(E.pairedSourceAnimationIndices) do
+            if sourceIndex==E.skeletalAnimationIndex then
+                clip=E.pairedAnimationNames[pairIndex]
+                break
+            end
+        end
+        tImGui.Text(string.format(L('morph_clip_summary_fmt'),clip,
+            E.sourceHandoffTime,E.destinationStartTime))
+    else
+        tImGui.TextWrapped(L('matching_skeletal_animation_none'))
+    end
+    tImGui.TextWrapped(L('morph_workspace_note'))
+    local textureStatus=E.textureTransferPreviewPath and E.reverseTextureTransferPreviewPath and
+        L('both_texture_atlases_ready') or L('texture_atlases_optional_missing')
+    tImGui.TextWrapped(textureStatus)
+end
+
+local function drawWorkspaceSelector()
+    local selected=E.workspace
+    selected=tImGui.RadioButton(L('workspace_source')..'##mmtpWorkspaceSource',selected,1)
+    tImGui.SameLine()
+    selected=tImGui.RadioButton(L('workspace_destination')..'##mmtpWorkspaceDestination',selected,2)
+    tImGui.SameLine()
+    tImGui.BeginDisabled(not morphPreviewReady())
+    selected=tImGui.RadioButton(L('workspace_morph')..'##mmtpWorkspaceMorph',selected,3)
+    tImGui.EndDisabled()
+    if selected~=E.workspace then setWorkspace(selected) end
+end
+
+local function drawTimelineWindow()
+    if E.workspace~=3 or not morphPreviewReady() then return end
+    local screenWidth,screenHeight=mbm.getRealSizeScreen()
+    local availableWidth=math.max(180,screenWidth-E.panelRight)
+    local menuHeight=tImGui.GetMainMenuBarHeight()
+    local maximumHeight=math.max(140,screenHeight-menuHeight-24)
+    local first=E.uiFlags.once
+    tImGui.SetNextWindowPos({x=E.panelRight,y=math.max(menuHeight,
+        screenHeight-E.timelineHeight-24)},E.uiFlags.always)
+    tImGui.SetNextWindowSize({x=availableWidth,y=E.timelineHeight},first)
+    tImGui.SetNextWindowSizeConstraints({x=math.min(300,availableWidth),y=140},
+        {x=availableWidth,y=maximumHeight})
+    local opened=tImGui.Begin(L('timeline')..'##mmtpTimeline',false,
+        E.uiFlags.noCollapse)
+    local size=tImGui.GetWindowSize()
+    E.timelineHeight=size.y or E.timelineHeight
+    if opened then
+        local width=math.min(360,math.max(140,availableWidth-32))
+        tImGui.PushItemWidth(width)
+        local playbackLabel=E.timelinePlaying and L('pause_morph') or L('play_morph')
+        if tImGui.Button(playbackLabel..'##mmtpTimelinePlayback') then
+            if E.timelinePlaying then
+                E.timelinePlaying=false
+            else
+                if E.transitionProgress>=1 then
+                    E.timelineElapsed=0
+                    setTransitionProgress(0)
+                end
+                E.timelinePlaying=true
+            end
+        end
+        tImGui.SameLine()
+        if tImGui.Button(L('restart_morph')..'##mmtpTimelineRestart') then
+            E.timelinePlaying=false
+            E.timelineElapsed=0
+            setTransitionProgress(0)
+        end
+        local timeChanged,time=tImGui.SliderFloat(L('timeline_playhead')..
+            '##mmtpTimelinePlayhead',E.timelineElapsed,0,E.timelineDuration,'%.3f sec')
+        if timeChanged then
+            E.timelinePlaying=false
+            E.timelineElapsed=time
+            setTransitionProgress(time/E.timelineDuration)
+        end
+        local durationChanged,duration=tImGui.SliderFloat(L('timeline_duration')..
+            '##mmtpTimelineDuration',E.timelineDuration,0.5,10,'%.2f sec')
+        if durationChanged then
+            E.timelineDuration=duration
+            E.timelineElapsed=E.transitionProgress*duration
+        end
+        tImGui.Text(L('timeline_source_label'))
+        tImGui.SameLine()
+        tImGui.Text(L('timeline_midpoint_label'))
+        tImGui.SameLine()
+        tImGui.Text(L('timeline_destination_label'))
+        tImGui.PopItemWidth()
+    end
+    tImGui.End()
 end
 
 local function drawPreviewAnimationControls()
@@ -2016,292 +2449,42 @@ local function drawViewportControls()
     end
 end
 
+local function drawMenuBar()
+    if not tImGui.BeginMainMenuBar() then return end
+    tLang.renderLanguageSubmenu()
+    tImGui.EndMainMenuBar()
+end
+
 local function drawPanel()
-    tUtil.setInitialWindowPositionLeft('MeshMorphTransition', 0, 25, 410)
-    local opened = tImGui.Begin(L('title') .. '##mmtpMain')
+    local screenWidth,screenHeight=mbm.getRealSizeScreen()
+    local menuHeight=tImGui.GetMainMenuBarHeight()
+    local maxWidth=math.max(360,screenWidth-300)
+    local maxHeight=math.max(220,screenHeight-menuHeight-20)
+    tUtil.setInitialWindowPositionLeft('MeshMorphTransition',0,0,410,maxWidth,maxHeight)
+    tImGui.SetNextWindowSizeConstraints({x=math.min(360,maxWidth),y=math.min(300,maxHeight)},
+        {x=maxWidth,y=maxHeight})
+    local opened=tImGui.Begin(L('title')..'##mmtpMain')
+    local position=tImGui.GetWindowPos()
+    local size=tImGui.GetWindowSize()
+    E.panelRight=(position.x or 0)+(size.x or 410)
     if opened then
-        if tImGui.Button(L('load_source') .. '##mmtpSource') then loadSide('source') end
-        tImGui.SameLine()
-        tImGui.TextWrapped(E.source and E.source.path or L('not_loaded'))
-        tImGui.Text(L('source_info') .. ': ' .. describeMesh(E.source and E.source.topology))
-
-        if tImGui.Button(L('load_destination') .. '##mmtpDestination') then loadSide('destination') end
-        tImGui.SameLine()
-        tImGui.TextWrapped(E.destination and E.destination.path or L('not_loaded'))
-        tImGui.Text(L('destination_info') .. ': ' .. describeMesh(E.destination and E.destination.topology))
-
+        tImGui.PushItemWidth(280)
+        drawWorkspaceSelector()
         tImGui.Separator()
-        tImGui.TextWrapped(L('alignment_note'))
-        drawViewportControls()
-        if E.source and E.destination then
-            local sourceChanged, sourceSubset = tImGui.Combo(L('source_subset') .. '##mmtpSourceSubset',
-                E.sourceSubset, E.source.subsets)
-            if sourceChanged then
-                E.sourceSubset = sourceSubset
-                clearCorrespondence()
-            end
-            local destinationChanged, destinationSubset = tImGui.Combo(
-                L('destination_subset') .. '##mmtpDestinationSubset', E.destinationSubset,
-                E.destination.subsets)
-            if destinationChanged then
-                E.destinationSubset = destinationSubset
-                clearCorrespondence()
-            end
-            drawRegionControls()
-            local previousLimitDistance=E.limitDistance
-            local limited=tImGui.Checkbox(L('limit_distance')..'##mmtpLimitDistance',
-                previousLimitDistance)
-            if limited~=previousLimitDistance then
-                E.limitDistance = limited
-                clearCorrespondence()
-            end
-            if E.limitDistance then
-                local maxExtent = 1
-                for _, side in ipairs({E.source, E.destination}) do
-                    local b = side.topology.bounds
-                    maxExtent = math.max(maxExtent, b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ)
-                end
-                local changed, value = tImGui.SliderFloat(L('max_distance') .. '##mmtpMaxDistance',
-                    E.maxDistance, 0, maxExtent * 2, '%.4f')
-                if changed then
-                    E.maxDistance = value
-                    clearCorrespondence()
-                end
-            end
-            if E.mappingJob then
-                if tImGui.Button(L('cancel_mapping') .. '##mmtpCancel') then
-                    tCorrespondence.cancelMapping(E.mappingJob)
-                    updateMapping()
-                end
-            else
-                local canMap = E.surfaceIndex ~= nil
-                tImGui.BeginDisabled(canMap)
-                if tImGui.Button(L('compute_mapping') .. '##mmtpMap') then startMapping() end
-                tImGui.EndDisabled()
-            end
-        end
-
-        if E.mapping then
-            if E.mappingStats then
-                local stats = E.mappingStats
-                tImGui.Text(string.format(L('mapping_done_fmt'), stats.matched,
-                    stats.eligible, stats.unmatched))
-                tImGui.Text(string.format(L('mapping_distances_fmt'), stats.meanDistance,
-                    stats.rmsDistance, stats.p95Distance, stats.maxDistance))
-            end
-            local changed, name = tImGui.InputText(L('target_name') .. '##mmtpTargetName', E.targetName)
-            if changed then
-                E.targetName = name
-                clearPreview()
-            end
-            if tImGui.Button(L('create_preview') .. '##mmtpPreview') then createPreview() end
-            tImGui.SameLine()
-            if tImGui.Button(L('export_msh') .. '##mmtpExport') then exportCandidate() end
-            local weightChanged, weight = tImGui.SliderFloat(L('morph_weight') .. '##mmtpWeight',
-                E.morphWeight, 0, 1, '%.3f')
-            if weightChanged then
-                E.morphWeight = weight
-                if E.previewMesh then
-                    local ok, result = dpCall(function()
-                        return E.previewMesh:setMorphWeight(E.previewTargetName, E.morphWeight)
-                    end)
-                    if not ok or result ~= true then E.status = L('preview_weight_failed') end
-                end
-            end
-            tImGui.Separator()
-            if tImGui.Button(L('preview_carrier_approx')..'##mmtpPreviewCarrierApprox') then
-                createCarrierApproxPreview()
-            end
-            if tImGui.Button(L('export_carrier_approx')..'##mmtpExportCarrierApprox') then
-                exportCarrierApproximation()
-            end
-            tImGui.TextWrapped(L('carrier_approx_note'))
-            tImGui.Separator()
-            tImGui.Text(L('texture_transfer_section'))
-            if E.textureTransferJob then
-                if tImGui.Button(L('cancel_texture_transfer')..'##mmtpCancelTextureTransfer') then
-                    clearTextureTransfer()
-                    E.status=L('texture_transfer_cancelled')
-                end
-                local job=E.textureTransferJob
-                tImGui.Text(string.format(L('texture_transfer_progress_fmt'),
-                    math.floor(job.nextRow/job.height*100),job.stats.coveredPixels))
-            else
-                tImGui.BeginDisabled(not E.mapping)
-                if tImGui.Button(L('bake_texture_transfer')..'##mmtpBakeTextureTransfer') then
-                    startTextureTransfer()
-                end
-                tImGui.EndDisabled()
-            end
-            if E.textureTransferPreviewInfo then
-                tImGui.Text(string.format(L('texture_transfer_dimensions_fmt'),
-                    E.textureTransferWidth,E.textureTransferHeight))
-                local imageScale=math.min(350/E.textureTransferWidth,350/E.textureTransferHeight)
-                local imageWidth=E.textureTransferWidth*imageScale
-                local imageHeight=E.textureTransferHeight*imageScale
-                tImGui.Image(E.textureTransferPreviewInfo,{x=imageWidth,y=imageHeight})
-                if tImGui.Button(L('export_texture_transfer')..'##mmtpExportTextureTransfer') then
-                    exportTextureTransfer()
-                end
-            end
-            tImGui.TextWrapped(L('texture_transfer_note'))
-        end
-
-        if E.source and E.destination then
-            tImGui.Separator()
-            tImGui.Text(L('reverse_carrier_section'))
-            if E.reverseMappingJob then
-                if tImGui.Button(L('cancel_reverse_mapping')..'##mmtpCancelReverseMapping') then
-                    tCorrespondence.cancelMapping(E.reverseMappingJob)
-                    updateReverseMapping()
-                end
-                local job=E.reverseMappingJob
-                tImGui.Text(string.format(L('reverse_mapping_progress_fmt'),
-                    math.floor((job.nextVertex-1)/math.max(1,job.totalVertices)*100),
-                    job.stats.matched,job.stats.eligible))
-            else
-                if tImGui.Button(L('compute_reverse_mapping')..'##mmtpReverseMap') then
-                    startReverseMapping()
-                end
-            end
-            if E.reverseMappingStats and not E.reverseMappingJob then
-                local stats=E.reverseMappingStats
-                tImGui.Text(string.format(L('reverse_mapping_done_fmt'),
-                    stats.matched,stats.eligible,stats.unmatched))
-                tImGui.Text(string.format(L('mapping_distances_fmt'),stats.meanDistance,
-                    stats.rmsDistance,stats.p95Distance,stats.maxDistance))
-            end
-            local nameChanged,name=tImGui.InputText(
-                L('reverse_target_name')..'##mmtpReverseTargetName',E.reverseTargetName)
-            if nameChanged then
-                E.reverseTargetName=name
-                clearReversePreview()
-            end
-            tImGui.BeginDisabled(not E.reverseMapping or E.reverseMappingJob~=nil)
-            if tImGui.Button(L('preview_reverse_carrier')..'##mmtpPreviewReverse') then
-                createReversePreview()
-            end
-            tImGui.SameLine()
-            if tImGui.Button(L('export_reverse_carrier')..'##mmtpExportReverse') then
-                exportReverseCarrier()
-            end
-            tImGui.EndDisabled()
-            local reverseWeightChanged,reverseWeight=tImGui.SliderFloat(
-                L('reverse_morph_weight')..'##mmtpReverseMorphWeight',E.reverseMorphWeight,0,1,'%.3f')
-            if reverseWeightChanged then
-                E.reverseMorphWeight=reverseWeight
-                if E.reversePreviewMesh and E.reversePreviewTargetName then
-                    local ok,result=dpCall(function()
-                        return E.reversePreviewMesh:setMorphWeight(
-                            E.reversePreviewTargetName,E.reverseMorphWeight)
-                    end)
-                    if not ok or result~=true then E.status=L('preview_weight_failed') end
-                end
-            end
-            tImGui.TextWrapped(L('reverse_carrier_note'))
-            tImGui.Separator()
-            tImGui.Text(L('reverse_texture_transfer_section'))
-            if E.reverseTextureTransferJob then
-                if tImGui.Button(L('cancel_reverse_texture_transfer')..
-                        '##mmtpCancelReverseTextureTransfer') then
-                    clearReverseTextureTransfer()
-                    E.status=L('reverse_texture_transfer_cancelled')
-                end
-                local job=E.reverseTextureTransferJob
-                tImGui.Text(string.format(L('reverse_texture_transfer_progress_fmt'),
-                    math.floor(job.nextRow/job.height*100),job.stats.coveredPixels))
-            else
-                tImGui.BeginDisabled(not E.reverseMapping)
-                if tImGui.Button(L('bake_reverse_texture_transfer')..
-                        '##mmtpBakeReverseTextureTransfer') then
-                    startReverseTextureTransfer()
-                end
-                tImGui.EndDisabled()
-            end
-            if E.reverseTextureTransferPreviewInfo then
-                tImGui.Text(string.format(L('texture_transfer_dimensions_fmt'),
-                    E.reverseTextureTransferWidth,E.reverseTextureTransferHeight))
-                local imageScale=math.min(350/E.reverseTextureTransferWidth,
-                    350/E.reverseTextureTransferHeight)
-                tImGui.Image(E.reverseTextureTransferPreviewInfo,{
-                    x=E.reverseTextureTransferWidth*imageScale,
-                    y=E.reverseTextureTransferHeight*imageScale})
-                if tImGui.Button(L('export_reverse_texture_transfer')..
-                        '##mmtpExportReverseTextureTransfer') then
-                    exportReverseTextureTransfer()
-                end
-            end
-            tImGui.TextWrapped(L('reverse_texture_transfer_note'))
-        end
-
-        if E.source and E.destination then
-            tImGui.Separator()
-            tImGui.Text(L('exact_endpoint_section'))
-            if E.weightTransferJob then
-                if tImGui.Button(L('cancel_weight_transfer')..'##mmtpCancelWeightTransfer') then
-                    tCorrespondence.cancelMapping(E.weightTransferJob)
-                    updateWeightTransfer()
-                end
-            else
-                if tImGui.Button(L('compute_weight_transfer')..'##mmtpComputeWeightTransfer') then
-                    startWeightTransfer()
-                end
-            end
-            if E.weightTransferStats and not E.weightTransferJob then
-                local stats=E.weightTransferStats
-                if stats.unmatched==0 then
-                    tImGui.Text(string.format(L('weight_transfer_summary_fmt'),stats.mapped,
-                        stats.total,stats.meanDistance or 0,stats.p95Distance or 0))
-                else
-                    tImGui.Text(string.format(L('weight_transfer_incomplete_fmt'),stats.mapped,
-                        stats.total,stats.unmatched))
-                end
-            end
-            tImGui.BeginDisabled(not E.weightTransferEdits or E.weightTransferJob~=nil)
-            if tImGui.Button(L('preview_exact_endpoint')..'##mmtpPreviewExactEndpoint') then
-                createExactEndpointPreview()
-            end
-            if tImGui.Button(L('export_exact_endpoint')..'##mmtpExportExactEndpoint') then
-                exportExactEndpoint()
-            end
-            tImGui.EndDisabled()
-            tImGui.TextWrapped(L('exact_endpoint_note'))
-            if E.previewMesh and E.exactEndpointMesh then
-                local canHandoff=E.view==3 and E.previewAnimationPlaying and E.morphWeight>=1.0
-                tImGui.BeginDisabled(not canHandoff)
-                if tImGui.Button(L('handoff_to_exact_endpoint')..'##mmtpHandoffEndpoint') then
-                    handoffToExactEndpoint()
-                end
-                tImGui.EndDisabled()
-                if not canHandoff then tImGui.TextWrapped(L('handoff_requirements')) end
-            end
-        end
-        drawPreviewAnimationControls()
-
-        if E.previewMesh or E.reversePreviewMesh then
-            tImGui.Separator()
-            tImGui.Text(L('midpoint_pose_section'))
-            tImGui.BeginDisabled(not E.previewMesh or not E.reversePreviewMesh or
-                #E.pairedAnimationNames==0)
-            if E.midpointPosesFrozen then
-                if tImGui.Button(L('resume_midpoint_clips')..'##mmtpResumeMidpointClips') then
-                    resumeMidpointPoseSamples()
-                end
-            elseif tImGui.Button(L('apply_midpoint_poses')..'##mmtpApplyMidpointPoses') then
-                applyMidpointPoseSamples()
-            end
-            tImGui.EndDisabled()
-            tImGui.TextWrapped(L('midpoint_pose_note'))
-        end
-
+        if E.workspace==1 then drawSourceWorkspace()
+        elseif E.workspace==2 then drawDestinationWorkspace()
+        else drawMorphWorkspace() end
         tImGui.Separator()
         tImGui.TextWrapped(E.status)
-        tImGui.TextWrapped(L('method_note'))
+        tImGui.PopItemWidth()
     end
     tImGui.End()
 end
 
 function onInitScene()
+    E.uiFlags.once=tImGui.Flags('ImGuiCond_Once')
+    E.uiFlags.always=tImGui.Flags('ImGuiCond_Always')
+    E.uiFlags.noCollapse=tImGui.Flags('ImGuiWindowFlags_NoCollapse')
     mbm.setColor(0.12, 0.12, 0.14)
     local camera = mbm.getCamera('3d')
     camera:setFar(9999999)
@@ -2315,7 +2498,16 @@ function onLoop(delta)
     updateWeightTransfer()
     updateTextureTransfer()
     updateReverseTextureTransfer()
+    if E.workspace==3 and E.timelinePlaying then
+        E.timelineElapsed=math.min(E.timelineDuration,
+            E.timelineElapsed+math.max(0,tonumber(delta) or 0))
+        E.transitionProgress=E.timelineElapsed/E.timelineDuration
+        setView(7)
+        if E.timelineElapsed>=E.timelineDuration then E.timelinePlaying=false end
+    end
+    drawMenuBar()
     drawPanel()
+    drawTimelineWindow()
 end
 
 function onTouchDown(key, x, y)
