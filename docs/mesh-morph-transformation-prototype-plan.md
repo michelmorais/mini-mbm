@@ -51,6 +51,20 @@ The current runtime switches profiles immediately and rejects a non-default prof
 morph data is active. Profile blending alongside morphing is a possible later extension, not an
 MVP capability. See [Realtime skeletal animation](realtime-skeletal-animation.md).
 
+Morphing adds work to the skeletal-only path. The GPU morph path supplies morph weights and
+indexed morph data to a specialized render shader alongside the skeletal palette. When the CPU
+reference path is selected, changing morph weights evaluates per-vertex deltas and updates the
+deformed buffer; CPU skeletal skinning adds its own per-vertex work. Actual cost depends on backend,
+execution path, vertex count, and the number of active targets, so “slightly slower” is a hypothesis
+to measure on representative devices.
+
+The current render path remains facial/morph-active while a manual weight override or clip is
+selected, including a manual override whose value is zero. Merely setting a target to weight `1`
+does not convert the asset into ordinary skeletal geometry. A transition-only design must hand off
+to a destination skeletal MSH and retire the temporary morph instance, or otherwise bake a new
+neutral destination asset. See `MESH::setSkeletalWeightProfile()` and
+`hasActiveFacialPose()` in `src/render/mesh.cpp` for the current profile and dispatch rules.
+
 ## 4. Proposed MVP direction
 
 ### 4.1 Output mesh and correspondence
@@ -94,6 +108,24 @@ the same transformation progress. That would require runtime support to blend pr
 morphing; section 48 by itself cannot do it. Each stored profile currently has up to four
 influences, so a blended profile must define how to combine, reduce, and normalize the influences.
 
+### 4.4 Transition-only morph and destination handoff
+
+Treat the morph carrier as a temporary transition asset. It may use the source topology and the
+baked target produced by the offline editor. During the transition, render and deform this carrier
+with the canonical skeleton. At completion, switch to the destination MSH, which uses ordinary
+skeletal rendering, and retire the temporary morph instance when it is no longer needed.
+
+The handoff must preserve the visible skeleton pose and animation time. The prototype must verify
+that source, carrier, and destination use compatible canonical bind data, and decide how the
+current animation state is continued on the destination mesh. The destination asset may have its
+own topology and vertex weights as long as they are authored for the same canonical skeleton.
+
+Using a new MSH section does not by itself reduce the cost of morph evaluation. Sections 45/46
+already store the baked transition target and its weight clip; a new section is only justified if
+the prototype needs a different runtime representation, such as sampled transition geometry or
+runtime correspondence data. Whichever representation is chosen, the transition object should stop
+rendering after the handoff so ordinary destination rendering no longer pays morph-specific work.
+
 ## 5. Prototype stages
 
 1. **Asset feasibility:** choose one representative source/destination MSH pair and one canonical
@@ -105,7 +137,11 @@ influences, so a blended profile must define how to combine, reduce, and normali
    and full weights, and support targeted corrections without rebuilding unrelated regions.
 4. **Runtime round trip:** export a derived MSH, reload it, apply the morph while playing a skeletal
    clip, and confirm that the carrier geometry and skeleton work together.
-5. **Evaluate extensions:** decide whether the prototype needs multiple staged morph targets,
+5. **Handoff and performance:** compare skeletal-only rendering with morph-plus-skeletal rendering
+   on representative target devices. Record CPU/GPU paths, vertex count, active target count, and
+   frame cost during transition. Complete the handoff to the destination MSH and confirm that the
+   temporary morph path is no longer rendered.
+6. **Evaluate extensions:** decide whether the prototype needs multiple staged morph targets,
    material/texture transitions, blended section-48 profiles, or topology-changing secondary parts.
 
 Expensive mapping and baking should run only after inputs or authoring controls change. Viewport
@@ -125,6 +161,9 @@ rebuild full meshes, or rewrite MSH data.
 - Poor or ambiguous correspondence is visible and correctable in the editor; it is not silently
   accepted as a valid map.
 - The derived MSH can be saved, loaded, and previewed through the runtime morph and skeletal paths.
+- The final destination MSH renders through the ordinary skeletal path after the transition handoff.
+- The transition and steady-state skeletal paths are measured separately on representative devices;
+  the acceptable transition cost and duration remain a product decision.
 - Expensive editor work is event-driven or explicitly requested, not repeated continuously while idle.
 
 ## 7. Risks and out-of-scope behavior
@@ -144,6 +183,8 @@ rebuild full meshes, or rewrite MSH data.
 
 ## 8. Open decisions
 
+- Does the measured morph cost justify switching to a skeletal-only destination MSH immediately
+  after the transition?
 - Should the carrier be fixed to the source for the MVP, or should the author choose between source,
   destination, or a separately prepared carrier?
 - Are separate meshes/effects acceptable for tears, accessories, and other topology-changing parts?
