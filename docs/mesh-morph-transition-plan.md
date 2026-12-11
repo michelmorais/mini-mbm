@@ -1,10 +1,11 @@
 # Mesh Morph Transition Plan
 
-Status: **Paired regions, animated carrier preview, exact-geometry endpoint bake, initial weight transfer, and offline texture-atlas preview/export added; visual validation, runtime texture blend, and handoff pending**
+Status: **Paired regions, animated carrier preview, exact-geometry endpoint bake, initial weight transfer, runtime texture blend, and editor handoff rehearsal added; visual/backend validation and performance pending**
 
 This document records the requirements, technical direction, and current implementation state for
-authoring a continuous transformation between two MSH meshes with different topology. The first
-editor workflow is implemented; runtime handoff and final visual quality remain open.
+authoring a continuous transformation between two MSH meshes with different topology. The editor
+workflow and a one-shot handoff rehearsal are implemented; final visual quality and backend
+validation remain open.
 
 ## 1. Goal
 
@@ -175,8 +176,11 @@ endpoint has different geometry and transferred weights, but the same canonical 
 current Lua API also supports
 `enableSkeletalPoseSharing()`: a skeletal-only endpoint can follow the transition mesh's evaluated
 pose palette while both are loaded, subject to strict skeleton and execution-path compatibility.
-This is a candidate handoff that avoids advancing a second animation player; it needs a runtime
-round-trip check, especially when the transition mesh uses the CPU morph fallback.
+The editor now offers a handoff rehearsal for a single active source clip: it checks that pose sharing
+is active, starts the same clip on the endpoint at the source clip time, switches to the endpoint,
+and retires the temporary morph preview. The endpoint then advances its own animation player. This
+does not transfer layered or cross-faded animation state, and visual round-trip validation remains
+pending, especially for the CPU morph fallback.
 
 The supplied `Rat-to-be-saved.msh` -> `Rat-cyclops.msh` pair does not satisfy direct skeleton
 compatibility: the source has 34 bones and the destination has 28. Their 28 common bone names and
@@ -283,8 +287,12 @@ independent diffuse textures per input and atlas padding/dilation are not suppor
    carrier can be inspected as an offline target atlas and exported as PNG; runtime texture blending
    is implemented for the morph preview but still needs visual and backend verification. Optional
    MSH metadata remains pending. The first rasterizer requires one shared diffuse texture per input,
-   uses fully mapped carrier triangles, and needs inspection at region
-   boundaries. Confirm pose sharing with the exact endpoint when both meshes are loaded.
+   uses fully mapped carrier triangles, and needs inspection at region boundaries. The editor now
+   offers a one-shot handoff rehearsal at morph weight `1` with one active source clip. It verifies
+   live pose-sharing compatibility, starts the matching endpoint clip at the current source time,
+   switches to the exact endpoint, and destroys the temporary carrier. Visually validate pose
+   continuity, especially when the carrier uses the CPU morph fallback. Layered and cross-faded
+   skeletal states are not transferred by this first handoff slice.
 5. **Handoff and performance:** compare skeletal-only rendering with morph-plus-skeletal rendering
    on representative devices for the platforms/backends intended for the first game. No single
    restrictive device has been identified, so report results per device and path rather than
@@ -292,8 +300,9 @@ independent diffuse textures per input and atlas padding/dilation are not suppor
    camera in Release mode. Record CPU/GPU paths, carrier vertex count, affected vertex count, active
    target count, peak memory, and frame cost during transition. Increase the number of morph-active
    mesh instances in the same frame in steps to find the supported workload for each device/path.
-   Draw calls may execute sequentially; record the total frame cost. Complete the handoff to the
-   skeletal-only endpoint MSH and confirm that the temporary morph path is no longer rendered.
+   Draw calls may execute sequentially; record the total frame cost. Confirm the skeletal-only
+   endpoint uses the ordinary render path and the destroyed carrier no longer renders. Performance
+   measurements remain pending until representative devices are available.
 6. **Evaluate extensions:** decide whether the implementation needs multiple staged morph targets,
    blended section-48 profiles, or topology-changing secondary parts. The Cyclops texture transition
    is part of this delivery, not an optional extension.
@@ -306,7 +315,9 @@ destination subsets/material data, the canonical source rig/clips, and barycentr
 weights. That transfer has no manual correction UI and needs visual and animated validation. The
 editor can bake and preview/export a destination-color atlas projected onto the carrier UVs, then
 attach it to the transient runtime morph preview so its diffuse sample follows the target weight. The
-runtime association is not stored in MSH. The editor does not blend section-48 profiles. The viewport
+runtime association is not stored in MSH. The editor can rehearse handoff for one active source clip
+by checking pose sharing, matching the endpoint clip time, switching views, and retiring the morph
+preview. The editor does not blend section-48 profiles. The viewport
 can inspect source, destination, morph preview, source-topology approximation, and exact endpoint
 separately. Paired-region mapping, weight transfer, endpoint round-trip, runtime texture blend on each
 backend, and visual continuity still need validation.

@@ -118,6 +118,12 @@ local function stopHiddenSkeletalPreview(object,playingField)
     if not ok or stopped~=true then E.status=L('preview_animation_failed') end
 end
 
+local function detachExactEndpointPoseSharing()
+    if E.exactEndpointMesh then
+        dpCall(function() return E.exactEndpointMesh:disableSkeletalPoseSharing() end)
+    end
+end
+
 local function setView(index)
     if E.view~=index then
         if E.view==3 and index~=3 then
@@ -139,6 +145,7 @@ local function setView(index)
 end
 
 local function clearPreview()
+    detachExactEndpointPoseSharing()
     releaseRuntimeMesh(E.previewMesh)
     E.previewMesh = nil
     if E.previewTempPath then
@@ -162,6 +169,7 @@ local function clearCarrierApproxPreview()
 end
 
 local function clearExactEndpointPreview()
+    detachExactEndpointPoseSharing()
     releaseRuntimeMesh(E.exactEndpointMesh)
     E.exactEndpointMesh=nil
     if E.exactEndpointTempPath then
@@ -916,6 +924,56 @@ local function createExactEndpointPreview()
     E.status=L('exact_endpoint_preview_ready')
 end
 
+local function handoffToExactEndpoint()
+    local transition=E.previewMesh
+    local endpoint=E.exactEndpointMesh
+    local clip=E.source and E.source.skeletalAnimations[E.skeletalAnimationIndex]
+    if not transition or not endpoint or E.view~=3 or not E.previewAnimationPlaying or
+            E.morphWeight<1.0 or not clip then
+        E.status=L('handoff_requirements')
+        return
+    end
+
+    local timeOk,clipTime=dpCall(function() return transition:getSkeletalAnimationTime() end)
+    if not timeOk or type(clipTime)~='number' then
+        E.status=L('handoff_time_failed')
+        return
+    end
+
+    local enableOk,enabled=dpCall(function()
+        return endpoint:enableSkeletalPoseSharing(transition)
+    end)
+    if not enableOk or enabled~=true then
+        E.status=L('handoff_pose_share_failed')
+        return
+    end
+    local sharingOk,sharing=dpCall(function() return endpoint:getSkeletalPoseSharing() end)
+    local sharingActive=sharingOk and type(sharing)=='table' and
+        sharing.enabled==true and sharing.active==true
+    local disableOk,disabled=dpCall(function() return endpoint:disableSkeletalPoseSharing() end)
+    if not sharingActive or not disableOk or disabled~=true then
+        E.status=L('handoff_pose_share_failed')
+        return
+    end
+
+    local playOk,started=dpCall(function() return endpoint:playSkeletalAnimation(clip) end)
+    if not playOk or started~=true then
+        E.status=L('handoff_clip_failed')
+        return
+    end
+    local seekOk,seeked=dpCall(function() return endpoint:seekSkeletalAnimation(clipTime) end)
+    if not seekOk or seeked~=true then
+        dpCall(function() return endpoint:stopSkeletalAnimation() end)
+        E.status=L('handoff_seek_failed')
+        return
+    end
+
+    E.exactEndpointAnimationPlaying=true
+    setView(5)
+    clearPreview()
+    E.status=string.format(L('handoff_done_fmt'),clip,clipTime)
+end
+
 local function exportExactEndpoint()
     local outputPath=mbm.saveFile('mesh_morph_transition_exact_destination','msh')
     if not outputPath or outputPath=='' then return end
@@ -1390,6 +1448,15 @@ local function drawPanel()
             end
             tImGui.EndDisabled()
             tImGui.TextWrapped(L('exact_endpoint_note'))
+            if E.previewMesh and E.exactEndpointMesh then
+                local canHandoff=E.view==3 and E.previewAnimationPlaying and E.morphWeight>=1.0
+                tImGui.BeginDisabled(not canHandoff)
+                if tImGui.Button(L('handoff_to_exact_endpoint')..'##mmtpHandoffEndpoint') then
+                    handoffToExactEndpoint()
+                end
+                tImGui.EndDisabled()
+                if not canHandoff then tImGui.TextWrapped(L('handoff_requirements')) end
+            end
         end
         drawPreviewAnimationControls()
 
