@@ -682,7 +682,8 @@ local function startTextureTransfer()
         return
     end
     local createOk,job,jobError=dpCall(tTextureTransfer.newJob,E.source.topology,
-        E.destination.topology,E.mapping,E.useRegions and E.sourceRegionWeights or nil,
+        E.destination.topology,E.surfaceIndex,E.mapping,
+        E.useRegions and E.sourceRegionWeights or nil,
         E.sourceSubset,sourceImage,destinationImage)
     if not createOk then
         E.status=L('texture_transfer_start_failed')
@@ -701,7 +702,8 @@ end
 local function updateTextureTransfer()
     local job=E.textureTransferJob
     if not job then return end
-    local callOk,done,progress,stats,errorCode=dpCall(tTextureTransfer.step,job,4)
+    local rowBudget=math.max(1,math.floor(4096/job.width))
+    local callOk,done,progress,stats,errorCode=dpCall(tTextureTransfer.step,job,rowBudget)
     if not callOk then
         E.textureTransferJob=nil
         E.status=L('texture_transfer_failed')

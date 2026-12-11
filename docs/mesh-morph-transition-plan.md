@@ -204,13 +204,14 @@ show that the existing single-target GPU/CPU paths miss the chosen budget.
 ### 4.5 Destination texture transition
 
 The Cyclops diffuse texture must fade in over the source texture during the transformation. Keep the
-carrier's original UVs and project destination texture samples into the carrier's UV atlas using the
-same triangle and barycentric correspondence as the geometry. Bake a final target atlas that keeps
-the source appearance outside transformed regions and contains the transferred Cyclops appearance
-inside them. The runtime morph path can attach this transferred atlas to one mesh instance and
-blends the source and target atlas samples using the active target weight. The editor preview uses
-this path while the morph weight changes. This atlas is used only by the temporary carrier during
-transition; the exact endpoint uses the destination's original texture and UV mapping.
+carrier's original UVs, rasterize its transformed triangles into that UV atlas, then project each
+covered texel position onto the nearest point of the filtered destination surface. Sample the
+destination triangle's UV at that point so the bake does not interpolate UV coordinates across
+unrelated atlas islands. Keep the source appearance outside transformed regions. The runtime morph
+path attaches this transferred atlas to one mesh instance and blends its samples with the source
+texture using the active target weight. The editor preview uses this path while the morph weight
+changes. This atlas is used only by the temporary carrier during transition; the exact endpoint uses
+the destination's original texture and UV mapping.
 
 The likely MSH representation is a new optional section (candidate section 52, since sections
 49-51 are assigned) containing the carrier geometry signature, morph target ID, and transferred
@@ -223,15 +224,20 @@ and Metal. Visual validation on those backends remains part of the runtime valid
 offline bake must preserve UV island seams and avoid color bleeding.
 
 The editor's first texture-transfer slice reads one diffuse texture per input (shared by its render
-subsets), projects destination UV samples into the source/carrier UV atlas, and keeps source pixels
-outside fully mapped carrier triangles. Source-region weights blend the two colors at triangle
-vertices. The CPU rasterizer processes four atlas rows per editor frame, caps each image at 4M
-pixels and 16,384 pixels per side, and offers an ImGui preview plus PNG export. This is an
-authoring diagnostic artifact; it is not yet stored in MSH. The editor can attach it to the runtime
-morph preview, where the target weight controls texture blending. Triangles with incomplete vertex
+subsets), rasterizes transformed carrier triangles into the source UV atlas, and projects each
+covered texel position onto the nearest point of the filtered destination surface. It samples the UV
+of that destination triangle rather than interpolating UV coordinates across carrier vertices, which
+could smear color across unrelated destination UV islands. Source-region weights blend the two
+colors per texel, and source pixels remain outside fully mapped carrier triangles. The CPU rasterizer
+processes about 4,096 atlas texels per editor frame (at least one row), caps each image at 4M pixels
+and 16,384 pixels per side, and offers an ImGui preview plus PNG export. This is an authoring
+diagnostic artifact; it is not yet stored in MSH. The editor can attach it to the runtime morph
+preview, where the target weight controls texture blending. Triangles with incomplete vertex
 mappings or no active source-region weight are skipped, so unmatched areas need inspection.
-Overlapping source UVs use the first triangle in mesh order that writes each pixel. Multiple
-independent diffuse textures per input and atlas padding/dilation are not supported in this slice.
+Overlapping source UVs use the first triangle in mesh order that writes each pixel. Nearest-point
+projection can still select the wrong nearby or overlapping destination surface; inspect the 3D
+preview for that case. Multiple independent diffuse textures per input and atlas padding/dilation are
+not supported in this slice.
 
 ## 5. Implementation stages
 

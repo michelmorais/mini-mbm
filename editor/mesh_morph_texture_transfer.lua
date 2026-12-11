@@ -21,6 +21,7 @@
 ]]--
 
 local M = {}
+local tCorrespondence=require 'mesh_morph_correspondence'
 local PIXEL_BYTES = 4
 local MAX_IMAGE_PIXELS = 4 * 1024 * 1024
 local MAX_IMAGE_DIMENSION = 16384
@@ -46,29 +47,6 @@ local function imageValid(image)
         image.width<=MAX_IMAGE_DIMENSION and image.height<=MAX_IMAGE_DIMENSION and
         image.width*image.height<=MAX_IMAGE_PIXELS and
         #image.bytes==image.width*image.height*PIXEL_BYTES
-end
-
-local function mappedDestinationUv(destinationTopology,mapping,sourceVertex)
-    local match=mapping[sourceVertex]
-    if type(match)~='table' then return nil end
-    local triangle=match.triangle
-    local barycentric=match.barycentric
-    if type(triangle)~='table' or type(barycentric)~='table' then return nil end
-    local u,v=0,0
-    for corner=1,3 do
-        local index=tonumber(triangle[corner])
-        local coefficient=tonumber(barycentric[corner])
-        if not finite(index) or index<1 or index>#destinationTopology.uvs/2 or
-                index~=math.floor(index) then return nil end
-        local offset=(index-1)*2+1
-        local vertexU=tonumber(destinationTopology.uvs[offset])
-        local vertexV=tonumber(destinationTopology.uvs[offset+1])
-        if not finite(coefficient) or not finite(vertexU) or not finite(vertexV) then return nil end
-        u=u+vertexU*coefficient
-        v=v+vertexV*coefficient
-    end
-    if not finite(u) or not finite(v) then return nil end
-    return {u=u,v=v}
 end
 
 local function sourceMask(sourceRegionWeights,sourceVertex)
@@ -143,14 +121,12 @@ local function sampleBilinear(image,u,v)
         bilinearChannel(a00,a10,a01,a11,tx,ty)
 end
 
-local function buildTriangleList(sourceTopology,destinationTopology,mapping,sourceRegionWeights,
+local function buildTriangleList(sourceTopology,mapping,sourceRegionWeights,
         selectedSubset,width,height)
-    local destinationUvs={}
     local mappedVertexCount=0
     for sourceVertex=1,#sourceTopology.vertices do
-        local uv=mappedDestinationUv(destinationTopology,mapping,sourceVertex)
-        if uv then
-            destinationUvs[sourceVertex]=uv
+        if type(mapping[sourceVertex])=='table' and
+                type(mapping[sourceVertex].point)=='table' then
             mappedVertexCount=mappedVertexCount+1
         end
     end
@@ -168,9 +144,16 @@ local function buildTriangleList(sourceTopology,destinationTopology,mapping,sour
         if inSelectedSubset then
             local maskA,maskB,maskC=sourceMask(sourceRegionWeights,a),sourceMask(sourceRegionWeights,b),
                 sourceMask(sourceRegionWeights,c)
-            local uvA,uvB,uvC=destinationUvs[a],destinationUvs[b],destinationUvs[c]
+            local matchA,matchB,matchC=mapping[a],mapping[b],mapping[c]
+            local targetA=type(matchA)=='table' and matchA.point or nil
+            local targetB=type(matchB)=='table' and matchB.point or nil
+            local targetC=type(matchC)=='table' and matchC.point or nil
             if not refs[1] or not refs[2] or not refs[3] or
-                    (maskA<=0 and maskB<=0 and maskC<=0) or not uvA or not uvB or not uvC then
+                    (maskA<=0 and maskB<=0 and maskC<=0) or
+                    not targetA or not targetB or not targetC or
+                    not finite(targetA.x) or not finite(targetA.y) or not finite(targetA.z) or
+                    not finite(targetB.x) or not finite(targetB.y) or not finite(targetB.z) or
+                    not finite(targetC.x) or not finite(targetC.y) or not finite(targetC.z) then
                 skipped=skipped+1
             else
                 local sourceOffsetA=(a-1)*2+1
@@ -188,7 +171,24 @@ local function buildTriangleList(sourceTopology,destinationTopology,mapping,sour
                         x1=su1*(width-1),y1=sv1*(height-1),
                         x2=su2*(width-1),y2=sv2*(height-1),
                         x3=su3*(width-1),y3=sv3*(height-1),
-                        u1=uvA.u,v1=uvA.v,u2=uvB.u,v2=uvB.v,u3=uvC.u,v3=uvC.v,
+                        p1x=sourceTopology.vertices[a].x+
+                            (targetA.x-sourceTopology.vertices[a].x)*maskA,
+                        p1y=sourceTopology.vertices[a].y+
+                            (targetA.y-sourceTopology.vertices[a].y)*maskA,
+                        p1z=sourceTopology.vertices[a].z+
+                            (targetA.z-sourceTopology.vertices[a].z)*maskA,
+                        p2x=sourceTopology.vertices[b].x+
+                            (targetB.x-sourceTopology.vertices[b].x)*maskB,
+                        p2y=sourceTopology.vertices[b].y+
+                            (targetB.y-sourceTopology.vertices[b].y)*maskB,
+                        p2z=sourceTopology.vertices[b].z+
+                            (targetB.z-sourceTopology.vertices[b].z)*maskB,
+                        p3x=sourceTopology.vertices[c].x+
+                            (targetC.x-sourceTopology.vertices[c].x)*maskC,
+                        p3y=sourceTopology.vertices[c].y+
+                            (targetC.y-sourceTopology.vertices[c].y)*maskC,
+                        p3z=sourceTopology.vertices[c].z+
+                            (targetC.z-sourceTopology.vertices[c].z)*maskC,
                         m1=maskA,m2=maskB,m3=maskC,
                     }
                     local area=math.abs((record.x2-record.x1)*(record.y3-record.y1)-
@@ -213,20 +213,24 @@ local function buildTriangleList(sourceTopology,destinationTopology,mapping,sour
     return triangles,skipped,mappedVertexCount
 end
 
-function M.newJob(sourceTopology,destinationTopology,mapping,sourceRegionWeights,
+function M.newJob(sourceTopology,destinationTopology,surfaceIndex,mapping,sourceRegionWeights,
         selectedSubset,sourceImage,destinationImage)
     if type(sourceTopology)~='table' or type(destinationTopology)~='table' or
             type(sourceTopology.vertices)~='table' or type(sourceTopology.uvs)~='table' or
-            type(destinationTopology.uvs)~='table' or
+            type(destinationTopology.vertices)~='table' or type(destinationTopology.uvs)~='table' or
+            type(surfaceIndex)~='table' or not surfaceIndex.root or
             type(sourceTopology.refs)~='table' or type(sourceTopology.triangles)~='table' or
             type(mapping)~='table' or not imageValid(sourceImage) or not imageValid(destinationImage) then
         return nil,'invalid-texture-transfer-input'
     end
     selectedSubset=math.max(1,math.floor(tonumber(selectedSubset) or 1))
-    local triangles,skipped,mapped=buildTriangleList(sourceTopology,destinationTopology,mapping,
+    local triangles,skipped,mapped=buildTriangleList(sourceTopology,mapping,
         sourceRegionWeights,selectedSubset,sourceImage.width,sourceImage.height)
     if #triangles==0 then return nil,'no-mapped-source-uv-triangles' end
     return {
+        destinationTopology=destinationTopology,
+        surfaceIndex=surfaceIndex,
+        queryContext={},
         sourceImage=sourceImage,
         destinationImage=destinationImage,
         triangles=triangles,
@@ -248,6 +252,7 @@ function M.step(job,rowBudget)
     if job.done then return true,1,job.stats end
     rowBudget=math.max(1,math.floor(tonumber(rowBudget) or 8))
     local stopRow=math.min(job.height-1,job.nextRow+rowBudget-1)
+    local projectedPoint={x=0,y=0,z=0}
     for y=job.nextRow,stopRow do
         local row=readImageRow(job.sourceImage.bytes,job.width,y)
         local covered={}
@@ -260,16 +265,21 @@ function M.step(job,rowBudget)
                         if a then
                             local mask=clamp(a*triangle.m1+b*triangle.m2+c*triangle.m3,0,1)
                             if mask>0 then
-                                local u=a*triangle.u1+b*triangle.u2+c*triangle.u3
-                                local v=a*triangle.v1+b*triangle.v2+c*triangle.v3
-                                local r,g,blue,alpha=sampleBilinear(job.destinationImage,u,v)
-                                local offset=x*PIXEL_BYTES+1
-                                row[offset]=roundByte(row[offset]*(1-mask)+r*mask)
-                                row[offset+1]=roundByte(row[offset+1]*(1-mask)+g*mask)
-                                row[offset+2]=roundByte(row[offset+2]*(1-mask)+blue*mask)
-                                row[offset+3]=roundByte(row[offset+3]*(1-mask)+alpha*mask)
-                                covered[x]=true
-                                job.stats.coveredPixels=job.stats.coveredPixels+1
+                                projectedPoint.x=a*triangle.p1x+b*triangle.p2x+c*triangle.p3x
+                                projectedPoint.y=a*triangle.p1y+b*triangle.p2y+c*triangle.p3y
+                                projectedPoint.z=a*triangle.p1z+b*triangle.p2z+c*triangle.p3z
+                                local u,v=tCorrespondence.closestPointUv(job.surfaceIndex,
+                                    projectedPoint,job.destinationTopology.uvs,nil,nil,job.queryContext)
+                                if finite(u) and finite(v) then
+                                    local r,g,blue,alpha=sampleBilinear(job.destinationImage,u,v)
+                                    local offset=x*PIXEL_BYTES+1
+                                    row[offset]=roundByte(row[offset]*(1-mask)+r*mask)
+                                    row[offset+1]=roundByte(row[offset+1]*(1-mask)+g*mask)
+                                    row[offset+2]=roundByte(row[offset+2]*(1-mask)+blue*mask)
+                                    row[offset+3]=roundByte(row[offset+3]*(1-mask)+alpha*mask)
+                                    covered[x]=true
+                                    job.stats.coveredPixels=job.stats.coveredPixels+1
+                                end
                             end
                         end
                     end

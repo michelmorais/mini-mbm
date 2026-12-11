@@ -48,14 +48,6 @@ local function cross(a, b)
     }
 end
 
-local function addBarycentric(a, b, c, wa, wb, wc)
-    return {
-        x = a.x * wa + b.x * wb + c.x * wc,
-        y = a.y * wa + b.y * wb + c.y * wc,
-        z = a.z * wa + b.z * wb + c.z * wc
-    }
-end
-
 local function pointBoundsDistanceSquared(point, bounds)
     local dx = point.x < bounds.minX and bounds.minX - point.x or
         (point.x > bounds.maxX and point.x - bounds.maxX or 0)
@@ -68,34 +60,48 @@ end
 
 local function closestPointOnTriangle(point, triangle)
     local a, b, c = triangle.a, triangle.b, triangle.c
-    local ab, ac, ap = subtract(b, a), subtract(c, a), subtract(point, a)
-    local d1, d2 = dot(ab, ap), dot(ac, ap)
-    if d1 <= 0 and d2 <= 0 then return a, 1, 0, 0 end
+    local abx,aby,abz=b.x-a.x,b.y-a.y,b.z-a.z
+    local acx,acy,acz=c.x-a.x,c.y-a.y,c.z-a.z
+    local apx,apy,apz=point.x-a.x,point.y-a.y,point.z-a.z
+    local d1,d2=abx*apx+aby*apy+abz*apz,acx*apx+acy*apy+acz*apz
+    if d1 <= 0 and d2 <= 0 then return a.x, a.y, a.z, 1, 0, 0 end
 
-    local bp = subtract(point, b)
-    local d3, d4 = dot(ab, bp), dot(ac, bp)
-    if d3 >= 0 and d4 <= d3 then return b, 0, 1, 0 end
+    local bpx,bpy,bpz=point.x-b.x,point.y-b.y,point.z-b.z
+    local d3,d4=abx*bpx+aby*bpy+abz*bpz,acx*bpx+acy*bpy+acz*bpz
+    if d3 >= 0 and d4 <= d3 then return b.x, b.y, b.z, 0, 1, 0 end
 
     local vc = d1 * d4 - d3 * d2
     if vc <= 0 and d1 >= 0 and d3 <= 0 then
         local weightB = d1 / (d1 - d3)
-        return addBarycentric(a, b, c, 1 - weightB, weightB, 0), 1 - weightB, weightB, 0
+        local weightA = 1 - weightB
+        return a.x * weightA + b.x * weightB,
+            a.y * weightA + b.y * weightB,
+            a.z * weightA + b.z * weightB,
+            weightA, weightB, 0
     end
 
-    local cp = subtract(point, c)
-    local d5, d6 = dot(ab, cp), dot(ac, cp)
-    if d6 >= 0 and d5 <= d6 then return c, 0, 0, 1 end
+    local cpx,cpy,cpz=point.x-c.x,point.y-c.y,point.z-c.z
+    local d5,d6=abx*cpx+aby*cpy+abz*cpz,acx*cpx+acy*cpy+acz*cpz
+    if d6 >= 0 and d5 <= d6 then return c.x, c.y, c.z, 0, 0, 1 end
 
     local vb = d5 * d2 - d1 * d6
     if vb <= 0 and d2 >= 0 and d6 <= 0 then
         local weightC = d2 / (d2 - d6)
-        return addBarycentric(a, b, c, 1 - weightC, 0, weightC), 1 - weightC, 0, weightC
+        local weightA = 1 - weightC
+        return a.x * weightA + c.x * weightC,
+            a.y * weightA + c.y * weightC,
+            a.z * weightA + c.z * weightC,
+            weightA, 0, weightC
     end
 
     local va = d3 * d6 - d5 * d4
     if va <= 0 and d4 - d3 >= 0 and d5 - d6 >= 0 then
         local weightC = (d4 - d3) / ((d4 - d3) + (d5 - d6))
-        return addBarycentric(a, b, c, 0, 1 - weightC, weightC), 0, 1 - weightC, weightC
+        local weightB = 1 - weightC
+        return b.x * weightB + c.x * weightC,
+            b.y * weightB + c.y * weightC,
+            b.z * weightB + c.z * weightC,
+            0, weightB, weightC
     end
 
     local denominator = va + vb + vc
@@ -103,7 +109,10 @@ local function closestPointOnTriangle(point, triangle)
     local inverse = 1 / denominator
     local weightB, weightC = vb * inverse, vc * inverse
     local weightA = 1 - weightB - weightC
-    return addBarycentric(a, b, c, weightA, weightB, weightC), weightA, weightB, weightC
+    return a.x * weightA + b.x * weightB + c.x * weightC,
+        a.y * weightA + b.y * weightB + c.y * weightC,
+        a.z * weightA + b.z * weightB + c.z * weightC,
+        weightA, weightB, weightC
 end
 
 local function triangleRecord(topology, indices, ordinal)
@@ -182,53 +191,85 @@ function M.buildSurfaceIndex(topology, leafSize, includeTriangle)
     }
 end
 
-function M.closestPoint(surfaceIndex, point, maxDistance, allowTriangle)
-    if not surfaceIndex or not surfaceIndex.root or not pointFinite(point) then return nil end
-    local distanceLimit = tonumber(maxDistance)
-    if not finite(distanceLimit) or distanceLimit < 0 then distanceLimit = math.huge end
-    local bestDistanceSquared = distanceLimit * distanceLimit
-    local best = nil
-
-    local function visit(node)
-        if not node or pointBoundsDistanceSquared(point, node.bounds) > bestDistanceSquared then return end
-        if node.triangles then
-            for _, triangle in ipairs(node.triangles) do
-                if not allowTriangle or allowTriangle(triangle) then
-                    local target, wa, wb, wc = closestPointOnTriangle(point, triangle)
-                    if target then
-                        local delta = subtract(point, target)
-                        local distanceSquared = dot(delta, delta)
-                        if distanceSquared < bestDistanceSquared or
-                                (not best and distanceSquared <= bestDistanceSquared) then
-                            bestDistanceSquared = distanceSquared
-                            best = {
-                                point = target,
-                                normal = triangle.normal,
-                                triangle = triangle.indices,
-                                triangleOrdinal = triangle.ordinal,
-                                barycentric = {wa, wb, wc},
-                                distance = math.sqrt(distanceSquared)
-                            }
-                        end
+local function visitClosest(node,context)
+    if not node or pointBoundsDistanceSquared(context.point,node.bounds)>
+            context.bestDistanceSquared then return end
+    if node.triangles then
+        for _,triangle in ipairs(node.triangles) do
+            if not context.allowTriangle or context.allowTriangle(triangle) then
+                local x,y,z,wa,wb,wc=closestPointOnTriangle(context.point,triangle)
+                if x then
+                    local dx,dy,dz=context.point.x-x,context.point.y-y,context.point.z-z
+                    local distanceSquared=dx*dx+dy*dy+dz*dz
+                    if distanceSquared<context.bestDistanceSquared or
+                            (not context.bestTriangle and distanceSquared<=context.bestDistanceSquared) then
+                        context.bestDistanceSquared=distanceSquared
+                        context.bestTriangle,context.bestX,context.bestY,context.bestZ=triangle,x,y,z
+                        context.bestA,context.bestB,context.bestC=wa,wb,wc
                     end
                 end
             end
-            return
         end
-
-        local leftDistance = node.left and pointBoundsDistanceSquared(point, node.left.bounds) or math.huge
-        local rightDistance = node.right and pointBoundsDistanceSquared(point, node.right.bounds) or math.huge
-        if leftDistance <= rightDistance then
-            visit(node.left)
-            visit(node.right)
-        else
-            visit(node.right)
-            visit(node.left)
-        end
+        return
     end
 
-    visit(surfaceIndex.root)
-    return best
+    local leftDistance=node.left and pointBoundsDistanceSquared(context.point,node.left.bounds) or math.huge
+    local rightDistance=node.right and pointBoundsDistanceSquared(context.point,node.right.bounds) or math.huge
+    if leftDistance<=rightDistance then
+        visitClosest(node.left,context)
+        visitClosest(node.right,context)
+    else
+        visitClosest(node.right,context)
+        visitClosest(node.left,context)
+    end
+end
+
+local function closestSurfacePoint(surfaceIndex,point,maxDistance,allowTriangle,context)
+    if not surfaceIndex or not surfaceIndex.root or not pointFinite(point) then return nil end
+    local distanceLimit = tonumber(maxDistance)
+    if not finite(distanceLimit) or distanceLimit < 0 then distanceLimit = math.huge end
+    context=context or {}
+    context.point=point
+    context.bestDistanceSquared=distanceLimit*distanceLimit
+    context.bestTriangle=nil
+    context.bestX,context.bestY,context.bestZ=nil,nil,nil
+    context.bestA,context.bestB,context.bestC=nil,nil,nil
+    context.allowTriangle=allowTriangle
+    visitClosest(surfaceIndex.root,context)
+    if not context.bestTriangle then return nil end
+    return context.bestTriangle,context.bestX,context.bestY,context.bestZ,
+        context.bestA,context.bestB,context.bestC,math.sqrt(context.bestDistanceSquared)
+end
+
+function M.closestPoint(surfaceIndex, point, maxDistance, allowTriangle)
+    local triangle,x,y,z,wa,wb,wc,distance=
+        closestSurfacePoint(surfaceIndex,point,maxDistance,allowTriangle)
+    if not triangle then return nil end
+    return {
+        point={x=x,y=y,z=z},
+        normal=triangle.normal,
+        triangle=triangle.indices,
+        triangleOrdinal=triangle.ordinal,
+        barycentric={wa,wb,wc},
+        distance=distance
+    }
+end
+
+function M.closestPointUv(surfaceIndex,point,uvs,maxDistance,allowTriangle,context)
+    if type(uvs)~='table' then return nil end
+    local triangle,_,_,_,wa,wb,wc=
+        closestSurfacePoint(surfaceIndex,point,maxDistance,allowTriangle,context)
+    if not triangle then return nil end
+    local indices=triangle.indices
+    local offsetA=(indices[1]-1)*2+1
+    local offsetB=(indices[2]-1)*2+1
+    local offsetC=(indices[3]-1)*2+1
+    local u1,v1=tonumber(uvs[offsetA]),tonumber(uvs[offsetA+1])
+    local u2,v2=tonumber(uvs[offsetB]),tonumber(uvs[offsetB+1])
+    local u3,v3=tonumber(uvs[offsetC]),tonumber(uvs[offsetC+1])
+    if not finite(u1) or not finite(v1) or not finite(u2) or not finite(v2) or
+            not finite(u3) or not finite(v3) then return nil end
+    return u1*wa+u2*wb+u3*wc,v1*wa+v2*wb+v3*wc
 end
 
 function M.newMappingJob(sourceTopology, targetIndex, options)
