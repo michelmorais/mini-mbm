@@ -47,10 +47,10 @@ local E = {
     previewMesh = nil,
     previewTempPath = nil,
     previewTargetName = nil,
-    endpointMesh = nil,
-    endpointTempPath = nil,
+    carrierApproxMesh = nil,
+    carrierApproxTempPath = nil,
     previewAnimationPlaying = false,
-    endpointAnimationPlaying = false,
+    carrierApproxAnimationPlaying = false,
     skeletalAnimationIndex = 1,
     status = '',
     targetName = 'morph_to_destination',
@@ -103,14 +103,14 @@ local function setView(index)
         if E.view==3 and index~=3 then
             stopHiddenSkeletalPreview(E.previewMesh,'previewAnimationPlaying')
         elseif E.view==4 and index~=4 then
-            stopHiddenSkeletalPreview(E.endpointMesh,'endpointAnimationPlaying')
+            stopHiddenSkeletalPreview(E.carrierApproxMesh,'carrierApproxAnimationPlaying')
         end
     end
     E.view = index
     if E.source and E.source.mesh then E.source.mesh.visible = index == 1 end
     if E.destination and E.destination.mesh then E.destination.mesh.visible = index == 2 end
     if E.previewMesh then E.previewMesh.visible = index == 3 end
-    if E.endpointMesh then E.endpointMesh.visible = index == 4 end
+    if E.carrierApproxMesh then E.carrierApproxMesh.visible = index == 4 end
     local regionSide = E.useRegions and (index == 1 and 'source' or index == 2 and 'destination') or nil
     tRegionEditor.setVisible(E.regions, regionSide)
 end
@@ -127,14 +127,14 @@ local function clearPreview()
     if E.view == 3 then setView(1) end
 end
 
-local function clearEndpointPreview()
-    releaseRuntimeMesh(E.endpointMesh)
-    E.endpointMesh=nil
-    if E.endpointTempPath then
-        os.remove(E.endpointTempPath)
-        E.endpointTempPath=nil
+local function clearCarrierApproxPreview()
+    releaseRuntimeMesh(E.carrierApproxMesh)
+    E.carrierApproxMesh=nil
+    if E.carrierApproxTempPath then
+        os.remove(E.carrierApproxTempPath)
+        E.carrierApproxTempPath=nil
     end
-    E.endpointAnimationPlaying=false
+    E.carrierApproxAnimationPlaying=false
     if E.view==4 then setView(E.previewMesh and 3 or 1) end
 end
 
@@ -149,7 +149,7 @@ local function clearCorrespondence()
     E.sourceRegionWeights = nil
     E.destinationRegionWeights = nil
     clearPreview()
-    clearEndpointPreview()
+    clearCarrierApproxPreview()
 end
 
 local function subsetLabels(topology, meshDebug)
@@ -393,7 +393,7 @@ local function buildCandidate()
     return candidate, nil, name
 end
 
-local function buildSkeletalEndpointCandidate()
+local function buildCarrierApproxCandidate()
     local data,errorMessage=buildMappedGeometry()
     if not data then return nil,errorMessage end
     local candidate=meshDebug:new()
@@ -406,21 +406,21 @@ local function buildSkeletalEndpointCandidate()
     local subsetOk,subsetCount=dpCall(function() return candidate:getTotalSubset(1) end)
     if not subsetOk or type(subsetCount)~='number' or subsetCount<1 then
         candidate=nil
-        return nil,L('endpoint_bake_failed')
+        return nil,L('carrier_approx_bake_failed')
     end
     local verticesBySubset={}
     for subset=1,subsetCount do
         local countOk,count=dpCall(function() return candidate:getTotalVertex(1,subset) end)
         if not countOk or type(count)~='number' or count<1 then
             candidate=nil
-            return nil,L('endpoint_bake_failed')
+            return nil,L('carrier_approx_bake_failed')
         end
         local verticesOk,vertices=dpCall(function()
             return candidate:getVertex(1,subset,1,count)
         end)
         if not verticesOk or type(vertices)~='table' then
             candidate=nil
-            return nil,L('endpoint_bake_failed')
+            return nil,L('carrier_approx_bake_failed')
         end
         if count==1 then vertices={vertices} end
         verticesBySubset[subset]=vertices
@@ -433,7 +433,7 @@ local function buildSkeletalEndpointCandidate()
         local position=data.positions[index]
         if not vertex or not position then
             candidate=nil
-            return nil,L('endpoint_bake_failed')
+            return nil,L('carrier_approx_bake_failed')
         end
         vertex.x,vertex.y,vertex.z=position.x,position.y,position.z
         local baseNormal=data.baseNormals and data.baseNormals[index]
@@ -448,7 +448,7 @@ local function buildSkeletalEndpointCandidate()
     for index=1,#data.positions do
         if not assigned[index] then
             candidate=nil
-            return nil,L('endpoint_bake_failed')
+            return nil,L('carrier_approx_bake_failed')
         end
     end
     for subset=1,subsetCount do
@@ -457,32 +457,32 @@ local function buildSkeletalEndpointCandidate()
         end)
         if not setOk then
             candidate=nil
-            return nil,L('endpoint_bake_failed')
+            return nil,L('carrier_approx_bake_failed')
         end
     end
 
     local clipsOk,clipCount=dpCall(function() return candidate:getTotalMorphClips() end)
     if not clipsOk or type(clipCount)~='number' then
         candidate=nil
-        return nil,L('endpoint_bake_failed')
+        return nil,L('carrier_approx_bake_failed')
     end
     for index=clipCount,1,-1 do
         local removeOk,removed=dpCall(function() return candidate:removeMorphClip(index) end)
         if not removeOk or removed~=true then
             candidate=nil
-            return nil,L('endpoint_bake_failed')
+            return nil,L('carrier_approx_bake_failed')
         end
     end
     local targetsOk,targetCount=dpCall(function() return candidate:getTotalMorphTargets() end)
     if not targetsOk or type(targetCount)~='number' then
         candidate=nil
-        return nil,L('endpoint_bake_failed')
+        return nil,L('carrier_approx_bake_failed')
     end
     for index=targetCount,1,-1 do
         local removeOk,removed=dpCall(function() return candidate:removeMorphTarget(index) end)
         if not removeOk or removed~=true then
             candidate=nil
-            return nil,L('endpoint_bake_failed')
+            return nil,L('carrier_approx_bake_failed')
         end
     end
     return candidate
@@ -557,19 +557,19 @@ local function exportCandidate()
     E.status = string.format(L('export_done_fmt'), outputPath)
 end
 
-local function exportSkeletalEndpoint()
-    local outputPath=mbm.saveFile('mesh_morph_transition_endpoint','msh')
+local function exportCarrierApproximation()
+    local outputPath=mbm.saveFile('mesh_morph_transition_source_carrier_approx','msh')
     if not outputPath or outputPath=='' then return end
     local sourceFull=mbm.getFullPath(E.source.path) or E.source.path
     local destinationFull=mbm.getFullPath(E.destination.path) or E.destination.path
     local outputFull=mbm.getFullPath(outputPath) or outputPath
     if outputFull==sourceFull or outputFull==destinationFull then
-        E.status=L('endpoint_output_input_same')
+        E.status=L('carrier_approx_output_input_same')
         return
     end
-    local candidate,errorMessage=buildSkeletalEndpointCandidate()
+    local candidate,errorMessage=buildCarrierApproxCandidate()
     if not candidate then
-        E.status=errorMessage or L('endpoint_bake_failed')
+        E.status=errorMessage or L('carrier_approx_bake_failed')
         return
     end
     local saveOk,saved=dpCall(function()
@@ -577,27 +577,27 @@ local function exportSkeletalEndpoint()
     end)
     candidate=nil
     if not saveOk or saved~=true then
-        E.status=L('endpoint_export_failed')
+        E.status=L('carrier_approx_export_failed')
         return
     end
-    E.status=string.format(L('endpoint_export_done_fmt'),outputPath)
+    E.status=string.format(L('carrier_approx_export_done_fmt'),outputPath)
 end
 
-local function createSkeletalEndpointPreview()
-    clearEndpointPreview()
-    local candidate,errorMessage=buildSkeletalEndpointCandidate()
+local function createCarrierApproxPreview()
+    clearCarrierApproxPreview()
+    local candidate,errorMessage=buildCarrierApproxCandidate()
     if not candidate then
-        E.status=errorMessage or L('endpoint_bake_failed')
+        E.status=errorMessage or L('carrier_approx_bake_failed')
         return
     end
-    local tempPath=tUtil.getTemporaryFilePath('_mesh_morph_transition_endpoint_preview.msh')
+    local tempPath=tUtil.getTemporaryFilePath('_mesh_morph_transition_carrier_approx_preview.msh')
     local saveOk,saved=dpCall(function()
         return candidate:save(tempPath,false,false,true,false,false,false)
     end)
     candidate=nil
     if not saveOk or saved~=true then
         os.remove(tempPath)
-        E.status=L('endpoint_preview_save_failed')
+        E.status=L('carrier_approx_preview_save_failed')
         return
     end
     local preview=mesh:new('3d')
@@ -605,17 +605,17 @@ local function createSkeletalEndpointPreview()
     if not loadOk or loaded==false then
         releaseRuntimeMesh(preview)
         os.remove(tempPath)
-        E.status=L('endpoint_preview_load_failed')
+        E.status=L('carrier_approx_preview_load_failed')
         return
     end
     preview.alwaysRender=true
     preview.visible=false
     dpCall(function() preview:stopSkeletalAnimation() end)
-    E.endpointMesh=preview
-    E.endpointTempPath=tempPath
-    E.endpointAnimationPlaying=false
+    E.carrierApproxMesh=preview
+    E.carrierApproxTempPath=tempPath
+    E.carrierApproxAnimationPlaying=false
     setView(4)
-    E.status=L('endpoint_preview_ready')
+    E.status=L('carrier_approx_preview_ready')
 end
 
 local function playSkeletalAnimation(object,playingField)
@@ -737,7 +737,7 @@ local function drawPreviewAnimationControls()
     if E.view==3 then
         preview,playingField=E.previewMesh,'previewAnimationPlaying'
     elseif E.view==4 then
-        preview,playingField=E.endpointMesh,'endpointAnimationPlaying'
+        preview,playingField=E.carrierApproxMesh,'carrierApproxAnimationPlaying'
     end
     if not preview then return end
     tImGui.Separator()
@@ -854,23 +854,22 @@ local function drawPanel()
                 end
             end
             tImGui.Separator()
-            if tImGui.Button(L('preview_endpoint')..'##mmtpPreviewEndpoint') then
-                createSkeletalEndpointPreview()
+            if tImGui.Button(L('preview_carrier_approx')..'##mmtpPreviewCarrierApprox') then
+                createCarrierApproxPreview()
             end
-            tImGui.SameLine()
-            if tImGui.Button(L('export_endpoint')..'##mmtpEndpoint') then
-                exportSkeletalEndpoint()
+            if tImGui.Button(L('export_carrier_approx')..'##mmtpExportCarrierApprox') then
+                exportCarrierApproximation()
             end
-            tImGui.TextWrapped(L('endpoint_texture_note'))
+            tImGui.TextWrapped(L('carrier_approx_note'))
         end
         drawPreviewAnimationControls()
 
         local views={L('view_source'),L('view_destination'),L('view_preview')}
-        if E.endpointMesh then views[4]=L('view_endpoint') end
+        if E.carrierApproxMesh then views[4]=L('view_carrier_approx') end
         local viewChanged, view = tImGui.Combo(L('view') .. '##mmtpView', E.view, views)
         if viewChanged then
             if view == 3 and not E.previewMesh then view = 1 end
-            if view == 4 and not E.endpointMesh then view = 1 end
+            if view == 4 and not E.carrierApproxMesh then view = 1 end
             setView(view)
         end
         tImGui.Separator()
