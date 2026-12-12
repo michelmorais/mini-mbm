@@ -138,7 +138,23 @@ local E = {
     view = 1,
     camera = {fx = 0, fy = 0, fz = 0, distance = 10, azimuth = 0.45, elevation = 0.22},
     cameraDrag = nil,
-    cameraPan = nil
+    cameraPan = nil,
+    sourceCarrierExported = false,
+    destinationCarrierExported = false,
+    sourceAtlasExported = false,
+    destinationAtlasExported = false,
+    actionDirty = {
+        sourceMapping = true,
+        destinationMapping = true,
+        sourceCarrierPreview = false,
+        destinationCarrierPreview = false,
+        sourceCarrierExport = false,
+        destinationCarrierExport = false,
+        sourceAtlas = false,
+        destinationAtlas = false,
+        sourceAtlasExport = false,
+        destinationAtlasExport = false
+    }
 }
 
 local setWorkspace
@@ -149,6 +165,41 @@ local textureAtlasBatch
 
 local function L(key)
     return tLang.L('mmt_' .. key)
+end
+
+local function drawActionButton(label,id,needsAction)
+    if needsAction then
+        tImGui.PushStyleColor('ImGuiCol_Text',{r=1,g=1,b=1,a=1})
+        tImGui.PushStyleColor('ImGuiCol_Button',{r=0.85,g=0.45,b=0.05,a=1})
+        tImGui.PushStyleColor('ImGuiCol_ButtonHovered',{r=1,g=0.60,b=0.10,a=1})
+    end
+    local pressed=tImGui.Button(label..id)
+    if needsAction then tImGui.PopStyleColor(3) end
+    return pressed
+end
+
+local function markCorrespondenceActionsDirty()
+    E.actionDirty.sourceMapping=true
+    E.actionDirty.destinationMapping=true
+    E.actionDirty.sourceCarrierPreview=E.actionDirty.sourceCarrierPreview or
+        E.mapping~=nil or E.previewMesh~=nil
+    E.actionDirty.destinationCarrierPreview=E.actionDirty.destinationCarrierPreview or
+        E.reverseMapping~=nil or E.reversePreviewMesh~=nil
+    if E.sourceCarrierExported then E.actionDirty.sourceCarrierExport=true end
+    if E.destinationCarrierExported then E.actionDirty.destinationCarrierExport=true end
+    if E.sourceAtlasExported or E.textureTransferSavedPath~=nil then
+        E.actionDirty.sourceAtlasExport=true
+    end
+    if E.destinationAtlasExported or E.reverseTextureTransferSavedPath~=nil then
+        E.actionDirty.destinationAtlasExport=true
+    end
+    E.actionDirty.sourceAtlas=E.actionDirty.sourceAtlas or
+        E.textureTransferPreviewInfo~=nil or E.textureTransferBytes~=nil or
+        E.textureTransferSavedPath~=nil or E.textureTransferJob~=nil or E.bakeAtlasesOnSave
+    E.actionDirty.destinationAtlas=E.actionDirty.destinationAtlas or
+        E.reverseTextureTransferPreviewInfo~=nil or E.reverseTextureTransferBytes~=nil or
+        E.reverseTextureTransferSavedPath~=nil or E.reverseTextureTransferJob~=nil or
+        E.bakeAtlasesOnSave
 end
 
 local function releaseRuntimeMesh(object)
@@ -261,6 +312,7 @@ setView = function(index)
 end
 
 local function clearPreview()
+    E.actionDirty.sourceCarrierPreview=true
     if E.midpointPosesFrozen and E.reversePreviewMesh then
         dpCall(function() return E.reversePreviewMesh:stopSkeletalAnimation() end)
         E.reverseAnimationPlaying=false
@@ -306,6 +358,7 @@ local function clearExactEndpointPreview()
 end
 
 local function clearReversePreview()
+    E.actionDirty.destinationCarrierPreview=true
     if E.midpointPosesFrozen and E.previewMesh then
         dpCall(function() return E.previewMesh:setSkeletalAnimationPlaybackSpeed(1) end)
     end
@@ -374,6 +427,7 @@ end
 local function clearCorrespondence()
     E.projectRestorePending=nil
     textureAtlasBatch=nil
+    markCorrespondenceActionsDirty()
     if E.mappingJob and not E.mappingJob.done then
         tCorrespondence.cancelMapping(E.mappingJob)
     end
@@ -652,6 +706,11 @@ local function updateMapping()
         E.mappingStats = stats
         E.mappingJob = nil
         clearPreview()
+        E.actionDirty.sourceMapping=false
+        E.actionDirty.sourceCarrierPreview=true
+        if E.bakeAtlasesOnSave and not E.textureTransferPreviewInfo then
+            E.actionDirty.sourceAtlas=true
+        end
         E.status = string.format(L('mapping_done_fmt'), stats.matched, stats.eligible, stats.unmatched)
     else
         E.status = string.format(L('mapping_progress_fmt'), math.floor(progress * 100),
@@ -661,6 +720,14 @@ end
 
 local function startReverseMapping()
     if not E.source or not E.destination then return end
+    E.actionDirty.destinationMapping=true
+    E.actionDirty.destinationCarrierPreview=E.actionDirty.destinationCarrierPreview or
+        E.reverseMapping~=nil or E.reversePreviewMesh~=nil
+    if E.destinationCarrierExported then E.actionDirty.destinationCarrierExport=true end
+    if E.reverseTextureTransferPreviewInfo or E.reverseTextureTransferSavedPath or
+            E.bakeAtlasesOnSave then
+        E.actionDirty.destinationAtlas=true
+    end
     if E.reverseMappingJob and not E.reverseMappingJob.done then
         tCorrespondence.cancelMapping(E.reverseMappingJob)
     end
@@ -739,6 +806,11 @@ local function updateReverseMapping()
         E.reverseMappingStats=stats
         E.reverseMappingJob=nil
         clearReversePreview()
+        E.actionDirty.destinationMapping=false
+        E.actionDirty.destinationCarrierPreview=true
+        if E.bakeAtlasesOnSave and not E.reverseTextureTransferPreviewInfo then
+            E.actionDirty.destinationAtlas=true
+        end
         E.status=string.format(L('reverse_mapping_done_fmt'),
             stats.matched,stats.eligible,stats.unmatched)
     else
@@ -1050,6 +1122,10 @@ local function loadTextureTransferImage(side)
 end
 
 local function startTextureTransfer(savedOutputPath)
+    if E.sourceAtlasExported or E.textureTransferSavedPath then
+        E.actionDirty.sourceAtlasExport=true
+    end
+    E.actionDirty.sourceAtlas=true
     clearTextureTransfer()
     if not E.source or not E.destination or not E.mapping then
         E.status=L('texture_transfer_mapping_required')
@@ -1153,6 +1229,7 @@ local function updateTextureTransfer()
     E.textureTransferStats=stats
     E.textureTransferWidth=job.width
     E.textureTransferHeight=job.height
+    E.actionDirty.sourceAtlas=false
     local persistentError
     local pendingSavePath=E.textureTransferPendingSavePath
     E.textureTransferPendingSavePath=nil
@@ -1164,6 +1241,8 @@ local function updateTextureTransfer()
                 tostring(persistentSaveError or persistentSaved)
         else
             E.textureTransferSavedPath=pendingSavePath
+            E.sourceAtlasExported=true
+            E.actionDirty.sourceAtlasExport=false
             if E.projectActions and E.projectActions.persist and
                     E.projectActions.persist()==false then persistentError=E.status end
         end
@@ -1201,10 +1280,16 @@ local function exportTextureTransfer()
         return
     end
     E.textureTransferSavedPath=outputFull
+    E.sourceAtlasExported=true
+    E.actionDirty.sourceAtlasExport=false
     E.status=string.format(L('texture_transfer_export_done_fmt'),outputPath)
 end
 
 local function startReverseTextureTransfer(savedOutputPath)
+    if E.destinationAtlasExported or E.reverseTextureTransferSavedPath then
+        E.actionDirty.destinationAtlasExport=true
+    end
+    E.actionDirty.destinationAtlas=true
     clearReverseTextureTransfer()
     if not E.source or not E.destination or not E.reverseMapping or not E.reverseSurfaceIndex then
         E.status=L('reverse_texture_transfer_mapping_required')
@@ -1357,6 +1442,7 @@ local function updateReverseTextureTransfer()
     E.reverseTextureTransferStats=stats
     E.reverseTextureTransferWidth=job.width
     E.reverseTextureTransferHeight=job.height
+    E.actionDirty.destinationAtlas=false
     local persistentError
     local pendingSavePath=E.reverseTextureTransferPendingSavePath
     E.reverseTextureTransferPendingSavePath=nil
@@ -1368,6 +1454,8 @@ local function updateReverseTextureTransfer()
                 tostring(persistentSaveError or persistentSaved)
         else
             E.reverseTextureTransferSavedPath=pendingSavePath
+            E.destinationAtlasExported=true
+            E.actionDirty.destinationAtlasExport=false
             if E.projectActions and E.projectActions.persist and
                     E.projectActions.persist()==false then persistentError=E.status end
         end
@@ -1408,6 +1496,8 @@ local function exportReverseTextureTransfer()
         return
     end
     E.reverseTextureTransferSavedPath=outputFull
+    E.destinationAtlasExported=true
+    E.actionDirty.destinationAtlasExport=false
     E.status=string.format(L('reverse_texture_transfer_export_done_fmt'),outputPath)
 end
 
@@ -1674,6 +1764,7 @@ local function createPreview()
     E.previewTempPath = tempPath
     E.previewTargetName = name
     E.previewAnimationPlaying = false
+    E.actionDirty.sourceCarrierPreview=false
     applyWorkspaceAnimationSamples('source')
     setView(E.workspace==2 and 2 or E.workspace==E.workspaces.morph and 7 or 1)
     E.status = L('preview_ready')
@@ -1731,6 +1822,7 @@ local function createReversePreview()
     E.reversePreviewTempPath=tempPath
     E.reversePreviewTargetName=name
     E.reverseAnimationPlaying=false
+    E.actionDirty.destinationCarrierPreview=false
     applyWorkspaceAnimationSamples('destination')
     setView(E.workspace==2 and 2 or E.workspace==E.workspaces.morph and 7 or 1)
     E.status=L('reverse_preview_ready')
@@ -1759,6 +1851,8 @@ local function exportReverseCarrier()
         E.status=L('reverse_carrier_export_failed')
         return
     end
+    E.destinationCarrierExported=true
+    E.actionDirty.destinationCarrierExport=false
     E.status=string.format(L('reverse_carrier_export_done_fmt'),outputPath)
 end
 
@@ -1785,6 +1879,8 @@ local function exportCandidate()
         E.status = L('export_failed')
         return
     end
+    E.sourceCarrierExported=true
+    E.actionDirty.sourceCarrierExport=false
     E.status = string.format(L('export_done_fmt'), outputPath)
 end
 
@@ -2197,8 +2293,9 @@ local function drawRegionControls(side)
     local status=tRegionEditor.status(region,owner.topology)
     tImGui.Text(L('region_status')..': '..L('region_status_'..status))
 
+    local closeMaskNeeded=pointCount>=3 and not region.closed
     tImGui.BeginDisabled(pointCount<3 or region.closed)
-    if tImGui.Button(L('region_close')..'##mmtpRegionClose') then
+    if drawActionButton(L('region_close'),'##mmtpRegionClose',closeMaskNeeded) then
         local ok,errorCode=tRegionEditor.close(region)
         if ok then
             E.regionEditing=false
@@ -2236,8 +2333,9 @@ local function drawRegionControls(side)
         setView(E.workspace==2 and 2 or 1)
     end
     tImGui.EndDisabled()
+    local rebuildMaskNeeded=region.closed and pointCount>=3 and status~='ready'
     tImGui.BeginDisabled(not region.closed or pointCount<3)
-    if tImGui.Button(L('region_build_mask')..'##mmtpRegionBuild') then
+    if drawActionButton(L('region_build_mask'),'##mmtpRegionBuild',rebuildMaskNeeded) then
         local ok,errorCode=tRegionEditor.rebuild(region,owner.topology)
         if not ok then
             E.status=L('region_build_failed')..': '..tostring(errorCode)
@@ -2432,8 +2530,11 @@ local function drawTextureAtlasControls(reverse)
             tImGui.TreePop()
         end
         local exportKey=reverse and 'export_reverse_texture_transfer' or 'export_texture_transfer'
-        if tImGui.Button(L(exportKey)..(reverse and '##mmtpStageExportReverseAtlas' or
-                '##mmtpStageExportAtlas')) then
+        local exportId=reverse and '##mmtpStageExportReverseAtlas' or
+            '##mmtpStageExportAtlas'
+        local exportDirty=reverse and E.actionDirty.destinationAtlasExport or
+            E.actionDirty.sourceAtlasExport
+        if drawActionButton(L(exportKey),exportId,exportDirty) then
             if reverse then exportReverseTextureTransfer() else exportTextureTransfer() end
         end
     end
@@ -2465,7 +2566,8 @@ local function drawSourceWorkspace()
             job.stats.matched,job.stats.eligible))
     else
         tImGui.BeginDisabled(not E.destination)
-        if tImGui.Button(L('compute_mapping')..'##mmtpStageMap') then startMapping() end
+        if drawActionButton(L('compute_mapping'),'##mmtpStageMap',
+                E.actionDirty.sourceMapping) then startMapping() end
         tImGui.EndDisabled()
     end
     drawMappingStats(E.mappingStats,'mapping_done_fmt')
@@ -2473,12 +2575,16 @@ local function drawSourceWorkspace()
         E.targetName)
     if targetChanged then
         E.targetName=targetName
+        E.actionDirty.sourceCarrierPreview=true
+        if E.sourceCarrierExported then E.actionDirty.sourceCarrierExport=true end
         clearPreview()
     end
     tImGui.BeginDisabled(not E.mapping or E.mappingJob~=nil)
-    if tImGui.Button(L('create_preview')..'##mmtpStageBuildForward') then createPreview() end
+    if drawActionButton(L('create_preview'),'##mmtpStageBuildForward',
+            E.actionDirty.sourceCarrierPreview) then createPreview() end
     tImGui.SameLine()
-    if tImGui.Button(L('export_msh')..'##mmtpStageExportForward') then exportCandidate() end
+    if drawActionButton(L('export_msh'),'##mmtpStageExportForward',
+            E.actionDirty.sourceCarrierExport) then exportCandidate() end
     tImGui.EndDisabled()
     if E.previewMesh then tImGui.TextWrapped(L('forward_carrier_ready')) end
     drawSideMorphScrubber('source')
@@ -2510,7 +2616,8 @@ local function drawDestinationWorkspace()
             job.stats.matched,job.stats.eligible))
     else
         tImGui.BeginDisabled(not E.source)
-        if tImGui.Button(L('compute_reverse_mapping')..'##mmtpStageReverseMap') then
+        if drawActionButton(L('compute_reverse_mapping'),'##mmtpStageReverseMap',
+                E.actionDirty.destinationMapping) then
             startReverseMapping()
         end
         tImGui.EndDisabled()
@@ -2520,14 +2627,18 @@ local function drawDestinationWorkspace()
         L('reverse_target_name')..'##mmtpStageReverseTargetName',E.reverseTargetName)
     if targetChanged then
         E.reverseTargetName=targetName
+        E.actionDirty.destinationCarrierPreview=true
+        if E.destinationCarrierExported then E.actionDirty.destinationCarrierExport=true end
         clearReversePreview()
     end
     tImGui.BeginDisabled(not E.reverseMapping or E.reverseMappingJob~=nil)
-    if tImGui.Button(L('preview_reverse_carrier')..'##mmtpStageBuildReverse') then
+    if drawActionButton(L('preview_reverse_carrier'),'##mmtpStageBuildReverse',
+            E.actionDirty.destinationCarrierPreview) then
         createReversePreview()
     end
     tImGui.SameLine()
-    if tImGui.Button(L('export_reverse_carrier')..'##mmtpStageExportReverse') then
+    if drawActionButton(L('export_reverse_carrier'),'##mmtpStageExportReverse',
+            E.actionDirty.destinationCarrierExport) then
         exportReverseCarrier()
     end
     tImGui.EndDisabled()
@@ -2543,7 +2654,8 @@ local function drawTextureAtlasWorkspace()
     tImGui.TextWrapped(L('texture_atlas_workspace_help'))
     local canBake=canBakeTextureAtlases()
     tImGui.BeginDisabled(not canBake)
-    if tImGui.Button(L('bake_target_atlases')..'##mmtpStageBakeAtlases') then
+    if drawActionButton(L('bake_target_atlases'),'##mmtpStageBakeAtlases',
+            E.actionDirty.sourceAtlas or E.actionDirty.destinationAtlas) then
         startTextureAtlases()
     end
     tImGui.EndDisabled()
@@ -2601,6 +2713,7 @@ end
 
 local function drawWorkspaceTree()
     tImGui.Text(L('workspaces'))
+    tImGui.TextWrapped(L('action_highlight_help'))
     drawWorkspaceTreeNode(E.workspaces.source,'source',drawSourceWorkspace,true)
     drawWorkspaceTreeNode(E.workspaces.destination,'destination',drawDestinationWorkspace,true)
     drawWorkspaceTreeNode(E.workspaces.atlas,'atlas',drawTextureAtlasWorkspace,true)
@@ -2966,6 +3079,15 @@ do
         E[prefix..'SavedPath']=path
         E[prefix..'Width']=width
         E[prefix..'Height']=height
+        if isReverse then
+            E.actionDirty.destinationAtlas=false
+            E.destinationAtlasExported=true
+            E.actionDirty.destinationAtlasExport=false
+        else
+            E.actionDirty.sourceAtlas=false
+            E.sourceAtlasExported=true
+            E.actionDirty.sourceAtlasExport=false
+        end
         return true
     end
 
@@ -2996,6 +3118,10 @@ do
         E.maxDistance=data.maxDistance
         E.targetName=data.targetName
         E.reverseTargetName=data.reverseTargetName
+        E.sourceCarrierExported=false
+        E.destinationCarrierExported=false
+        E.actionDirty.sourceCarrierExport=false
+        E.actionDirty.destinationCarrierExport=false
         E.useAnimationPose=data.useAnimationPose
         E.timelineAnimateClips=data.timelineAnimateClips and E.useAnimationPose and
             #E.pairedAnimationNames>0
@@ -3037,6 +3163,15 @@ do
             persistAtlases=data.bakeAtlasesOnSave,
             atlasJobsStarted=false
         }
+        E.actionDirty.sourceAtlas=(data.sourceAtlasBaked or data.bakeAtlasesOnSave) and
+            not sourceAtlasRestored
+        E.actionDirty.destinationAtlas=(data.destinationAtlasBaked or data.bakeAtlasesOnSave) and
+            not destinationAtlasRestored
+        E.sourceAtlasExported=data.sourceAtlasPath~=''
+        E.destinationAtlasExported=data.destinationAtlasPath~=''
+        E.actionDirty.sourceAtlasExport=E.sourceAtlasExported and not sourceAtlasRestored
+        E.actionDirty.destinationAtlasExport=E.destinationAtlasExported and
+            not destinationAtlasRestored
         E.status=L('project_restoring')
     end
 
@@ -3205,7 +3340,9 @@ local function drawPanel()
     if opened then
         tImGui.PushItemWidth(280)
         if E.projectPath then tImGui.TextWrapped(tUtil.getShortName(E.projectPath)) end
+        tImGui.BeginDisabled(E.projectRestorePending~=nil)
         drawWorkspaceTree()
+        tImGui.EndDisabled()
         tImGui.Separator()
         tImGui.TextWrapped(E.status)
         tImGui.PopItemWidth()
