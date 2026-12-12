@@ -21,8 +21,10 @@
 ]]--
 
 local M = {}
+local tVolumes = require 'mesh_morph_transition_volumes'
 local MAX_PROJECT_BYTES = 4 * 1024 * 1024
 local MAX_REGION_POINTS = 10000
+local MAX_VOLUME_PAIRS = tVolumes.MAX_VOLUME_PAIRS
 
 local function finite(value)
     return type(value) == 'number' and value == value and
@@ -56,9 +58,56 @@ local function checkRegion(region, name)
     end
 end
 
+local function checkVector(vector,name,positive)
+    assert(type(vector)=='table',name..': invalid vector')
+    for _,axis in ipairs({'x','y','z'}) do
+        assert(finite(vector[axis]),name..'.'..axis..': invalid number')
+        if positive then assert(vector[axis]>0,name..'.'..axis..': must be positive') end
+    end
+    for key in pairs(vector) do
+        assert(key=='x' or key=='y' or key=='z',name..': unknown field '..tostring(key))
+    end
+end
+
+local function checkVolumeBox(box,name)
+    assert(type(box)=='table',name..': invalid box')
+    checkVector(box.center,name..'.center',false)
+    checkVector(box.size,name..'.size',true)
+    checkVector(box.rotation,name..'.rotation',false)
+    for key in pairs(box) do
+        assert(key=='center' or key=='size' or key=='rotation',
+            name..': unknown field '..tostring(key))
+    end
+end
+
+local function checkVolumePairs(volumePairs)
+    assert(type(volumePairs)=='table','volumePairs: invalid list')
+    assert(#volumePairs<=MAX_VOLUME_PAIRS,'volumePairs: too many pairs')
+    local count,names=0,{}
+    for key in pairs(volumePairs) do
+        assert(type(key)=='number' and key>=1 and key%1==0 and key<=#volumePairs,
+            'volumePairs: list must be dense')
+        count=count+1
+    end
+    assert(count==#volumePairs,'volumePairs: list must be dense')
+    for index,pair in ipairs(volumePairs) do
+        assert(type(pair)=='table' and type(pair.name)=='string' and
+            #pair.name>0 and #pair.name<=64 and not pair.name:find('%z'),
+            'volumePairs['..index..']: invalid name')
+        assert(not names[pair.name],'volumePairs['..index..']: duplicate name')
+        names[pair.name]=true
+        checkVolumeBox(pair.source,'volumePairs['..index..'].source')
+        checkVolumeBox(pair.destination,'volumePairs['..index..'].destination')
+        for key in pairs(pair) do
+            assert(key=='name' or key=='source' or key=='destination',
+                'volumePairs['..index..']: unknown field '..tostring(key))
+        end
+    end
+end
+
 function M.defaults()
     return {
-        version = 2,
+        version = 3,
         language = 'en', workspace = 'source',
         sourcePath = '', destinationPath = '',
         sourceSubset = 1, destinationSubset = 1,
@@ -72,6 +121,7 @@ function M.defaults()
         timelineDuration = 2,
         bakeAtlasesOnSave = false, sourceAtlasPath = '', destinationAtlasPath = '',
         sourceAtlasBaked = false, destinationAtlasBaked = false,
+        volumePairs = {}, activeVolumePair = 1,
         transitionProgress = 0.5, sourceMorphPreviewProgress = 0,
         destinationMorphPreviewProgress = 1,
         camera = {fx = 0, fy = 0, fz = 0, distance = 10, azimuth = 0.45, elevation = 0.22}
@@ -85,7 +135,7 @@ local function checkShape(value, reference, name)
     elseif type(reference) == 'string' then
         assert(#value <= 4096 and not value:find('%z'), name .. ': invalid text')
     elseif type(reference) == 'table' then
-        if name:match('%.points$') then return end
+        if name:match('%.points$') or name=='project.volumePairs' then return end
         for key, expected in pairs(reference) do
             assert(value[key] ~= nil, name .. '.' .. key .. ': missing value')
             checkShape(value[key], expected, name .. '.' .. key)
@@ -98,7 +148,7 @@ end
 
 function M.validate(project)
     checkShape(project, M.defaults(), 'project')
-    assert(project.version == 2, 'Unsupported mesh morph project version')
+    assert(project.version == 3, 'Unsupported mesh morph project version')
     assert(project.language == 'en' or project.language == 'pt_br', 'Invalid project language')
     assert(project.workspace == 'source' or project.workspace == 'destination' or
         project.workspace == 'atlas' or project.workspace == 'morph', 'Invalid project workspace')
@@ -129,6 +179,10 @@ function M.validate(project)
         'Invalid camera')
     checkRegion(project.sourceRegion, 'sourceRegion')
     checkRegion(project.destinationRegion, 'destinationRegion')
+    checkVolumePairs(project.volumePairs)
+    assert(project.activeVolumePair>=1 and project.activeVolumePair%1==0 and
+        project.activeVolumePair<=math.max(1,#project.volumePairs),
+        'Invalid active volume pair')
     return project
 end
 
@@ -240,9 +294,15 @@ function M.load(path, fallbackLanguage)
         project.workspace = defaults.workspace
         project.sourceAtlasBaked = defaults.sourceAtlasBaked
         project.destinationAtlasBaked = defaults.destinationAtlasBaked
+        project.volumePairs = defaults.volumePairs
+        project.activeVolumePair = defaults.activeVolumePair
         project.transitionProgress = defaults.transitionProgress
         project.sourceMorphPreviewProgress = defaults.sourceMorphPreviewProgress
         project.destinationMorphPreviewProgress = defaults.destinationMorphPreviewProgress
+    elseif project.version == 2 then
+        project.version = 3
+        project.volumePairs = project.volumePairs or {}
+        project.activeVolumePair = project.activeVolumePair or 1
     end
     M.validate(project)
     local base = directory(path)

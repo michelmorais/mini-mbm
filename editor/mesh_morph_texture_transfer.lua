@@ -56,6 +56,24 @@ local function sourceMask(sourceRegionWeights,sourceVertex)
     return clamp(weight,0,1)
 end
 
+local function sampleVolumePair(triangle,weightA,weightB,weightC)
+    local idA,idB,idC=triangle.volumePairA,triangle.volumePairB,triangle.volumePairC
+    local bestId,bestWeight=nil,0
+    if idA then
+        bestId=idA
+        bestWeight=weightA+(idB==idA and weightB or 0)+(idC==idA and weightC or 0)
+    end
+    if idB and idB~=idA then
+        local weight=weightB+(idC==idB and weightC or 0)
+        if weight>bestWeight then bestId,bestWeight=idB,weight end
+    end
+    if idC and idC~=idA and idC~=idB and weightC>bestWeight then
+        bestId,bestWeight=idC,weightC
+    end
+    if bestWeight>0.5 then return bestId end
+    return nil
+end
+
 local function barycentric2d(x,y,triangle)
     local x1,y1=triangle.x1,triangle.y1
     local x2,y2=triangle.x2,triangle.y2
@@ -190,6 +208,9 @@ local function buildTriangleList(sourceTopology,mapping,sourceRegionWeights,
                         p3z=sourceTopology.vertices[c].z+
                             (targetC.z-sourceTopology.vertices[c].z)*maskC,
                         m1=maskA,m2=maskB,m3=maskC,
+                        volumePairA=matchA.volumePairIndex,
+                        volumePairB=matchB.volumePairIndex,
+                        volumePairC=matchC.volumePairIndex,
                     }
                     local area=math.abs((record.x2-record.x1)*(record.y3-record.y1)-
                         (record.x3-record.x1)*(record.y2-record.y1))
@@ -214,7 +235,7 @@ local function buildTriangleList(sourceTopology,mapping,sourceRegionWeights,
 end
 
 function M.newJob(sourceTopology,destinationTopology,surfaceIndex,mapping,sourceRegionWeights,
-        selectedSubset,sourceImage,destinationImage)
+        selectedSubset,sourceImage,destinationImage,regionSurfaceIndices,regionPointFilters)
     if type(sourceTopology)~='table' or type(destinationTopology)~='table' or
             type(sourceTopology.vertices)~='table' or type(sourceTopology.uvs)~='table' or
             type(destinationTopology.vertices)~='table' or type(destinationTopology.uvs)~='table' or
@@ -230,6 +251,8 @@ function M.newJob(sourceTopology,destinationTopology,surfaceIndex,mapping,source
     return {
         destinationTopology=destinationTopology,
         surfaceIndex=surfaceIndex,
+        regionSurfaceIndices=regionSurfaceIndices or {},
+        regionPointFilters=regionPointFilters or {},
         queryContext={},
         sourceImage=sourceImage,
         destinationImage=destinationImage,
@@ -268,8 +291,18 @@ function M.step(job,rowBudget)
                                 projectedPoint.x=a*triangle.p1x+b*triangle.p2x+c*triangle.p3x
                                 projectedPoint.y=a*triangle.p1y+b*triangle.p2y+c*triangle.p3y
                                 projectedPoint.z=a*triangle.p1z+b*triangle.p2z+c*triangle.p3z
-                                local u,v=tCorrespondence.closestPointUv(job.surfaceIndex,
-                                    projectedPoint,job.destinationTopology.uvs,nil,nil,job.queryContext)
+                                local volumePairIndex=sampleVolumePair(triangle,a,b,c)
+                                local surfaceIndex,pointFilter=job.surfaceIndex,nil
+                                if volumePairIndex then
+                                    surfaceIndex=job.regionSurfaceIndices[volumePairIndex]
+                                    pointFilter=job.regionPointFilters[volumePairIndex]
+                                end
+                                local u,v
+                                if surfaceIndex and surfaceIndex~=false then
+                                    u,v=tCorrespondence.closestPointUv(surfaceIndex,
+                                        projectedPoint,job.destinationTopology.uvs,nil,nil,
+                                        job.queryContext,pointFilter)
+                                end
                                 if finite(u) and finite(v) then
                                     local r,g,blue,alpha=sampleBilinear(job.destinationImage,u,v)
                                     local offset=x*PIXEL_BYTES+1

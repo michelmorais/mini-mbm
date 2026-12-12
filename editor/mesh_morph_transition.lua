@@ -30,6 +30,7 @@ local tSurfaceNormals = require 'morph_surface_normals'
 local tRegionEditor = require 'mesh_morph_transition_regions'
 local tWeightTransfer = require 'mesh_morph_weight_transfer'
 local tTextureTransfer = require 'mesh_morph_texture_transfer'
+local tVolumes = require 'mesh_morph_transition_volumes'
 local tAssetPaths = require 'editor_asset_paths'
 local tProject = require 'mesh_morph_transition_project'
 
@@ -52,6 +53,10 @@ local E = {
     reverseMapping = nil,
     reverseMappingStats = nil,
     reverseSurfaceIndex = nil,
+    mappingVolumeSurfaceIndices = nil,
+    mappingVolumePointFilters = nil,
+    reverseMappingVolumeSurfaceIndices = nil,
+    reverseMappingVolumePointFilters = nil,
     previewMesh = nil,
     previewTempPath = nil,
     previewTargetName = nil,
@@ -129,6 +134,11 @@ local E = {
     regionSide = 1,
     regionEditing = false,
     regions = tRegionEditor.new(),
+    volumePairs = {},
+    volumePairLabels = {},
+    activeVolumePair = 1,
+    volumeOverlayLines = {source = nil, destination = nil},
+    volumeOverlayDirty = true,
     sourceRegionWeights = nil,
     destinationRegionWeights = nil,
     limitDistance = false,
@@ -162,6 +172,7 @@ local setWorkspace
 local setView
 local applyWorkspaceAnimationSamples
 local stopPoseSample
+local refreshVolumeOverlay
 local textureAtlasBatch
 
 local function L(key)
@@ -275,6 +286,38 @@ local function morphMappingsReady()
         E.reverseMappingStats~=nil and (E.reverseMappingStats.matched or 0)>0
 end
 
+refreshVolumeOverlay=function()
+    if E.volumeOverlayDirty then
+        local pair=E.volumePairs[E.activeVolumePair]
+        for _,side in ipairs({'source','destination'}) do
+            local box=pair and pair[side]
+            local segments=box and tVolumes.wireSegments(box) or {}
+            local object=E.volumeOverlayLines[side]
+            if #segments==0 then
+                if object then object:destroy();E.volumeOverlayLines[side]=nil end
+            elseif not object then
+                object=line:new('3d',0,0,0)
+                for _,segment in ipairs(segments) do object:add(segment) end
+                E.volumeOverlayLines[side]=object
+            else
+                for index,segment in ipairs(segments) do object:set(segment,index) end
+            end
+            object=E.volumeOverlayLines[side]
+            if object then
+                object.alwaysOnTop=true
+                object.alwaysRender=true
+                object:setColor(side=='source' and 0.1 or 1,
+                    side=='source' and 0.85 or 0.62,side=='source' and 1 or 0.15,1)
+            end
+        end
+        E.volumeOverlayDirty=false
+    end
+    if E.volumeOverlayLines.source then E.volumeOverlayLines.source.visible=E.view==1 end
+    if E.volumeOverlayLines.destination then
+        E.volumeOverlayLines.destination.visible=E.view==2
+    end
+end
+
 local function restoreWorkspaceAfterCarrierRemoval()
     E.timelinePlaying=false
     if E.workspace==E.workspaces.morph and not morphPreviewReady() then
@@ -322,6 +365,7 @@ setView = function(index)
     local regionSide = E.useRegions and E.workspace~=E.workspaces.atlas and
         (index == 1 and 'source' or index == 2 and 'destination') or nil
     tRegionEditor.setVisible(E.regions, regionSide)
+    if refreshVolumeOverlay then refreshVolumeOverlay() end
 end
 
 local function clearPreview()
@@ -452,6 +496,10 @@ local function clearCorrespondence()
     E.reverseMapping=nil
     E.reverseMappingStats=nil
     E.reverseSurfaceIndex=nil
+    E.mappingVolumeSurfaceIndices=nil
+    E.mappingVolumePointFilters=nil
+    E.reverseMappingVolumeSurfaceIndices=nil
+    E.reverseMappingVolumePointFilters=nil
     if E.weightTransferJob and not E.weightTransferJob.done then
         tCorrespondence.cancelMapping(E.weightTransferJob)
     end
@@ -592,7 +640,14 @@ local function loadSide(side, selectedPath)
         skeletalAnimations = skeletalAnimations,
         skeletalAnimationDurations = skeletalAnimationDurations
     }
-    if selectedPath==nil then E.projectPath=nil end
+    if selectedPath==nil then
+        E.projectPath=nil
+        E.volumePairs={}
+        E.volumePairLabels={}
+        E.activeVolumePair=1
+        E.volumeOverlayDirty=true
+        refreshVolumeOverlay()
+    end
     E.animationSampleStates={}
     if side == 'source' then
         E.sourceSubset = 1
@@ -682,6 +737,17 @@ local function startMapping()
         E.status = L('surface_index_failed') .. ': ' .. tostring(indexError)
         return
     end
+    local volumeSurfaceIndices,volumePointFilters={},{}
+    if #E.volumePairs>0 then
+        local volumeOk,indices,filters=dpCall(tVolumes.buildTargetIndexes,
+            E.destination.topology,E.volumePairs,'destination',includeTriangle,
+            tCorrespondence.buildSurfaceIndex,surfaceIndex)
+        if not volumeOk then
+            E.status=L('mapping_failed')..': '..tostring(indices)
+            return
+        end
+        volumeSurfaceIndices,volumePointFilters=indices,filters
+    end
     local sourceSubset = E.sourceSubset
     local function includeSourceVertex(vertexIndex)
         if sourceRegionWeights and not sourceRegionWeights[vertexIndex] then return false end
@@ -693,12 +759,20 @@ local function startMapping()
         includeSourceVertex = includeSourceVertex,
         maxDistance = E.limitDistance and E.maxDistance or math.huge
     }
+    if #E.volumePairs>0 then
+        options.resolveTarget=function(_,point)
+            return tVolumes.resolveTarget(E.volumePairs,'source',surfaceIndex,
+                volumeSurfaceIndices,volumePointFilters,point)
+        end
+    end
     local job, jobError = tCorrespondence.newMappingJob(E.source.topology, surfaceIndex, options)
     if not job then
         E.status = L('mapping_failed') .. ': ' .. tostring(jobError)
         return
     end
     E.surfaceIndex = surfaceIndex
+    E.mappingVolumeSurfaceIndices=volumeSurfaceIndices
+    E.mappingVolumePointFilters=volumePointFilters
     E.mappingJob = job
     E.sourceRegionWeights = sourceRegionWeights
     E.destinationRegionWeights = destinationRegionWeights
@@ -748,6 +822,8 @@ local function startReverseMapping()
     E.reverseMapping=nil
     E.reverseMappingStats=nil
     E.reverseSurfaceIndex=nil
+    E.reverseMappingVolumeSurfaceIndices=nil
+    E.reverseMappingVolumePointFilters=nil
     clearReversePreview()
     clearReverseTextureTransfer()
 
@@ -781,6 +857,17 @@ local function startReverseMapping()
         E.status=L('reverse_surface_index_failed')..': '..tostring(indexError)
         return
     end
+    local volumeSurfaceIndices,volumePointFilters={},{}
+    if #E.volumePairs>0 then
+        local volumeOk,indices,filters=dpCall(tVolumes.buildTargetIndexes,
+            E.source.topology,E.volumePairs,'source',includeTriangle,
+            tCorrespondence.buildSurfaceIndex,surfaceIndex)
+        if not volumeOk then
+            E.status=L('reverse_mapping_failed')..': '..tostring(indices)
+            return
+        end
+        volumeSurfaceIndices,volumePointFilters=indices,filters
+    end
 
     local carrierSubset=E.destinationSubset
     local function includeDestinationVertex(vertexIndex)
@@ -789,15 +876,24 @@ local function startReverseMapping()
         local ref=E.destination.topology.refs[vertexIndex]
         return ref and ref.subset==carrierSubset-1
     end
-    local job,jobError=tCorrespondence.newMappingJob(E.destination.topology,surfaceIndex,{
+    local options={
         includeSourceVertex=includeDestinationVertex,
         maxDistance=E.limitDistance and E.maxDistance or math.huge
-    })
+    }
+    if #E.volumePairs>0 then
+        options.resolveTarget=function(_,point)
+            return tVolumes.resolveTarget(E.volumePairs,'destination',surfaceIndex,
+                volumeSurfaceIndices,volumePointFilters,point)
+        end
+    end
+    local job,jobError=tCorrespondence.newMappingJob(E.destination.topology,surfaceIndex,options)
     if not job then
         E.status=L('reverse_mapping_failed')..': '..tostring(jobError)
         return
     end
     E.reverseSurfaceIndex=surfaceIndex
+    E.reverseMappingVolumeSurfaceIndices=volumeSurfaceIndices
+    E.reverseMappingVolumePointFilters=volumePointFilters
     E.reverseMappingJob=job
     E.sourceRegionWeights=sourceRegionWeights
     E.destinationRegionWeights=destinationRegionWeights
@@ -1169,7 +1265,8 @@ local function startTextureTransfer(savedOutputPath)
     local createOk,job,jobError=dpCall(tTextureTransfer.newJob,E.source.topology,
         E.destination.topology,E.surfaceIndex,E.mapping,
         E.useRegions and E.sourceRegionWeights or nil,
-        E.sourceSubset,sourceImage,destinationImage)
+        E.sourceSubset,sourceImage,destinationImage,
+        E.mappingVolumeSurfaceIndices,E.mappingVolumePointFilters)
     if not createOk then
         E.status=L('texture_transfer_start_failed')
         return
@@ -1333,7 +1430,8 @@ local function startReverseTextureTransfer(savedOutputPath)
     local createOk,job,jobError=dpCall(tTextureTransfer.newJob,E.destination.topology,
         E.source.topology,E.reverseSurfaceIndex,E.reverseMapping,
         E.useRegions and E.destinationRegionWeights or nil,
-        E.destinationSubset,carrierImage,targetImage)
+        E.destinationSubset,carrierImage,targetImage,
+        E.reverseMappingVolumeSurfaceIndices,E.reverseMappingVolumePointFilters)
     if not createOk then
         E.status=L('reverse_texture_transfer_start_failed')
         return
@@ -2360,6 +2458,96 @@ local function drawRegionControls(side)
     tImGui.EndDisabled()
 end
 
+local function drawVolumeControls(side)
+    if not tImGui.TreeNode(L('volume_constraints')..'##mmtpVolumeConstraints'..side) then
+        return
+    end
+    tImGui.TextWrapped(L('volume_constraints_help'))
+    local sourceName=side=='destination' and 'destination' or 'source'
+    if not E.source or not E.destination then
+        tImGui.TextWrapped(L('regions_need_both'))
+        tImGui.TreePop()
+        return
+    end
+    tImGui.SetNextItemWidth(280)
+    tImGui.BeginDisabled(#E.volumePairs>=tVolumes.MAX_VOLUME_PAIRS)
+    if tImGui.Button(L('volume_pair_add')..'##mmtpVolumeAdd'..side) then
+        local nameIndex=#E.volumePairs+1
+        local pairName
+        local nameExists
+        repeat
+            pairName=string.format(L('volume_pair_name_fmt'),nameIndex)
+            nameIndex=nameIndex+1
+            nameExists=false
+            for _,existingName in ipairs(E.volumePairLabels) do
+                if existingName==pairName then
+                    nameExists=true
+                    break
+                end
+            end
+        until not nameExists
+        local pair=tVolumes.newPair(E.source.topology.bounds,E.destination.topology.bounds,pairName)
+        E.volumePairs[#E.volumePairs+1]=pair
+        E.volumePairLabels[#E.volumePairLabels+1]=pair.name
+        E.activeVolumePair=#E.volumePairs
+        E.volumeOverlayDirty=true
+        clearCorrespondence()
+        setView(sourceName=='destination' and 2 or 1)
+    end
+    tImGui.EndDisabled()
+    if #E.volumePairs>0 then
+        tImGui.SetNextItemWidth(280)
+        local changed,index=tImGui.Combo(L('volume_pair_select')..'##mmtpVolumePair'..side,
+            E.activeVolumePair,E.volumePairLabels)
+        if changed then
+            E.activeVolumePair=math.max(1,math.min(#E.volumePairs,index))
+            E.volumeOverlayDirty=true
+            refreshVolumeOverlay()
+        end
+        tImGui.SameLine()
+        if tImGui.Button(L('volume_pair_remove')..'##mmtpVolumeRemove'..side) then
+            table.remove(E.volumePairs,E.activeVolumePair)
+            table.remove(E.volumePairLabels,E.activeVolumePair)
+            E.activeVolumePair=math.max(1,math.min(#E.volumePairs,E.activeVolumePair))
+            E.volumeOverlayDirty=true
+            clearCorrespondence()
+            setView(sourceName=='destination' and 2 or 1)
+        end
+        local pair=E.volumePairs[E.activeVolumePair]
+        local box=pair and pair[sourceName]
+        if box then
+            tImGui.Text(L(sourceName..'_volume_box'))
+            tImGui.SetNextItemWidth(280)
+            local changedCenter,center=tImGui.DragFloat3(
+                L('volume_box_center')..'##mmtpVolumeCenter'..side,
+                {box.center.x,box.center.y,box.center.z},0.01,-math.huge,math.huge,'%.3f')
+            local changedSize,size=tImGui.DragFloat3(
+                L('volume_box_size')..'##mmtpVolumeSize'..side,
+                {box.size.x,box.size.y,box.size.z},0.01,0.001,math.huge,'%.3f')
+            local changedRotation,rotation=tImGui.DragFloat3(
+                L('volume_box_rotation')..'##mmtpVolumeRotation'..side,
+                {box.rotation.x,box.rotation.y,box.rotation.z},0.5,-360,360,'%.2f')
+            if changedCenter or changedSize or changedRotation then
+                if changedCenter then
+                    box.center.x,box.center.y,box.center.z=table.unpack(center)
+                end
+                if changedSize then
+                    box.size.x=math.max(0.001,size[1])
+                    box.size.y=math.max(0.001,size[2])
+                    box.size.z=math.max(0.001,size[3])
+                end
+                if changedRotation then
+                    box.rotation.x,box.rotation.y,box.rotation.z=table.unpack(rotation)
+                end
+                E.volumeOverlayDirty=true
+                clearCorrespondence()
+                setView(sourceName=='destination' and 2 or 1)
+            end
+        end
+    end
+    tImGui.TreePop()
+end
+
 local function drawPairedAnimationControls(side)
     if not E.source or not E.destination then
         tImGui.TextWrapped(L('load_both_for_animation'))
@@ -2465,6 +2653,7 @@ local function drawMappingOptions(side)
         setView(E.workspace==2 and 2 or 1)
     end
     drawRegionControls(side)
+    drawVolumeControls(side)
     local oldLimit=E.limitDistance
     local limited=tImGui.Checkbox(L('limit_distance')..'##mmtpStageLimitDistance',oldLimit)
     if limited~=oldLimit then
@@ -3017,6 +3206,8 @@ do
         data.timelineAnimateClips=E.timelineAnimateClips
         data.timelineDuration=E.timelineDuration
         data.bakeAtlasesOnSave=E.bakeAtlasesOnSave
+        data.volumePairs=tVolumes.copyPairs(E.volumePairs)
+        data.activeVolumePair=math.max(1,math.min(#E.volumePairs,E.activeVolumePair))
         local sourceAtlasReady=type(E.textureTransferBytes)=='string' and
             not E.actionDirty.sourceAtlas
         local destinationAtlasReady=type(E.reverseTextureTransferBytes)=='string' and
@@ -3212,6 +3403,14 @@ do
         E.bakeAtlasesOnSave=data.bakeAtlasesOnSave
         E.camera={fx=data.camera.fx,fy=data.camera.fy,fz=data.camera.fz,
             distance=data.camera.distance,azimuth=data.camera.azimuth,elevation=data.camera.elevation}
+        E.volumePairs=tVolumes.copyPairs(data.volumePairs)
+        E.volumePairLabels={}
+        for index,pair in ipairs(E.volumePairs) do
+            E.volumePairLabels[index]=pair.name
+        end
+        E.activeVolumePair=math.max(1,math.min(#E.volumePairs,data.activeVolumePair))
+        E.volumeOverlayDirty=true
+        refreshVolumeOverlay()
         E.animationSampleStates={}
         E.workspace=E.workspaces.source
         E.projectRestorePending=nil
@@ -3563,6 +3762,10 @@ end
 function onEndScene()
     clearCorrespondence()
     tRegionEditor.destroy(E.regions)
+    for _,side in ipairs({'source','destination'}) do
+        local object=E.volumeOverlayLines[side]
+        if object then object:destroy(); E.volumeOverlayLines[side]=nil end
+    end
     if E.source then releaseRuntimeMesh(E.source.mesh); E.source = nil end
     if E.destination then releaseRuntimeMesh(E.destination.mesh); E.destination = nil end
 end

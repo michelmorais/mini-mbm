@@ -198,7 +198,8 @@ local function visitClosest(node,context)
         for _,triangle in ipairs(node.triangles) do
             if not context.allowTriangle or context.allowTriangle(triangle) then
                 local x,y,z,wa,wb,wc=closestPointOnTriangle(context.point,triangle)
-                if x then
+            if x and (not context.allowPoint or
+                    context.allowPoint(x,y,z,triangle)) then
                     local dx,dy,dz=context.point.x-x,context.point.y-y,context.point.z-z
                     local distanceSquared=dx*dx+dy*dy+dz*dz
                     if distanceSquared<context.bestDistanceSquared or
@@ -224,7 +225,7 @@ local function visitClosest(node,context)
     end
 end
 
-local function closestSurfacePoint(surfaceIndex,point,maxDistance,allowTriangle,context)
+local function closestSurfacePoint(surfaceIndex,point,maxDistance,allowTriangle,allowPoint,context)
     if not surfaceIndex or not surfaceIndex.root or not pointFinite(point) then return nil end
     local distanceLimit = tonumber(maxDistance)
     if not finite(distanceLimit) or distanceLimit < 0 then distanceLimit = math.huge end
@@ -235,15 +236,16 @@ local function closestSurfacePoint(surfaceIndex,point,maxDistance,allowTriangle,
     context.bestX,context.bestY,context.bestZ=nil,nil,nil
     context.bestA,context.bestB,context.bestC=nil,nil,nil
     context.allowTriangle=allowTriangle
+    context.allowPoint=allowPoint
     visitClosest(surfaceIndex.root,context)
     if not context.bestTriangle then return nil end
     return context.bestTriangle,context.bestX,context.bestY,context.bestZ,
         context.bestA,context.bestB,context.bestC,math.sqrt(context.bestDistanceSquared)
 end
 
-function M.closestPoint(surfaceIndex, point, maxDistance, allowTriangle)
+function M.closestPoint(surfaceIndex, point, maxDistance, allowTriangle, allowPoint)
     local triangle,x,y,z,wa,wb,wc,distance=
-        closestSurfacePoint(surfaceIndex,point,maxDistance,allowTriangle)
+        closestSurfacePoint(surfaceIndex,point,maxDistance,allowTriangle,allowPoint)
     if not triangle then return nil end
     return {
         point={x=x,y=y,z=z},
@@ -255,10 +257,10 @@ function M.closestPoint(surfaceIndex, point, maxDistance, allowTriangle)
     }
 end
 
-function M.closestPointUv(surfaceIndex,point,uvs,maxDistance,allowTriangle,context)
+function M.closestPointUv(surfaceIndex,point,uvs,maxDistance,allowTriangle,context,allowPoint)
     if type(uvs)~='table' then return nil end
     local triangle,_,_,_,wa,wb,wc=
-        closestSurfacePoint(surfaceIndex,point,maxDistance,allowTriangle,context)
+        closestSurfacePoint(surfaceIndex,point,maxDistance,allowTriangle,allowPoint,context)
     if not triangle then return nil end
     local indices=triangle.indices
     local offsetA=(indices[1]-1)*2+1
@@ -329,8 +331,17 @@ function M.stepMapping(job, vertexBudget)
             (not options.includeSourceVertex or options.includeSourceVertex(vertexIndex, sourcePoint))
         if selected then
             stats.eligible = stats.eligible + 1
-            local match = M.closestPoint(job.targetIndex, sourcePoint, options.maxDistance, options.allowTriangle)
+            local targetIndex,allowPoint,volumePairIndex=job.targetIndex,options.allowPoint,nil
+            if options.resolveTarget then
+                targetIndex,allowPoint,volumePairIndex=options.resolveTarget(vertexIndex,sourcePoint)
+            end
+            local match
+            if targetIndex and targetIndex~=false then
+                match=M.closestPoint(targetIndex,sourcePoint,options.maxDistance,
+                    options.allowTriangle,allowPoint)
+            end
             if match then
+                match.volumePairIndex=volumePairIndex
                 job.mapping[vertexIndex] = match
                 stats.matched = stats.matched + 1
                 stats.maxDistance = math.max(stats.maxDistance, match.distance)
