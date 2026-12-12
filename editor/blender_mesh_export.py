@@ -8,7 +8,7 @@ Writes a Lua intermediate file with baked mesh frames:
   - frames[i].subsets[j].texture:  optional image filepath
   - sourceObjects: visible Blender mesh-object names used by the export
   - vertexMap: flattened MSH vertex indices grouped by source object
-  - topologySignature: the frame-0 topology identity used by the facial editor
+  - topologySignature: the frame-0 topology identity used by the morph editor
   - animations: optional baked clip metadata
 """
 
@@ -49,8 +49,8 @@ SECTION_SKELETAL_SKELETON = 41
 SECTION_SKELETAL_WEIGHTS = 42
 SECTION_SKELETAL_ANIMATION = 43
 SECTION_SKELETAL_SOCKETS = 47
-SECTION_FACIAL_TARGETS = 45
-SECTION_FACIAL_CLIPS = 46
+SECTION_MORPH_TARGETS = 45
+SECTION_MORPH_CLIPS = 46
 
 TEXTURE_ROLE_NORMAL = 2
 TEXTURE_ROLE_SPECULAR = 3
@@ -94,9 +94,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--large-mesh-mode", choices=("fail", "vb_only"), default="fail")
     parser.add_argument("--decimate-ratio", type=float, default=None)
     parser.add_argument("--include-bones", action="store_true")
-    parser.add_argument("--include-facial", action="store_true")
-    parser.add_argument("--facial-convention", default="")
-    parser.add_argument("--facial-normal-deltas", action="store_true")
+    parser.add_argument("--include-morph", action="store_true")
+    parser.add_argument("--morph-convention", default="")
+    parser.add_argument("--morph-normal-deltas", action="store_true")
     parser.add_argument("--unweighted-mesh-mode", choices=("fail", "skip", "bake"), default="fail")
     parser.add_argument("--uniform-scale", type=float, default=1.0)
     parser.add_argument("--uniform-scale-if-small", action="store_true")
@@ -138,12 +138,12 @@ def source_object_catalog_path(mesh_path: str) -> str:
 
 
 def msh_topology_signature(subsets: list[dict[str, Any]]) -> str:
-    """Mirror facial_rig_landmarks.inspect()'s topology signature for sidecar validation."""
+    """Mirror the Lua authoring-sidecar topology signature for sidecar validation."""
     hash_value = 2166136261
 
     def hash_byte(value: int) -> None:
         nonlocal hash_value
-        # facial_rig_landmarks.lua runs in the bundled 32-bit-integer Lua build. Its
+        # The Lua sidecar calculation runs in the bundled 32-bit-integer build. Its
         # math.tointeger() conversion of an out-of-range positive modulo result saturates to
         # -2147483648, so preserve that historical signature exactly for sidecar validation.
         mixed = ((int(hash_value) & 0xFFFFFFFF) ^ (value & 0xFF)) & 0xFFFFFFFF
@@ -1305,10 +1305,10 @@ def export_frame_subsets(scene: Any, rotation_deg: tuple[float, float, float] | 
                         v = 0.0
 
                     # Use a topology-safe key. Avoid float rounding welds because they can
-                    # collapse distinct vertices and produce broken triangles. Facial source
+                    # collapse distinct vertices and produce broken triangles. Morph source
                     # associations are stored on each new vertex below; the loop index is not part
                     # of this key because making every triangle corner unique can exceed the MSH
-                    # 16-bit index limit on otherwise valid high-poly facial meshes.
+                    # 16-bit index limit on otherwise valid high-poly morph meshes.
                     key = (
                         int(loop.vertex_index),
                         float(u),
@@ -1668,7 +1668,7 @@ def canonical_bind_reference(scene: Any, frame: int, reference_transforms: list[
 def ensure_active_canonical_action(skeleton: dict[str, Any], debug: bool = False) -> None:
     """Activate a detached pose action before an implicit scene-range bake.
 
-    The facial round-trip's Blender skeleton exporter deliberately leaves the
+    The morph round-trip's Blender skeleton exporter deliberately leaves the
     armature in the bind pose while retaining the generated Action datablock.
     When no explicit ``--animation-source`` is supplied, Blender therefore
     evaluates every sampled frame as the bind pose.  Select the first Action
@@ -1697,7 +1697,7 @@ def clip_frame_numbers(clip: dict[str, Any]) -> list[int]:
     return list(range(frame_start, frame_end + 1, step))
 
 
-def facial_clip_frame_numbers(clip: dict[str, Any]) -> list[int]:
+def morph_clip_frame_numbers(clip: dict[str, Any]) -> list[int]:
     frames = clip_frame_numbers(clip)
     frame_end = normalize_frame_range(int(clip.get("frameStart", 1)), int(clip.get("frameEnd", 1)))[1]
     if not frames or frames[-1] != frame_end:
@@ -1705,41 +1705,41 @@ def facial_clip_frame_numbers(clip: dict[str, Any]) -> list[int]:
     return frames
 
 
-def discover_facial_source(scene: Any, args: argparse.Namespace) -> dict[str, Any] | None:
-    if not getattr(args, "include_facial", False):
+def discover_morph_source(scene: Any, args: argparse.Namespace) -> dict[str, Any] | None:
+    if not getattr(args, "include_morph", False):
         return None
     sources = [obj for obj in scene.objects if obj.type == "MESH" and obj.visible_get() and
                getattr(obj.data, "shape_keys", None) is not None]
     sources = [obj for obj in sources if len(obj.data.shape_keys.key_blocks) >= 2]
     if not sources:
-        debug_print(args.debug_steps, "facial import requested but no visible shape-key mesh was found")
+        debug_print(args.debug_steps, "morph import requested but no visible shape-key mesh was found")
         return None
     if len(sources) != 1:
         names = ", ".join(str(obj.name) for obj in sources)
-        raise RuntimeError(f"Facial import currently requires one visible shape-key mesh; found: {names}")
+        raise RuntimeError(f"Morph import currently requires one visible shape-key mesh; found: {names}")
     obj = sources[0]
     keys = obj.data.shape_keys
     if not keys.use_relative:
         raise RuntimeError(f"{obj.name}: absolute shape keys are unsupported; use relative keys")
     if obj.show_only_shape_key:
-        raise RuntimeError(f"{obj.name}: disable Show Only Shape Key before facial import")
+        raise RuntimeError(f"{obj.name}: disable Show Only Shape Key before morph import")
     if len(keys.key_blocks) > 257:
-        raise RuntimeError(f"{obj.name}: facial target count exceeds the 256-target limit")
+        raise RuntimeError(f"{obj.name}: morph target count exceeds the 256-target limit")
     basis = keys.reference_key
     for key in keys.key_blocks[1:]:
         if key.relative_key != basis or key.vertex_group or key.mute:
-            raise RuntimeError(f"{obj.name}/{key.name}: facial targets must be unmasked Basis-relative keys")
+            raise RuntimeError(f"{obj.name}/{key.name}: morph targets must be unmasked Basis-relative keys")
         if len(key.data) != len(obj.data.vertices):
             raise RuntimeError(f"{obj.name}/{key.name}: shape-key topology mismatch")
         for point in key.data:
             if not all(math.isfinite(float(value)) for value in point.co):
                 raise RuntimeError(f"{obj.name}/{key.name}: non-finite shape-key coordinate")
-    if getattr(args, "facial_normal_deltas", False):
+    if getattr(args, "morph_normal_deltas", False):
         if getattr(obj.data, "has_custom_normals", False) or any(not poly.use_smooth for poly in obj.data.polygons):
             raise RuntimeError(f"{obj.name}: normal deltas require smooth geometry without custom normals")
     for modifier in obj.modifiers:
         if modifier.type != "ARMATURE":
-            raise RuntimeError(f"{obj.name}: unsupported facial modifier {modifier.type}")
+            raise RuntimeError(f"{obj.name}: unsupported morph modifier {modifier.type}")
     action = keys.animation_data.action if keys.animation_data and keys.animation_data.action else None
     def metadata_list(property_name: str) -> list[Any]:
         raw = obj.data.get(property_name)
@@ -1752,7 +1752,7 @@ def discover_facial_source(scene: Any, args: argparse.Namespace) -> dict[str, An
         return value if isinstance(value, list) else []
     # Blender's FBX importer may preserve the shape keys and mesh custom properties while dropping
     # the shape-key Actions. MeshDebug-owned FBX exports use this payload as a curve fallback.
-    raw_clip_payload = obj.data.get("mini_mbm_facial_clips")
+    raw_clip_payload = obj.data.get("mini_mbm_morph_clips")
     try:
         clip_payload = json.loads(str(raw_clip_payload)) if raw_clip_payload else []
     except (TypeError, ValueError):
@@ -1763,15 +1763,15 @@ def discover_facial_source(scene: Any, args: argparse.Namespace) -> dict[str, An
         "object": obj,
         "keys": keys,
         "action": action,
-        "meshId": obj.data.get("mini_mbm_facial_mesh_id"),
-        "targetIds": metadata_list("mini_mbm_facial_target_ids"),
-        "targetConventions": metadata_list("mini_mbm_facial_target_conventions"),
-        "targetDefaults": metadata_list("mini_mbm_facial_target_defaults"),
+        "meshId": obj.data.get("mini_mbm_morph_mesh_id"),
+        "targetIds": metadata_list("mini_mbm_morph_target_ids"),
+        "targetConventions": metadata_list("mini_mbm_morph_target_conventions"),
+        "targetDefaults": metadata_list("mini_mbm_morph_target_defaults"),
         "clipPayload": clip_payload,
     }
 
 
-def facial_clip_specs(source: dict[str, Any], clips: list[dict[str, Any]], scene: Any) -> list[dict[str, Any]]:
+def morph_clip_specs(source: dict[str, Any], clips: list[dict[str, Any]], scene: Any) -> list[dict[str, Any]]:
     action = source.get("action")
     if clips:
         return [dict(clip) for clip in clips]
@@ -1779,13 +1779,13 @@ def facial_clip_specs(source: dict[str, Any], clips: list[dict[str, Any]], scene
         return [dict(clip) for clip in source.get("clipPayload", [])
                 if isinstance(clip, dict) and isinstance(clip.get("keys"), list)]
     start, end = action_frame_range(action)
-    return [{"name": str(action.name or "Face"), "id": action.get("mini_mbm_clip_id"),
+    return [{"name": str(action.name or "Morph"), "id": action.get("mini_mbm_clip_id"),
              "interpolation": action.get("mini_mbm_interpolation", "linear"),
              "loop": bool(action.get("mini_mbm_loop", True)),
              "frameStart": start, "frameEnd": end, "sampleStep": 1}]
 
 
-def facial_metadata_id(value: Any, fallback: int) -> int:
+def morph_metadata_id(value: Any, fallback: int) -> int:
     """Reads numeric ids and hexadecimal strings stored by the reverse Blender exporter."""
     if value is None or value == "":
         return fallback
@@ -1804,7 +1804,7 @@ def facial_metadata_id(value: Any, fallback: int) -> int:
         return fallback
 
 
-def sample_facial_clips(scene: Any, source: dict[str, Any], clips: list[dict[str, Any]], fps: float,
+def sample_morph_clips(scene: Any, source: dict[str, Any], clips: list[dict[str, Any]], fps: float,
                        args: argparse.Namespace) -> list[dict[str, Any]]:
     if not clips:
         return []
@@ -1818,43 +1818,43 @@ def sample_facial_clips(scene: Any, source: dict[str, Any], clips: list[dict[str
             previous_time = -math.inf
             for key_index, key in enumerate(stored_keys):
                 if not isinstance(key, dict):
-                    raise RuntimeError(f"{obj.name}: facial clip key {key_index} is invalid")
+                    raise RuntimeError(f"{obj.name}: morph clip key {key_index} is invalid")
                 time = float(key.get("time", 0.0))
                 weights = [float(weight) for weight in (key.get("weights") or [])]
                 if not math.isfinite(time) or time < previous_time:
-                    raise RuntimeError(f"{obj.name}: facial clip key times must be finite and ordered")
+                    raise RuntimeError(f"{obj.name}: morph clip key times must be finite and ordered")
                 if len(weights) != len(keys) - 1 or any(
                         not math.isfinite(weight) or weight < 0.0 or weight > 1.0 for weight in weights):
-                    raise RuntimeError(f"{obj.name}: facial clip weights must match targets and stay within [0, 1]")
+                    raise RuntimeError(f"{obj.name}: morph clip weights must match targets and stay within [0, 1]")
                 weights_out.append({"time": time, "weights": weights})
                 previous_time = time
             duration = float(clip.get("duration", weights_out[-1]["time"] if weights_out else 0.0))
             if not math.isfinite(duration) or duration < 0.0:
-                raise RuntimeError(f"{obj.name}: facial clip duration is invalid")
+                raise RuntimeError(f"{obj.name}: morph clip duration is invalid")
             result.append({
-                "id": facial_metadata_id(clip.get("id"),
-                                         stable_id("mini-mbm.facial.clip/", f"{obj.name}/{clip.get('name') or 'Face'}")),
-                "name": str(clip.get("name") or "Face"),
+                "id": morph_metadata_id(clip.get("id"),
+                                         stable_id("mini-mbm.morph.clip/", f"{obj.name}/{clip.get('name') or 'Morph'}")),
+                "name": str(clip.get("name") or "Morph"),
                 "duration": duration,
                 "loop": bool(clip.get("loop", True)),
                 "interpolation": str(clip.get("interpolation") or "linear"),
                 "keys": weights_out,
             })
             continue
-        frames = facial_clip_frame_numbers(clip)
+        frames = morph_clip_frame_numbers(clip)
         keys_out: list[dict[str, Any]] = []
         for frame in frames:
             scene.frame_set(frame)
             bpy.context.view_layer.update()
             weights = [float(key.value) for key in keys[1:]]
             if any(not math.isfinite(weight) or weight < 0.0 or weight > 1.0 for weight in weights):
-                raise RuntimeError(f"{obj.name}: facial weights must stay within [0, 1]")
+                raise RuntimeError(f"{obj.name}: morph weights must stay within [0, 1]")
             keys_out.append({"time": float(frame - frames[0]) / fps, "weights": weights})
         duration = float(frames[-1] - frames[0]) / fps
         result.append({
-            "id": facial_metadata_id(clip.get("id"),
-                                     stable_id("mini-mbm.facial.clip/", f"{obj.name}/{clip.get('name') or 'Face'}")),
-            "name": str(clip.get("name") or "Face"),
+            "id": morph_metadata_id(clip.get("id"),
+                                     stable_id("mini-mbm.morph.clip/", f"{obj.name}/{clip.get('name') or 'Morph'}")),
+            "name": str(clip.get("name") or "Morph"),
             "duration": duration,
             "loop": bool(clip.get("loop", True)),
             "interpolation": str(clip.get("interpolation") or "linear"),
@@ -1863,7 +1863,7 @@ def sample_facial_clips(scene: Any, source: dict[str, Any], clips: list[dict[str
     return result
 
 
-def save_facial_source_state(source: dict[str, Any]) -> dict[str, Any]:
+def save_morph_source_state(source: dict[str, Any]) -> dict[str, Any]:
     obj = source["object"]
     keys = source["keys"]
     animation_data = keys.animation_data
@@ -1874,7 +1874,7 @@ def save_facial_source_state(source: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def disable_facial_source(source: dict[str, Any]) -> None:
+def disable_morph_source(source: dict[str, Any]) -> None:
     keys = source["keys"]
     if keys.animation_data:
         keys.animation_data.action = None
@@ -1883,7 +1883,7 @@ def disable_facial_source(source: dict[str, Any]) -> None:
     bpy.context.view_layer.update()
 
 
-def restore_facial_source(source: dict[str, Any], state: dict[str, Any]) -> None:
+def restore_morph_source(source: dict[str, Any], state: dict[str, Any]) -> None:
     keys = source["keys"]
     if keys.animation_data:
         keys.animation_data.action = state.get("action")
@@ -1894,7 +1894,7 @@ def restore_facial_source(source: dict[str, Any], state: dict[str, Any]) -> None
     bpy.context.view_layer.update()
 
 
-def align_facial_vertices(base_vertices: list[dict[str, Any]], evaluated_vertices: list[dict[str, Any]],
+def align_morph_vertices(base_vertices: list[dict[str, Any]], evaluated_vertices: list[dict[str, Any]],
                           object_name: str, target_name: str) -> list[dict[str, Any]]:
     """Restore base emitted-vertex order after a shape key changes normal-based deduplication."""
     by_association: dict[tuple[Any, Any, Any], dict[str, Any]] = {}
@@ -1915,14 +1915,14 @@ def align_facial_vertices(base_vertices: list[dict[str, Any]], evaluated_vertice
     return aligned
 
 
-def build_facial_asset(scene: Any, source: dict[str, Any], base_subsets: list[dict[str, Any]],
-                       facial_clips: list[dict[str, Any]], args: argparse.Namespace,
+def build_morph_asset(scene: Any, source: dict[str, Any], base_subsets: list[dict[str, Any]],
+                       morph_clips: list[dict[str, Any]], args: argparse.Namespace,
                        rotation_deg: tuple[float, float, float] | None, canonical_coordinates: bool,
                        uniform_scale: float, output_dir: str, output_stem: str,
                        excluded_texture_roles: set[str]) -> dict[str, Any]:
     if args.large_mesh_mode == "vb_only":
-        raise RuntimeError("Facial import is incompatible with vertex-buffer-only mode")
-    signature, vertex_count = facial_geometry_signature(base_subsets)
+        raise RuntimeError("Morph import is incompatible with vertex-buffer-only mode")
+    signature, vertex_count = morph_geometry_signature(base_subsets)
     obj = source["object"]
     base_vertices = [vertex for subset in base_subsets for vertex in (subset.get("vertices") or [])]
     targets: list[dict[str, Any]] = []
@@ -1936,7 +1936,7 @@ def build_facial_asset(scene: Any, source: dict[str, Any], base_subsets: list[di
                                   for vertex in (subset.get("vertices") or [])]
         if len(raw_evaluated_vertices) != len(base_vertices):
             raise RuntimeError(f"{obj.name}/{key.name}: evaluated topology changed while extracting target")
-        evaluated_vertices = align_facial_vertices(
+        evaluated_vertices = align_morph_vertices(
             base_vertices, raw_evaluated_vertices, obj.name, key.name)
         position_deltas = [
             (float(evaluated["x"]) - float(base["x"]), float(evaluated["y"]) - float(base["y"]),
@@ -1945,19 +1945,19 @@ def build_facial_asset(scene: Any, source: dict[str, Any], base_subsets: list[di
         ]
         target_index = len(targets)
         target: dict[str, Any] = {
-            "id": facial_metadata_id((source.get("targetIds") or [])[target_index]
+            "id": morph_metadata_id((source.get("targetIds") or [])[target_index]
                                      if target_index < len(source.get("targetIds") or []) else None,
-                                     stable_id("mini-mbm.facial.target/", f"{obj.name}/{key.name}")),
+                                     stable_id("mini-mbm.morph.target/", f"{obj.name}/{key.name}")),
             "name": str(key.name),
             "convention": str((source.get("targetConventions") or [])[target_index]
                                if target_index < len(source.get("targetConventions") or []) and
                                (source.get("targetConventions") or [])[target_index] else
-                               args.facial_convention or ""),
+                               args.morph_convention or ""),
             "defaultWeight": float((source.get("targetDefaults") or [])[target_index]
                                    if target_index < len(source.get("targetDefaults") or []) else 0.0),
             "positionDeltas": position_deltas,
         }
-        if args.facial_normal_deltas:
+        if args.morph_normal_deltas:
             target["normalDeltas"] = [
                 (float(evaluated["nx"]) - float(base["nx"]), float(evaluated["ny"]) - float(base["ny"]),
                  float(evaluated["nz"]) - float(base["nz"]))
@@ -1966,11 +1966,11 @@ def build_facial_asset(scene: Any, source: dict[str, Any], base_subsets: list[di
         targets.append(target)
         key.value = 0.0
     return {
-        "meshId": facial_metadata_id(source.get("meshId"), stable_id("mini-mbm.facial.mesh/", str(obj.name))),
+        "meshId": morph_metadata_id(source.get("meshId"), stable_id("mini-mbm.morph.mesh/", str(obj.name))),
         "geometrySignature": signature,
         "vertexCount": vertex_count,
         "targets": targets,
-        "clips": facial_clips,
+        "clips": morph_clips,
     }
 
 
@@ -2460,8 +2460,8 @@ def stable_id(domain: str, value: str) -> int:
     return result or 1
 
 
-def facial_geometry_signature(subsets: list[dict[str, Any]]) -> tuple[int, int]:
-    """Mirror facial::geometrySignature for the frame-0 direct-MSH vertex order."""
+def morph_geometry_signature(subsets: list[dict[str, Any]]) -> tuple[int, int]:
+    """Mirror morph::geometrySignature for the frame-0 direct-MSH vertex order."""
     vertices = [vertex for subset in subsets for vertex in (subset.get("vertices") or [])]
     indices: list[int] = []
     vertex_start = 0
@@ -2469,7 +2469,7 @@ def facial_geometry_signature(subsets: list[dict[str, Any]]) -> tuple[int, int]:
         for raw_index in (subset.get("indices") or []):
             index = int(raw_index) - 1
             if index < 0 or index >= len(subset.get("vertices") or []):
-                raise RuntimeError("facial geometry signature saw an out-of-range frame-0 index")
+                raise RuntimeError("morph geometry signature saw an out-of-range frame-0 index")
             indices.append(vertex_start + index)
         vertex_start += len(subset.get("vertices") or [])
     has_normals = all(all(key in vertex for key in ("nx", "ny", "nz")) for vertex in vertices)
@@ -2501,7 +2501,7 @@ def facial_geometry_signature(subsets: list[dict[str, Any]]) -> tuple[int, int]:
     return value, len(vertices)
 
 
-def build_facial_targets_payload_v11(asset: dict[str, Any]) -> bytes:
+def build_morph_targets_payload_v11(asset: dict[str, Any]) -> bytes:
     buf = io.BytesIO()
     write_u64(buf, int(asset["meshId"]))
     write_u64(buf, int(asset["geometrySignature"]))
@@ -2521,7 +2521,7 @@ def build_facial_targets_payload_v11(asset: dict[str, Any]) -> bytes:
     return buf.getvalue()
 
 
-def build_facial_clips_payload_v11(asset: dict[str, Any]) -> bytes:
+def build_morph_clips_payload_v11(asset: dict[str, Any]) -> bytes:
     buf = io.BytesIO()
     write_u64(buf, int(asset["meshId"]))
     write_u32(buf, len(asset.get("clips") or []))
@@ -3094,19 +3094,19 @@ def write_direct_frame_chunk(path: str, subsets: list[dict[str, Any]], args: arg
     write_direct_frame_chunk_indexed(path, subsets, args)
 
 
-def effective_excluded_texture_roles(args: argparse.Namespace, facial_active: bool | None = None) -> set[str]:
+def effective_excluded_texture_roles(args: argparse.Namespace, morph_active: bool | None = None) -> set[str]:
     """Return texture roles that are safe for the selected direct-export path.
 
-    The current facial renderer rejects meshes with prepared 3D normal-map state.  With
+    The current morph renderer rejects meshes with prepared 3D normal-map state.  With
     ``USE_NORMAL_MAPPING_3D`` enabled, merely retaining a normal texture slot causes the
     runtime loader to prepare that state automatically, even when the MSH has no explicit
-    tangent section.  Exclude the slot for facial exports so the resulting asset can reach
+    tangent section.  Exclude the slot for morph exports so the resulting asset can reach
     ``MESH::finishLoad``; static exports preserve the author's normal texture as before.
     """
     excluded = set(args.exclude_texture_role or [])
-    if facial_active is None:
-        facial_active = bool(args.include_facial)
-    if facial_active:
+    if morph_active is None:
+        morph_active = bool(args.include_morph)
+    if morph_active:
         excluded.add("normal")
     return excluded
 
@@ -3124,19 +3124,19 @@ def build_direct_msh_output(args: argparse.Namespace, out_path: str) -> int:
     exported_source_objects = source_object_names(scene)
     debug_print(args.debug_steps, "material culling: " + ("back" if cull_face == 0x0405 else "disabled"))
     prepare_static_decimation(scene, args)
-    facial_source = discover_facial_source(scene, args)
-    facial_state = save_facial_source_state(facial_source) if facial_source else None
+    morph_source = discover_morph_source(scene, args)
+    morph_state = save_morph_source_state(morph_source) if morph_source else None
     mesh_cache_issues = get_mesh_cache_issues(scene)
     if args.bake_animation and mesh_cache_issues:
         details = "; ".join(issue.get("message", "") for issue in mesh_cache_issues)
         raise RuntimeError(f"Cannot bake mesh-cache animation: {details}")
 
     clips = parse_animation_clips(args, scene)
-    facial_clips = []
-    if facial_source:
-        facial_specs = facial_clip_specs(facial_source, clips, scene)
-        facial_clips = sample_facial_clips(scene, facial_source, facial_specs, get_scene_fps(scene), args)
-        disable_facial_source(facial_source)
+    morph_clips = []
+    if morph_source:
+        morph_specs = morph_clip_specs(morph_source, clips, scene)
+        morph_clips = sample_morph_clips(scene, morph_source, morph_specs, get_scene_fps(scene), args)
+        disable_morph_source(morph_source)
     temp_root = tempfile.mkdtemp(prefix="mbm_direct_msh_")
     frame_paths: list[str] = []
     animations: list[dict[str, Any]] = []
@@ -3189,9 +3189,9 @@ def build_direct_msh_output(args: argparse.Namespace, out_path: str) -> int:
                     "uniform scale enabled by mesh bounds: "
                     f"{dimensions[0]:g} x {dimensions[1]:g} x {dimensions[2]:g}",
                 )
-        if facial_source and clips and not canonical_skeleton:
+        if morph_source and clips and not canonical_skeleton:
             raise RuntimeError(
-                "Facial clips require a canonical skeletal asset or a static frame; "
+                "Morph clips require a canonical skeletal asset or a static frame; "
                 "disable baked mesh animation or enable a valid armature export."
             )
         if canonical_skeleton and clips:
@@ -3207,11 +3207,11 @@ def build_direct_msh_output(args: argparse.Namespace, out_path: str) -> int:
         # had the file and is otherwise meaningless on this one.
         output_dir = os.path.dirname(os.path.abspath(out_path))
         output_stem = os.path.splitext(os.path.basename(out_path))[0]
-        excluded_texture_roles = effective_excluded_texture_roles(args, facial_source is not None)
-        if facial_source is not None and "normal" not in (args.exclude_texture_role or []):
+        excluded_texture_roles = effective_excluded_texture_roles(args, morph_source is not None)
+        if morph_source is not None and "normal" not in (args.exclude_texture_role or []):
             debug_print(
                 args.debug_steps,
-                "facial export: excluding normal textures because the current facial render path "
+                "morph export: excluding normal textures because the current morph render path "
                 "does not support normal mapping",
             )
         # Real per-vertex weights only make sense alongside a real skeleton (--include-bones), and
@@ -3221,7 +3221,7 @@ def build_direct_msh_output(args: argparse.Namespace, out_path: str) -> int:
         # Canonical type-42 weights are a bind-pose property tied to frame 1's topology, so only
         # the very first exported frame's subsets are retained for the canonical payload below.
         first_frame_subsets: list[dict[str, Any]] | None = None
-        facial_asset: dict[str, Any] | None = None
+        morph_asset: dict[str, Any] | None = None
 
         def export_frame_to_chunk(frame: int) -> None:
             nonlocal first_frame_subsets
@@ -3304,20 +3304,20 @@ def build_direct_msh_output(args: argparse.Namespace, out_path: str) -> int:
         angles = (0.0, 0.0, 0.0)
         texture_path_list = sorted(texture_paths)
 
-        if facial_source and first_frame_subsets:
-            facial_armature = canonical_skeleton["armatureObject"] if canonical_skeleton else None
-            previous_facial_pose = facial_armature.data.pose_position if facial_armature else None
-            if facial_armature:
-                facial_armature.data.pose_position = "REST"
+        if morph_source and first_frame_subsets:
+            morph_armature = canonical_skeleton["armatureObject"] if canonical_skeleton else None
+            previous_morph_pose = morph_armature.data.pose_position if morph_armature else None
+            if morph_armature:
+                morph_armature.data.pose_position = "REST"
             try:
-                facial_asset = build_facial_asset(
-                    scene, facial_source, first_frame_subsets, facial_clips, args, import_rotation_deg,
+                morph_asset = build_morph_asset(
+                    scene, morph_source, first_frame_subsets, morph_clips, args, import_rotation_deg,
                     bool(canonical_skeleton), uniform_scale, output_dir, output_stem, excluded_texture_roles)
             finally:
-                if facial_armature:
-                    facial_armature.data.pose_position = previous_facial_pose
-            debug_print(args.debug_steps, f"captured facial data: {len(facial_asset['targets'])} target(s), "
-                        f"{len(facial_asset['clips'])} clip(s)")
+                if morph_armature:
+                    morph_armature.data.pose_position = previous_morph_pose
+            debug_print(args.debug_steps, f"captured morph data: {len(morph_asset['targets'])} target(s), "
+                        f"{len(morph_asset['clips'])} clip(s)")
 
         if canonical_skeleton:
             debug_print(args.debug_steps, f"extracted canonical armature: {len(canonical_skeleton['bones'])} bone(s)")
@@ -3351,10 +3351,10 @@ def build_direct_msh_output(args: argparse.Namespace, out_path: str) -> int:
             section_count += 1  # SECTION_SKELETAL_ANIMATION
         if canonical_sockets_payload is not None:
             section_count += 1  # SECTION_SKELETAL_SOCKETS
-        if facial_asset is not None:
-            section_count += 1  # SECTION_FACIAL_TARGETS
-            if facial_asset["clips"]:
-                section_count += 1  # SECTION_FACIAL_CLIPS
+        if morph_asset is not None:
+            section_count += 1  # SECTION_MORPH_TARGETS
+            if morph_asset["clips"]:
+                section_count += 1  # SECTION_MORPH_CLIPS
 
         check_cancel_requested(args.cancel_file)
         debug_print(args.debug_steps, "writing output")
@@ -3393,12 +3393,12 @@ def build_direct_msh_output(args: argparse.Namespace, out_path: str) -> int:
             if canonical_animations_payload is not None:
                 write_section_v11(fp, SECTION_SKELETAL_ANIMATION, 1, canonical_animations_payload, False)
 
-            if facial_asset is not None:
-                write_section_v11(fp, SECTION_FACIAL_TARGETS, 1,
-                                  build_facial_targets_payload_v11(facial_asset), True)
-                if facial_asset["clips"]:
-                    write_section_v11(fp, SECTION_FACIAL_CLIPS, 1,
-                                      build_facial_clips_payload_v11(facial_asset), False)
+            if morph_asset is not None:
+                write_section_v11(fp, SECTION_MORPH_TARGETS, 1,
+                                  build_morph_targets_payload_v11(morph_asset), True)
+                if morph_asset["clips"]:
+                    write_section_v11(fp, SECTION_MORPH_CLIPS, 1,
+                                      build_morph_clips_payload_v11(morph_asset), False)
 
             fp.flush()
             os.fsync(fp.fileno())
@@ -3417,8 +3417,8 @@ def build_direct_msh_output(args: argparse.Namespace, out_path: str) -> int:
         write_lua_atomic(source_object_catalog_path(out_path), object_catalog)
         return len(frame_paths)
     finally:
-        if facial_source and facial_state:
-            restore_facial_source(facial_source, facial_state)
+        if morph_source and morph_state:
+            restore_morph_source(morph_source, morph_state)
         shutil.rmtree(temp_root, ignore_errors=True)
 
 

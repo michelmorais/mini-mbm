@@ -41,9 +41,11 @@ namespace mbm
         D3DXHANDLE mvpMatrixHandle;
         D3DXHANDLE mvMatrixHandle;
         D3DXHANDLE bonePaletteHandle;
-        D3DXHANDLE facialMorphWeightsHandle;
-        uint32_t facialMorphTargetCount;
-        bool facialMorphActive;
+        D3DXHANDLE morphWeightsHandle;
+        D3DXHANDLE morphTextureBlendWeightHandle;
+        uint32_t morphTargetCount;
+        bool morphActive;
+        bool morphTextureBlendActive;
         uint32_t skeletalPaletteSize;
         SKELETAL_SHADER_METHOD skeletalMethod;
         D3DXHANDLE samplerHandle0;

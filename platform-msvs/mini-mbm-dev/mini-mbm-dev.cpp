@@ -99,6 +99,7 @@ int main(const int argc,const char **argv)
             {"Attachments Editor"          , STR_PT_BR_ATTACHMENTS_EDITOR,           "attachments_editor.lua"},
             {"Facial Rig Editor"           , STR_PT_BR_FACIAL_RIG_EDITOR,            "facial_rig_editor.lua"},
             {"Morph Editor"                , STR_PT_BR_MORPH_EDITOR,                 "morph_region_editor.lua"},
+            {"Mesh Morph Transition", STR_PT_BR_MESH_MORPH_TRANSITION,      "mesh_morph_transition.lua"},
             {"Mesh to Sprite"              , STR_PT_BR_MESH_TO_SPRITE_EDITOR,        "mesh_to_sprite_editor.lua"},
             {"Particle Editor"             , STR_PT_BR_PARTICLE_EDITOR,              "particle_editor.lua"},
             {"Physics Editor"              , STR_PT_BR_PHYSICS_EDITOR,               "physic_editor.lua"},

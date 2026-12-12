@@ -1,0 +1,260 @@
+--[[
+-------------------------------------------------------------------------------------------------------------------------|
+| MIT License (MIT)                                                                                                      |
+| Copyright (C) 2026      by Michel Braz de Morais  <michel.braz.morais@gmail.com>                                        |
+|                                                                                                                        |
+| Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated           |
+| documentation files (the "Software"), to deal in the Software without restriction, including without limitation       |
+| the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to     |
+| permit persons to whom the Software is furnished to do so, subject to the following conditions:                         |
+|                                                                                                                        |
+| The above copyright notice and this permission notice shall be included in all copies or substantial portions of the   |
+| Software.                                                                                                              |
+|                                                                                                                        |
+| THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE   |
+| WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR  |
+| COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR       |
+| OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
+|------------------------------------------------------------------------------------------------------------------------|
+
+   Versioned save data for the Mesh Morph Transition editor.
+]]--
+
+local M = {}
+local MAX_PROJECT_BYTES = 4 * 1024 * 1024
+local MAX_REGION_POINTS = 10000
+
+local function finite(value)
+    return type(value) == 'number' and value == value and
+        value ~= math.huge and value ~= -math.huge
+end
+
+local function checkPath(value, name)
+    assert(type(value) == 'string' and #value <= 4096 and not value:find('%z'),
+        name .. ': invalid path')
+end
+
+local function checkRegion(region, name)
+    assert(type(region) == 'table' and type(region.closed) == 'boolean' and
+        type(region.points) == 'table', name .. ': invalid region')
+    assert(#region.points <= MAX_REGION_POINTS, name .. ': too many region points')
+    local count = 0
+    for key in pairs(region.points) do
+        assert(type(key) == 'number' and key >= 1 and key % 1 == 0 and
+            key <= #region.points, name .. ': points must be a dense array')
+        count = count + 1
+    end
+    assert(count == #region.points, name .. ': points must be a dense array')
+    for index, point in ipairs(region.points) do
+        assert(type(point) == 'table' and finite(point.index) and point.index >= 1 and
+            point.index % 1 == 0, name .. '.points[' .. index .. ']: invalid vertex index')
+        if point.offset ~= nil then
+            assert(type(point.offset) == 'table' and finite(point.offset.x) and
+                finite(point.offset.y) and finite(point.offset.z),
+                name .. '.points[' .. index .. ']: invalid offset')
+        end
+    end
+end
+
+function M.defaults()
+    return {
+        version = 2,
+        language = 'en', workspace = 'source',
+        sourcePath = '', destinationPath = '',
+        sourceSubset = 1, destinationSubset = 1,
+        animationName = '', sourceHandoffTime = 0, destinationStartTime = 0,
+        useRegions = false,
+        sourceRegion = {closed = false, points = {}},
+        destinationRegion = {closed = false, points = {}},
+        limitDistance = false, maxDistance = 1,
+        targetName = 'morph_to_destination', reverseTargetName = 'morph_to_source',
+        useAnimationPose = true, timelineAnimateClips = false,
+        timelineDuration = 2,
+        bakeAtlasesOnSave = false, sourceAtlasPath = '', destinationAtlasPath = '',
+        sourceAtlasBaked = false, destinationAtlasBaked = false,
+        transitionProgress = 0.5, sourceMorphPreviewProgress = 0,
+        destinationMorphPreviewProgress = 1,
+        camera = {fx = 0, fy = 0, fz = 0, distance = 10, azimuth = 0.45, elevation = 0.22}
+    }
+end
+
+local function checkShape(value, reference, name)
+    assert(type(value) == type(reference), name .. ': invalid type')
+    if type(reference) == 'number' then
+        assert(finite(value), name .. ': invalid number')
+    elseif type(reference) == 'string' then
+        assert(#value <= 4096 and not value:find('%z'), name .. ': invalid text')
+    elseif type(reference) == 'table' then
+        if name:match('%.points$') then return end
+        for key, expected in pairs(reference) do
+            assert(value[key] ~= nil, name .. '.' .. key .. ': missing value')
+            checkShape(value[key], expected, name .. '.' .. key)
+        end
+        for key in pairs(value) do
+            assert(reference[key] ~= nil, name .. ': unknown field ' .. tostring(key))
+        end
+    end
+end
+
+function M.validate(project)
+    checkShape(project, M.defaults(), 'project')
+    assert(project.version == 2, 'Unsupported mesh morph project version')
+    assert(project.language == 'en' or project.language == 'pt_br', 'Invalid project language')
+    assert(project.workspace == 'source' or project.workspace == 'destination' or
+        project.workspace == 'atlas' or project.workspace == 'morph', 'Invalid project workspace')
+    checkPath(project.sourcePath, 'sourcePath')
+    checkPath(project.destinationPath, 'destinationPath')
+    checkPath(project.sourceAtlasPath, 'sourceAtlasPath')
+    checkPath(project.destinationAtlasPath, 'destinationAtlasPath')
+    assert(project.sourcePath ~= '' and project.destinationPath ~= '',
+        'A project requires both source and destination meshes')
+    assert(project.sourceSubset >= 1 and project.sourceSubset % 1 == 0 and
+        project.destinationSubset >= 1 and project.destinationSubset % 1 == 0,
+        'Invalid subset selection')
+    assert(#project.animationName <= 255, 'Animation name is too long')
+    assert(project.sourceHandoffTime >= 0 and project.destinationStartTime >= 0,
+        'Animation times cannot be negative')
+    assert(project.maxDistance >= 0, 'Maximum projection distance cannot be negative')
+    assert(#project.targetName > 0 and #project.targetName < 32 and
+        #project.reverseTargetName > 0 and #project.reverseTargetName < 32,
+        'Morph target names must contain 1..31 bytes')
+    assert(project.timelineDuration >= 0.5 and project.timelineDuration <= 10,
+        'Timeline duration must be between 0.5 and 10 seconds')
+    assert(project.transitionProgress >= 0 and project.transitionProgress <= 1 and
+        project.sourceMorphPreviewProgress >= 0 and project.sourceMorphPreviewProgress <= 1 and
+        project.destinationMorphPreviewProgress >= 0 and
+        project.destinationMorphPreviewProgress <= 1,
+        'Transition preview progress must be between 0 and 1')
+    assert(project.camera.distance > 0 and math.abs(project.camera.elevation) < math.pi / 2,
+        'Invalid camera')
+    checkRegion(project.sourceRegion, 'sourceRegion')
+    checkRegion(project.destinationRegion, 'destinationRegion')
+    return project
+end
+
+local function serialize(value)
+    local kind = type(value)
+    if kind == 'string' then return string.format('%q', value) end
+    if kind == 'number' then return string.format('%.17g', value) end
+    if kind ~= 'table' then return tostring(value) end
+    local keys = {}
+    for key in pairs(value) do keys[#keys + 1] = key end
+    table.sort(keys, function(a, b)
+        if type(a) == type(b) then return a < b end
+        return type(a) < type(b)
+    end)
+    local output = {'{'}
+    for _, key in ipairs(keys) do
+        output[#output + 1] = '[' .. serialize(key) .. ']=' .. serialize(value[key]) .. ','
+    end
+    output[#output + 1] = '}'
+    return table.concat(output, '\n')
+end
+
+local function directory(path)
+    return path:match('^(.*[/\\])') or './'
+end
+
+local function absolute(path, base)
+    if path:match('^[/\\]') or path:match('^%a:') then return path end
+    return base .. path
+end
+
+local function relative(path, base)
+    if path:sub(1, #base) == base then return path:sub(#base + 1) end
+    return path
+end
+
+local function publish(stage, path)
+    local ok, err = os.rename(stage, path)
+    if ok then return end
+    local existing = io.open(path, 'rb')
+    if not existing then error(err) end
+    existing:close()
+    local backup = path .. '.bak'
+    os.remove(backup)
+    assert(os.rename(path, backup))
+    local replaced, replaceError = os.rename(stage, path)
+    if not replaced then
+        local restored, restoreError = os.rename(backup, path)
+        assert(restored, 'Restore failed: ' .. tostring(restoreError))
+        error(replaceError)
+    end
+    os.remove(backup)
+end
+
+function M.suggestedPath(source, destination)
+    local folder, sourceName = source:match('^(.*[/\\])([^/\\]+)$')
+    sourceName = sourceName or source
+    local destinationName = destination:match('[^/\\]+$') or destination
+    local sourceStem = sourceName:match('^(.+)%.[^.]+$') or sourceName
+    local destinationStem = destinationName:match('^(.+)%.[^.]+$') or destinationName
+    return (folder or '') .. sourceStem .. '_to_' .. destinationStem .. '.mmtp'
+end
+
+function M.suggestedAtlasPaths(projectPath)
+    local stem = projectPath:gsub('%.[^./\\]+$', '')
+    return stem .. '_source_atlas.png', stem .. '_destination_atlas.png'
+end
+
+function M.save(path, project)
+    M.validate(project)
+    local data = {}
+    for key, value in pairs(project) do data[key] = value end
+    data.sourcePath = relative(data.sourcePath, directory(path))
+    data.destinationPath = relative(data.destinationPath, directory(path))
+    if data.sourceAtlasPath ~= '' then
+        data.sourceAtlasPath = relative(data.sourceAtlasPath, directory(path))
+    end
+    if data.destinationAtlasPath ~= '' then
+        data.destinationAtlasPath = relative(data.destinationAtlasPath, directory(path))
+    end
+    local stage = path .. '.tmp'
+    local file, err = io.open(stage, 'wb')
+    assert(file, err)
+    local wrote, writeError = file:write('return ', serialize(data), '\n')
+    local closed, closeError = file:close()
+    if not wrote or not closed then
+        os.remove(stage)
+        error(writeError or closeError)
+    end
+    publish(stage, path)
+end
+
+function M.load(path, fallbackLanguage)
+    local file, err = io.open(path, 'rb')
+    assert(file, err)
+    local source = file:read(MAX_PROJECT_BYTES + 1) or ''
+    file:close()
+    assert(#source <= MAX_PROJECT_BYTES, 'Project is too large')
+    local chunk = assert(load(source, '@' .. path, 't', {}))
+    local thread = coroutine.create(chunk)
+    debug.sethook(thread, function() error('Project instruction limit exceeded') end, '', 1000000)
+    local ok, project = coroutine.resume(thread)
+    debug.sethook(thread)
+    assert(ok, project)
+    if project.version == 1 then
+        local defaults = M.defaults()
+        project.version = defaults.version
+        project.language = fallbackLanguage == 'pt_br' and 'pt_br' or 'en'
+        project.workspace = defaults.workspace
+        project.sourceAtlasBaked = defaults.sourceAtlasBaked
+        project.destinationAtlasBaked = defaults.destinationAtlasBaked
+        project.transitionProgress = defaults.transitionProgress
+        project.sourceMorphPreviewProgress = defaults.sourceMorphPreviewProgress
+        project.destinationMorphPreviewProgress = defaults.destinationMorphPreviewProgress
+    end
+    M.validate(project)
+    local base = directory(path)
+    project.sourcePath = absolute(project.sourcePath, base)
+    project.destinationPath = absolute(project.destinationPath, base)
+    if project.sourceAtlasPath ~= '' then
+        project.sourceAtlasPath = absolute(project.sourceAtlasPath, base)
+    end
+    if project.destinationAtlasPath ~= '' then
+        project.destinationAtlasPath = absolute(project.destinationAtlasPath, base)
+    end
+    return project
+end
+
+return M

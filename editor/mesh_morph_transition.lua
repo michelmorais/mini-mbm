@@ -1,0 +1,3568 @@
+--[[
+-------------------------------------------------------------------------------------------------------------------------|
+| MIT License (MIT)                                                                                                      |
+| Copyright (C) 2026      by Michel Braz de Morais  <michel.braz.morais@gmail.com>                                        |
+|                                                                                                                        |
+| Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated           |
+| documentation files (the "Software"), to deal in the Software without restriction, including without limitation       |
+| the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to     |
+| permit persons to whom the Software is furnished to do so, subject to the following conditions:                         |
+|                                                                                                                        |
+| The above copyright notice and this permission notice shall be included in all copies or substantial portions of the   |
+| Software.                                                                                                              |
+|                                                                                                                        |
+| THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE   |
+| WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR  |
+| COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR        |
+| OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
+|------------------------------------------------------------------------------------------------------------------------|
+
+   Offline authoring tool for mapping a destination surface onto a source MSH carrier.
+]]--
+
+tImGui = require 'ImGui'
+tUtil = require 'editor_utils'
+tLang = require 'lang.language'
+
+local tTopology = require 'morph_surface_topology'
+local tCorrespondence = require 'mesh_morph_correspondence'
+local tSurfaceNormals = require 'morph_surface_normals'
+local tRegionEditor = require 'mesh_morph_transition_regions'
+local tWeightTransfer = require 'mesh_morph_weight_transfer'
+local tTextureTransfer = require 'mesh_morph_texture_transfer'
+local tAssetPaths = require 'editor_asset_paths'
+local tProject = require 'mesh_morph_transition_project'
+
+local function dpCall(fn, ...)
+    local result = table.pack(pcall(fn, ...))
+    if not result[1] then
+        print('[mesh_morph_transition] ' .. tostring(result[2]))
+    end
+    return table.unpack(result, 1, result.n)
+end
+
+local E = {
+    source = nil,
+    destination = nil,
+    mappingJob = nil,
+    mapping = nil,
+    mappingStats = nil,
+    surfaceIndex = nil,
+    reverseMappingJob = nil,
+    reverseMapping = nil,
+    reverseMappingStats = nil,
+    reverseSurfaceIndex = nil,
+    previewMesh = nil,
+    previewTempPath = nil,
+    previewTargetName = nil,
+    carrierApproxMesh = nil,
+    carrierApproxTempPath = nil,
+    exactEndpointMesh = nil,
+    exactEndpointTempPath = nil,
+    reversePreviewMesh = nil,
+    reversePreviewTempPath = nil,
+    reversePreviewTargetName = nil,
+    previewAnimationPlaying = false,
+    carrierApproxAnimationPlaying = false,
+    exactEndpointAnimationPlaying = false,
+    reverseAnimationPlaying = false,
+    midpointPosesFrozen = false,
+    weightTransferJob = nil,
+    weightTransferSourceWeights = nil,
+    weightTransferMap = nil,
+    weightTransferStats = nil,
+    weightTransferEdits = nil,
+    textureTransferJob = nil,
+    textureTransferPreviewInfo = nil,
+    textureTransferPreviewPath = nil,
+    textureTransferSavedPath = nil,
+    textureTransferPendingSavePath = nil,
+    textureTransferBytes = nil,
+    textureTransferSourcePath = nil,
+    textureTransferDestinationPath = nil,
+    textureTransferStats = nil,
+    textureTransferWidth = 0,
+    textureTransferHeight = 0,
+    reverseTextureTransferJob = nil,
+    reverseTextureTransferPreviewInfo = nil,
+    reverseTextureTransferPreviewPath = nil,
+    reverseTextureTransferSavedPath = nil,
+    reverseTextureTransferPendingSavePath = nil,
+    reverseTextureTransferBytes = nil,
+    reverseTextureTransferCarrierPath = nil,
+    reverseTextureTransferTargetPath = nil,
+    reverseTextureTransferStats = nil,
+    reverseTextureTransferWidth = 0,
+    reverseTextureTransferHeight = 0,
+    workspace = 1,
+    workspaces = {source = 1, destination = 2, atlas = 3, morph = 4},
+    projectPath = nil,
+    projectRestorePending = nil,
+    bakeAtlasesOnSave = false,
+    timelinePlaying = false,
+    timelineDuration = 2,
+    timelineElapsed = 0,
+    useAnimationPose = true,
+    timelineAnimateClips = false,
+    timelineHeight = 250,
+    panelRight = 410,
+    controlDown = false,
+    uiFlags = {},
+    animationSampleStates = {},
+    sourceMorphPreviewProgress = 0,
+    destinationMorphPreviewProgress = 1,
+    skeletalAnimationIndex = 1,
+    destinationSkeletalAnimationIndex = 1,
+    pairedAnimationNames = {},
+    pairedSourceAnimationIndices = {},
+    pairedDestinationAnimationIndices = {},
+    pairedDestinationBySource = {},
+    sourceHandoffTime = 0,
+    destinationStartTime = 0,
+    status = '',
+    lastOverlayStatus = '',
+    targetName = 'morph_to_destination',
+    reverseTargetName = 'morph_to_source',
+    sourceSubset = 1,
+    destinationSubset = 1,
+    useRegions = false,
+    regionSide = 1,
+    regionEditing = false,
+    regions = tRegionEditor.new(),
+    sourceRegionWeights = nil,
+    destinationRegionWeights = nil,
+    limitDistance = false,
+    maxDistance = 1,
+    morphWeight = 0,
+    reverseMorphWeight = 0.5,
+    transitionProgress = 0.5,
+    view = 1,
+    camera = {fx = 0, fy = 0, fz = 0, distance = 10, azimuth = 0.45, elevation = 0.22},
+    cameraDrag = nil,
+    cameraPan = nil,
+    sourceCarrierExported = false,
+    destinationCarrierExported = false,
+    sourceAtlasExported = false,
+    destinationAtlasExported = false,
+    actionDirty = {
+        sourceMapping = true,
+        destinationMapping = true,
+        sourceCarrierPreview = false,
+        destinationCarrierPreview = false,
+        sourceCarrierExport = false,
+        destinationCarrierExport = false,
+        sourceAtlas = false,
+        destinationAtlas = false,
+        sourceAtlasExport = false,
+        destinationAtlasExport = false
+    }
+}
+
+local setWorkspace
+local setView
+local applyWorkspaceAnimationSamples
+local stopPoseSample
+local textureAtlasBatch
+
+local function L(key)
+    return tLang.L('mmt_' .. key)
+end
+
+local function updateStatusOverlay(force)
+    local message=E.status
+    if type(message)~='string' then return end
+    if message=='' then E.lastOverlayStatus='';return end
+    if not force and message==E.lastOverlayStatus then return end
+    E.lastOverlayStatus=message
+    -- Progress is already visible in the workspace; keep the overlay for
+    -- discrete actions and their results instead of updating it every frame.
+    if message:match('%d+%%') then return end
+    tUtil.showMessage(message,6)
+end
+
+local function drawActionButton(label,id,needsAction)
+    if needsAction then
+        tImGui.PushStyleColor('ImGuiCol_Text',{r=1,g=1,b=1,a=1})
+        tImGui.PushStyleColor('ImGuiCol_Button',{r=0.85,g=0.45,b=0.05,a=1})
+        tImGui.PushStyleColor('ImGuiCol_ButtonHovered',{r=1,g=0.60,b=0.10,a=1})
+    end
+    local pressed=tImGui.Button(label..id)
+    if needsAction then tImGui.PopStyleColor(3) end
+    return pressed
+end
+
+local function markCorrespondenceActionsDirty()
+    E.actionDirty.sourceMapping=true
+    E.actionDirty.destinationMapping=true
+    E.actionDirty.sourceCarrierPreview=E.actionDirty.sourceCarrierPreview or
+        E.mapping~=nil or E.previewMesh~=nil
+    E.actionDirty.destinationCarrierPreview=E.actionDirty.destinationCarrierPreview or
+        E.reverseMapping~=nil or E.reversePreviewMesh~=nil
+    if E.sourceCarrierExported then E.actionDirty.sourceCarrierExport=true end
+    if E.destinationCarrierExported then E.actionDirty.destinationCarrierExport=true end
+    if E.sourceAtlasExported or E.textureTransferSavedPath~=nil then
+        E.actionDirty.sourceAtlasExport=true
+    end
+    if E.destinationAtlasExported or E.reverseTextureTransferSavedPath~=nil then
+        E.actionDirty.destinationAtlasExport=true
+    end
+    E.actionDirty.sourceAtlas=E.actionDirty.sourceAtlas or
+        E.textureTransferPreviewInfo~=nil or E.textureTransferBytes~=nil or
+        E.textureTransferSavedPath~=nil or E.textureTransferJob~=nil or E.bakeAtlasesOnSave
+    E.actionDirty.destinationAtlas=E.actionDirty.destinationAtlas or
+        E.reverseTextureTransferPreviewInfo~=nil or E.reverseTextureTransferBytes~=nil or
+        E.reverseTextureTransferSavedPath~=nil or E.reverseTextureTransferJob~=nil or
+        E.bakeAtlasesOnSave
+end
+
+local function releaseRuntimeMesh(object)
+    if not object then return end
+    object.alwaysRender = false
+    dpCall(function() object:destroy() end)
+end
+
+local function applyCamera()
+    local camera = mbm.getCamera('3d')
+    local c = E.camera
+    local horizontal = math.cos(c.elevation) * c.distance
+    camera:setPos(c.fx + math.sin(c.azimuth) * horizontal,
+        c.fy + math.sin(c.elevation) * c.distance,
+        c.fz + math.cos(c.azimuth) * horizontal)
+    camera:setFocus(c.fx, c.fy, c.fz)
+end
+
+local function stopHiddenSkeletalPreview(object,playingField)
+    if not object or not E[playingField] then return end
+    local ok,stopped=dpCall(function() return object:stopSkeletalAnimation() end)
+    E[playingField]=false
+    if not ok or stopped~=true then E.status=L('preview_animation_failed') end
+end
+
+local function detachExactEndpointPoseSharing()
+    if E.exactEndpointMesh then
+        dpCall(function() return E.exactEndpointMesh:disableSkeletalPoseSharing() end)
+    end
+end
+
+local function applyTransitionCarrierWeights()
+    local progress=math.max(0,math.min(1,E.transitionProgress))
+    E.morphWeight=progress
+    E.reverseMorphWeight=1-progress
+    if E.previewMesh and E.previewTargetName then
+        local ok,result=dpCall(function()
+            return E.previewMesh:setMorphWeight(E.previewTargetName,E.morphWeight)
+        end)
+        if not ok or result~=true then E.status=L('preview_weight_failed') end
+    end
+    if E.reversePreviewMesh and E.reversePreviewTargetName then
+        local ok,result=dpCall(function()
+            return E.reversePreviewMesh:setMorphWeight(
+                E.reversePreviewTargetName,E.reverseMorphWeight)
+        end)
+        if not ok or result~=true then E.status=L('preview_weight_failed') end
+    end
+end
+
+local function morphPreviewReady()
+    return E.source~=nil and E.destination~=nil and E.previewMesh~=nil and
+        E.reversePreviewMesh~=nil
+end
+
+local function morphMappingsReady()
+    return E.source~=nil and E.destination~=nil and E.mapping~=nil and
+        E.reverseMapping~=nil and E.mappingJob==nil and E.reverseMappingJob==nil and
+        E.mappingStats~=nil and (E.mappingStats.matched or 0)>0 and
+        E.reverseMappingStats~=nil and (E.reverseMappingStats.matched or 0)>0
+end
+
+local function restoreWorkspaceAfterCarrierRemoval()
+    E.timelinePlaying=false
+    if E.workspace==E.workspaces.morph and not morphPreviewReady() then
+        E.workspace=E.source and 1 or E.destination and 2 or 1
+        setView(E.workspace)
+    end
+end
+
+setView = function(index)
+    if E.midpointPosesFrozen and index~=3 and index~=6 then
+        E.midpointPosesFrozen=false
+        stopHiddenSkeletalPreview(E.previewMesh,'previewAnimationPlaying')
+        stopHiddenSkeletalPreview(E.reversePreviewMesh,'reverseAnimationPlaying')
+    end
+    if E.view~=index then
+        if E.view==3 and index~=3 and not E.midpointPosesFrozen then
+            stopHiddenSkeletalPreview(E.previewMesh,'previewAnimationPlaying')
+        elseif E.view==4 and index~=4 then
+            stopHiddenSkeletalPreview(E.carrierApproxMesh,'carrierApproxAnimationPlaying')
+        elseif E.view==5 and index~=5 then
+            stopHiddenSkeletalPreview(E.exactEndpointMesh,'exactEndpointAnimationPlaying')
+        elseif E.view==6 and index~=6 and not E.midpointPosesFrozen then
+            stopHiddenSkeletalPreview(E.reversePreviewMesh,'reverseAnimationPlaying')
+        end
+    end
+    if index==7 then applyTransitionCarrierWeights() end
+    E.view = index
+    local progress=E.transitionProgress
+    local transitionSource=index==7 and progress<=0
+    local transitionDestination=index==7 and progress>=1
+    local transitionForward=index==7 and progress>0 and
+        (progress<0.5 or progress==0.5 and E.workspace~=2)
+    local transitionReverse=index==7 and
+        (progress>0.5 or progress==0.5 and E.workspace==2) and progress<1
+    if E.source and E.source.mesh then E.source.mesh.visible = index == 1 or transitionSource end
+    if E.destination and E.destination.mesh then
+        E.destination.mesh.visible = index == 2 or transitionDestination
+    end
+    if E.previewMesh then E.previewMesh.visible = index == 3 or transitionForward end
+    if E.carrierApproxMesh then E.carrierApproxMesh.visible = index == 4 end
+    if E.exactEndpointMesh then E.exactEndpointMesh.visible = index == 5 end
+    if E.reversePreviewMesh then
+        E.reversePreviewMesh.visible = index == 6 or transitionReverse
+    end
+    local regionSide = E.useRegions and E.workspace~=E.workspaces.atlas and
+        (index == 1 and 'source' or index == 2 and 'destination') or nil
+    tRegionEditor.setVisible(E.regions, regionSide)
+end
+
+local function clearPreview()
+    E.actionDirty.sourceCarrierPreview=true
+    if E.midpointPosesFrozen and E.reversePreviewMesh then
+        dpCall(function() return E.reversePreviewMesh:stopSkeletalAnimation() end)
+        E.reverseAnimationPlaying=false
+    end
+    E.midpointPosesFrozen=false
+    detachExactEndpointPoseSharing()
+    releaseRuntimeMesh(E.previewMesh)
+    E.previewMesh = nil
+    if E.previewTempPath then
+        os.remove(E.previewTempPath)
+        E.previewTempPath = nil
+    end
+    E.previewTargetName = nil
+    E.previewAnimationPlaying = false
+    E.sourceMorphPreviewProgress=0
+    if E.view == 3 or E.view==7 then setView(1) end
+    restoreWorkspaceAfterCarrierRemoval()
+end
+
+local function clearCarrierApproxPreview()
+    releaseRuntimeMesh(E.carrierApproxMesh)
+    E.carrierApproxMesh=nil
+    if E.carrierApproxTempPath then
+        os.remove(E.carrierApproxTempPath)
+        E.carrierApproxTempPath=nil
+    end
+    E.carrierApproxAnimationPlaying=false
+    if E.view==4 then setView(E.previewMesh and 3 or 1) end
+end
+
+local function clearExactEndpointPreview()
+    detachExactEndpointPoseSharing()
+    releaseRuntimeMesh(E.exactEndpointMesh)
+    E.exactEndpointMesh=nil
+    if E.exactEndpointTempPath then
+        os.remove(E.exactEndpointTempPath)
+        E.exactEndpointTempPath=nil
+    end
+    E.exactEndpointAnimationPlaying=false
+    if E.view==5 then
+        setView(E.previewMesh and 3 or E.carrierApproxMesh and 4 or 1)
+    end
+end
+
+local function clearReversePreview()
+    E.actionDirty.destinationCarrierPreview=true
+    if E.midpointPosesFrozen and E.previewMesh then
+        dpCall(function() return E.previewMesh:setSkeletalAnimationPlaybackSpeed(1) end)
+    end
+    releaseRuntimeMesh(E.reversePreviewMesh)
+    E.reversePreviewMesh=nil
+    if E.reversePreviewTempPath then
+        os.remove(E.reversePreviewTempPath)
+        E.reversePreviewTempPath=nil
+    end
+    E.reversePreviewTargetName=nil
+    E.reverseAnimationPlaying=false
+    E.destinationMorphPreviewProgress=1
+    E.midpointPosesFrozen=false
+    if E.view==6 then setView(E.previewMesh and 3 or E.destination and 2 or 1)
+    elseif E.view==7 then setView(E.source and 1 or E.destination and 2 or 1) end
+    restoreWorkspaceAfterCarrierRemoval()
+end
+
+local function clearTextureTransfer()
+    E.textureTransferJob=nil
+    E.textureTransferBytes=nil
+    E.textureTransferSourcePath=nil
+    E.textureTransferDestinationPath=nil
+    E.textureTransferStats=nil
+    E.textureTransferWidth=0
+    E.textureTransferHeight=0
+    E.textureTransferPendingSavePath=nil
+    if E.previewMesh then
+        dpCall(function() return E.previewMesh:clearMorphTextureBlend() end)
+    end
+    if E.textureTransferPreviewInfo then
+        dpCall(function() E.textureTransferPreviewInfo:release() end)
+        E.textureTransferPreviewInfo=nil
+    end
+    if E.textureTransferPreviewPath and E.textureTransferPreviewPath ~= E.textureTransferSavedPath then
+        os.remove(E.textureTransferPreviewPath)
+    end
+    E.textureTransferPreviewPath=nil
+    E.textureTransferSavedPath=nil
+end
+
+local function clearReverseTextureTransfer()
+    E.reverseTextureTransferJob=nil
+    E.reverseTextureTransferBytes=nil
+    E.reverseTextureTransferCarrierPath=nil
+    E.reverseTextureTransferTargetPath=nil
+    E.reverseTextureTransferStats=nil
+    E.reverseTextureTransferWidth=0
+    E.reverseTextureTransferHeight=0
+    E.reverseTextureTransferPendingSavePath=nil
+    if E.reversePreviewMesh then
+        dpCall(function() return E.reversePreviewMesh:clearMorphTextureBlend() end)
+    end
+    if E.reverseTextureTransferPreviewInfo then
+        dpCall(function() E.reverseTextureTransferPreviewInfo:release() end)
+        E.reverseTextureTransferPreviewInfo=nil
+    end
+    if E.reverseTextureTransferPreviewPath and
+            E.reverseTextureTransferPreviewPath ~= E.reverseTextureTransferSavedPath then
+        os.remove(E.reverseTextureTransferPreviewPath)
+    end
+    E.reverseTextureTransferPreviewPath=nil
+    E.reverseTextureTransferSavedPath=nil
+end
+
+local function clearCorrespondence()
+    E.projectRestorePending=nil
+    textureAtlasBatch=nil
+    markCorrespondenceActionsDirty()
+    if E.mappingJob and not E.mappingJob.done then
+        tCorrespondence.cancelMapping(E.mappingJob)
+    end
+    E.mappingJob = nil
+    if E.reverseMappingJob and not E.reverseMappingJob.done then
+        tCorrespondence.cancelMapping(E.reverseMappingJob)
+    end
+    E.reverseMappingJob=nil
+    E.reverseMapping=nil
+    E.reverseMappingStats=nil
+    E.reverseSurfaceIndex=nil
+    if E.weightTransferJob and not E.weightTransferJob.done then
+        tCorrespondence.cancelMapping(E.weightTransferJob)
+    end
+    E.weightTransferJob=nil
+    E.weightTransferSourceWeights=nil
+    E.weightTransferMap=nil
+    E.weightTransferStats=nil
+    E.weightTransferEdits=nil
+    E.mapping = nil
+    E.mappingStats = nil
+    E.surfaceIndex = nil
+    E.sourceRegionWeights = nil
+    E.destinationRegionWeights = nil
+    clearPreview()
+    clearCarrierApproxPreview()
+    clearExactEndpointPreview()
+    clearReversePreview()
+    clearTextureTransfer()
+    clearReverseTextureTransfer()
+end
+
+local function subsetLabels(topology, meshDebug)
+    local labels = {L('all_subsets')}
+    local counts = {}
+    for _, ref in ipairs(topology.refs or {}) do
+        counts[ref.subset] = (counts[ref.subset] or 0) + 1
+    end
+    local total = meshDebug:getTotalSubset(1)
+    for subset = 1, total do
+        labels[#labels + 1] = string.format(L('subset_fmt'), subset, counts[subset] or 0)
+    end
+    return labels
+end
+
+local function skeletalAnimationNames(meshObject)
+    local ok,count=dpCall(function() return meshObject:getTotalSkeletalAnimations() end)
+    if not ok or type(count)~='number' or count<1 then return {} end
+    local names,durations={},{}
+    for index=1,count do
+        local nameOk,name=dpCall(function() return meshObject:getSkeletalAnimationName(index) end)
+        names[index]=nameOk and type(name)=='string' and name~='' and name or ('Clip '..index)
+        local durationOk,duration=dpCall(function()
+            return meshObject:getSkeletalAnimationDuration(index)
+        end)
+        durations[index]=durationOk and type(duration)=='number' and duration or 0
+    end
+    return names,durations
+end
+
+local function rebuildSkeletalAnimationPairs()
+    E.pairedAnimationNames={}
+    E.pairedSourceAnimationIndices={}
+    E.pairedDestinationAnimationIndices={}
+    E.pairedDestinationBySource={}
+    local sourceNames=E.source and E.source.skeletalAnimations or {}
+    local destinationNames=E.destination and E.destination.skeletalAnimations or {}
+    for sourceIndex,sourceName in ipairs(sourceNames) do
+        for destinationIndex,destinationName in ipairs(destinationNames) do
+            if sourceName==destinationName then
+                local pairIndex=#E.pairedAnimationNames+1
+                E.pairedAnimationNames[pairIndex]=sourceName
+                E.pairedSourceAnimationIndices[pairIndex]=sourceIndex
+                E.pairedDestinationAnimationIndices[pairIndex]=destinationIndex
+                E.pairedDestinationBySource[sourceIndex]=destinationIndex
+                break
+            end
+        end
+    end
+end
+
+local function setPairedAnimationFromSource(sourceIndex,resetTimes)
+    E.skeletalAnimationIndex=sourceIndex
+    local source=E.source
+    local sourceDuration=source and source.skeletalAnimationDurations and
+        source.skeletalAnimationDurations[sourceIndex] or 0
+    if resetTimes then E.sourceHandoffTime=sourceDuration*0.5 end
+    local destinationIndex=E.pairedDestinationBySource[sourceIndex]
+    if not destinationIndex then return false end
+    E.destinationSkeletalAnimationIndex=destinationIndex
+    local destination=E.destination
+    local destinationDuration=destination and destination.skeletalAnimationDurations and
+        destination.skeletalAnimationDurations[destinationIndex] or 0
+    if resetTimes then E.destinationStartTime=destinationDuration*0.5 end
+    return true
+end
+
+local function describeMesh(topology)
+    if not topology then return L('not_loaded') end
+    return string.format(L('mesh_info_fmt'), topology.vertexCount or #topology.vertices,
+        #topology.triangles)
+end
+
+local function loadSide(side, selectedPath)
+    local current = E[side]
+    local path = selectedPath
+    if path == nil then path = mbm.openFile(current and current.path or '', '*.msh') end
+    if not path or path == '' then return false end
+    local directory = path:match('^(.*)[/\\][^/\\]+$')
+    if directory then mbm.addPath(directory) end
+
+    local debugMesh = meshDebug:new()
+    local debugOk, debugLoaded = dpCall(function() return debugMesh:load(path) end)
+    if not debugOk or debugLoaded ~= true then
+        debugMesh = nil
+        E.status = L('load_failed')
+        return false
+    end
+    local topologyOk, topology = dpCall(tTopology.inspect, debugMesh)
+    if not topologyOk or not topology or not topology.bounds or #topology.triangles == 0 then
+        debugMesh = nil
+        E.status = L('mesh_invalid')
+        return false
+    end
+
+    local runtimeMesh = mesh:new('3d')
+    local loadOk, loaded = dpCall(function() return runtimeMesh:load(path) end)
+    if not loadOk or loaded == false then
+        releaseRuntimeMesh(runtimeMesh)
+        debugMesh = nil
+        E.status = L('load_failed')
+        return false
+    end
+    dpCall(function() runtimeMesh:stopSkeletalAnimation() end)
+    runtimeMesh.alwaysRender = true
+    runtimeMesh.visible = false
+
+    if E[side] then
+        releaseRuntimeMesh(E[side].mesh)
+        E[side] = nil
+    end
+    local skeletalAnimations,skeletalAnimationDurations=skeletalAnimationNames(runtimeMesh)
+    E[side] = {
+        path = path,
+        debug = debugMesh,
+        mesh = runtimeMesh,
+        topology = topology,
+        subsets = subsetLabels(topology, debugMesh),
+        skeletalAnimations = skeletalAnimations,
+        skeletalAnimationDurations = skeletalAnimationDurations
+    }
+    if selectedPath==nil then E.projectPath=nil end
+    E.animationSampleStates={}
+    if side == 'source' then
+        E.sourceSubset = 1
+        E.skeletalAnimationIndex=1
+        E.sourceHandoffTime=(skeletalAnimationDurations[1] or 0)*0.5
+    else
+        E.destinationSubset = 1
+        E.destinationSkeletalAnimationIndex=1
+        E.destinationStartTime=(skeletalAnimationDurations[1] or 0)*0.5
+    end
+    rebuildSkeletalAnimationPairs()
+    if #E.pairedAnimationNames==0 then E.timelineAnimateClips=false end
+    if E.source then
+        local paired=setPairedAnimationFromSource(E.skeletalAnimationIndex,true)
+        if not paired and #E.pairedSourceAnimationIndices>0 then
+            setPairedAnimationFromSource(E.pairedSourceAnimationIndices[1],true)
+        end
+    end
+    E.regionEditing=false
+    tRegionEditor.reset(E.regions,side)
+    clearCorrespondence()
+    tRegionEditor.refreshOverlay(E.regions,{
+        source=E.source and E.source.topology,
+        destination=E.destination and E.destination.topology
+    })
+    if side == 'source' or not E.source then
+        local bounds = topology.bounds
+        E.camera.fx = (bounds.minX + bounds.maxX) * 0.5
+        E.camera.fy = (bounds.minY + bounds.maxY) * 0.5
+        E.camera.fz = (bounds.minZ + bounds.maxZ) * 0.5
+        local dx, dy, dz = bounds.maxX - bounds.minX, bounds.maxY - bounds.minY, bounds.maxZ - bounds.minZ
+        E.camera.distance = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz) * 2)
+        applyCamera()
+    end
+    if E.workspace==1 then setView(1)
+    elseif E.workspace==2 then setView(2)
+    else setView(1) end
+    if E.workspace==1 and side=='source' then
+        applyWorkspaceAnimationSamples('source')
+    elseif E.workspace==2 and side=='destination' then
+        applyWorkspaceAnimationSamples('destination')
+    end
+    E.status = string.format(L(side .. '_loaded_fmt'), path)
+    return true
+end
+
+local function allowedDestinationVertices(topology, selectedSubset)
+    local allowed = {}
+    for index, ref in ipairs(topology.refs or {}) do
+        if selectedSubset == 1 or ref.subset == selectedSubset - 1 then
+            allowed[index] = true
+        end
+    end
+    return allowed
+end
+
+local function startMapping()
+    if not E.source or not E.destination then return end
+    clearCorrespondence()
+    local sourceRegionWeights,destinationRegionWeights
+    if E.useRegions then
+        local sourceStatus,destinationStatus
+        sourceRegionWeights,sourceStatus=tRegionEditor.copyWeights(E.regions.source,E.source.topology)
+        destinationRegionWeights,destinationStatus=tRegionEditor.copyWeights(
+            E.regions.destination,E.destination.topology)
+        if not sourceRegionWeights or not destinationRegionWeights then
+            E.status=string.format(L('regions_required_fmt'),
+                L('region_status_'..(sourceStatus or 'invalid_region')),
+                L('region_status_'..(destinationStatus or 'invalid_region')))
+            return
+        end
+    end
+    local targetSubset = E.destinationSubset
+    local targetAllowed = allowedDestinationVertices(E.destination.topology, targetSubset)
+    if destinationRegionWeights then
+        for vertexIndex in pairs(targetAllowed) do
+            targetAllowed[vertexIndex]=destinationRegionWeights[vertexIndex]~=nil
+        end
+    end
+    local function includeTriangle(triangle)
+        return targetAllowed[triangle.indices[1]] and targetAllowed[triangle.indices[2]] and
+            targetAllowed[triangle.indices[3]]
+    end
+    local surfaceIndex, indexError = tCorrespondence.buildSurfaceIndex(
+        E.destination.topology, 12, includeTriangle)
+    if not surfaceIndex then
+        E.status = L('surface_index_failed') .. ': ' .. tostring(indexError)
+        return
+    end
+    local sourceSubset = E.sourceSubset
+    local function includeSourceVertex(vertexIndex)
+        if sourceRegionWeights and not sourceRegionWeights[vertexIndex] then return false end
+        if sourceSubset == 1 then return true end
+        local ref = E.source.topology.refs[vertexIndex]
+        return ref and ref.subset == sourceSubset - 1
+    end
+    local options = {
+        includeSourceVertex = includeSourceVertex,
+        maxDistance = E.limitDistance and E.maxDistance or math.huge
+    }
+    local job, jobError = tCorrespondence.newMappingJob(E.source.topology, surfaceIndex, options)
+    if not job then
+        E.status = L('mapping_failed') .. ': ' .. tostring(jobError)
+        return
+    end
+    E.surfaceIndex = surfaceIndex
+    E.mappingJob = job
+    E.sourceRegionWeights = sourceRegionWeights
+    E.destinationRegionWeights = destinationRegionWeights
+    E.status = L('mapping_started')
+end
+
+local function updateMapping()
+    if not E.mappingJob then return end
+    local done, progress, stats, message = tCorrespondence.stepMapping(E.mappingJob, 192)
+    if message == 'cancelled' then
+        E.mappingJob = nil
+        E.surfaceIndex = nil
+        E.status = L('mapping_cancelled')
+        return
+    end
+    if done then
+        E.mapping = E.mappingJob.mapping
+        E.mappingStats = stats
+        E.mappingJob = nil
+        clearPreview()
+        E.actionDirty.sourceMapping=false
+        E.actionDirty.sourceCarrierPreview=true
+        if E.bakeAtlasesOnSave and not E.textureTransferPreviewInfo then
+            E.actionDirty.sourceAtlas=true
+        end
+        E.status = string.format(L('mapping_done_fmt'), stats.matched, stats.eligible, stats.unmatched)
+    else
+        E.status = string.format(L('mapping_progress_fmt'), math.floor(progress * 100),
+            stats.matched, stats.eligible)
+    end
+end
+
+local function startReverseMapping()
+    if not E.source or not E.destination then return end
+    E.actionDirty.destinationMapping=true
+    E.actionDirty.destinationCarrierPreview=E.actionDirty.destinationCarrierPreview or
+        E.reverseMapping~=nil or E.reversePreviewMesh~=nil
+    if E.destinationCarrierExported then E.actionDirty.destinationCarrierExport=true end
+    if E.reverseTextureTransferPreviewInfo or E.reverseTextureTransferSavedPath or
+            E.bakeAtlasesOnSave then
+        E.actionDirty.destinationAtlas=true
+    end
+    if E.reverseMappingJob and not E.reverseMappingJob.done then
+        tCorrespondence.cancelMapping(E.reverseMappingJob)
+    end
+    E.reverseMappingJob=nil
+    E.reverseMapping=nil
+    E.reverseMappingStats=nil
+    E.reverseSurfaceIndex=nil
+    clearReversePreview()
+    clearReverseTextureTransfer()
+
+    local sourceRegionWeights,destinationRegionWeights
+    if E.useRegions then
+        local sourceStatus,destinationStatus
+        sourceRegionWeights,sourceStatus=tRegionEditor.copyWeights(E.regions.source,E.source.topology)
+        destinationRegionWeights,destinationStatus=tRegionEditor.copyWeights(
+            E.regions.destination,E.destination.topology)
+        if not sourceRegionWeights or not destinationRegionWeights then
+            E.status=string.format(L('regions_required_fmt'),
+                L('region_status_'..(sourceStatus or 'invalid_region')),
+                L('region_status_'..(destinationStatus or 'invalid_region')))
+            return
+        end
+    end
+
+    local targetAllowed=allowedDestinationVertices(E.source.topology,E.sourceSubset)
+    if sourceRegionWeights then
+        for vertexIndex in pairs(targetAllowed) do
+            targetAllowed[vertexIndex]=sourceRegionWeights[vertexIndex]~=nil
+        end
+    end
+    local function includeTriangle(triangle)
+        return targetAllowed[triangle.indices[1]] and targetAllowed[triangle.indices[2]] and
+            targetAllowed[triangle.indices[3]]
+    end
+    local surfaceIndex,indexError=tCorrespondence.buildSurfaceIndex(
+        E.source.topology,12,includeTriangle)
+    if not surfaceIndex then
+        E.status=L('reverse_surface_index_failed')..': '..tostring(indexError)
+        return
+    end
+
+    local carrierSubset=E.destinationSubset
+    local function includeDestinationVertex(vertexIndex)
+        if destinationRegionWeights and not destinationRegionWeights[vertexIndex] then return false end
+        if carrierSubset==1 then return true end
+        local ref=E.destination.topology.refs[vertexIndex]
+        return ref and ref.subset==carrierSubset-1
+    end
+    local job,jobError=tCorrespondence.newMappingJob(E.destination.topology,surfaceIndex,{
+        includeSourceVertex=includeDestinationVertex,
+        maxDistance=E.limitDistance and E.maxDistance or math.huge
+    })
+    if not job then
+        E.status=L('reverse_mapping_failed')..': '..tostring(jobError)
+        return
+    end
+    E.reverseSurfaceIndex=surfaceIndex
+    E.reverseMappingJob=job
+    E.sourceRegionWeights=sourceRegionWeights
+    E.destinationRegionWeights=destinationRegionWeights
+    E.status=L('reverse_mapping_started')
+end
+
+local function updateReverseMapping()
+    local job=E.reverseMappingJob
+    if not job then return end
+    local done,progress,stats,message=tCorrespondence.stepMapping(job,192)
+    if message=='cancelled' then
+        E.reverseMappingJob=nil
+        E.reverseSurfaceIndex=nil
+        E.status=L('reverse_mapping_cancelled')
+        return
+    end
+    if done then
+        E.reverseMapping=job.mapping
+        E.reverseMappingStats=stats
+        E.reverseMappingJob=nil
+        clearReversePreview()
+        E.actionDirty.destinationMapping=false
+        E.actionDirty.destinationCarrierPreview=true
+        if E.bakeAtlasesOnSave and not E.reverseTextureTransferPreviewInfo then
+            E.actionDirty.destinationAtlas=true
+        end
+        E.status=string.format(L('reverse_mapping_done_fmt'),
+            stats.matched,stats.eligible,stats.unmatched)
+    else
+        E.status=string.format(L('reverse_mapping_progress_fmt'),math.floor(progress*100),
+            stats.matched,stats.eligible)
+    end
+end
+
+local function buildMappedGeometry()
+    if not E.source or not E.mapping then return nil, L('mapping_required') end
+    if not E.mappingStats or E.mappingStats.matched == 0 then return nil, L('mapping_empty') end
+    local frameOk,frameCount=dpCall(function() return E.source.debug:getTotalFrame() end)
+    if not frameOk or frameCount~=1 then return nil,L('single_frame_required') end
+    local deltas = tCorrespondence.buildDenseDeltas(E.source.topology, E.mapping,
+        E.useRegions and E.sourceRegionWeights or nil)
+    if not deltas then return nil, L('bake_failed') end
+    local positions = {}
+    for index, point in ipairs(E.source.topology.vertices) do
+        local delta = deltas[index]
+        positions[index] = {x = point.x + delta.x, y = point.y + delta.y, z = point.z + delta.z}
+    end
+    local original=E.source.debug
+    local baseNormals = tSurfaceNormals.readBaseNormals(original, E.source.topology)
+    local normalDeltas = baseNormals and tSurfaceNormals.recomputeDeltas(
+        E.source.topology, positions, baseNormals) or nil
+    return {deltas=deltas,positions=positions,baseNormals=baseNormals,
+        normalDeltas=normalDeltas}
+end
+
+local function buildReverseMappedGeometry()
+    if not E.destination or not E.reverseMapping then
+        return nil,L('reverse_mapping_required')
+    end
+    if not E.reverseMappingStats or E.reverseMappingStats.matched==0 then
+        return nil,L('mapping_empty')
+    end
+    local frameOk,frameCount=dpCall(function() return E.destination.debug:getTotalFrame() end)
+    if not frameOk or frameCount~=1 then return nil,L('single_frame_required') end
+    local deltas=tCorrespondence.buildDenseDeltas(E.destination.topology,E.reverseMapping,
+        E.useRegions and E.destinationRegionWeights or nil)
+    if not deltas then return nil,L('bake_failed') end
+    local positions={}
+    for index,point in ipairs(E.destination.topology.vertices) do
+        local delta=deltas[index]
+        positions[index]={x=point.x+delta.x,y=point.y+delta.y,z=point.z+delta.z}
+    end
+    local original=E.destination.debug
+    local baseNormals=tSurfaceNormals.readBaseNormals(original,E.destination.topology)
+    local normalDeltas=baseNormals and tSurfaceNormals.recomputeDeltas(
+        E.destination.topology,positions,baseNormals) or nil
+    return {deltas=deltas,positions=positions,baseNormals=baseNormals,
+        normalDeltas=normalDeltas}
+end
+
+local function buildReverseCandidate()
+    local name=E.reverseTargetName:match('^%s*(.-)%s*$')
+    if name=='' then return nil,L('reverse_target_name_required') end
+    local original=E.destination and E.destination.debug
+    if not original then return nil,L('reverse_mapping_required') end
+    local existingCount=original:getTotalMorphTargets()
+    for index=1,existingCount do
+        if original:getMorphTargetName(index)==name then
+            return nil,L('target_name_exists')
+        end
+    end
+    local data,errorMessage=buildReverseMappedGeometry()
+    if not data then return nil,errorMessage end
+    local candidate=meshDebug:new()
+    local loadedOk,loaded=dpCall(function() return candidate:load(E.destination.path) end)
+    if not loadedOk or loaded~=true then
+        candidate=nil
+        return nil,L('reverse_carrier_clone_failed')
+    end
+    local targetOk,targetIndex=dpCall(function()
+        return candidate:addMorphTarget(name,'Manual',0,data.deltas,data.normalDeltas)
+    end)
+    if not targetOk or type(targetIndex)~='number' then
+        candidate=nil
+        return nil,L('reverse_carrier_bake_failed')
+    end
+    return candidate,nil,name
+end
+
+local function buildCandidate()
+    local name = E.targetName:match('^%s*(.-)%s*$')
+    if name == '' then return nil, L('target_name_required') end
+    local original = E.source and E.source.debug
+    if not original then return nil,L('mapping_required') end
+    local existingCount = original:getTotalMorphTargets()
+    for index = 1, existingCount do
+        if original:getMorphTargetName(index) == name then
+            return nil, L('target_name_exists')
+        end
+    end
+    local data,errorMessage=buildMappedGeometry()
+    if not data then return nil,errorMessage end
+
+    local candidate = meshDebug:new()
+    local loadedOk, loaded = dpCall(function() return candidate:load(E.source.path) end)
+    if not loadedOk or loaded ~= true then
+        candidate = nil
+        return nil, L('source_clone_failed')
+    end
+    local targetOk, targetIndex = dpCall(function()
+        return candidate:addMorphTarget(name, 'Manual', 0, data.deltas, data.normalDeltas)
+    end)
+    if not targetOk or type(targetIndex) ~= 'number' then
+        candidate = nil
+        return nil, L('bake_failed')
+    end
+    return candidate, nil, name
+end
+
+local function buildCarrierApproxCandidate()
+    local data,errorMessage=buildMappedGeometry()
+    if not data then return nil,errorMessage end
+    local candidate=meshDebug:new()
+    local loadedOk,loaded=dpCall(function() return candidate:load(E.source.path) end)
+    if not loadedOk or loaded~=true then
+        candidate=nil
+        return nil,L('source_clone_failed')
+    end
+
+    local subsetOk,subsetCount=dpCall(function() return candidate:getTotalSubset(1) end)
+    if not subsetOk or type(subsetCount)~='number' or subsetCount<1 then
+        candidate=nil
+        return nil,L('carrier_approx_bake_failed')
+    end
+    local verticesBySubset={}
+    for subset=1,subsetCount do
+        local countOk,count=dpCall(function() return candidate:getTotalVertex(1,subset) end)
+        if not countOk or type(count)~='number' or count<1 then
+            candidate=nil
+            return nil,L('carrier_approx_bake_failed')
+        end
+        local verticesOk,vertices=dpCall(function()
+            return candidate:getVertex(1,subset,1,count)
+        end)
+        if not verticesOk or type(vertices)~='table' then
+            candidate=nil
+            return nil,L('carrier_approx_bake_failed')
+        end
+        if count==1 then vertices={vertices} end
+        verticesBySubset[subset]=vertices
+    end
+
+    local assigned={}
+    for index,ref in ipairs(E.source.topology.refs) do
+        local subsetVertices=verticesBySubset[ref.subset]
+        local vertex=subsetVertices and subsetVertices[ref.vertex]
+        local position=data.positions[index]
+        if not vertex or not position then
+            candidate=nil
+            return nil,L('carrier_approx_bake_failed')
+        end
+        vertex.x,vertex.y,vertex.z=position.x,position.y,position.z
+        local baseNormal=data.baseNormals and data.baseNormals[index]
+        local normalDelta=data.normalDeltas and data.normalDeltas[index]
+        if baseNormal and normalDelta then
+            vertex.nx=baseNormal.x+normalDelta.x
+            vertex.ny=baseNormal.y+normalDelta.y
+            vertex.nz=baseNormal.z+normalDelta.z
+        end
+        assigned[index]=true
+    end
+    for index=1,#data.positions do
+        if not assigned[index] then
+            candidate=nil
+            return nil,L('carrier_approx_bake_failed')
+        end
+    end
+    for subset=1,subsetCount do
+        local setOk=dpCall(function()
+            candidate:setVertex(1,subset,1,verticesBySubset[subset])
+        end)
+        if not setOk then
+            candidate=nil
+            return nil,L('carrier_approx_bake_failed')
+        end
+    end
+
+    local clipsOk,clipCount=dpCall(function() return candidate:getTotalMorphClips() end)
+    if not clipsOk or type(clipCount)~='number' then
+        candidate=nil
+        return nil,L('carrier_approx_bake_failed')
+    end
+    for index=clipCount,1,-1 do
+        local removeOk,removed=dpCall(function() return candidate:removeMorphClip(index) end)
+        if not removeOk or removed~=true then
+            candidate=nil
+            return nil,L('carrier_approx_bake_failed')
+        end
+    end
+    local targetsOk,targetCount=dpCall(function() return candidate:getTotalMorphTargets() end)
+    if not targetsOk or type(targetCount)~='number' then
+        candidate=nil
+        return nil,L('carrier_approx_bake_failed')
+    end
+    for index=targetCount,1,-1 do
+        local removeOk,removed=dpCall(function() return candidate:removeMorphTarget(index) end)
+        if not removeOk or removed~=true then
+            candidate=nil
+            return nil,L('carrier_approx_bake_failed')
+        end
+    end
+    return candidate
+end
+
+local function startWeightTransfer()
+    if not E.source or not E.destination then return end
+    if E.weightTransferJob and not E.weightTransferJob.done then
+        tCorrespondence.cancelMapping(E.weightTransferJob)
+    end
+    clearExactEndpointPreview()
+    E.weightTransferJob=nil
+    E.weightTransferMap=nil
+    E.weightTransferStats=nil
+    E.weightTransferEdits=nil
+    local sourceWeights,weightError=tWeightTransfer.readSourceWeights(E.source.debug,E.source.topology)
+    if not sourceWeights then
+        E.weightTransferSourceWeights=nil
+        E.status=L('weight_transfer_start_failed')..': '..tostring(weightError)
+        return
+    end
+    local surfaceIndex,indexError=tCorrespondence.buildSurfaceIndex(E.source.topology,12)
+    if not surfaceIndex then
+        E.weightTransferSourceWeights=nil
+        E.status=L('weight_transfer_start_failed')..': '..tostring(indexError)
+        return
+    end
+    local job,jobError=tCorrespondence.newMappingJob(E.destination.topology,surfaceIndex,{
+        maxDistance=E.limitDistance and E.maxDistance or math.huge
+    })
+    if not job then
+        E.weightTransferSourceWeights=nil
+        E.status=L('weight_transfer_start_failed')..': '..tostring(jobError)
+        return
+    end
+    E.weightTransferSourceWeights=sourceWeights
+    E.weightTransferJob=job
+    E.status=L('weight_transfer_started')
+end
+
+local function updateWeightTransfer()
+    local job=E.weightTransferJob
+    if not job then return end
+    local done,progress,stats,message=tCorrespondence.stepMapping(job,160)
+    if message=='cancelled' then
+        E.weightTransferJob=nil
+        E.weightTransferSourceWeights=nil
+        E.status=L('weight_transfer_cancelled')
+        return
+    end
+    if not done then
+        E.status=string.format(L('weight_transfer_progress_fmt'),math.floor(progress*100),
+            stats.matched,stats.eligible)
+        return
+    end
+    E.weightTransferJob=nil
+    E.weightTransferMap=job.mapping
+    E.weightTransferStats=stats
+    local edits,editStats,errorMessage=tWeightTransfer.buildDestinationEdits(
+        E.destination.topology,E.weightTransferMap,E.weightTransferSourceWeights)
+    E.weightTransferSourceWeights=nil
+    if not edits then
+        E.weightTransferEdits=nil
+        E.status=L('weight_transfer_failed')..': '..tostring(errorMessage)
+        return
+    end
+    E.weightTransferStats.mapped=editStats.mapped
+    E.weightTransferStats.total=editStats.total
+    E.weightTransferStats.unmatched=editStats.unmatched
+    E.weightTransferEdits=E.weightTransferStats.unmatched==0 and edits or nil
+    if E.weightTransferEdits then
+        E.status=string.format(L('weight_transfer_done_fmt'),editStats.mapped,editStats.total,
+            stats.meanDistance,stats.p95Distance)
+    else
+        E.status=string.format(L('weight_transfer_incomplete_fmt'),editStats.mapped,
+            editStats.total,E.weightTransferStats.unmatched)
+    end
+end
+
+local function loadTextureTransferImage(side)
+    local texturePath=side and side.topology and side.topology.sourceTexture
+    if type(texturePath)~='string' or texturePath=='' or texturePath:sub(1,1)=='#' then
+        return nil,nil,L('texture_transfer_texture_required')
+    end
+    local resolved=tAssetPaths.resolve(texturePath,side.path)
+    if not tAssetPaths.exists(resolved) then
+        return nil,nil,L('texture_transfer_texture_missing')..': '..resolved
+    end
+    local infoOk,info=dpCall(function() return meshDebug:getInfo(side.path) end)
+    if not infoOk or type(info)~='table' or info.hasTexture~=true then
+        return nil,nil,L('texture_transfer_uv_required')
+    end
+    local readOk,bytes,width,height,readError=dpCall(function()
+        return mbm.readImagePixels(resolved,'rgba')
+    end)
+    if not readOk or type(bytes)~='string' then
+        return nil,nil,L('texture_transfer_read_failed')..': '..tostring(width or readError or bytes)
+    end
+    if type(width)~='number' or type(height)~='number' or width<1 or height<1 or
+            width>tTextureTransfer.MAX_IMAGE_DIMENSION or
+            height>tTextureTransfer.MAX_IMAGE_DIMENSION or
+            width*height>tTextureTransfer.MAX_IMAGE_PIXELS then
+        return nil,nil,L('texture_transfer_size_limit')
+    end
+    return {bytes=bytes,width=width,height=height},resolved
+end
+
+local function startTextureTransfer(savedOutputPath)
+    if E.sourceAtlasExported or E.textureTransferSavedPath then
+        E.actionDirty.sourceAtlasExport=true
+    end
+    E.actionDirty.sourceAtlas=true
+    clearTextureTransfer()
+    if not E.source or not E.destination or not E.mapping then
+        E.status=L('texture_transfer_mapping_required')
+        return
+    end
+    local sourceImage,sourcePath,sourceError=loadTextureTransferImage(E.source)
+    if not sourceImage then
+        E.status=sourceError or L('texture_transfer_read_failed')
+        return
+    end
+    local destinationImage,destinationPath,destinationError=loadTextureTransferImage(E.destination)
+    if not destinationImage then
+        E.status=destinationError or L('texture_transfer_read_failed')
+        return
+    end
+    if savedOutputPath then
+        local output=tAssetPaths.normalize(savedOutputPath)
+        local source=tAssetPaths.normalize(sourcePath)
+        local destination=tAssetPaths.normalize(destinationPath)
+        if mbm.is('windows') or mbm.is('macos') then
+            output,source,destination=output:lower(),source:lower(),destination:lower()
+        end
+        if output==source or output==destination then
+            E.status=L('texture_transfer_output_input_same')
+            return
+        end
+    end
+    local createOk,job,jobError=dpCall(tTextureTransfer.newJob,E.source.topology,
+        E.destination.topology,E.surfaceIndex,E.mapping,
+        E.useRegions and E.sourceRegionWeights or nil,
+        E.sourceSubset,sourceImage,destinationImage)
+    if not createOk then
+        E.status=L('texture_transfer_start_failed')
+        return
+    end
+    if not job then
+        E.status=L('texture_transfer_start_failed')..': '..tostring(jobError)
+        return
+    end
+    E.textureTransferJob=job
+    E.textureTransferPendingSavePath=savedOutputPath
+    E.textureTransferSourcePath=sourcePath
+    E.textureTransferDestinationPath=destinationPath
+    E.status=L('texture_transfer_started')
+end
+
+local function updateTextureTransfer()
+    local job=E.textureTransferJob
+    if not job then return end
+    local rowBudget=math.max(1,math.floor(4096/job.width))
+    local callOk,done,progress,stats,errorCode=dpCall(tTextureTransfer.step,job,rowBudget)
+    if not callOk then
+        E.textureTransferJob=nil
+        E.textureTransferPendingSavePath=nil
+        E.status=L('texture_transfer_failed')
+        return
+    end
+    if errorCode then
+        E.textureTransferJob=nil
+        E.textureTransferPendingSavePath=nil
+        E.status=L('texture_transfer_failed')..': '..tostring(errorCode)
+        return
+    end
+    if not done then
+        E.status=string.format(L('texture_transfer_progress_fmt'),math.floor(progress*100),
+            stats.coveredPixels)
+        return
+    end
+    local outputOk,bytes,outputError=dpCall(tTextureTransfer.output,job)
+    E.textureTransferJob=nil
+    if not outputOk or type(bytes)~='string' then
+        E.status=L('texture_transfer_failed')..': '..tostring(outputError or bytes)
+        return
+    end
+    local tempPath=tUtil.getTemporaryFilePath('_mesh_morph_transition_texture_target.png')
+    local saveOk,saved,saveError=dpCall(mbm.writeImagePixels,tempPath,bytes,job.width,job.height)
+    if not saveOk or saved~=true then
+        os.remove(tempPath)
+        E.status=L('texture_transfer_write_failed')..': '..tostring(saveError or saved)
+        return
+    end
+    local loadOk,textureInfo=dpCall(mbm.loadTexture,tempPath)
+    if not loadOk or not textureInfo then
+        os.remove(tempPath)
+        E.status=L('texture_transfer_preview_failed')
+        return
+    end
+    local isLoadedOk,isLoaded=dpCall(function() return textureInfo:isLoaded() end)
+    if not isLoadedOk or not isLoaded then
+        local reloadOk,reloaded=dpCall(function() return textureInfo:reload(tempPath) end)
+        if not reloadOk or not reloaded then
+            dpCall(function() textureInfo:release() end)
+            os.remove(tempPath)
+            E.status=L('texture_transfer_preview_failed')
+            return
+        end
+    end
+    E.textureTransferBytes=bytes
+    E.textureTransferPreviewInfo=textureInfo
+    E.textureTransferPreviewPath=tempPath
+    E.textureTransferStats=stats
+    E.textureTransferWidth=job.width
+    E.textureTransferHeight=job.height
+    E.actionDirty.sourceAtlas=false
+    local persistentError
+    local pendingSavePath=E.textureTransferPendingSavePath
+    E.textureTransferPendingSavePath=nil
+    if pendingSavePath then
+        local persistentOk,persistentSaved,persistentSaveError=dpCall(mbm.writeImagePixels,
+            pendingSavePath,bytes,job.width,job.height)
+        if not persistentOk or persistentSaved~=true then
+            persistentError=L('texture_transfer_write_failed')..': '..
+                tostring(persistentSaveError or persistentSaved)
+        else
+            E.textureTransferSavedPath=pendingSavePath
+            E.sourceAtlasExported=true
+            E.actionDirty.sourceAtlasExport=false
+            if E.projectActions and E.projectActions.persist and
+                    E.projectActions.persist()==false then persistentError=E.status end
+        end
+    end
+    E.status=persistentError or string.format(L('texture_transfer_done_fmt'),stats.triangles,
+        stats.skippedTriangles,stats.coveredPixels)
+    if E.previewMesh and E.previewTargetName then
+        local attachOk,attached=dpCall(function()
+            return E.previewMesh:setMorphTextureBlend(E.previewTargetName,tempPath)
+        end)
+        if not attachOk or attached~=true then E.status=L('preview_texture_blend_failed') end
+    end
+end
+
+local function exportTextureTransfer()
+    if type(E.textureTransferBytes)~='string' then return end
+    local outputPath=mbm.saveFile('mesh_morph_transition_texture_target','png')
+    if not outputPath or outputPath=='' then return end
+    local outputFull=tAssetPaths.normalize(mbm.getFullPath(outputPath) or outputPath)
+    local sourceFull=tAssetPaths.normalize(mbm.getFullPath(E.textureTransferSourcePath) or
+        E.textureTransferSourcePath or '')
+    local destinationFull=tAssetPaths.normalize(mbm.getFullPath(E.textureTransferDestinationPath) or
+        E.textureTransferDestinationPath or '')
+    if mbm.is('windows') or mbm.is('macos') then
+        outputFull,sourceFull,destinationFull=outputFull:lower(),sourceFull:lower(),destinationFull:lower()
+    end
+    if outputFull==sourceFull or outputFull==destinationFull then
+        E.status=L('texture_transfer_output_input_same')
+        return
+    end
+    local saveOk,saved,saveError=dpCall(mbm.writeImagePixels,outputPath,E.textureTransferBytes,
+        E.textureTransferWidth,E.textureTransferHeight)
+    if not saveOk or saved~=true then
+        E.status=L('texture_transfer_write_failed')..': '..tostring(saveError or saved)
+        return
+    end
+    E.textureTransferSavedPath=outputFull
+    E.sourceAtlasExported=true
+    E.actionDirty.sourceAtlasExport=false
+    E.status=string.format(L('texture_transfer_export_done_fmt'),outputPath)
+end
+
+local function startReverseTextureTransfer(savedOutputPath)
+    if E.destinationAtlasExported or E.reverseTextureTransferSavedPath then
+        E.actionDirty.destinationAtlasExport=true
+    end
+    E.actionDirty.destinationAtlas=true
+    clearReverseTextureTransfer()
+    if not E.source or not E.destination or not E.reverseMapping or not E.reverseSurfaceIndex then
+        E.status=L('reverse_texture_transfer_mapping_required')
+        return
+    end
+    local carrierImage,carrierPath,carrierError=loadTextureTransferImage(E.destination)
+    if not carrierImage then
+        E.status=carrierError or L('texture_transfer_read_failed')
+        return
+    end
+    local targetImage,targetPath,targetError=loadTextureTransferImage(E.source)
+    if not targetImage then
+        E.status=targetError or L('texture_transfer_read_failed')
+        return
+    end
+    if savedOutputPath then
+        local output=tAssetPaths.normalize(savedOutputPath)
+        local carrier=tAssetPaths.normalize(carrierPath)
+        local target=tAssetPaths.normalize(targetPath)
+        if mbm.is('windows') or mbm.is('macos') then
+            output,carrier,target=output:lower(),carrier:lower(),target:lower()
+        end
+        if output==carrier or output==target then
+            E.status=L('texture_transfer_output_input_same')
+            return
+        end
+    end
+    local createOk,job,jobError=dpCall(tTextureTransfer.newJob,E.destination.topology,
+        E.source.topology,E.reverseSurfaceIndex,E.reverseMapping,
+        E.useRegions and E.destinationRegionWeights or nil,
+        E.destinationSubset,carrierImage,targetImage)
+    if not createOk then
+        E.status=L('reverse_texture_transfer_start_failed')
+        return
+    end
+    if not job then
+        E.status=L('reverse_texture_transfer_start_failed')..': '..tostring(jobError)
+        return
+    end
+    E.reverseTextureTransferJob=job
+    E.reverseTextureTransferPendingSavePath=savedOutputPath
+    E.reverseTextureTransferCarrierPath=carrierPath
+    E.reverseTextureTransferTargetPath=targetPath
+    E.status=L('reverse_texture_transfer_started')
+end
+
+local function canBakeTextureAtlases()
+    return E.mapping~=nil and E.reverseMapping~=nil and E.mappingJob==nil and
+        E.reverseMappingJob==nil and E.mappingStats~=nil and
+        (E.mappingStats.matched or 0)>0 and E.reverseMappingStats~=nil and
+        (E.reverseMappingStats.matched or 0)>0 and not E.textureTransferJob and
+        not E.reverseTextureTransferJob and not textureAtlasBatch
+end
+
+local function advanceTextureAtlasBatch()
+    local batch=textureAtlasBatch
+    if not batch then return end
+    if batch.running then
+        local active=batch.running=='source' and E.textureTransferJob or
+            E.reverseTextureTransferJob
+        if active then return end
+        batch.running=nil
+    end
+    while batch.next<=#batch.directions do
+        local direction=batch.directions[batch.next]
+        batch.next=batch.next+1
+        if direction=='source' and batch.source then
+            startTextureTransfer(batch.sourcePath)
+            if E.textureTransferJob then batch.running='source';return end
+        elseif direction=='destination' and batch.destination then
+            startReverseTextureTransfer(batch.destinationPath)
+            if E.reverseTextureTransferJob then batch.running='destination';return end
+        end
+    end
+    textureAtlasBatch=nil
+end
+
+local function startTextureAtlasBatch(source,destination,sourcePath,destinationPath)
+    if not canBakeTextureAtlases() or not source and not destination then return false end
+    textureAtlasBatch={source=source==true,destination=destination==true,
+        sourcePath=sourcePath,destinationPath=destinationPath,
+        directions={'source','destination'},next=1,running=nil}
+    advanceTextureAtlasBatch()
+    return textureAtlasBatch~=nil or E.textureTransferJob~=nil or
+        E.reverseTextureTransferJob~=nil
+end
+
+local function startTextureAtlases()
+    if not canBakeTextureAtlases() then
+        E.status=L('texture_atlases_mapping_required')
+        return
+    end
+    startTextureAtlasBatch(true,true)
+end
+
+local function updateReverseTextureTransfer()
+    local job=E.reverseTextureTransferJob
+    if not job then return end
+    local rowBudget=math.max(1,math.floor(4096/job.width))
+    local callOk,done,progress,stats,errorCode=dpCall(tTextureTransfer.step,job,rowBudget)
+    if not callOk then
+        E.reverseTextureTransferJob=nil
+        E.reverseTextureTransferPendingSavePath=nil
+        E.status=L('reverse_texture_transfer_failed')
+        return
+    end
+    if errorCode then
+        E.reverseTextureTransferJob=nil
+        E.reverseTextureTransferPendingSavePath=nil
+        E.status=L('reverse_texture_transfer_failed')..': '..tostring(errorCode)
+        return
+    end
+    if not done then
+        E.status=string.format(L('reverse_texture_transfer_progress_fmt'),
+            math.floor(progress*100),stats.coveredPixels)
+        return
+    end
+    local outputOk,bytes,outputError=dpCall(tTextureTransfer.output,job)
+    E.reverseTextureTransferJob=nil
+    if not outputOk or type(bytes)~='string' then
+        E.status=L('reverse_texture_transfer_failed')..': '..tostring(outputError or bytes)
+        return
+    end
+    local tempPath=tUtil.getTemporaryFilePath('_mesh_morph_transition_reverse_texture_target.png')
+    local saveOk,saved,saveError=dpCall(mbm.writeImagePixels,tempPath,bytes,job.width,job.height)
+    if not saveOk or saved~=true then
+        os.remove(tempPath)
+        E.status=L('texture_transfer_write_failed')..': '..tostring(saveError or saved)
+        return
+    end
+    local loadOk,textureInfo=dpCall(mbm.loadTexture,tempPath)
+    if not loadOk or not textureInfo then
+        os.remove(tempPath)
+        E.status=L('texture_transfer_preview_failed')
+        return
+    end
+    local isLoadedOk,isLoaded=dpCall(function() return textureInfo:isLoaded() end)
+    if not isLoadedOk or not isLoaded then
+        local reloadOk,reloaded=dpCall(function() return textureInfo:reload(tempPath) end)
+        if not reloadOk or not reloaded then
+            dpCall(function() textureInfo:release() end)
+            os.remove(tempPath)
+            E.status=L('texture_transfer_preview_failed')
+            return
+        end
+    end
+    E.reverseTextureTransferBytes=bytes
+    E.reverseTextureTransferPreviewInfo=textureInfo
+    E.reverseTextureTransferPreviewPath=tempPath
+    E.reverseTextureTransferStats=stats
+    E.reverseTextureTransferWidth=job.width
+    E.reverseTextureTransferHeight=job.height
+    E.actionDirty.destinationAtlas=false
+    local persistentError
+    local pendingSavePath=E.reverseTextureTransferPendingSavePath
+    E.reverseTextureTransferPendingSavePath=nil
+    if pendingSavePath then
+        local persistentOk,persistentSaved,persistentSaveError=dpCall(mbm.writeImagePixels,
+            pendingSavePath,bytes,job.width,job.height)
+        if not persistentOk or persistentSaved~=true then
+            persistentError=L('texture_transfer_write_failed')..': '..
+                tostring(persistentSaveError or persistentSaved)
+        else
+            E.reverseTextureTransferSavedPath=pendingSavePath
+            E.destinationAtlasExported=true
+            E.actionDirty.destinationAtlasExport=false
+            if E.projectActions and E.projectActions.persist and
+                    E.projectActions.persist()==false then persistentError=E.status end
+        end
+    end
+    E.status=persistentError or string.format(L('reverse_texture_transfer_done_fmt'),stats.triangles,
+        stats.skippedTriangles,stats.coveredPixels)
+    if E.reversePreviewMesh and E.reversePreviewTargetName then
+        local attachOk,attached=dpCall(function()
+            return E.reversePreviewMesh:setMorphTextureBlend(
+                E.reversePreviewTargetName,tempPath)
+        end)
+        if not attachOk or attached~=true then
+            E.status=L('preview_texture_blend_failed')
+        end
+    end
+end
+
+local function exportReverseTextureTransfer()
+    if type(E.reverseTextureTransferBytes)~='string' then return end
+    local outputPath=mbm.saveFile('mesh_morph_transition_reverse_texture_target','png')
+    if not outputPath or outputPath=='' then return end
+    local outputFull=tAssetPaths.normalize(mbm.getFullPath(outputPath) or outputPath)
+    local carrierFull=tAssetPaths.normalize(mbm.getFullPath(E.reverseTextureTransferCarrierPath) or
+        E.reverseTextureTransferCarrierPath or '')
+    local targetFull=tAssetPaths.normalize(mbm.getFullPath(E.reverseTextureTransferTargetPath) or
+        E.reverseTextureTransferTargetPath or '')
+    if mbm.is('windows') or mbm.is('macos') then
+        outputFull,carrierFull,targetFull=outputFull:lower(),carrierFull:lower(),targetFull:lower()
+    end
+    if outputFull==carrierFull or outputFull==targetFull then
+        E.status=L('texture_transfer_output_input_same')
+        return
+    end
+    local saveOk,saved,saveError=dpCall(mbm.writeImagePixels,outputPath,
+        E.reverseTextureTransferBytes,E.reverseTextureTransferWidth,E.reverseTextureTransferHeight)
+    if not saveOk or saved~=true then
+        E.status=L('texture_transfer_write_failed')..': '..tostring(saveError or saved)
+        return
+    end
+    E.reverseTextureTransferSavedPath=outputFull
+    E.destinationAtlasExported=true
+    E.actionDirty.destinationAtlasExport=false
+    E.status=string.format(L('reverse_texture_transfer_export_done_fmt'),outputPath)
+end
+
+local function stripMorphData(meshDebug)
+    local clipsOk,clipCount=dpCall(function() return meshDebug:getTotalMorphClips() end)
+    if not clipsOk or type(clipCount)~='number' then return false end
+    for index=clipCount,1,-1 do
+        local ok,removed=dpCall(function() return meshDebug:removeMorphClip(index) end)
+        if not ok or removed~=true then return false end
+    end
+    local targetsOk,targetCount=dpCall(function() return meshDebug:getTotalMorphTargets() end)
+    if not targetsOk or type(targetCount)~='number' then return false end
+    for index=targetCount,1,-1 do
+        local ok,removed=dpCall(function() return meshDebug:removeMorphTarget(index) end)
+        if not ok or removed~=true then return false end
+    end
+    return true
+end
+
+local function buildExactEndpointCandidate()
+    if not E.source or not E.destination or not E.weightTransferEdits then
+        return nil,L('weight_transfer_required')
+    end
+    local sourceFrameOk,sourceFrames=dpCall(function() return E.source.debug:getTotalFrame() end)
+    local destinationFrameOk,destinationFrames=dpCall(function() return E.destination.debug:getTotalFrame() end)
+    local sourceStrideOk,sourceStride=dpCall(function() return E.source.debug:getStride() end)
+    local destinationStrideOk,destinationStride=dpCall(function() return E.destination.debug:getStride() end)
+    if not sourceFrameOk or sourceFrames~=1 or not destinationFrameOk or destinationFrames~=1 or
+            not sourceStrideOk or not destinationStrideOk or sourceStride~=destinationStride then
+        return nil,L('exact_endpoint_geometry_unsupported')
+    end
+
+    local candidate=meshDebug:new()
+    local loadedOk,loaded=dpCall(function() return candidate:load(E.source.path) end)
+    if not loadedOk or loaded~=true then return nil,L('source_clone_failed') end
+    if not stripMorphData(candidate) then return nil,L('exact_endpoint_build_failed') end
+
+    local destination=meshDebug:new()
+    local destinationLoadedOk,destinationLoaded=dpCall(function()
+        return destination:load(E.destination.path)
+    end)
+    if not destinationLoadedOk or destinationLoaded~=true or not stripMorphData(destination) then
+        return nil,L('exact_endpoint_build_failed')
+    end
+
+    local profileOk,profileCount=dpCall(function() return candidate:getTotalSkeletalWeightProfiles() end)
+    if not profileOk or type(profileCount)~='number' then return nil,L('exact_endpoint_build_failed') end
+    -- Alternate profiles are indexed by the source topology, so they cannot survive geometry replacement.
+    for index=profileCount,1,-1 do
+        local ok,removed=dpCall(function() return candidate:removeSkeletalWeightProfile(index) end)
+        if not ok or removed~=true then return nil,L('exact_endpoint_build_failed') end
+    end
+    local hasWeightsOk,hasWeights=dpCall(function() return candidate:hasSkeletalVertexWeights() end)
+    if not hasWeightsOk or hasWeights~=true then return nil,L('exact_endpoint_build_failed') end
+    local removeWeightsOk=dpCall(function() candidate:removeSkeletalVertexWeights() end)
+    if not removeWeightsOk then return nil,L('exact_endpoint_build_failed') end
+
+    local subsetOk,sourceSubsetCount=dpCall(function() return candidate:getTotalSubset(1) end)
+    if not subsetOk or type(sourceSubsetCount)~='number' then return nil,L('exact_endpoint_build_failed') end
+    for subset=sourceSubsetCount,1,-1 do
+        local removedOk=dpCall(function() candidate:removeSubset(1,subset) end)
+        if not removedOk then return nil,L('exact_endpoint_build_failed') end
+    end
+    local emptyOk,emptyCount=dpCall(function() return candidate:getTotalSubset(1) end)
+    if not emptyOk or emptyCount~=0 then return nil,L('exact_endpoint_build_failed') end
+
+    local destinationSubsetOk,destinationSubsetCount=dpCall(function()
+        return destination:getTotalSubset(1)
+    end)
+    if not destinationSubsetOk or type(destinationSubsetCount)~='number' or destinationSubsetCount<1 then
+        return nil,L('exact_endpoint_build_failed')
+    end
+    for subset=1,destinationSubsetCount do
+        local copiedOk,copiedCount=dpCall(function()
+            return candidate:copySubsetFromUnskinned(1,destination,1,subset)
+        end)
+        if not copiedOk or copiedCount~=subset then return nil,L('exact_endpoint_build_failed') end
+    end
+    local destinationInfoOk,destinationInfo=dpCall(function()
+        return meshDebug:getInfo(E.destination.path)
+    end)
+    if not destinationInfoOk or type(destinationInfo)~='table' then
+        return nil,L('exact_endpoint_build_failed')
+    end
+    local geometryFlagsOk=dpCall(function()
+        candidate:enableNormal(destinationInfo.hasNormal==true)
+        candidate:enableUv(destinationInfo.hasTexture==true)
+    end)
+    if not geometryFlagsOk then return nil,L('exact_endpoint_build_failed') end
+    local materialOk,material=dpCall(function() return destination:getMaterial() end)
+    if not materialOk or type(material)~='table' then return nil,L('exact_endpoint_build_failed') end
+    local setMaterialOk=dpCall(function() candidate:setMaterial(material) end)
+    if not setMaterialOk then return nil,L('exact_endpoint_build_failed') end
+
+    local initializedOk,initializedCount=dpCall(function() return candidate:initializeSkeletalVertexWeights(1) end)
+    if not initializedOk or initializedCount~=#E.destination.topology.vertices then
+        return nil,L('exact_endpoint_build_failed')
+    end
+    local setWeightsOk,setWeights=dpCall(function()
+        return candidate:setSkeletalVertexWeightsBatch(E.weightTransferEdits)
+    end)
+    if not setWeightsOk or setWeights~=true then return nil,L('exact_endpoint_build_failed') end
+    return candidate
+end
+
+local function createExactEndpointPreview()
+    clearExactEndpointPreview()
+    local candidate,errorMessage=buildExactEndpointCandidate()
+    if not candidate then
+        E.status=errorMessage or L('exact_endpoint_build_failed')
+        return
+    end
+    local tempPath=tUtil.getTemporaryFilePath('_mesh_morph_transition_exact_endpoint.msh')
+    local saveOk,saved=dpCall(function()
+        return candidate:save(tempPath,false,false,true,false,false,false)
+    end)
+    candidate=nil
+    if not saveOk or saved~=true then
+        os.remove(tempPath)
+        E.status=L('exact_endpoint_preview_save_failed')
+        return
+    end
+    local preview=mesh:new('3d')
+    local loadOk,loaded=dpCall(function() return preview:load(tempPath) end)
+    if not loadOk or loaded==false then
+        releaseRuntimeMesh(preview)
+        os.remove(tempPath)
+        E.status=L('exact_endpoint_preview_load_failed')
+        return
+    end
+    preview.alwaysRender=true
+    preview.visible=false
+    dpCall(function() preview:stopSkeletalAnimation() end)
+    E.exactEndpointMesh=preview
+    E.exactEndpointTempPath=tempPath
+    E.exactEndpointAnimationPlaying=false
+    setView(5)
+    E.status=L('exact_endpoint_preview_ready')
+end
+
+local function handoffToExactEndpoint()
+    local transition=E.previewMesh
+    local endpoint=E.exactEndpointMesh
+    local clip=E.source and E.source.skeletalAnimations[E.skeletalAnimationIndex]
+    if not transition or not endpoint or E.view~=3 or not E.previewAnimationPlaying or
+            E.morphWeight<1.0 or not clip then
+        E.status=L('handoff_requirements')
+        return
+    end
+
+    local timeOk,clipTime=dpCall(function() return transition:getSkeletalAnimationTime() end)
+    if not timeOk or type(clipTime)~='number' then
+        E.status=L('handoff_time_failed')
+        return
+    end
+
+    local enableOk,enabled=dpCall(function()
+        return endpoint:enableSkeletalPoseSharing(transition)
+    end)
+    if not enableOk or enabled~=true then
+        E.status=L('handoff_pose_share_failed')
+        return
+    end
+    local sharingOk,sharing=dpCall(function() return endpoint:getSkeletalPoseSharing() end)
+    local sharingActive=sharingOk and type(sharing)=='table' and
+        sharing.enabled==true and sharing.active==true
+    local disableOk,disabled=dpCall(function() return endpoint:disableSkeletalPoseSharing() end)
+    if not sharingActive or not disableOk or disabled~=true then
+        E.status=L('handoff_pose_share_failed')
+        return
+    end
+
+    local playOk,started=dpCall(function() return endpoint:playSkeletalAnimation(clip) end)
+    if not playOk or started~=true then
+        E.status=L('handoff_clip_failed')
+        return
+    end
+    local seekOk,seeked=dpCall(function() return endpoint:seekSkeletalAnimation(clipTime) end)
+    if not seekOk or seeked~=true then
+        dpCall(function() return endpoint:stopSkeletalAnimation() end)
+        E.status=L('handoff_seek_failed')
+        return
+    end
+
+    E.exactEndpointAnimationPlaying=true
+    setView(5)
+    clearPreview()
+    E.status=string.format(L('handoff_done_fmt'),clip,clipTime)
+end
+
+local function exportExactEndpoint()
+    local outputPath=mbm.saveFile('mesh_morph_transition_exact_destination','msh')
+    if not outputPath or outputPath=='' then return end
+    local sourceFull=mbm.getFullPath(E.source.path) or E.source.path
+    local destinationFull=mbm.getFullPath(E.destination.path) or E.destination.path
+    local outputFull=mbm.getFullPath(outputPath) or outputPath
+    if outputFull==sourceFull or outputFull==destinationFull then
+        E.status=L('exact_endpoint_output_input_same')
+        return
+    end
+    local candidate,errorMessage=buildExactEndpointCandidate()
+    if not candidate then
+        E.status=errorMessage or L('exact_endpoint_build_failed')
+        return
+    end
+    local saveOk,saved=dpCall(function()
+        return candidate:save(outputPath,false,false,true,false,false,false)
+    end)
+    candidate=nil
+    if not saveOk or saved~=true then
+        E.status=L('exact_endpoint_export_failed')
+        return
+    end
+    E.status=string.format(L('exact_endpoint_export_done_fmt'),outputPath)
+end
+
+local function createPreview()
+    clearPreview()
+    local candidate, errorMessage, name = buildCandidate()
+    if not candidate then
+        E.status = errorMessage or L('bake_failed')
+        return
+    end
+    local tempPath = tUtil.getTemporaryFilePath('_mesh_morph_transition_preview.msh')
+    local saveOk, saved = dpCall(function()
+        return candidate:save(tempPath, false, false, true, false, false, false)
+    end)
+    candidate = nil
+    if not saveOk or saved ~= true then
+        os.remove(tempPath)
+        E.status = L('preview_save_failed')
+        return
+    end
+    local preview = mesh:new('3d')
+    local loadOk, loaded = dpCall(function() return preview:load(tempPath) end)
+    if not loadOk or loaded == false then
+        releaseRuntimeMesh(preview)
+        os.remove(tempPath)
+        E.status = L('preview_load_failed')
+        return
+    end
+    preview.alwaysRender = true
+    preview.visible = false
+    dpCall(function() preview:stopSkeletalAnimation() end)
+    local weightOk, weightSet = dpCall(function() return preview:setMorphWeight(name, E.morphWeight) end)
+    if not weightOk or weightSet ~= true then
+        releaseRuntimeMesh(preview)
+        os.remove(tempPath)
+        E.status = L('preview_weight_failed')
+        return
+    end
+    if E.textureTransferPreviewPath then
+        local textureOk,textureSet=dpCall(function()
+            return preview:setMorphTextureBlend(name,E.textureTransferPreviewPath)
+        end)
+        if not textureOk or textureSet~=true then
+            releaseRuntimeMesh(preview)
+            os.remove(tempPath)
+            E.status=L('preview_texture_blend_failed')
+            return
+        end
+    end
+    E.previewMesh = preview
+    E.previewTempPath = tempPath
+    E.previewTargetName = name
+    E.previewAnimationPlaying = false
+    E.actionDirty.sourceCarrierPreview=false
+    applyWorkspaceAnimationSamples('source')
+    setView(E.workspace==2 and 2 or E.workspace==E.workspaces.morph and 7 or 1)
+    E.status = L('preview_ready')
+end
+
+local function createReversePreview()
+    clearReversePreview()
+    local candidate,errorMessage,name=buildReverseCandidate()
+    if not candidate then
+        E.status=errorMessage or L('reverse_carrier_bake_failed')
+        return
+    end
+    local tempPath=tUtil.getTemporaryFilePath('_mesh_morph_transition_reverse_preview.msh')
+    local saveOk,saved=dpCall(function()
+        return candidate:save(tempPath,false,false,true,false,false,false)
+    end)
+    candidate=nil
+    if not saveOk or saved~=true then
+        os.remove(tempPath)
+        E.status=L('reverse_preview_save_failed')
+        return
+    end
+    local preview=mesh:new('3d')
+    local loadOk,loaded=dpCall(function() return preview:load(tempPath) end)
+    if not loadOk or loaded==false then
+        releaseRuntimeMesh(preview)
+        os.remove(tempPath)
+        E.status=L('reverse_preview_load_failed')
+        return
+    end
+    preview.alwaysRender=true
+    preview.visible=false
+    dpCall(function() preview:stopSkeletalAnimation() end)
+    local weightOk,weightSet=dpCall(function()
+        return preview:setMorphWeight(name,E.reverseMorphWeight)
+    end)
+    if not weightOk or weightSet~=true then
+        releaseRuntimeMesh(preview)
+        os.remove(tempPath)
+        E.status=L('preview_weight_failed')
+        return
+    end
+    if E.reverseTextureTransferPreviewPath then
+        local textureOk,textureSet=dpCall(function()
+            return preview:setMorphTextureBlend(name,E.reverseTextureTransferPreviewPath)
+        end)
+        if not textureOk or textureSet~=true then
+            releaseRuntimeMesh(preview)
+            os.remove(tempPath)
+            E.status=L('preview_texture_blend_failed')
+            return
+        end
+    end
+    E.reversePreviewMesh=preview
+    E.reversePreviewTempPath=tempPath
+    E.reversePreviewTargetName=name
+    E.reverseAnimationPlaying=false
+    E.actionDirty.destinationCarrierPreview=false
+    applyWorkspaceAnimationSamples('destination')
+    setView(E.workspace==2 and 2 or E.workspace==E.workspaces.morph and 7 or 1)
+    E.status=L('reverse_preview_ready')
+end
+
+local function exportReverseCarrier()
+    local outputPath=mbm.saveFile('mesh_morph_transition_reverse_carrier','msh')
+    if not outputPath or outputPath=='' then return end
+    local sourceFull=mbm.getFullPath(E.source.path) or E.source.path
+    local destinationFull=mbm.getFullPath(E.destination.path) or E.destination.path
+    local outputFull=mbm.getFullPath(outputPath) or outputPath
+    if outputFull==sourceFull or outputFull==destinationFull then
+        E.status=L('reverse_carrier_output_input_same')
+        return
+    end
+    local candidate,errorMessage=buildReverseCandidate()
+    if not candidate then
+        E.status=errorMessage or L('reverse_carrier_bake_failed')
+        return
+    end
+    local saveOk,saved=dpCall(function()
+        return candidate:save(outputPath,false,false,true,false,false,false)
+    end)
+    candidate=nil
+    if not saveOk or saved~=true then
+        E.status=L('reverse_carrier_export_failed')
+        return
+    end
+    E.destinationCarrierExported=true
+    E.actionDirty.destinationCarrierExport=false
+    E.status=string.format(L('reverse_carrier_export_done_fmt'),outputPath)
+end
+
+local function exportCandidate()
+    local outputPath = mbm.saveFile('mesh_morph_transition', 'msh')
+    if not outputPath or outputPath == '' then return end
+    local sourceFull = mbm.getFullPath(E.source.path) or E.source.path
+    local outputFull = mbm.getFullPath(outputPath) or outputPath
+    local destinationFull = mbm.getFullPath(E.destination.path) or E.destination.path
+    if sourceFull == outputFull or destinationFull == outputFull then
+        E.status = L('output_input_same')
+        return
+    end
+    local candidate, errorMessage = buildCandidate()
+    if not candidate then
+        E.status = errorMessage or L('bake_failed')
+        return
+    end
+    local saveOk, saved = dpCall(function()
+        return candidate:save(outputPath, false, false, true, false, false, false)
+    end)
+    candidate = nil
+    if not saveOk or saved ~= true then
+        E.status = L('export_failed')
+        return
+    end
+    E.sourceCarrierExported=true
+    E.actionDirty.sourceCarrierExport=false
+    E.status = string.format(L('export_done_fmt'), outputPath)
+end
+
+local function exportCarrierApproximation()
+    local outputPath=mbm.saveFile('mesh_morph_transition_source_carrier_approx','msh')
+    if not outputPath or outputPath=='' then return end
+    local sourceFull=mbm.getFullPath(E.source.path) or E.source.path
+    local destinationFull=mbm.getFullPath(E.destination.path) or E.destination.path
+    local outputFull=mbm.getFullPath(outputPath) or outputPath
+    if outputFull==sourceFull or outputFull==destinationFull then
+        E.status=L('carrier_approx_output_input_same')
+        return
+    end
+    local candidate,errorMessage=buildCarrierApproxCandidate()
+    if not candidate then
+        E.status=errorMessage or L('carrier_approx_bake_failed')
+        return
+    end
+    local saveOk,saved=dpCall(function()
+        return candidate:save(outputPath,false,false,true,false,false,false)
+    end)
+    candidate=nil
+    if not saveOk or saved~=true then
+        E.status=L('carrier_approx_export_failed')
+        return
+    end
+    E.status=string.format(L('carrier_approx_export_done_fmt'),outputPath)
+end
+
+local function createCarrierApproxPreview()
+    clearCarrierApproxPreview()
+    local candidate,errorMessage=buildCarrierApproxCandidate()
+    if not candidate then
+        E.status=errorMessage or L('carrier_approx_bake_failed')
+        return
+    end
+    local tempPath=tUtil.getTemporaryFilePath('_mesh_morph_transition_carrier_approx_preview.msh')
+    local saveOk,saved=dpCall(function()
+        return candidate:save(tempPath,false,false,true,false,false,false)
+    end)
+    candidate=nil
+    if not saveOk or saved~=true then
+        os.remove(tempPath)
+        E.status=L('carrier_approx_preview_save_failed')
+        return
+    end
+    local preview=mesh:new('3d')
+    local loadOk,loaded=dpCall(function() return preview:load(tempPath) end)
+    if not loadOk or loaded==false then
+        releaseRuntimeMesh(preview)
+        os.remove(tempPath)
+        E.status=L('carrier_approx_preview_load_failed')
+        return
+    end
+    preview.alwaysRender=true
+    preview.visible=false
+    dpCall(function() preview:stopSkeletalAnimation() end)
+    E.carrierApproxMesh=preview
+    E.carrierApproxTempPath=tempPath
+    E.carrierApproxAnimationPlaying=false
+    setView(4)
+    E.status=L('carrier_approx_preview_ready')
+end
+
+local function playSkeletalAnimation(object,playingField)
+    local isReverse=playingField=='reverseAnimationPlaying'
+    local side=isReverse and E.destination or E.source
+    local clips=side and side.skeletalAnimations
+    local index=isReverse and E.destinationSkeletalAnimationIndex or E.skeletalAnimationIndex
+    local clip=clips and clips[index]
+    if not object or not clip then return false end
+    local ok,started=dpCall(function() return object:playSkeletalAnimation(clip) end)
+    if not ok or started~=true then
+        E.status=L('preview_animation_failed')
+        E[playingField]=false
+        return false
+    end
+    local speedOk,speedSet=dpCall(function()
+        return object:setSkeletalAnimationPlaybackSpeed(1)
+    end)
+    if not speedOk or speedSet~=true then
+        dpCall(function() return object:stopSkeletalAnimation() end)
+        E.status=L('preview_animation_failed')
+        E[playingField]=false
+        return false
+    end
+    local startTime=isReverse and E.destinationStartTime or E.sourceHandoffTime
+    if type(startTime)=='number' and startTime>0 then
+        local seekOk,seeked=dpCall(function() return object:seekSkeletalAnimation(startTime) end)
+        if not seekOk or seeked~=true then
+            dpCall(function() return object:stopSkeletalAnimation() end)
+            E.status=L('preview_animation_failed')
+            E[playingField]=false
+            return false
+        end
+    end
+    E[playingField]=true
+    return true
+end
+
+local function applyMidpointPoseSamples()
+    if not E.previewMesh or not E.reversePreviewMesh or #E.pairedAnimationNames==0 then
+        E.status=L('midpoint_pose_requirements')
+        return false
+    end
+    E.morphWeight=0.5
+    E.reverseMorphWeight=0.5
+    local sourceWeightOk,sourceWeightSet=dpCall(function()
+        return E.previewMesh:setMorphWeight(E.previewTargetName,E.morphWeight)
+    end)
+    local destinationWeightOk,destinationWeightSet=dpCall(function()
+        return E.reversePreviewMesh:setMorphWeight(
+            E.reversePreviewTargetName,E.reverseMorphWeight)
+    end)
+    if not sourceWeightOk or sourceWeightSet~=true or not destinationWeightOk or
+            destinationWeightSet~=true then
+        E.status=L('preview_weight_failed')
+        return false
+    end
+    if not playSkeletalAnimation(E.previewMesh,'previewAnimationPlaying') or
+            not playSkeletalAnimation(E.reversePreviewMesh,'reverseAnimationPlaying') then
+        E.midpointPosesFrozen=false
+        dpCall(function() return E.previewMesh:stopSkeletalAnimation() end)
+        dpCall(function() return E.reversePreviewMesh:stopSkeletalAnimation() end)
+        E.previewAnimationPlaying=false
+        E.reverseAnimationPlaying=false
+        return false
+    end
+    local sourceOk,sourceFrozen=dpCall(function()
+        return E.previewMesh:setSkeletalAnimationPlaybackSpeed(0)
+    end)
+    local destinationOk,destinationFrozen=dpCall(function()
+        return E.reversePreviewMesh:setSkeletalAnimationPlaybackSpeed(0)
+    end)
+    if not sourceOk or sourceFrozen~=true or not destinationOk or destinationFrozen~=true then
+        dpCall(function() return E.previewMesh:setSkeletalAnimationPlaybackSpeed(1) end)
+        dpCall(function() return E.reversePreviewMesh:setSkeletalAnimationPlaybackSpeed(1) end)
+        E.status=L('midpoint_pose_samples_failed')
+        E.midpointPosesFrozen=false
+        return false
+    end
+    E.midpointPosesFrozen=true
+    if E.view~=3 and E.view~=6 then setView(3) end
+    local clipName=E.source.skeletalAnimations[E.skeletalAnimationIndex]
+    E.status=string.format(L('midpoint_pose_samples_ready_fmt'),
+        clipName,E.sourceHandoffTime,E.destinationStartTime)
+    return true
+end
+
+local function resumeMidpointPoseSamples()
+    if not E.midpointPosesFrozen then return false end
+    local sourceOk,sourceResumed=dpCall(function()
+        return E.previewMesh:setSkeletalAnimationPlaybackSpeed(1)
+    end)
+    local destinationOk,destinationResumed=dpCall(function()
+        return E.reversePreviewMesh:setSkeletalAnimationPlaybackSpeed(1)
+    end)
+    if not sourceOk or sourceResumed~=true or not destinationOk or destinationResumed~=true then
+        E.status=L('midpoint_pose_samples_failed')
+        return false
+    end
+    E.midpointPosesFrozen=false
+    E.status=L('midpoint_pose_samples_resumed')
+    return true
+end
+
+local function stopSkeletalAnimation(object,playingField)
+    if not object then return end
+    if E.midpointPosesFrozen then
+        E.midpointPosesFrozen=false
+        local sourceOk,sourceStopped=dpCall(function()
+            return E.previewMesh:stopSkeletalAnimation()
+        end)
+        local destinationOk,destinationStopped=dpCall(function()
+            return E.reversePreviewMesh:stopSkeletalAnimation()
+        end)
+        E.previewAnimationPlaying=false
+        E.reverseAnimationPlaying=false
+        if not sourceOk or sourceStopped~=true or not destinationOk or destinationStopped~=true then
+            E.status=L('preview_animation_failed')
+        end
+        return
+    end
+    local ok,stopped=dpCall(function() return object:stopSkeletalAnimation() end)
+    if not ok or stopped~=true then
+        E.status=L('preview_animation_failed')
+        return
+    end
+    E[playingField]=false
+end
+
+local function sampleSkeletalAnimation(object,side,time,stateKey,playbackSpeed)
+    local owner=E[side]
+    if not object or not owner then return true end
+    local sourceIndex=E.skeletalAnimationIndex
+    local destinationIndex=E.pairedDestinationBySource[sourceIndex]
+    if not destinationIndex then return true end
+    local animationIndex=side=='source' and sourceIndex or destinationIndex
+    local clip=owner.skeletalAnimations[animationIndex]
+    if not clip then return true end
+    local duration=owner.skeletalAnimationDurations[animationIndex] or 0
+    local sampleTime=math.max(0,math.min(duration,time or 0))
+    local state=E.animationSampleStates[stateKey]
+    if not state or state.object~=object or state.clip~=clip then
+        local playOk,started=dpCall(function() return object:playSkeletalAnimation(clip) end)
+        if not playOk or started~=true then
+            E.status=L('preview_animation_failed')
+            E.animationSampleStates[stateKey]=nil
+            return false
+        end
+        state={object=object,clip=clip}
+        E.animationSampleStates[stateKey]=state
+    end
+    local seekOk,seeked=dpCall(function() return object:seekSkeletalAnimation(sampleTime) end)
+    if not seekOk or seeked~=true then
+        E.status=L('preview_animation_failed')
+        return false
+    end
+    local speed=playbackSpeed==nil and 0 or playbackSpeed
+    local speedOk,speedSet=dpCall(function()
+        return object:setSkeletalAnimationPlaybackSpeed(speed)
+    end)
+    if not speedOk or speedSet~=true then
+        E.status=L('preview_animation_failed')
+        return false
+    end
+    return true
+end
+
+applyWorkspaceAnimationSamples=function(side)
+    if not E.useAnimationPose then
+        if side=='source' or side==nil then
+            stopPoseSample(E.source and E.source.mesh,'source')
+            stopPoseSample(E.previewMesh,'forward','previewAnimationPlaying')
+        end
+        if side=='destination' or side==nil then
+            stopPoseSample(E.destination and E.destination.mesh,'destination')
+            stopPoseSample(E.reversePreviewMesh,'reverse','reverseAnimationPlaying')
+        end
+        E.midpointPosesFrozen=false
+        return
+    end
+    if side=='source' or side==nil then
+        sampleSkeletalAnimation(E.source and E.source.mesh,'source',E.sourceHandoffTime,'source')
+        sampleSkeletalAnimation(E.previewMesh,'source',E.sourceHandoffTime,'forward')
+    end
+    if side=='destination' or side==nil then
+        sampleSkeletalAnimation(E.destination and E.destination.mesh,'destination',
+            E.destinationStartTime,'destination')
+        sampleSkeletalAnimation(E.reversePreviewMesh,'destination',
+            E.destinationStartTime,'reverse')
+    end
+end
+
+stopPoseSample=function(object,stateKey,playingField)
+    if object then
+        local ok=dpCall(function() return object:stopSkeletalAnimation() end)
+        if not ok then E.status=L('preview_animation_failed') end
+    end
+    E.animationSampleStates[stateKey]=nil
+    if playingField then E[playingField]=false end
+end
+
+local function syncTimelineSkeletalAnimation(progress,playing)
+    if not E.useAnimationPose then return false end
+    if #E.pairedAnimationNames==0 then return false end
+    local source=E.source
+    local destination=E.destination
+    if not source or not destination then return false end
+    local sourceIndex=E.skeletalAnimationIndex
+    local destinationIndex=E.pairedDestinationBySource[sourceIndex]
+    if not destinationIndex then return false end
+
+    local sourceDuration=source.skeletalAnimationDurations[sourceIndex] or 0
+    local destinationDuration=destination.skeletalAnimationDurations[destinationIndex] or 0
+    local sourceHandoff=math.max(0,math.min(sourceDuration,E.sourceHandoffTime or 0))
+    local destinationStart=math.max(0,math.min(destinationDuration,E.destinationStartTime or 0))
+    local sourcePhase=math.max(0,math.min(1,progress*2))
+    local destinationPhase=math.max(0,math.min(1,(progress-0.5)*2))
+    local sourceTime=sourceHandoff*sourcePhase
+    local destinationTime=destinationStart+
+        (destinationDuration-destinationStart)*destinationPhase
+    local sourceSpeed=0
+    local destinationSpeed=0
+    local halfDuration=math.max(0.001,E.timelineDuration*0.5)
+    if playing and progress<0.5 then
+        sourceSpeed=sourceHandoff/halfDuration
+    elseif playing and progress>0.5 then
+        destinationSpeed=(destinationDuration-destinationStart)/halfDuration
+    end
+
+    local sourceExactOk=sampleSkeletalAnimation(source.mesh,'source',sourceTime,'source',sourceSpeed)
+    local sourceCarrierOk=sampleSkeletalAnimation(E.previewMesh,'source',sourceTime,
+        'forward',sourceSpeed)
+    local destinationExactOk=sampleSkeletalAnimation(destination.mesh,'destination',
+        destinationTime,'destination',destinationSpeed)
+    local destinationCarrierOk=sampleSkeletalAnimation(E.reversePreviewMesh,'destination',
+        destinationTime,'reverse',destinationSpeed)
+    local succeeded=sourceExactOk and sourceCarrierOk and destinationExactOk and
+        destinationCarrierOk
+    if not succeeded then applyWorkspaceAnimationSamples() end
+    return succeeded
+end
+
+local function setPreviewPoseMode(useAnimationPose)
+    if E.useAnimationPose==useAnimationPose then return end
+    E.useAnimationPose=useAnimationPose
+    E.midpointPosesFrozen=false
+    if not useAnimationPose then
+        E.timelineAnimateClips=false
+        applyWorkspaceAnimationSamples()
+        return
+    end
+    if E.timelineAnimateClips then
+        if not syncTimelineSkeletalAnimation(E.transitionProgress,E.timelinePlaying) then
+            E.timelinePlaying=false
+            E.status=L('timeline_animation_failed')
+        end
+        return
+    end
+    applyWorkspaceAnimationSamples()
+end
+
+setWorkspace=function(index)
+    if index==E.workspaces.morph then
+        if not morphMappingsReady() then
+            E.status=L('morph_requirements')
+            return false
+        end
+        if not E.previewMesh then createPreview() end
+        if not E.previewMesh then return false end
+        if not E.reversePreviewMesh then createReversePreview() end
+        if not E.reversePreviewMesh then return false end
+    end
+    E.timelinePlaying=false
+    E.regionEditing=false
+    E.workspace=index
+    if index==1 then
+        E.regionSide=1
+        E.sourceMorphPreviewProgress=0
+        E.transitionProgress=0
+        E.timelineElapsed=0
+        applyWorkspaceAnimationSamples('source')
+        if E.timelineAnimateClips then syncTimelineSkeletalAnimation(0,false) end
+        setView(1)
+        return true
+    end
+    if index==2 then
+        E.regionSide=2
+        E.destinationMorphPreviewProgress=1
+        E.transitionProgress=1
+        E.timelineElapsed=E.timelineDuration
+        applyWorkspaceAnimationSamples('destination')
+        if E.timelineAnimateClips then syncTimelineSkeletalAnimation(1,false) end
+        setView(2)
+        return true
+    end
+    if index==E.workspaces.atlas then
+        E.regionEditing=false
+        setView(1)
+        return true
+    end
+    E.regionSide=1
+    E.transitionProgress=0
+    E.timelineElapsed=0
+    applyWorkspaceAnimationSamples()
+    if E.timelineAnimateClips then syncTimelineSkeletalAnimation(0,false) end
+    setView(7)
+    return true
+end
+
+local function setTransitionProgress(progress)
+    E.transitionProgress=math.max(0,math.min(1,progress or 0))
+    E.timelineElapsed=E.transitionProgress*E.timelineDuration
+    if E.timelineAnimateClips then
+        syncTimelineSkeletalAnimation(E.transitionProgress,false)
+    end
+    if E.workspace==E.workspaces.morph then setView(7) end
+end
+
+local function drawRegionControls(side)
+    local previousUseRegions=E.useRegions
+    local useRegions=tImGui.Checkbox(L('use_regions')..'##mmtpUseRegions',previousUseRegions)
+    if useRegions~=previousUseRegions then
+        E.useRegions=useRegions
+        E.regionEditing=false
+        clearCorrespondence()
+        setView(E.workspace==2 and 2 or 1)
+    end
+    if not E.useRegions then return end
+    if not E.source or not E.destination then
+        tImGui.TextWrapped(L('regions_need_both'))
+        return
+    end
+
+    local regionSide=side=='destination' and 2 or 1
+    E.regionSide=regionSide
+    local owner=E[side]
+    local region=tRegionEditor.get(E.regions,side)
+    local previousEditing=E.regionEditing
+    local editing=tImGui.Checkbox(L('region_editing')..'##mmtpRegionEditing',previousEditing)
+    if editing~=previousEditing then
+        E.regionEditing=editing
+        if editing then setView(regionSide) end
+    end
+    tImGui.TextWrapped(L('region_help'))
+    local pointCount=#(region.points or {})
+    local weightCount=#(region.derivedVertexWeights or {})
+    tImGui.Text(string.format(L('region_counts_fmt'),pointCount,weightCount))
+    local status=tRegionEditor.status(region,owner.topology)
+    tImGui.Text(L('region_status')..': '..L('region_status_'..status))
+
+    local closeMaskNeeded=pointCount>=3 and not region.closed
+    tImGui.BeginDisabled(pointCount<3 or region.closed)
+    if drawActionButton(L('region_close'),'##mmtpRegionClose',closeMaskNeeded) then
+        local ok,errorCode=tRegionEditor.close(region)
+        if ok then
+            E.regionEditing=false
+            clearCorrespondence()
+            tRegionEditor.refreshOverlay(E.regions,{
+                source=E.source.topology,destination=E.destination.topology
+            })
+            setView(E.workspace==2 and 2 or 1)
+        else
+            E.status=L('region_close_failed')..': '..tostring(errorCode)
+        end
+    end
+    tImGui.EndDisabled()
+    tImGui.SameLine()
+    tImGui.BeginDisabled(pointCount==0)
+    if tImGui.Button(L('region_undo')..'##mmtpRegionUndo') then
+        tRegionEditor.removeLastPoint(region)
+        E.regionEditing=false
+        clearCorrespondence()
+        tRegionEditor.refreshOverlay(E.regions,{
+            source=E.source.topology,destination=E.destination.topology
+        })
+        setView(E.workspace==2 and 2 or 1)
+    end
+    tImGui.EndDisabled()
+    tImGui.SameLine()
+    tImGui.BeginDisabled(pointCount==0)
+    if tImGui.Button(L('region_clear')..'##mmtpRegionClear') then
+        tRegionEditor.clear(E.regions,side)
+        E.regionEditing=false
+        clearCorrespondence()
+        tRegionEditor.refreshOverlay(E.regions,{
+            source=E.source.topology,destination=E.destination.topology
+        })
+        setView(E.workspace==2 and 2 or 1)
+    end
+    tImGui.EndDisabled()
+    local rebuildMaskNeeded=region.closed and pointCount>=3 and status~='ready'
+    tImGui.BeginDisabled(not region.closed or pointCount<3)
+    if drawActionButton(L('region_build_mask'),'##mmtpRegionBuild',rebuildMaskNeeded) then
+        local ok,errorCode=tRegionEditor.rebuild(region,owner.topology)
+        if not ok then
+            E.status=L('region_build_failed')..': '..tostring(errorCode)
+        else
+            clearCorrespondence()
+            E.status=L('region_mask_ready')
+        end
+    end
+    tImGui.EndDisabled()
+end
+
+local function drawPairedAnimationControls(side)
+    if not E.source or not E.destination then
+        tImGui.TextWrapped(L('load_both_for_animation'))
+        return
+    end
+    if #E.pairedAnimationNames==0 then
+        tImGui.TextWrapped(L('matching_skeletal_animation_none'))
+        return
+    end
+    local selectedPair=1
+    for pairIndex,sourceIndex in ipairs(E.pairedSourceAnimationIndices) do
+        if sourceIndex==E.skeletalAnimationIndex then selectedPair=pairIndex break end
+    end
+    local clipChanged,clipIndex=tImGui.Combo(L('paired_skeletal_animation_clip')..
+        '##mmtpStagePairedClip',selectedPair,E.pairedAnimationNames)
+    if clipChanged then
+        local sourceIndex=E.pairedSourceAnimationIndices[clipIndex]
+        setPairedAnimationFromSource(sourceIndex,true)
+        E.animationSampleStates={}
+        if E.timelineAnimateClips then
+            syncTimelineSkeletalAnimation(E.transitionProgress,false)
+        else
+            applyWorkspaceAnimationSamples()
+        end
+    end
+    local isSource=side=='source'
+    local sideData=isSource and E.source or E.destination
+    local animationIndex=isSource and E.skeletalAnimationIndex or E.destinationSkeletalAnimationIndex
+    local duration=sideData.skeletalAnimationDurations[animationIndex] or 0
+    local timeField=isSource and 'sourceHandoffTime' or 'destinationStartTime'
+    local timeLabel=isSource and L('source_handoff_time') or L('destination_start_time')
+    tImGui.SetNextItemWidth(280)
+    local timeChanged,time=tImGui.SliderFloat(timeLabel..'##mmtpStageTransitionTime',
+        E[timeField],0,math.max(duration,0.001),'%.3f sec')
+    if timeChanged then
+        E[timeField]=time
+        if E.timelineAnimateClips then
+            syncTimelineSkeletalAnimation(E.transitionProgress,false)
+        else
+            applyWorkspaceAnimationSamples(side)
+        end
+    end
+    tImGui.TextWrapped(L('paired_animation_time_note'))
+end
+
+local function sideMorphMappingReady(side)
+    if side=='source' then
+        return E.mapping~=nil and E.mappingJob==nil and E.mappingStats~=nil and
+            (E.mappingStats.matched or 0)>0
+    end
+    return E.reverseMapping~=nil and E.reverseMappingJob==nil and
+        E.reverseMappingStats~=nil and (E.reverseMappingStats.matched or 0)>0
+end
+
+local function drawSideMorphScrubber(side)
+    local isSource=side=='source'
+    local ready=sideMorphMappingReady(side)
+    local progressField=isSource and 'sourceMorphPreviewProgress' or
+        'destinationMorphPreviewProgress'
+    local label=isSource and L('source_transition_preview') or
+        L('destination_transition_preview')
+    local required=isSource and L('source_transition_mapping_required') or
+        L('destination_transition_mapping_required')
+    local widgetId=isSource and 'source' or 'destination'
+    tImGui.Text(label)
+    tImGui.SetNextItemWidth(280)
+    tImGui.BeginDisabled(not ready)
+    local changed,progress=tImGui.SliderFloat('##mmtpSideMorphPreview_'..widgetId,
+        E[progressField],0,1,'%.3f')
+    tImGui.EndDisabled()
+    if changed then
+        E.timelinePlaying=false
+        E.regionEditing=false
+        local preview=isSource and E.previewMesh or E.reversePreviewMesh
+        if not preview then
+            if isSource then createPreview() else createReversePreview() end
+            preview=isSource and E.previewMesh or E.reversePreviewMesh
+        end
+        E[progressField]=progress
+        if preview then
+            local globalProgress=isSource and progress*0.5 or 0.5+progress*0.5
+            setTransitionProgress(globalProgress)
+            setView(7)
+        end
+    end
+    if not ready then tImGui.TextWrapped(required) end
+end
+
+local function drawMappingOptions(side)
+    if not E.source or not E.destination then
+        tImGui.TextWrapped(L('load_both_for_mapping'))
+        return
+    end
+    local isSource=side=='source'
+    local sideData=isSource and E.source or E.destination
+    local subsetField=isSource and 'sourceSubset' or 'destinationSubset'
+    local subsetLabel=isSource and L('source_subset') or L('destination_subset')
+    local subsetChanged,subset=tImGui.Combo(subsetLabel..'##mmtpStageSubset',
+        E[subsetField],sideData.subsets)
+    if subsetChanged then
+        E[subsetField]=subset
+        clearCorrespondence()
+        setView(E.workspace==2 and 2 or 1)
+    end
+    drawRegionControls(side)
+    local oldLimit=E.limitDistance
+    local limited=tImGui.Checkbox(L('limit_distance')..'##mmtpStageLimitDistance',oldLimit)
+    if limited~=oldLimit then
+        E.limitDistance=limited
+        clearCorrespondence()
+        setView(E.workspace==2 and 2 or 1)
+    end
+    if E.limitDistance then
+        local maxExtent=1
+        for _,meshSide in ipairs({E.source,E.destination}) do
+            local bounds=meshSide.topology.bounds
+            maxExtent=math.max(maxExtent,bounds.maxX-bounds.minX,
+                bounds.maxY-bounds.minY,bounds.maxZ-bounds.minZ)
+        end
+        tImGui.SetNextItemWidth(280)
+        local changed,value=tImGui.SliderFloat(L('max_distance')..'##mmtpStageMaxDistance',
+            E.maxDistance,0,maxExtent*2,'%.4f')
+        if changed then
+            E.maxDistance=value
+            clearCorrespondence()
+            setView(E.workspace==2 and 2 or 1)
+        end
+    end
+end
+
+local function drawMappingStats(stats,doneKey)
+    if not stats then return end
+    tImGui.Text(string.format(L(doneKey),stats.matched,stats.eligible,stats.unmatched))
+    tImGui.Text(string.format(L('mapping_distances_fmt'),stats.meanDistance,
+        stats.rmsDistance,stats.p95Distance,stats.maxDistance))
+end
+
+local function drawPreviewPoseControls()
+    tImGui.Separator()
+    tImGui.Text(L('preview_pose_label'))
+    local selectedPose=E.useAnimationPose and 1 or 2
+    tImGui.BeginDisabled(#E.pairedAnimationNames==0)
+    selectedPose=tImGui.RadioButton(L('preview_pose_animation')..
+        '##mmtpPreviewPoseAnimation',selectedPose,1)
+    tImGui.EndDisabled()
+    tImGui.SameLine()
+    selectedPose=tImGui.RadioButton(L('preview_pose_bind')..
+        '##mmtpPreviewPoseBind',selectedPose,2)
+    if selectedPose~=(E.useAnimationPose and 1 or 2) then
+        setPreviewPoseMode(selectedPose==1)
+    end
+    tImGui.TextWrapped(L('preview_pose_help'))
+end
+
+local function drawTextureAtlasControls(reverse)
+    local job=reverse and E.reverseTextureTransferJob or E.textureTransferJob
+    local info=reverse and E.reverseTextureTransferPreviewInfo or E.textureTransferPreviewInfo
+    local width=reverse and E.reverseTextureTransferWidth or E.textureTransferWidth
+    local height=reverse and E.reverseTextureTransferHeight or E.textureTransferHeight
+    if reverse then tImGui.Text(L('reverse_texture_transfer_section'))
+    else tImGui.Text(L('texture_transfer_section')) end
+    if job then
+        local cancelKey=reverse and 'cancel_reverse_texture_transfer' or 'cancel_texture_transfer'
+        if tImGui.Button(L(cancelKey)..(reverse and '##mmtpStageCancelReverseAtlas' or
+                '##mmtpStageCancelAtlas')) then
+            textureAtlasBatch=nil
+            if reverse then clearReverseTextureTransfer() else clearTextureTransfer() end
+            E.status=L(reverse and 'reverse_texture_transfer_cancelled' or 'texture_transfer_cancelled')
+        end
+        local progressKey=reverse and 'reverse_texture_transfer_progress_fmt' or
+            'texture_transfer_progress_fmt'
+        tImGui.Text(string.format(L(progressKey),math.floor(job.nextRow/job.height*100),
+            job.stats.coveredPixels))
+    end
+    if info then
+        tImGui.Text(string.format(L('texture_transfer_dimensions_fmt'),width,height))
+        if tImGui.TreeNode(L('texture_atlas_preview')..
+                (reverse and '##mmtpReverseAtlasPreview' or '##mmtpAtlasPreview')) then
+            local scale=math.min(280/width,280/height)
+            tImGui.Image(info,{x=width*scale,y=height*scale})
+            tImGui.TreePop()
+        end
+        local exportKey=reverse and 'export_reverse_texture_transfer' or 'export_texture_transfer'
+        local exportId=reverse and '##mmtpStageExportReverseAtlas' or
+            '##mmtpStageExportAtlas'
+        local exportDirty=reverse and E.actionDirty.destinationAtlasExport or
+            E.actionDirty.sourceAtlasExport
+        if drawActionButton(L(exportKey),exportId,exportDirty) then
+            if reverse then exportReverseTextureTransfer() else exportTextureTransfer() end
+        end
+    end
+end
+
+local function drawSourceWorkspace()
+    if tImGui.Button(L('load_source')..'##mmtpSource') then loadSide('source') end
+    tImGui.SameLine()
+    tImGui.TextWrapped(E.source and E.source.path or L('not_loaded'))
+    tImGui.Text(L('source_info')..': '..describeMesh(E.source and E.source.topology))
+    if not E.source then return end
+    drawPreviewPoseControls()
+    tImGui.Separator()
+    tImGui.Text(L('paired_skeletal_animation_clip'))
+    drawPairedAnimationControls('source')
+    tImGui.Separator()
+    tImGui.Text(L('mapping_options_section'))
+    drawMappingOptions('source')
+    tImGui.Separator()
+    tImGui.Text(L('forward_carrier_section'))
+    if E.mappingJob then
+        if tImGui.Button(L('cancel_mapping')..'##mmtpStageCancelMapping') then
+            tCorrespondence.cancelMapping(E.mappingJob)
+            updateMapping()
+        end
+        local job=E.mappingJob
+        tImGui.Text(string.format(L('mapping_progress_fmt'),
+            math.floor((job.nextVertex-1)/math.max(1,job.totalVertices)*100),
+            job.stats.matched,job.stats.eligible))
+    else
+        tImGui.BeginDisabled(not E.destination)
+        if drawActionButton(L('compute_mapping'),'##mmtpStageMap',
+                E.actionDirty.sourceMapping) then startMapping() end
+        tImGui.EndDisabled()
+    end
+    drawMappingStats(E.mappingStats,'mapping_done_fmt')
+    local targetChanged,targetName=tImGui.InputText(L('target_name')..'##mmtpStageTargetName',
+        E.targetName)
+    if targetChanged then
+        E.targetName=targetName
+        E.actionDirty.sourceCarrierPreview=true
+        if E.sourceCarrierExported then E.actionDirty.sourceCarrierExport=true end
+        clearPreview()
+    end
+    tImGui.BeginDisabled(not E.mapping or E.mappingJob~=nil)
+    if drawActionButton(L('create_preview'),'##mmtpStageBuildForward',
+            E.actionDirty.sourceCarrierPreview) then createPreview() end
+    tImGui.SameLine()
+    if drawActionButton(L('export_msh'),'##mmtpStageExportForward',
+            E.actionDirty.sourceCarrierExport) then exportCandidate() end
+    tImGui.EndDisabled()
+    if E.previewMesh then tImGui.TextWrapped(L('forward_carrier_ready')) end
+    drawSideMorphScrubber('source')
+end
+
+local function drawDestinationWorkspace()
+    if tImGui.Button(L('load_destination')..'##mmtpDestination') then loadSide('destination') end
+    tImGui.SameLine()
+    tImGui.TextWrapped(E.destination and E.destination.path or L('not_loaded'))
+    tImGui.Text(L('destination_info')..': '..describeMesh(E.destination and E.destination.topology))
+    if not E.destination then return end
+    drawPreviewPoseControls()
+    tImGui.Separator()
+    tImGui.Text(L('paired_skeletal_animation_clip'))
+    drawPairedAnimationControls('destination')
+    tImGui.Separator()
+    tImGui.Text(L('mapping_options_section'))
+    drawMappingOptions('destination')
+    tImGui.Separator()
+    tImGui.Text(L('reverse_carrier_section'))
+    if E.reverseMappingJob then
+        if tImGui.Button(L('cancel_reverse_mapping')..'##mmtpStageCancelReverse') then
+            tCorrespondence.cancelMapping(E.reverseMappingJob)
+            updateReverseMapping()
+        end
+        local job=E.reverseMappingJob
+        tImGui.Text(string.format(L('reverse_mapping_progress_fmt'),
+            math.floor((job.nextVertex-1)/math.max(1,job.totalVertices)*100),
+            job.stats.matched,job.stats.eligible))
+    else
+        tImGui.BeginDisabled(not E.source)
+        if drawActionButton(L('compute_reverse_mapping'),'##mmtpStageReverseMap',
+                E.actionDirty.destinationMapping) then
+            startReverseMapping()
+        end
+        tImGui.EndDisabled()
+    end
+    drawMappingStats(E.reverseMappingStats,'reverse_mapping_done_fmt')
+    local targetChanged,targetName=tImGui.InputText(
+        L('reverse_target_name')..'##mmtpStageReverseTargetName',E.reverseTargetName)
+    if targetChanged then
+        E.reverseTargetName=targetName
+        E.actionDirty.destinationCarrierPreview=true
+        if E.destinationCarrierExported then E.actionDirty.destinationCarrierExport=true end
+        clearReversePreview()
+    end
+    tImGui.BeginDisabled(not E.reverseMapping or E.reverseMappingJob~=nil)
+    if drawActionButton(L('preview_reverse_carrier'),'##mmtpStageBuildReverse',
+            E.actionDirty.destinationCarrierPreview) then
+        createReversePreview()
+    end
+    tImGui.SameLine()
+    if drawActionButton(L('export_reverse_carrier'),'##mmtpStageExportReverse',
+            E.actionDirty.destinationCarrierExport) then
+        exportReverseCarrier()
+    end
+    tImGui.EndDisabled()
+    if E.reversePreviewMesh then tImGui.TextWrapped(L('reverse_carrier_ready')) end
+    drawSideMorphScrubber('destination')
+end
+
+local function drawTextureAtlasWorkspace()
+    if not E.source or not E.destination then
+        tImGui.TextWrapped(L('load_both_for_mapping'))
+        return
+    end
+    tImGui.TextWrapped(L('texture_atlas_workspace_help'))
+    local canBake=canBakeTextureAtlases()
+    tImGui.BeginDisabled(not canBake)
+    if drawActionButton(L('bake_target_atlases'),'##mmtpStageBakeAtlases',
+            E.actionDirty.sourceAtlas or E.actionDirty.destinationAtlas) then
+        startTextureAtlases()
+    end
+    tImGui.EndDisabled()
+    if not canBake and not E.textureTransferJob and not E.reverseTextureTransferJob then
+        tImGui.TextWrapped(L('texture_atlases_mapping_required'))
+    end
+    tImGui.Separator()
+    drawTextureAtlasControls(false)
+    tImGui.TextWrapped(L('texture_transfer_note'))
+    tImGui.Separator()
+    drawTextureAtlasControls(true)
+    tImGui.TextWrapped(L('reverse_texture_transfer_note'))
+end
+
+local function drawMorphWorkspace()
+    drawPreviewPoseControls()
+    if not morphPreviewReady() then
+        tImGui.TextWrapped(L('morph_requirements'))
+        return
+    end
+    tImGui.TextWrapped(L('morph_workspace_ready'))
+    if #E.pairedAnimationNames>0 then
+        local clip=E.pairedAnimationNames[1]
+        for pairIndex,sourceIndex in ipairs(E.pairedSourceAnimationIndices) do
+            if sourceIndex==E.skeletalAnimationIndex then
+                clip=E.pairedAnimationNames[pairIndex]
+                break
+            end
+        end
+        tImGui.Text(string.format(L('morph_clip_summary_fmt'),clip,
+            E.sourceHandoffTime,E.destinationStartTime))
+    else
+        tImGui.TextWrapped(L('matching_skeletal_animation_none'))
+    end
+    tImGui.TextWrapped(L('morph_workspace_note'))
+    local textureStatus=E.textureTransferPreviewPath and E.reverseTextureTransferPreviewPath and
+        L('both_texture_atlases_ready') or L('texture_atlases_optional_missing')
+    tImGui.TextWrapped(textureStatus)
+end
+
+local function drawWorkspaceTreeNode(index,key,drawWorkspace,enabled)
+    local selected=E.workspace==index
+    local flags=selected and E.uiFlags.treeSelected or 0
+    tImGui.SetNextItemOpen(selected,E.uiFlags.always)
+    tImGui.BeginDisabled(not enabled)
+    local opened=tImGui.TreeNodeEx(L('workspace_'..key),flags,'mmtpWorkspace_'..key)
+    local clicked=tImGui.IsItemClicked()
+    tImGui.EndDisabled()
+    if clicked and not selected and enabled then setWorkspace(index) end
+    if opened then
+        if E.workspace==index then drawWorkspace() end
+        tImGui.TreePop()
+    end
+end
+
+local function drawWorkspaceTree()
+    tImGui.Text(L('workspaces'))
+    tImGui.TextWrapped(L('action_highlight_help'))
+    drawWorkspaceTreeNode(E.workspaces.source,'source',drawSourceWorkspace,true)
+    drawWorkspaceTreeNode(E.workspaces.destination,'destination',drawDestinationWorkspace,true)
+    drawWorkspaceTreeNode(E.workspaces.atlas,'atlas',drawTextureAtlasWorkspace,true)
+    local morphReady=morphMappingsReady()
+    drawWorkspaceTreeNode(E.workspaces.morph,'morph',drawMorphWorkspace,morphReady)
+    if E.workspace==E.workspaces.morph and not morphPreviewReady() then
+        tImGui.TextWrapped(L('morph_preview_autobuild_note'))
+    elseif not morphReady then
+        tImGui.TextWrapped(L('morph_requirements'))
+    end
+end
+
+local function drawTimelineWindow()
+    if E.workspace~=E.workspaces.morph or not morphPreviewReady() then return end
+    local screenWidth,screenHeight=mbm.getRealSizeScreen()
+    local availableWidth=math.max(180,screenWidth-E.panelRight)
+    local menuHeight=tImGui.GetMainMenuBarHeight()
+    local maximumHeight=math.max(140,screenHeight-menuHeight-24)
+    local first=E.uiFlags.once
+    tImGui.SetNextWindowPos({x=E.panelRight,y=math.max(menuHeight,
+        screenHeight-E.timelineHeight-24)},E.uiFlags.always)
+    tImGui.SetNextWindowSize({x=availableWidth,y=E.timelineHeight},first)
+    tImGui.SetNextWindowSizeConstraints({x=math.min(300,availableWidth),y=140},
+        {x=availableWidth,y=maximumHeight})
+    local opened=tImGui.Begin(L('timeline')..'##mmtpTimeline',false,
+        E.uiFlags.noCollapse)
+    local size=tImGui.GetWindowSize()
+    E.timelineHeight=size.y or E.timelineHeight
+    if opened then
+        local width=math.min(360,math.max(140,availableWidth-32))
+        tImGui.PushItemWidth(width)
+        local playbackLabel=E.timelinePlaying and L('pause_morph') or L('play_morph')
+        if tImGui.Button(playbackLabel..'##mmtpTimelinePlayback') then
+            if E.timelinePlaying then
+                E.timelinePlaying=false
+                if E.timelineAnimateClips then
+                    syncTimelineSkeletalAnimation(E.transitionProgress,false)
+                end
+            else
+                if E.transitionProgress>=1 then
+                    E.timelineElapsed=0
+                    setTransitionProgress(0)
+                end
+                if E.timelineAnimateClips and not
+                        syncTimelineSkeletalAnimation(E.transitionProgress,true) then
+                    E.status=L('timeline_animation_failed')
+                else
+                    E.timelinePlaying=true
+                end
+            end
+        end
+        tImGui.SameLine()
+        if tImGui.Button(L('restart_morph')..'##mmtpTimelineRestart') then
+            E.timelinePlaying=false
+            E.timelineElapsed=0
+            setTransitionProgress(0)
+        end
+        local hasAnimationPair=#E.pairedAnimationNames>0
+        local previousAnimate=E.timelineAnimateClips
+        local canAnimate=hasAnimationPair and E.useAnimationPose
+        tImGui.BeginDisabled(not canAnimate)
+        local animate=tImGui.Checkbox(L('animate_paired_clips')..
+            '##mmtpTimelineAnimateClips',previousAnimate)
+        tImGui.EndDisabled()
+        if animate~=previousAnimate then
+            E.timelineAnimateClips=animate
+            if animate then
+                if not syncTimelineSkeletalAnimation(E.transitionProgress,E.timelinePlaying) then
+                    E.timelineAnimateClips=false
+                    E.status=L('timeline_animation_failed')
+                end
+            else
+                applyWorkspaceAnimationSamples()
+            end
+        end
+        if canAnimate then
+            tImGui.TextWrapped(L('animate_paired_clips_help'))
+        elseif hasAnimationPair then
+            tImGui.TextWrapped(L('timeline_animation_pose_required'))
+        else
+            tImGui.TextWrapped(L('timeline_animation_pair_required'))
+        end
+        local timeChanged,time=tImGui.SliderFloat(L('timeline_playhead')..
+            '##mmtpTimelinePlayhead',E.timelineElapsed,0,E.timelineDuration,'%.3f sec')
+        if timeChanged then
+            E.timelinePlaying=false
+            E.timelineElapsed=time
+            setTransitionProgress(time/E.timelineDuration)
+        end
+        local durationChanged,duration=tImGui.SliderFloat(L('timeline_duration')..
+            '##mmtpTimelineDuration',E.timelineDuration,0.5,10,'%.2f sec')
+        if durationChanged then
+            E.timelineDuration=duration
+            E.timelineElapsed=E.transitionProgress*duration
+            if E.timelineAnimateClips and not
+                    syncTimelineSkeletalAnimation(E.transitionProgress,E.timelinePlaying) then
+                E.timelinePlaying=false
+                E.status=L('timeline_animation_failed')
+            end
+        end
+        tImGui.Text(L('timeline_source_label'))
+        tImGui.SameLine()
+        tImGui.Text(L('timeline_midpoint_label'))
+        tImGui.SameLine()
+        tImGui.Text(L('timeline_destination_label'))
+        tImGui.PopItemWidth()
+    end
+    tImGui.End()
+end
+
+local function drawPreviewAnimationControls()
+    local preview,playingField
+    if E.view==3 then
+        preview,playingField=E.previewMesh,'previewAnimationPlaying'
+    elseif E.view==4 then
+        preview,playingField=E.carrierApproxMesh,'carrierApproxAnimationPlaying'
+    elseif E.view==5 then
+        preview,playingField=E.exactEndpointMesh,'exactEndpointAnimationPlaying'
+    elseif E.view==6 then
+        preview,playingField=E.reversePreviewMesh,'reverseAnimationPlaying'
+    end
+    if not preview then return end
+    tImGui.Separator()
+    tImGui.Text(L('skeletal_animation'))
+    local isReverse=playingField=='reverseAnimationPlaying'
+    local side=isReverse and E.destination or E.source
+    local clips=E.pairedAnimationNames
+    local selectedIndex=1
+    for pairIndex,sourceIndex in ipairs(E.pairedSourceAnimationIndices) do
+        if sourceIndex==E.skeletalAnimationIndex then
+            selectedIndex=pairIndex
+            break
+        end
+    end
+    if #clips==0 then
+        tImGui.TextWrapped(L('matching_skeletal_animation_none'))
+        return
+    end
+    local changed,index=tImGui.Combo(L('paired_skeletal_animation_clip')..
+        (isReverse and '##mmtpPairedDestinationAnimation' or '##mmtpPairedSourceAnimation'),
+        selectedIndex,clips)
+    if changed then
+        if isReverse then
+            local sourceIndex=E.pairedSourceAnimationIndices[index]
+            local destinationIndex=E.pairedDestinationAnimationIndices[index]
+            setPairedAnimationFromSource(sourceIndex,true)
+            E.destinationSkeletalAnimationIndex=destinationIndex
+            E.destinationStartTime=(E.destination.skeletalAnimationDurations[destinationIndex] or 0)*0.5
+        else
+            setPairedAnimationFromSource(index,true)
+        end
+        if E.midpointPosesFrozen then
+            applyMidpointPoseSamples()
+        elseif E[playingField] then
+            playSkeletalAnimation(preview,playingField)
+        end
+    end
+    local animationIndex=isReverse and E.destinationSkeletalAnimationIndex or E.skeletalAnimationIndex
+    local duration=side.skeletalAnimationDurations[animationIndex] or 0
+    local timeField=isReverse and 'destinationStartTime' or 'sourceHandoffTime'
+    local timeLabel=isReverse and L('destination_start_time') or L('source_handoff_time')
+    tImGui.BeginDisabled(duration<=0)
+    local timeChanged,time=tImGui.SliderFloat(timeLabel..(isReverse and '##mmtpDestinationStartTime' or
+        '##mmtpSourceHandoffTime'),E[timeField],0,math.max(duration,0.001),'%.3f sec')
+    if timeChanged then
+        E[timeField]=time
+        if E.midpointPosesFrozen then
+            applyMidpointPoseSamples()
+        elseif E[playingField] then
+            local seekOk,seeked=dpCall(function() return preview:seekSkeletalAnimation(time) end)
+            if not seekOk or seeked~=true then E.status=L('preview_animation_failed') end
+        end
+    end
+    tImGui.EndDisabled()
+    tImGui.TextWrapped(L('paired_animation_time_note'))
+    if E[playingField] then
+        if tImGui.Button(L('stop_skeletal_animation')..'##mmtpStopSkeletalAnimation') then
+            stopSkeletalAnimation(preview,playingField)
+        end
+    elseif tImGui.Button(L('play_skeletal_animation')..'##mmtpPlaySkeletalAnimation') then
+        playSkeletalAnimation(preview,playingField)
+    end
+end
+
+local function drawViewportControls()
+    local views={L('view_source')}
+    local viewValues={1}
+    if E.destination then
+        views[#views+1]=L('view_destination')
+        viewValues[#viewValues+1]=2
+    end
+    if E.previewMesh then
+        views[#views+1]=L('view_preview')
+        viewValues[#viewValues+1]=3
+    end
+    if E.carrierApproxMesh then
+        views[#views+1]=L('view_carrier_approx')
+        viewValues[#viewValues+1]=4
+    end
+    if E.exactEndpointMesh then
+        views[#views+1]=L('view_exact_endpoint')
+        viewValues[#viewValues+1]=5
+    end
+    if E.reversePreviewMesh then
+        views[#views+1]=L('view_reverse_preview')
+        viewValues[#viewValues+1]=6
+    end
+    if E.previewMesh and E.reversePreviewMesh then
+        views[#views+1]=L('view_transition_rehearsal')
+        viewValues[#viewValues+1]=7
+    end
+
+    local selectedView=1
+    for index,value in ipairs(viewValues) do
+        if value==E.view then selectedView=index break end
+    end
+    local viewChanged,view=tImGui.Combo(L('view')..'##mmtpView',selectedView,views)
+    if viewChanged then setView(viewValues[view] or 1) end
+
+    if E.source and E.destination and not (E.previewMesh and E.reversePreviewMesh) then
+        tImGui.TextWrapped(L('transition_rehearsal_requirements'))
+    end
+
+    if E.view==7 then
+        tImGui.Separator()
+        tImGui.Text(L('transition_rehearsal_section'))
+        local progressChanged,progress=tImGui.SliderFloat(
+            L('transition_progress')..'##mmtpTransitionProgress',
+            E.transitionProgress,0,1,'%.3f')
+        if progressChanged then
+            E.transitionProgress=progress
+            setView(7)
+        end
+        local stageKey=E.transitionProgress<=0 and 'transition_stage_source' or
+            E.transitionProgress>=1 and 'transition_stage_destination' or
+            E.transitionProgress<=0.5 and 'transition_stage_forward' or
+            'transition_stage_reverse'
+        tImGui.TextWrapped(L(stageKey))
+        if E.transitionProgress>0 and E.transitionProgress<1 then
+            local carrierWeight=E.transitionProgress<=0.5 and E.transitionProgress or
+                1-E.transitionProgress
+            tImGui.Text(string.format(L('transition_carrier_weight_fmt'),carrierWeight))
+        end
+        tImGui.TextWrapped(L('transition_rehearsal_note'))
+    end
+end
+
+E.projectActions={}
+do
+    local workspaceNames = {
+        [E.workspaces.source]='source', [E.workspaces.destination]='destination',
+        [E.workspaces.atlas]='atlas', [E.workspaces.morph]='morph'
+    }
+
+    local function savedRegion(side)
+        local region=tRegionEditor.get(E.regions,side)
+        local result={closed=region.closed==true,points={}}
+        for _,point in ipairs(region.points or {}) do
+            local savedPoint={index=point.index}
+            if point.offset then
+                savedPoint.offset={x=point.offset.x,y=point.offset.y,z=point.offset.z}
+            end
+            result.points[#result.points+1]=savedPoint
+        end
+        return result
+    end
+
+    local function projectData()
+        local data=tProject.defaults()
+        data.language=tLang.getLanguage()
+        local restoring=E.projectRestorePending
+        data.workspace=restoring and restoring.workspace or workspaceNames[E.workspace] or 'source'
+        data.sourcePath=tAssetPaths.normalize(E.source.path)
+        data.destinationPath=tAssetPaths.normalize(E.destination.path)
+        data.sourceSubset=E.sourceSubset
+        data.destinationSubset=E.destinationSubset
+        data.animationName=E.source.skeletalAnimations[E.skeletalAnimationIndex] or ''
+        data.sourceHandoffTime=E.sourceHandoffTime
+        data.destinationStartTime=E.destinationStartTime
+        data.useRegions=E.useRegions
+        data.sourceRegion=savedRegion('source')
+        data.destinationRegion=savedRegion('destination')
+        data.limitDistance=E.limitDistance
+        data.maxDistance=E.maxDistance
+        data.targetName=E.targetName
+        data.reverseTargetName=E.reverseTargetName
+        data.useAnimationPose=E.useAnimationPose
+        data.timelineAnimateClips=E.timelineAnimateClips
+        data.timelineDuration=E.timelineDuration
+        data.bakeAtlasesOnSave=E.bakeAtlasesOnSave
+        local sourceAtlasReady=type(E.textureTransferBytes)=='string' and
+            not E.actionDirty.sourceAtlas
+        local destinationAtlasReady=type(E.reverseTextureTransferBytes)=='string' and
+            not E.actionDirty.destinationAtlas
+        local sourceAtlasPending=E.textureTransferJob~=nil or
+            (textureAtlasBatch~=nil and textureAtlasBatch.source==true)
+        local destinationAtlasPending=E.reverseTextureTransferJob~=nil or
+            (textureAtlasBatch~=nil and textureAtlasBatch.destination==true)
+        data.sourceAtlasPath=sourceAtlasReady and (E.textureTransferSavedPath or '') or ''
+        data.destinationAtlasPath=destinationAtlasReady and
+            (E.reverseTextureTransferSavedPath or '') or ''
+        data.sourceAtlasBaked=sourceAtlasReady or sourceAtlasPending or E.bakeAtlasesOnSave
+        data.destinationAtlasBaked=destinationAtlasReady or destinationAtlasPending or
+            E.bakeAtlasesOnSave
+        data.transitionProgress=restoring and restoring.transitionProgress or E.transitionProgress
+        data.sourceMorphPreviewProgress=restoring and
+            restoring.sourceMorphPreviewProgress or E.sourceMorphPreviewProgress
+        data.destinationMorphPreviewProgress=restoring and
+            restoring.destinationMorphPreviewProgress or E.destinationMorphPreviewProgress
+        data.camera={fx=E.camera.fx,fy=E.camera.fy,fz=E.camera.fz,
+            distance=E.camera.distance,azimuth=E.camera.azimuth,elevation=E.camera.elevation}
+        return tProject.validate(data)
+    end
+
+    local function fullPath(path)
+        return tAssetPaths.normalize(mbm.getFullPath(path) or path)
+    end
+
+    local function samePath(first,second)
+        first=tAssetPaths.normalize(first or '')
+        second=tAssetPaths.normalize(second or '')
+        if mbm.is('windows') or mbm.is('macos') then
+            first,second=first:lower(),second:lower()
+        end
+        return first==second
+    end
+
+    local function atlasOutputConflictsWithInput(outputPath)
+        for _,side in ipairs({E.source,E.destination}) do
+            local texturePath=side and side.topology and side.topology.sourceTexture
+            if type(texturePath)=='string' and texturePath~='' and texturePath:sub(1,1)~='#' then
+                local resolved=tAssetPaths.resolve(texturePath,side.path)
+                if samePath(outputPath,resolved) then return true end
+            end
+        end
+        return false
+    end
+
+    local function saveGeneratedAtlas(isReverse,outputPath)
+        local prefix=isReverse and 'reverseTextureTransfer' or 'textureTransfer'
+        local dirtyKey=isReverse and 'destinationAtlas' or 'sourceAtlas'
+        local exportedKey=isReverse and 'destinationAtlasExport' or 'sourceAtlasExport'
+        if E.actionDirty[dirtyKey] then return true end
+        local bytes=E[prefix..'Bytes']
+        if type(bytes)~='string' then return true end
+        if atlasOutputConflictsWithInput(outputPath) then
+            return false,L('texture_transfer_output_input_same')
+        end
+        local width=E[prefix..'Width']
+        local height=E[prefix..'Height']
+        local writeOk,saved,saveError=dpCall(mbm.writeImagePixels,outputPath,bytes,width,height)
+        if not writeOk or saved~=true then
+            return false,L('texture_transfer_write_failed')..': '..tostring(saveError or saved)
+        end
+        E[prefix..'SavedPath']=outputPath
+        E[isReverse and 'destinationAtlasExported' or 'sourceAtlasExported']=true
+        E.actionDirty[exportedKey]=false
+        return true
+    end
+
+    local function queueAtlasPersistence(sourceOutput,destinationOutput)
+        if E.textureTransferJob then E.textureTransferPendingSavePath=sourceOutput end
+        if E.reverseTextureTransferJob then
+            E.reverseTextureTransferPendingSavePath=destinationOutput
+        end
+        local batch=textureAtlasBatch
+        if not batch then return end
+        if batch.source then batch.sourcePath=sourceOutput end
+        if batch.destination then batch.destinationPath=destinationOutput end
+    end
+
+    local function persistProject()
+        if not E.projectPath or not E.source or not E.destination then return false end
+        local ok,err=dpCall(function()
+            tProject.save(E.projectPath,projectData())
+        end)
+        if not ok then
+            E.status=L('project_save_failed')..': '..tostring(err)
+            return false
+        end
+        return true
+    end
+
+    local function restoreRegion(side,saved)
+        tRegionEditor.reset(E.regions,side)
+        local region=tRegionEditor.get(E.regions,side)
+        region.closed=saved.closed
+        region.points={}
+        for _,point in ipairs(saved.points) do
+            local copy={index=point.index}
+            if point.offset then
+                copy.offset={x=point.offset.x,y=point.offset.y,z=point.offset.z}
+            end
+            region.points[#region.points+1]=copy
+        end
+        region.derivedVertexWeights={}
+        region.geometryFingerprint=''
+        region.topologySignature=''
+        local owner=E[side]
+        if owner and region.closed and #region.points>=3 then
+            local ok,errorCode=tRegionEditor.rebuild(region,owner.topology)
+            if not ok then E.status=L('region_build_failed')..': '..tostring(errorCode) end
+        end
+    end
+
+    local function restoreAtlas(path,isReverse)
+        if path=='' or not tAssetPaths.exists(path) then return false end
+        local readOk,bytes,width,height,readError=dpCall(function()
+            return mbm.readImagePixels(path,'rgba')
+        end)
+        if not readOk or type(bytes)~='string' or type(width)~='number' or
+                type(height)~='number' or width<1 or height<1 or
+                width>tTextureTransfer.MAX_IMAGE_DIMENSION or
+                height>tTextureTransfer.MAX_IMAGE_DIMENSION or
+                width*height>tTextureTransfer.MAX_IMAGE_PIXELS then
+            E.status=L('texture_transfer_read_failed')..': '..tostring(readError or width)
+            return false
+        end
+        local loadOk,info=dpCall(mbm.loadTexture,path)
+        if not loadOk or not info then
+            E.status=L('texture_transfer_preview_failed')
+            return false
+        end
+        local prefix=isReverse and 'reverseTextureTransfer' or 'textureTransfer'
+        E[prefix..'Bytes']=bytes
+        E[prefix..'PreviewInfo']=info
+        E[prefix..'PreviewPath']=path
+        E[prefix..'SavedPath']=path
+        E[prefix..'Width']=width
+        E[prefix..'Height']=height
+        if isReverse then
+            E.actionDirty.destinationAtlas=false
+            E.destinationAtlasExported=true
+            E.actionDirty.destinationAtlasExport=false
+        else
+            E.actionDirty.sourceAtlas=false
+            E.sourceAtlasExported=true
+            E.actionDirty.sourceAtlasExport=false
+        end
+        return true
+    end
+
+    local function applyProject(data,path)
+        tLang.setLanguage(data.language)
+        E.projectPath=path
+        E.sourceSubset=math.max(1,math.min(data.sourceSubset,#E.source.subsets))
+        E.destinationSubset=math.max(1,math.min(data.destinationSubset,#E.destination.subsets))
+        E.skeletalAnimationIndex=1
+        E.destinationSkeletalAnimationIndex=1
+        if data.animationName~='' then
+            for pairIndex,sourceIndex in ipairs(E.pairedSourceAnimationIndices) do
+                if E.pairedAnimationNames[pairIndex]==data.animationName then
+                    setPairedAnimationFromSource(sourceIndex,false)
+                    break
+                end
+            end
+        elseif #E.pairedSourceAnimationIndices>0 then
+            setPairedAnimationFromSource(E.pairedSourceAnimationIndices[1],false)
+        end
+        local sourceDuration=E.source.skeletalAnimationDurations[E.skeletalAnimationIndex] or 0
+        local destinationDuration=E.destination.skeletalAnimationDurations[
+            E.destinationSkeletalAnimationIndex] or 0
+        E.sourceHandoffTime=math.max(0,math.min(sourceDuration,data.sourceHandoffTime))
+        E.destinationStartTime=math.max(0,math.min(destinationDuration,data.destinationStartTime))
+        E.useRegions=data.useRegions
+        E.limitDistance=data.limitDistance
+        E.maxDistance=data.maxDistance
+        E.targetName=data.targetName
+        E.reverseTargetName=data.reverseTargetName
+        E.sourceCarrierExported=false
+        E.destinationCarrierExported=false
+        E.actionDirty.sourceCarrierExport=false
+        E.actionDirty.destinationCarrierExport=false
+        E.useAnimationPose=data.useAnimationPose
+        E.timelineAnimateClips=data.timelineAnimateClips and E.useAnimationPose and
+            #E.pairedAnimationNames>0
+        E.timelineDuration=data.timelineDuration
+        E.timelinePlaying=false
+        E.timelineElapsed=0
+        E.transitionProgress=data.transitionProgress
+        E.sourceMorphPreviewProgress=data.sourceMorphPreviewProgress
+        E.destinationMorphPreviewProgress=data.destinationMorphPreviewProgress
+        E.bakeAtlasesOnSave=data.bakeAtlasesOnSave
+        E.camera={fx=data.camera.fx,fy=data.camera.fy,fz=data.camera.fz,
+            distance=data.camera.distance,azimuth=data.camera.azimuth,elevation=data.camera.elevation}
+        E.animationSampleStates={}
+        E.workspace=E.workspaces.source
+        E.projectRestorePending=nil
+        E.regionSide=1
+        E.regionEditing=false
+        restoreRegion('source',data.sourceRegion)
+        restoreRegion('destination',data.destinationRegion)
+        tRegionEditor.refreshOverlay(E.regions,{
+            source=E.source.topology,destination=E.destination.topology
+        })
+        applyCamera()
+        applyWorkspaceAnimationSamples()
+        setView(1)
+        startMapping()
+        startReverseMapping()
+        local sourceAtlasRestored=restoreAtlas(data.sourceAtlasPath,false)
+        local destinationAtlasRestored=restoreAtlas(data.destinationAtlasPath,true)
+        local sourceAtlasWanted=data.sourceAtlasBaked or data.sourceAtlasPath~='' or
+            data.bakeAtlasesOnSave
+        local destinationAtlasWanted=data.destinationAtlasBaked or
+            data.destinationAtlasPath~='' or data.bakeAtlasesOnSave
+        E.projectRestorePending={
+            workspace=data.workspace,
+            transitionProgress=data.transitionProgress,
+            sourceMorphPreviewProgress=data.sourceMorphPreviewProgress,
+            destinationMorphPreviewProgress=data.destinationMorphPreviewProgress,
+            bakeSourceAtlas=sourceAtlasWanted and not sourceAtlasRestored,
+            bakeDestinationAtlas=destinationAtlasWanted and not destinationAtlasRestored,
+            persistAtlases=sourceAtlasWanted or destinationAtlasWanted,
+            atlasJobsStarted=false
+        }
+        E.actionDirty.sourceAtlas=sourceAtlasWanted and not sourceAtlasRestored
+        E.actionDirty.destinationAtlas=destinationAtlasWanted and
+            not destinationAtlasRestored
+        E.sourceAtlasExported=data.sourceAtlasPath~=''
+        E.destinationAtlasExported=data.destinationAtlasPath~=''
+        E.actionDirty.sourceAtlasExport=E.sourceAtlasExported and not sourceAtlasRestored
+        E.actionDirty.destinationAtlasExport=E.destinationAtlasExported and
+            not destinationAtlasRestored
+        E.status=L('project_restoring')
+    end
+
+    local function updateProjectRestore()
+        local pending=E.projectRestorePending
+        if not pending or E.mappingJob or E.reverseMappingJob then return end
+        if not E.mapping or not E.mappingStats or (E.mappingStats.matched or 0)==0 or
+                not E.reverseMapping or not E.reverseMappingStats or
+                (E.reverseMappingStats.matched or 0)==0 then
+            E.projectRestorePending=nil
+            E.status=L('project_restore_failed')
+            return
+        end
+        if not pending.atlasJobsStarted then
+            pending.atlasJobsStarted=true
+            local sourceAtlas,destinationAtlas=tProject.suggestedAtlasPaths(E.projectPath)
+            local sourceOutput=pending.persistAtlases and
+                tAssetPaths.normalize(mbm.getFullPath(sourceAtlas) or sourceAtlas) or nil
+            local destinationOutput=pending.persistAtlases and
+                tAssetPaths.normalize(mbm.getFullPath(destinationAtlas) or destinationAtlas) or nil
+            startTextureAtlasBatch(pending.bakeSourceAtlas,pending.bakeDestinationAtlas,
+                sourceOutput,destinationOutput)
+        end
+        if not E.previewMesh then createPreview() end
+        if not E.reversePreviewMesh then createReversePreview() end
+        if not E.previewMesh or not E.reversePreviewMesh then
+            E.projectRestorePending=nil
+            E.status=L('project_restore_failed')
+            return
+        end
+        if E.textureTransferJob or E.reverseTextureTransferJob then return end
+
+        E.workspace=E.workspaces[pending.workspace] or E.workspaces.source
+        E.transitionProgress=pending.transitionProgress
+        E.timelineElapsed=E.transitionProgress*E.timelineDuration
+        E.sourceMorphPreviewProgress=pending.sourceMorphPreviewProgress
+        E.destinationMorphPreviewProgress=pending.destinationMorphPreviewProgress
+        E.timelinePlaying=false
+        if E.workspace==E.workspaces.morph then
+            applyWorkspaceAnimationSamples()
+            setView(7)
+        elseif E.workspace==E.workspaces.destination then
+            applyWorkspaceAnimationSamples('destination')
+            if E.destinationMorphPreviewProgress<1 then
+                setTransitionProgress(0.5+E.destinationMorphPreviewProgress*0.5)
+                setView(7)
+            else
+                setView(2)
+            end
+        elseif E.workspace==E.workspaces.atlas then
+            setView(1)
+        else
+            applyWorkspaceAnimationSamples('source')
+            if E.sourceMorphPreviewProgress>0 then
+                setTransitionProgress(E.sourceMorphPreviewProgress*0.5)
+                setView(7)
+            else
+                setView(1)
+            end
+        end
+        E.projectRestorePending=nil
+        E.status=L('project_loaded')
+    end
+
+    local function openProject()
+        local path=mbm.openFile(E.projectPath or '','mmtp')
+        if not path or path=='' then return end
+        local loadOk,data=dpCall(tProject.load,path,tLang.getLanguage())
+        if not loadOk or not data then
+            E.status=L('project_open_failed')
+            return
+        end
+        if not tAssetPaths.exists(data.sourcePath) or
+                not tAssetPaths.exists(data.destinationPath) then
+            E.status=L('project_asset_missing')
+            return
+        end
+        if not loadSide('source',data.sourcePath) or
+                not loadSide('destination',data.destinationPath) then return end
+        applyProject(data,tAssetPaths.normalize(mbm.getFullPath(path) or path))
+    end
+
+    local function saveProject(saveAs)
+        if not E.source or not E.destination then
+            E.status=L('project_meshes_required')
+            return
+        end
+        local suggested=tProject.suggestedPath(E.source.path,E.destination.path)
+        local path=not saveAs and E.projectPath or nil
+        if not path then path=mbm.saveFile(E.projectPath or suggested,'mmtp') end
+        if not path or path=='' then return end
+        if path:lower():sub(-5)~='.mmtp' then path=path..'.mmtp' end
+        path=tAssetPaths.normalize(mbm.getFullPath(path) or path)
+        local previousProjectPath=E.projectPath
+        E.projectPath=path
+        local sourceAtlas,destinationAtlas=tProject.suggestedAtlasPaths(path)
+        local sourceOutput=fullPath(sourceAtlas)
+        local destinationOutput=fullPath(destinationAtlas)
+        local sourceAtlasSaved,sourceAtlasError=saveGeneratedAtlas(false,sourceOutput)
+        local destinationAtlasSaved,destinationAtlasError=
+            saveGeneratedAtlas(true,destinationOutput)
+        if not persistProject() then E.projectPath=previousProjectPath;return end
+        queueAtlasPersistence(sourceOutput,destinationOutput)
+        local started=false
+        local hadMapping=E.mapping and E.reverseMapping and E.mappingJob==nil and
+            E.reverseMappingJob==nil and E.mappingStats and
+            (E.mappingStats.matched or 0)>0 and E.reverseMappingStats and
+            (E.reverseMappingStats.matched or 0)>0
+        local needSourceBake=E.bakeAtlasesOnSave and
+            (type(E.textureTransferBytes)~='string' or E.actionDirty.sourceAtlas)
+        local needDestinationBake=E.bakeAtlasesOnSave and
+            (type(E.reverseTextureTransferBytes)~='string' or E.actionDirty.destinationAtlas)
+        local needsBake=needSourceBake or needDestinationBake
+        local bakeError
+        if needsBake and hadMapping then
+            started=startTextureAtlasBatch(needSourceBake,needDestinationBake,
+                sourceOutput,destinationOutput)
+            if not started and (textureAtlasBatch or E.textureTransferJob or
+                    E.reverseTextureTransferJob) then started=true end
+            if not started then bakeError=E.status end
+        end
+        local atlasSaveError=not sourceAtlasSaved and sourceAtlasError or
+            not destinationAtlasSaved and destinationAtlasError or nil
+        if atlasSaveError then
+            E.status=atlasSaveError
+        elseif started and bakeError then
+            E.status=L('project_saved_baking_atlases_partial')
+        elseif started then E.status=L('project_saved_baking_atlases')
+        elseif needsBake and not hadMapping then
+            E.status=L('project_saved_atlas_mapping_required')
+        elseif needsBake then
+            E.status=bakeError or L('project_saved')
+        else
+            E.status=L('project_saved')
+        end
+        updateStatusOverlay(true)
+    end
+
+    E.projectActions.persist=persistProject
+    E.projectActions.updateRestore=updateProjectRestore
+    E.projectActions.open=openProject
+    E.projectActions.save=function() saveProject(false) end
+    E.projectActions.saveAs=function() saveProject(true) end
+end
+
+local function drawMenuBar()
+    if not tImGui.BeginMainMenuBar() then return end
+    if tImGui.BeginMenu(L('project_menu')) then
+        if tImGui.MenuItem(L('open_project'),'Ctrl+O') then dpCall(E.projectActions.open) end
+        tImGui.BeginDisabled(not E.source or not E.destination)
+        if tImGui.MenuItem(L('save_project'),'Ctrl+S') then dpCall(E.projectActions.save) end
+        if tImGui.MenuItem(L('save_project_as')) then dpCall(E.projectActions.saveAs) end
+        tImGui.EndDisabled()
+        tImGui.Separator()
+        local pressed,checked=tImGui.MenuItem(L('bake_atlases_on_save'),nil,
+            E.bakeAtlasesOnSave)
+        if pressed then E.bakeAtlasesOnSave=checked end
+        tImGui.EndMenu()
+    end
+    tLang.renderLanguageSubmenu()
+    tImGui.EndMainMenuBar()
+end
+
+local function drawPanel()
+    local screenWidth,screenHeight=mbm.getRealSizeScreen()
+    local menuHeight=tImGui.GetMainMenuBarHeight()
+    local maxWidth=math.max(360,screenWidth-300)
+    local maxHeight=math.max(220,screenHeight-menuHeight-20)
+    tUtil.setInitialWindowPositionLeft('MeshMorphTransition',0,0,410,maxWidth,maxHeight)
+    tImGui.SetNextWindowSizeConstraints({x=math.min(360,maxWidth),y=math.min(300,maxHeight)},
+        {x=maxWidth,y=maxHeight})
+    local opened=tImGui.Begin(L('title')..'##mmtpMain')
+    local position=tImGui.GetWindowPos()
+    local size=tImGui.GetWindowSize()
+    E.panelRight=(position.x or 0)+(size.x or 410)
+    if opened then
+        tImGui.PushItemWidth(280)
+        if E.projectPath then tImGui.TextWrapped(tUtil.getShortName(E.projectPath)) end
+        tImGui.BeginDisabled(E.projectRestorePending~=nil)
+        drawWorkspaceTree()
+        tImGui.EndDisabled()
+        tImGui.Separator()
+        tImGui.TextWrapped(E.status)
+        tImGui.PopItemWidth()
+    end
+    tImGui.End()
+end
+
+function onInitScene()
+    E.uiFlags.once=tImGui.Flags('ImGuiCond_Once')
+    E.uiFlags.always=tImGui.Flags('ImGuiCond_Always')
+    E.uiFlags.noCollapse=tImGui.Flags('ImGuiWindowFlags_NoCollapse')
+    E.uiFlags.treeSelected=tImGui.Flags('ImGuiTreeNodeFlags_Selected')
+    mbm.setColor(0.12, 0.12, 0.14)
+    local camera = mbm.getCamera('3d')
+    camera:setFar(9999999)
+    applyCamera()
+    tUtil.sMessageOverlay = false
+    E.lastOverlayStatus=E.status
+end
+
+function onLoop(delta)
+    updateMapping()
+    updateReverseMapping()
+    updateWeightTransfer()
+    updateTextureTransfer()
+    updateReverseTextureTransfer()
+    advanceTextureAtlasBatch()
+    if E.projectActions and E.projectActions.updateRestore then
+        E.projectActions.updateRestore()
+    end
+    if E.workspace==E.workspaces.morph and E.timelinePlaying then
+        local previousProgress=E.transitionProgress
+        E.timelineElapsed=math.min(E.timelineDuration,
+            E.timelineElapsed+math.max(0,tonumber(delta) or 0))
+        E.transitionProgress=E.timelineElapsed/E.timelineDuration
+        local finished=E.timelineElapsed>=E.timelineDuration
+        local crossedMidpoint=previousProgress<=0.5 and E.transitionProgress>0.5
+        if E.timelineAnimateClips and (crossedMidpoint or finished) then
+            if not syncTimelineSkeletalAnimation(E.transitionProgress,not finished) then
+                E.timelinePlaying=false
+                E.status=L('timeline_animation_failed')
+            end
+        end
+        setView(7)
+        if finished then E.timelinePlaying=false end
+    end
+    drawMenuBar()
+    drawPanel()
+    drawTimelineWindow()
+    updateStatusOverlay()
+    tUtil.showOverlayMessage()
+end
+
+function onKeyDown(key)
+    if key==mbm.getKeyCode('control') then
+        E.controlDown=true
+        return
+    end
+    if not E.controlDown or tImGui.IsAnyItemActive() then return end
+    if key==mbm.getKeyCode('O') then
+        dpCall(E.projectActions.open)
+    elseif key==mbm.getKeyCode('S') then
+        dpCall(E.projectActions.save)
+    end
+end
+
+function onKeyUp(key)
+    if key==mbm.getKeyCode('control') then E.controlDown=false end
+end
+
+function onTouchDown(key, x, y)
+    if tImGui.GetWantCaptureMouse() then return end
+    if E.useRegions and E.regionEditing then
+        if key==0 and E.view==E.regionSide then
+            local side=E.regionSide==2 and 'destination' or 'source'
+            local owner=E[side]
+            local ok,ox,oy,oz,dx,dy,dz=dpCall(mbm.getPickRay,x,y)
+            if ok and ox and dx then
+                local added,errorCode=tRegionEditor.addPoint(tRegionEditor.get(E.regions,side),
+                    owner.topology,{x=ox,y=oy,z=oz},{x=dx,y=dy,z=dz})
+                if added then
+                    clearCorrespondence()
+                    tRegionEditor.refreshOverlay(E.regions,{
+                        source=E.source.topology,destination=E.destination.topology
+                    })
+                    setView(E.view)
+                    E.status=L('region_point_added')
+                else
+                    E.status=L('region_point_failed')..': '..tostring(errorCode)
+                end
+            end
+            return
+        end
+        if key==2 then E.cameraPan={x=x,y=y} end
+        return
+    end
+    if key == 0 or key == 1 then E.cameraDrag = {x = x, y = y} end
+    if key == 2 then E.cameraPan = {x = x, y = y} end
+end
+
+function onTouchMove(key, x, y)
+    if E.cameraDrag then
+        local dx, dy = x - E.cameraDrag.x, y - E.cameraDrag.y
+        E.cameraDrag.x, E.cameraDrag.y = x, y
+        E.camera.azimuth = E.camera.azimuth + dx * 0.006
+        E.camera.elevation = math.max(-1.45, math.min(1.45, E.camera.elevation + dy * 0.006))
+        applyCamera()
+    elseif E.cameraPan then
+        local dx, dy = x - E.cameraPan.x, y - E.cameraPan.y
+        E.cameraPan.x, E.cameraPan.y = x, y
+        local scale = E.camera.distance * 0.002
+        E.camera.fx = E.camera.fx - dx * scale
+        E.camera.fy = E.camera.fy + dy * scale
+        applyCamera()
+    end
+end
+
+function onTouchUp(key)
+    if key == 0 or key == 1 then E.cameraDrag = nil end
+    if key == 2 then E.cameraPan = nil end
+end
+
+function onTouchZoom(zoom)
+    if tImGui.IsAnyWindowHovered() then return end
+    E.camera.distance = math.max(0.01, E.camera.distance * (zoom > 0 and 0.9 or 1.1))
+    applyCamera()
+end
+
+function onEndScene()
+    clearCorrespondence()
+    tRegionEditor.destroy(E.regions)
+    if E.source then releaseRuntimeMesh(E.source.mesh); E.source = nil end
+    if E.destination then releaseRuntimeMesh(E.destination.mesh); E.destination = nil end
+end

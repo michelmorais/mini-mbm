@@ -21,7 +21,7 @@
 
 namespace mbm::skeletal
 {
-    inline void appendGlesFacialMorphFunctions(std::string &source,
+    inline void appendGlesMorphFunctions(std::string &source,
                                                 const uint32_t targetCount,
                                                 const uint32_t textureWidth,
                                                 const uint32_t textureHeight,
@@ -30,33 +30,33 @@ namespace mbm::skeletal
     {
         if (!targetCount || !textureWidth || !textureHeight || !rowsPerTarget)
             return;
-        source += " attribute float aFacialVertexId; uniform sampler2D facialMorphTexture; uniform float facialMorphWeights[";
+        source += " attribute float aMorphVertexId; uniform sampler2D morphTexture; uniform float morphWeights[";
         source += std::to_string(targetCount);
-        source += "]; vec4 sampleFacialDelta(float vertexId,float target,float normalOffset) { float block=floor(vertexId/";
+        source += "]; vec4 sampleMorphDelta(float vertexId,float target,float normalOffset) { float block=floor(vertexId/";
         source += std::to_string(textureWidth);
         source += ".0); float column=mod(vertexId,";
         source += std::to_string(textureWidth);
         source += ".0); float row=target*";
         source += std::to_string(rowsPerTarget);
-        source += ".0+block+normalOffset; return texture2D(facialMorphTexture,vec2((column+0.5)/";
+        source += ".0+block+normalOffset; return texture2D(morphTexture,vec2((column+0.5)/";
         source += std::to_string(textureWidth);
         source += ".0,(row+0.5)/";
         source += std::to_string(textureHeight);
-        source += ".0)); } void applyFacialMorph(inout vec4 facialPosition";
+        source += ".0)); } void applyMorph(inout vec4 morphPosition";
         if (includeNormals)
-            source += ",inout vec3 facialNormal";
-        source += ") { for (int facialTarget=0; facialTarget<";
+            source += ",inout vec3 morphNormal";
+        source += ") { for (int morphTarget=0; morphTarget<";
         source += std::to_string(targetCount);
-        source += "; ++facialTarget) { float facialWeight=facialMorphWeights[facialTarget]; if (abs(facialWeight)>0.000001) { facialPosition += sampleFacialDelta(aFacialVertexId,float(facialTarget),0.0)*facialWeight;";
+        source += "; ++morphTarget) { float morphWeight=morphWeights[morphTarget]; if (abs(morphWeight)>0.000001) { morphPosition += sampleMorphDelta(aMorphVertexId,float(morphTarget),0.0)*morphWeight;";
         if (includeNormals)
         {
-            source += " facialNormal += sampleFacialDelta(aFacialVertexId,float(facialTarget),";
+            source += " morphNormal += sampleMorphDelta(aMorphVertexId,float(morphTarget),";
             source += std::to_string(rowsPerTarget / 2u);
-            source += ".0).xyz*facialWeight;";
+            source += ".0).xyz*morphWeight;";
         }
         source += " } }";
         if (includeNormals)
-            source += " facialNormal=normalize(facialNormal);";
+            source += " morphNormal=normalize(morphNormal);";
         source += " }";
     }
 
@@ -89,10 +89,10 @@ namespace mbm::skeletal
     inline void appendGlesSkeletalDeformation(std::string &source,
                                                const SKELETAL_SHADER_METHOD method,
                                                const bool includeNormal,
-                                               const bool useFacialMorph)
+                                               const bool useMorph)
     {
-        const char *position = useFacialMorph ? "facialPosition" : "aPosition";
-        const char *normal = useFacialMorph ? "facialNormal" : "aNormal";
+        const char *position = useMorph ? "morphPosition" : "aPosition";
+        const char *normal = useMorph ? "morphNormal" : "aNormal";
         if (method == SKELETAL_SHADER_METHOD::DQS_RIGID)
         {
             source += " vec4 dqReal=vec4(0.0); vec4 dqDual=vec4(0.0);"

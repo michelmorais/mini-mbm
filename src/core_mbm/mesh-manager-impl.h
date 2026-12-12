@@ -14,7 +14,7 @@
 #include <skeletal-animation-foundation.h>
 #include <skeletal-gpu-lbs.h>
 #include "private/normal-map-asset.h"
-#include "private/facial-animation.h"
+#include "private/morph-animation.h"
 #include <atomic>
 #include <memory>
 #include <string>
@@ -130,7 +130,7 @@ namespace mbm
         std::vector<skeletal::CANONICAL_WEIGHT_PROFILE> skeletalWeightProfiles;
         skeletal::CANONICAL_ANIMATIONS canonicalAnimations;
         skeletal::CANONICAL_SOCKETS canonicalSockets;
-        facial::ASSET facialAsset;
+        morph::ASSET morphAsset;
         // Immutable runtime preparation; pending uploads share its lifetime.
         std::shared_ptr<const normal_map::ASSET_FRAMES> normalMapFrames;
         normal_map::MATERIAL_SETTINGS_MAP normalMapMaterials;
@@ -183,7 +183,7 @@ namespace mbm
         std::vector<skeletal::CANONICAL_WEIGHT_PROFILE> skeletalWeightProfiles;
         skeletal::CANONICAL_ANIMATIONS canonicalAnimations;
         skeletal::CANONICAL_SOCKETS canonicalSockets;
-        facial::ASSET facialAsset;
+        morph::ASSET morphAsset;
         normal_map::ASSET_FRAMES normalMapFrames;
         normal_map::MATERIAL_SETTINGS_MAP normalMapMaterials;
         skeletal::SKELETAL_POSE authoringPose;

@@ -17,7 +17,7 @@
 | OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
 |------------------------------------------------------------------------------------------------------------------------|
 
-   Generic surface-region data and polygon selection, independent of facial projects.
+   Generic surface-region data and polygon selection for mesh-authoring tools.
 ]]--
 
 local tSurfacePolygon=require 'morph_surface_polygon'

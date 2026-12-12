@@ -323,9 +323,10 @@ tImGui.Dummy({x=w, y=h})
 if tImGui.Button("Label", {x=120, y=0}) then ... end
 if tImGui.SmallButton("Label") then ... end
 
--- Checkbox — returns pressed(bool), checked(bool)
-local pressed, checked = tImGui.Checkbox("Label", currentBool)
-if pressed then myBool = checked end
+-- Checkbox — returns the resulting checked state as its only Lua return value.
+-- Compare it with the previous value when change handling is needed.
+local checked = tImGui.Checkbox("Label", currentBool)
+if checked ~= currentBool then myBool = checked end
 
 -- Slider
 local changed, newVal = tImGui.SliderFloat("Label", currentFloat, min, max)

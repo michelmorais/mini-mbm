@@ -36,8 +36,8 @@ namespace mbm
 
 struct SKELETAL_SHARING_COMPATIBILITY;
 
-namespace facial { struct RENDER_STATE; }
-struct FACIAL_ANIMATION_REPORT
+namespace morph { struct RENDER_STATE; }
+struct MORPH_ANIMATION_REPORT
 {
     uint32_t targetCount = 0;
     uint32_t clipCount = 0;
@@ -53,8 +53,8 @@ struct FACIAL_ANIMATION_REPORT
     const char *clipName = nullptr;
     const char *executionPath = "none";
     const char *morphExecutionPath = "none";
-    const char *morphStatus = "no-facial-data";
-    const char *status = "no-facial-data";
+    const char *morphStatus = "no-morph-data";
+    const char *status = "no-morph-data";
 };
 
 class MESH : public RENDERIZABLE, public ANIMATION_MANAGER
@@ -65,30 +65,33 @@ class MESH : public RENDERIZABLE, public ANIMATION_MANAGER
     API_IMPL void release();
     API_IMPL bool load(const char *fileName);
     // Phase-1 reference controls. Indices are zero-based; finite weights clamp to [0,1].
-    API_IMPL bool setFacialWeight(uint32_t target, float weight);
-    API_IMPL bool setFacialWeightByName(const char *name, float weight);
-    API_IMPL bool getFacialWeight(uint32_t target, float *weight) const noexcept;
-    API_IMPL bool getFacialWeightByName(const char *name, float *weight) const noexcept;
-    API_IMPL bool clearFacialWeight(uint32_t target);
-    API_IMPL bool clearFacialWeightByName(const char *name);
-    API_IMPL bool resetFacialWeights();
-    API_IMPL uint32_t getTotalFacialTargets() const noexcept;
-    API_IMPL const char *getFacialTargetName(uint32_t index) const noexcept;
-    API_IMPL uint64_t getFacialTargetId(uint32_t index) const noexcept;
-    API_IMPL const char *getFacialTargetConvention(uint32_t index) const noexcept;
-    API_IMPL float getFacialTargetDefaultWeight(uint32_t index) const noexcept;
-    API_IMPL uint32_t getTotalFacialClips() const noexcept;
-    API_IMPL const char *getFacialClipName(uint32_t index) const noexcept;
-    API_IMPL bool getFacialClipDuration(uint32_t index, float *duration) const noexcept;
-    API_IMPL bool playFacialAnimation(const char *name);
-    API_IMPL bool pauseFacialAnimation() noexcept;
-    API_IMPL bool resumeFacialAnimation() noexcept;
-    API_IMPL bool stopFacialAnimation();
-    API_IMPL bool seekFacialAnimation(float time);
-    API_IMPL bool getFacialAnimationTime(float *time) const noexcept;
-    API_IMPL bool setFacialAnimationPlaybackSpeed(float speed) noexcept;
-    API_IMPL float getFacialAnimationPlaybackSpeed() const noexcept;
-    API_IMPL void getFacialAnimationReport(FACIAL_ANIMATION_REPORT &out) const noexcept;
+    API_IMPL bool setMorphWeight(uint32_t target, float weight);
+    API_IMPL bool setMorphWeightByName(const char *name, float weight);
+    // Temporary per-instance diffuse texture blend, driven by the named morph target's weight.
+    API_IMPL bool setMorphTextureBlend(const char *targetName, const char *targetTexturePath);
+    API_IMPL bool clearMorphTextureBlend() noexcept;
+    API_IMPL bool getMorphWeight(uint32_t target, float *weight) const noexcept;
+    API_IMPL bool getMorphWeightByName(const char *name, float *weight) const noexcept;
+    API_IMPL bool clearMorphWeight(uint32_t target);
+    API_IMPL bool clearMorphWeightByName(const char *name);
+    API_IMPL bool resetMorphWeights();
+    API_IMPL uint32_t getTotalMorphTargets() const noexcept;
+    API_IMPL const char *getMorphTargetName(uint32_t index) const noexcept;
+    API_IMPL uint64_t getMorphTargetId(uint32_t index) const noexcept;
+    API_IMPL const char *getMorphTargetConvention(uint32_t index) const noexcept;
+    API_IMPL float getMorphTargetDefaultWeight(uint32_t index) const noexcept;
+    API_IMPL uint32_t getTotalMorphClips() const noexcept;
+    API_IMPL const char *getMorphClipName(uint32_t index) const noexcept;
+    API_IMPL bool getMorphClipDuration(uint32_t index, float *duration) const noexcept;
+    API_IMPL bool playMorphAnimation(const char *name);
+    API_IMPL bool pauseMorphAnimation() noexcept;
+    API_IMPL bool resumeMorphAnimation() noexcept;
+    API_IMPL bool stopMorphAnimation();
+    API_IMPL bool seekMorphAnimation(float time);
+    API_IMPL bool getMorphAnimationTime(float *time) const noexcept;
+    API_IMPL bool setMorphAnimationPlaybackSpeed(float speed) noexcept;
+    API_IMPL float getMorphAnimationPlaybackSpeed() const noexcept;
+    API_IMPL void getMorphAnimationReport(MORPH_ANIMATION_REPORT &out) const noexcept;
     // Background-thread-friendly equivalent of load(): does the file I/O + v11 parsing on a worker
     // thread (MESH_MANAGER::loadAsync), runs the exact same
     // finish logic load() runs, then invokes callback(success) - always from pumpAsyncLoads() on
@@ -211,8 +214,8 @@ class MESH : public RENDERIZABLE, public ANIMATION_MANAGER
     struct SKELETAL_POSE_SHARING_STATE;
     struct CPU_SKELETAL_RENDER_STATE;
     bool                     finishLoad(const char *fileName);
-    bool                     prepareFacial(bool advancePose);
-    std::unique_ptr<facial::RENDER_STATE> facialState;
+    bool                     prepareMorph(bool advancePose);
+    std::unique_ptr<morph::RENDER_STATE> morphState;
     void                     startAutoplayAnimation();
     bool                     render() override;
     bool                     onRestoreDevice() override;

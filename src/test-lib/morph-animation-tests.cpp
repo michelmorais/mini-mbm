@@ -17,9 +17,9 @@
 |                                                                                                                        |
 |-----------------------------------------------------------------------------------------------------------------------*/
 
-#include "facial-animation-tests.h"
-#include <private/facial-animation.h>
-#include <private/facial-render-capability.h>
+#include "morph-animation-tests.h"
+#include <private/morph-animation.h>
+#include <private/morph-render-capability.h>
 #include <private/skeletal-animation-foundation.h>
 #include <mesh-v11-io.h>
 #include <core_mbm/mesh-manager.h>
@@ -40,9 +40,9 @@ namespace
     int failures=0;
     void expect(bool result, const char *what)
     {
-        if (!result) { ++failures; std::fprintf(stderr,"FACIAL FAIL: %s\n",what); }
+        if (!result) { ++failures; std::fprintf(stderr,"MORPH FAIL: %s\n",what); }
     }
-    const auto directory=std::filesystem::temp_directory_path()/"mini-mbm-facial-tests";
+    const auto directory=std::filesystem::temp_directory_path()/"mini-mbm-morph-tests";
     struct SECTION { util::SECTION_HEADER_V11 header; std::vector<uint8_t> bytes; };
     struct FILE_DATA { util::FILE_HEADER_V11 header; std::vector<SECTION> sections; };
     bool read(const std::filesystem::path &path, FILE_DATA &data)
@@ -69,11 +69,11 @@ namespace
             ok=ok && util::writeSectionV11(f,section.header,section.bytes.data(),static_cast<uint32_t>(section.bytes.size()));
         std::fclose(f); return ok;
     }
-    bool section(const facial::ASSET &asset, uint16_t type, SECTION &out)
+    bool section(const morph::ASSET &asset, uint16_t type, SECTION &out)
     {
         FILE *f=std::tmpfile();
         if (!f) return false;
-        bool ok=type==util::SECTION_FACIAL_TARGETS ? facial::writeTargets(f,asset) : facial::writeClips(f,asset);
+        bool ok=type==util::SECTION_MORPH_TARGETS ? morph::writeTargets(f,asset) : morph::writeClips(f,asset);
         const long length=std::ftell(f);
         if (length<0) ok=false;
         if (ok)
@@ -90,23 +90,23 @@ namespace
     {
         char error[512]={};
         const bool ok=mesh.saveV11((directory/file).string().c_str(),false,false,compressed,error,sizeof(error));
-        if (!ok) std::fprintf(stderr,"facial save: %s\n",error);
+        if (!ok) std::fprintf(stderr,"morph save: %s\n",error);
         return ok;
     }
-    facial::ASSET assetFor(MESH_MBM_DEBUG &mesh)
+    morph::ASSET assetFor(MESH_MBM_DEBUG &mesh)
     {
         auto *frame=mesh.getFrameBuffer(0);
-        facial::ASSET a; a.meshId=123; a.vertexCount=3;
-        a.geometrySignature=facial::geometrySignature(reinterpret_cast<VEC3 *>(frame->position),
+        morph::ASSET a; a.meshId=123; a.vertexCount=3;
+        a.geometrySignature=morph::geometrySignature(reinterpret_cast<VEC3 *>(frame->position),
             reinterpret_cast<VEC3 *>(frame->normal),3,frame->indexBuffer,frame->headerFrame.sizeIndexBuffer);
         for (uint32_t i=0;i<2;++i)
         {
-            facial::TARGET t; t.id=100+i; t.name=i?"smile":"jawOpen";
+            morph::TARGET t; t.id=100+i; t.name=i?"smile":"jawOpen";
             t.convention="test"; t.positions.resize(3); t.normals.resize(3);
             t.positions[2]=i?VEC3(80,0,0):VEC3(0,-60,0);
             a.targets.push_back(t);
         }
-        facial::CLIP c; c.id=90; c.name="expression"; c.duration=1;
+        morph::CLIP c; c.id=90; c.name="expression"; c.duration=1;
         c.keys={{0,{0,0}},{1,{1,0.5f}}}; a.clips.push_back(c);
         return a;
     }
@@ -171,7 +171,7 @@ namespace
         FILE_DATA data;
         if (!read(directory/"base.msh",data)) return false;
         SECTION targets,clips;
-        if (!section(a,util::SECTION_FACIAL_TARGETS,targets) || !section(a,util::SECTION_FACIAL_CLIPS,clips)) return false;
+        if (!section(a,util::SECTION_MORPH_TARGETS,targets) || !section(a,util::SECTION_MORPH_CLIPS,clips)) return false;
         // Clips before targets and geometry test order-independent resolution.
         data.sections.insert(data.sections.begin(),targets);
         data.sections.insert(data.sections.begin(),clips);
@@ -181,118 +181,118 @@ namespace
     { for (unsigned i=0;i<4;++i) bytes[offset+i]=static_cast<uint8_t>(v>>(8*i)); }
     void foundations()
     {
-        const auto morphCapability = facial::calculateGpuMorphCapability(8, 4096, true);
+        const auto morphCapability = morph::calculateGpuMorphCapability(8, 4096, true);
         expect(morphCapability.measured && morphCapability.supportsIndexedDeltas &&
             morphCapability.maxVertexTextureUnits==8 && morphCapability.maxTextureSize==4096,
             "GPU morph capability prerequisites are measured");
-        const auto unavailableMorph = facial::calculateGpuMorphCapability(0, 4096, true);
+        const auto unavailableMorph = morph::calculateGpuMorphCapability(0, 4096, true);
         expect(!unavailableMorph.measured && !unavailableMorph.supportsIndexedDeltas,
             "GPU morph capability rejects missing vertex texture units");
-        const auto insufficientUnits = facial::calculateGpuMorphCapability(6, 4096, true);
+        const auto insufficientUnits = morph::calculateGpuMorphCapability(6, 4096, true);
         expect(insufficientUnits.measured && !insufficientUnits.supportsIndexedDeltas,
             "GPU morph capability reserves texture unit 6 for indexed deltas");
-        facial::ASSET layoutAsset;
+        morph::ASSET layoutAsset;
         layoutAsset.vertexCount = 34164;
         layoutAsset.targets.resize(6);
-        facial::GPU_MORPH_LAYOUT layout;
+        morph::GPU_MORPH_LAYOUT layout;
         std::string layoutError;
-        expect(facial::buildGpuMorphLayout(layoutAsset, morphCapability, true, layout, layoutError) &&
+        expect(morph::buildGpuMorphLayout(layoutAsset, morphCapability, true, layout, layoutError) &&
             layout.valid && layout.textureWidth==4096 && layout.rowsPerVertexBlock==9 &&
             layout.rowsPerTarget==18 && layout.textureHeight==108,
             "GPU morph layout tiles Megan-scale vertices and normals");
-        expect(makeFixture(true,true,false,"indexed.msh"),"create indexed skinned facial fixture");
-        expect(makeFixture(false,false,false,"vertices.msh"),"create VB facial fixture");
+        expect(makeFixture(true,true,false,"indexed.msh"),"create indexed skinned morph fixture");
+        expect(makeFixture(false,false,false,"vertices.msh"),"create VB morph fixture");
         expect(makeFixture(true,true,true,"indexed-articulated.msh"),
-            "create indexed skinned facial fixture with articulated payload");
+            "create indexed skinned morph fixture with articulated payload");
         FILE_DATA original;
         if (!read(directory/"indexed.msh",original)) { expect(false,"read fixture"); return; }
         const auto targetSection=std::find_if(original.sections.begin(),original.sections.end(),
-            [](const SECTION &section){ return section.header.type==util::SECTION_FACIAL_TARGETS; });
-        facial::ASSET decoded;
+            [](const SECTION &section){ return section.header.type==util::SECTION_MORPH_TARGETS; });
+        morph::ASSET decoded;
         std::string decodeError;
         if (targetSection!=original.sections.end())
         {
             util::MEM_CURSOR_V11 targetCursor{targetSection->bytes.data(),targetSection->bytes.size(),0};
-            expect(facial::readTargets(targetCursor,1,decoded,decodeError) && decoded.targets.size()==2 &&
+            expect(morph::readTargets(targetCursor,1,decoded,decodeError) && decoded.targets.size()==2 &&
                 decoded.targets[0].sparseReady && decoded.targets[0].activeVertices.size()==1 &&
                 decoded.targets[0].activeVertices[0]==2,
-                "decoded facial targets build sparse vertex index");
+                "decoded morph targets build sparse vertex index");
         }
-        else expect(false,"facial target section is present for sparse decode");
+        else expect(false,"morph target section is present for sparse decode");
         MESH_MBM_DEBUG mesh;
-        expect(mesh.loadV11((directory/"indexed.msh").string().c_str()),"load facial sections before geometry");
-        expect(mesh.getFacialMeshId()==123 && mesh.getFacialVertexCount()==3 &&
-            mesh.getTotalFacialTargets()==2 && mesh.getTotalFacialClips()==1,
-            "debug facial export metadata");
+        expect(mesh.loadV11((directory/"indexed.msh").string().c_str()),"load morph sections before geometry");
+        expect(mesh.getMorphMeshId()==123 && mesh.getMorphVertexCount()==3 &&
+            mesh.getTotalMorphTargets()==2 && mesh.getTotalMorphClips()==1,
+            "debug morph export metadata");
         SKELETON_BIND_SUMMARY skeletonSummary;
         SKELETAL_CLIP_INFO skeletalClip;
         expect(mesh.getSkeletonBindSummary(skeletonSummary) && skeletonSummary.valid &&
             skeletonSummary.canonical && skeletonSummary.boneCount==1,
-            "debug skeletal bind metadata survives facial load");
+            "debug skeletal bind metadata survives morph load");
         expect(mesh.getTotalSkeletalClips()==1 &&
             std::strcmp(mesh.getSkeletalClipName(0),"pose")==0 &&
             mesh.getSkeletalClip(0,skeletalClip) && skeletalClip.duration==1.0f &&
             skeletalClip.trackCount==1,
-            "debug skeletal clip metadata survives facial load");
-        MESH_MBM_DEBUG articulatedFacial;
-        expect(articulatedFacial.loadV11((directory/"indexed-articulated.msh").string().c_str()),
-            "load facial asset with articulated payload");
-        expect(articulatedFacial.getFacialMeshId()!=0 &&
-            articulatedFacial.getTotalFacialTargets()==2 &&
-            articulatedFacial.getTotalArticulatedParts()==1 &&
-            articulatedFacial.getTotalArticulatedAnimations()==1,
-            "facial and articulated payloads survive load together");
-        expect(save(articulatedFacial,"indexed-articulated-roundtrip.msh",true),
-            "save facial asset with articulated payload");
+            "debug skeletal clip metadata survives morph load");
+        MESH_MBM_DEBUG articulatedMorph;
+        expect(articulatedMorph.loadV11((directory/"indexed-articulated.msh").string().c_str()),
+            "load morph asset with articulated payload");
+        expect(articulatedMorph.getMorphMeshId()!=0 &&
+            articulatedMorph.getTotalMorphTargets()==2 &&
+            articulatedMorph.getTotalArticulatedParts()==1 &&
+            articulatedMorph.getTotalArticulatedAnimations()==1,
+            "morph and articulated payloads survive load together");
+        expect(save(articulatedMorph,"indexed-articulated-roundtrip.msh",true),
+            "save morph asset with articulated payload");
         MESH_MBM_DEBUG articulatedReload;
         expect(articulatedReload.loadV11((directory/"indexed-articulated-roundtrip.msh").string().c_str()) &&
-            articulatedReload.getTotalFacialTargets()==2 &&
+            articulatedReload.getTotalMorphTargets()==2 &&
             articulatedReload.getTotalArticulatedParts()==1 &&
             articulatedReload.getTotalArticulatedAnimations()==1,
-            "reload facial and articulated payloads together");
-        expect(std::strcmp(mesh.getFacialTargetName(0),"jawOpen")==0 &&
-            std::strcmp(mesh.getFacialTargetConvention(0),"test")==0 &&
-            mesh.getFacialTargetId(0)==100,
-            "debug facial target identity");
+            "reload morph and articulated payloads together");
+        expect(std::strcmp(mesh.getMorphTargetName(0),"jawOpen")==0 &&
+            std::strcmp(mesh.getMorphTargetConvention(0),"test")==0 &&
+            mesh.getMorphTargetId(0)==100,
+            "debug morph target identity");
         VEC3 targetDelta, targetNormal;
-        expect(mesh.getFacialTargetDelta(0,2,&targetDelta,&targetNormal) &&
+        expect(mesh.getMorphTargetDelta(0,2,&targetDelta,&targetNormal) &&
             targetDelta.y==-60.0f && targetNormal.z==0.0f,
-            "debug facial target deltas");
+            "debug morph target deltas");
         MESH_MBM_DEBUG scaledMesh;
         expect(scaledMesh.loadV11((directory/"indexed.msh").string().c_str()),
-            "load facial asset for uniform scaling");
+            "load morph asset for uniform scaling");
         char scaleError[512]={};
         expect(scaledMesh.scaleSkeletalAsset(2.0f,scaleError,sizeof(scaleError)),
-            "scale skeletal and facial asset together");
+            "scale skeletal and morph asset together");
         auto *scaledFrame=scaledMesh.getFrameBuffer(0);
         expect(scaledFrame && reinterpret_cast<VEC3 *>(scaledFrame->position)[0].x==-100.0f,
-            "uniform scaling updates facial base geometry");
-        expect(scaledMesh.getFacialTargetDelta(0,2,&targetDelta,&targetNormal) &&
+            "uniform scaling updates morph base geometry");
+        expect(scaledMesh.getMorphTargetDelta(0,2,&targetDelta,&targetNormal) &&
             targetDelta.y==-120.0f && targetNormal.z==0.0f,
-            "uniform scaling updates facial position deltas only");
-        expect(scaledMesh.getFacialGeometrySignature()==facial::geometrySignature(
+            "uniform scaling updates morph position deltas only");
+        expect(scaledMesh.getMorphGeometrySignature()==morph::geometrySignature(
             reinterpret_cast<VEC3 *>(scaledFrame->position),reinterpret_cast<VEC3 *>(scaledFrame->normal),
             3,scaledFrame->indexBuffer,scaledFrame->headerFrame.sizeIndexBuffer),
-            "uniform scaling refreshes facial geometry signature");
+            "uniform scaling refreshes morph geometry signature");
         SKELETAL_KEY_INFO scaledKey;
         expect(scaledMesh.getSkeletalKey(0,0,1,scaledKey) &&
             scaledKey.localTranslation.x==200.0f,
             "uniform scaling updates skeletal translation keys");
-        expect(save(scaledMesh,"scaled.msh"),"save uniformly scaled facial asset");
+        expect(save(scaledMesh,"scaled.msh"),"save uniformly scaled morph asset");
         MESH_MBM_DEBUG scaledReload;
         expect(scaledReload.loadV11((directory/"scaled.msh").string().c_str()) &&
-            scaledReload.getFacialGeometrySignature()==scaledMesh.getFacialGeometrySignature(),
-            "reload uniformly scaled facial asset");
-        MESH_MBM_DEBUG facialOnly;
-        expect(facialOnly.loadV11((directory/"vertices.msh").string().c_str()),
-            "load facial-only asset for uniform scaling");
-        expect(facialOnly.scaleSkeletalAsset(2.0f,scaleError,sizeof(scaleError)),
-            "scale facial-only asset without a skeleton");
+            scaledReload.getMorphGeometrySignature()==scaledMesh.getMorphGeometrySignature(),
+            "reload uniformly scaled morph asset");
+        MESH_MBM_DEBUG morphOnly;
+        expect(morphOnly.loadV11((directory/"vertices.msh").string().c_str()),
+            "load morph-only asset for uniform scaling");
+        expect(morphOnly.scaleSkeletalAsset(2.0f,scaleError,sizeof(scaleError)),
+            "scale morph-only asset without a skeleton");
         float clipTime=0.0f, clipWeights[2]={};
-        expect(mesh.getFacialClipId(0)==90 && mesh.getFacialClipInfo(0,nullptr,nullptr,nullptr,nullptr) &&
-            mesh.getFacialClipKey(0,1,&clipTime,clipWeights,2) && clipTime==1.0f &&
+        expect(mesh.getMorphClipId(0)==90 && mesh.getMorphClipInfo(0,nullptr,nullptr,nullptr,nullptr) &&
+            mesh.getMorphClipKey(0,1,&clipTime,clipWeights,2) && clipTime==1.0f &&
             clipWeights[0]==1.0f && clipWeights[1]==0.5f,
-            "debug facial clip keys");
+            "debug morph clip keys");
         for (bool compressed : {false,true})
         {
             expect(save(mesh,"roundtrip.msh",compressed),"roundtrip save");
@@ -300,7 +300,7 @@ namespace
             for (size_t i=0;i<2;++i)
             {
                 auto found=std::find_if(out.sections.begin(),out.sections.end(),[&](const SECTION &s){return s.header.type==original.sections[i].header.type;});
-                expect(found!=out.sections.end() && found->bytes==original.sections[i].bytes,"facial payload preserved byte-for-byte");
+                expect(found!=out.sections.end() && found->bytes==original.sections[i].bytes,"morph payload preserved byte-for-byte");
             }
             constexpr uint16_t skeletalSections[] = {
                 util::SECTION_SKELETAL_SKELETON,
@@ -315,27 +315,27 @@ namespace
                     [type](const SECTION &s){ return s.header.type==type; });
                 expect(originalSection!=original.sections.end() && roundtripSection!=out.sections.end() &&
                     roundtripSection->bytes==originalSection->bytes,
-                    "skeletal payload preserved alongside facial payload");
+                    "skeletal payload preserved alongside morph payload");
             }
         }
         const float authoredTimes[2]={0.0f,2.0f};
         const float authoredWeights[4]={0.0f,0.0f,0.8f,0.25f};
         char authoredError[512]={};
         uint32_t authoredIndex=0;
-        expect(mesh.addFacialClip("sorrir",2.0f,false,1,authoredTimes,authoredWeights,2,
+        expect(mesh.addMorphClip("sorrir",2.0f,false,1,authoredTimes,authoredWeights,2,
                                   &authoredIndex,authoredError,sizeof(authoredError)) &&
-            authoredIndex==1 && mesh.getTotalFacialClips()==2 &&
-            std::strcmp(mesh.getFacialClipName(authoredIndex),"sorrir")==0,
-            "append authored facial clip");
-        expect(save(mesh,"authored-clips.msh"),"save authored facial clip");
+            authoredIndex==1 && mesh.getTotalMorphClips()==2 &&
+            std::strcmp(mesh.getMorphClipName(authoredIndex),"sorrir")==0,
+            "append authored morph clip");
+        expect(save(mesh,"authored-clips.msh"),"save authored morph clip");
         MESH_MBM_DEBUG authoredReload;
         expect(authoredReload.loadV11((directory/"authored-clips.msh").string().c_str()) &&
-            authoredReload.getTotalFacialClips()==2 &&
-            std::strcmp(authoredReload.getFacialClipName(1),"sorrir")==0,
-            "reload authored facial clip");
-        expect(mesh.removeFacialClip(authoredIndex,authoredError,sizeof(authoredError)) &&
-            mesh.getTotalFacialClips()==1,
-            "remove authored facial clip");
+            authoredReload.getTotalMorphClips()==2 &&
+            std::strcmp(authoredReload.getMorphClipName(1),"sorrir")==0,
+            "reload authored morph clip");
+        expect(mesh.removeMorphClip(authoredIndex,authoredError,sizeof(authoredError)) &&
+            mesh.getTotalMorphClips()==1,
+            "remove authored morph clip");
         const auto reject=[&](FILE_DATA bad,const char *what) {
             expect(write(directory/"bad.msh",bad),"write invalid fixture with valid CRC");
             expect(!mesh.loadV11((directory/"bad.msh").string().c_str()),what);
@@ -360,44 +360,44 @@ namespace
         mesh.getFrameBuffer(0)->position[0]=before;
         auto a=assetFor(mesh); std::string error;
         auto invalid=a; invalid.targets[1].id=invalid.targets[0].id;
-        expect(!facial::validate(invalid,error),"duplicate IDs rejected");
+        expect(!morph::validate(invalid,error),"duplicate IDs rejected");
         invalid=a; invalid.targets[1].name=invalid.targets[0].name;
-        expect(!facial::validate(invalid,error),"duplicate names rejected");
+        expect(!morph::validate(invalid,error),"duplicate names rejected");
         invalid=a; invalid.targets[0].positions[0].x=std::numeric_limits<float>::infinity();
-        expect(!facial::validate(invalid,error),"non-finite delta rejected");
+        expect(!morph::validate(invalid,error),"non-finite delta rejected");
         invalid=a; invalid.clips[0].keys[1].time=0;
-        expect(!facial::validate(invalid,error),"unordered keys rejected");
+        expect(!morph::validate(invalid,error),"unordered keys rejected");
         invalid=a; invalid.clips[0].duration=-1;
-        expect(!facial::validate(invalid,error),"invalid duration rejected");
+        expect(!morph::validate(invalid,error),"invalid duration rejected");
         invalid=a; invalid.targets[0].normals.clear();
-        expect(facial::validate(invalid,error),"optional normal data is valid for storage");
+        expect(morph::validate(invalid,error),"optional normal data is valid for storage");
         std::vector<VEC3> base={{-50,-50,0},{0,50,0},{50,-50,0}}, normals(3,VEC3(0,0,-1)),p,n;
         auto denseDecoded=decoded;
-        for (facial::TARGET &target : denseDecoded.targets)
+        for (morph::TARGET &target : denseDecoded.targets)
         {
             target.activeVertices.clear();
             target.sparseReady=false;
         }
         std::vector<VEC3> sparsePositions, sparseNormals, densePositions, denseNormals;
-        expect(facial::deform(decoded,base,normals,{1,0},sparsePositions,sparseNormals,error) &&
-            facial::deform(denseDecoded,base,normals,{1,0},densePositions,denseNormals,error) &&
+        expect(morph::deform(decoded,base,normals,{1,0},sparsePositions,sparseNormals,error) &&
+            morph::deform(denseDecoded,base,normals,{1,0},densePositions,denseNormals,error) &&
             sparsePositions.size()==densePositions.size() && sparseNormals.size()==denseNormals.size() &&
             std::memcmp(sparsePositions.data(),densePositions.data(),sparsePositions.size()*sizeof(VEC3))==0 &&
             std::memcmp(sparseNormals.data(),denseNormals.data(),sparseNormals.size()*sizeof(VEC3))==0,
-            "sparse facial deformation matches dense output");
-        expect(facial::deform(a,base,normals,{0,0},p,n,error) && std::memcmp(p.data(),base.data(),sizeof(VEC3)*3)==0,"zero weights reproduce base");
-        expect(facial::deform(a,base,normals,{.5f,.25f},p,n,error) && p[2].x==70 && p[2].y==-80,"simultaneous targets add from immutable base");
-        expect(!facial::deform(invalid,base,normals,{0,0},p,n,error),"lit profile rejects missing normals even at zero");
+            "sparse morph deformation matches dense output");
+        expect(morph::deform(a,base,normals,{0,0},p,n,error) && std::memcmp(p.data(),base.data(),sizeof(VEC3)*3)==0,"zero weights reproduce base");
+        expect(morph::deform(a,base,normals,{.5f,.25f},p,n,error) && p[2].x==70 && p[2].y==-80,"simultaneous targets add from immutable base");
+        expect(!morph::deform(invalid,base,normals,{0,0},p,n,error),"lit profile rejects missing normals even at zero");
         invalid=a; invalid.targets[0].normals[0]=VEC3(0,0,1);
-        expect(!facial::deform(invalid,base,normals,{1,0},p,n,error),"degenerate normal rejected");
+        expect(!morph::deform(invalid,base,normals,{1,0},p,n,error),"degenerate normal rejected");
         std::vector<float> sampled;
-        expect(facial::sampleClip(a,0,.5f,sampled,error) && sampled.size()==2 &&
+        expect(morph::sampleClip(a,0,.5f,sampled,error) && sampled.size()==2 &&
             std::fabs(sampled[0]-.5f)<1e-6f && std::fabs(sampled[1]-.25f)<1e-6f,
-            "linear facial clip sampling");
-        expect(facial::sampleClip(a,0,4.0f,sampled,error) && sampled[0]==1.0f && sampled[1]==.5f,
-            "facial clip sampling clamps to duration");
+            "linear morph clip sampling");
+        expect(morph::sampleClip(a,0,4.0f,sampled,error) && sampled[0]==1.0f && sampled[1]==.5f,
+            "morph clip sampling clamps to duration");
         // Representative allocation/workload size, synthetic and reproducible; no GPU capacity claim.
-        facial::ASSET benchmark; benchmark.meshId=1; benchmark.geometrySignature=1; benchmark.vertexCount=20000;
+        morph::ASSET benchmark; benchmark.meshId=1; benchmark.geometrySignature=1; benchmark.vertexCount=20000;
         benchmark.targets.resize(52);
         for (uint32_t i=0;i<52;++i)
         {
@@ -407,24 +407,24 @@ namespace
         base.assign(20000,VEC3()); normals.assign(20000,VEC3(0,0,1));
         std::vector<float> weights(52,0); std::fill_n(weights.begin(),8,.5f);
         const auto start=std::chrono::steady_clock::now();
-        for (unsigned i=0;i<20;++i) expect(facial::deform(benchmark,base,normals,weights,p,n,error),"reference benchmark");
+        for (unsigned i=0;i<20;++i) expect(morph::deform(benchmark,base,normals,weights,p,n,error),"reference benchmark");
         const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()/20;
-        std::printf("FACIAL BENCHMARK vertices=20000 targets=52 active=8 deltaBytes=24960000 ms=%.3f (build-dependent CPU reference)\n",ms);
+        std::printf("MORPH BENCHMARK vertices=20000 targets=52 active=8 deltaBytes=24960000 ms=%.3f (build-dependent CPU reference)\n",ms);
     }
     std::unique_ptr<MESH> first,second,asyncMesh;
     bool asyncDone=false, asyncOk=false;
     unsigned tick=0;
-    FACIAL_ANIMATION_REPORT baseline,changed;
+    MORPH_ANIMATION_REPORT baseline,changed;
 }
 
-int runFacialFoundationTests()
+int runMorphFoundationTests()
 {
     failures=0; foundations();
-    std::printf("FACIAL FOUNDATION %s (%d failures)\n",failures?"FAIL":"PASS",failures);
+    std::printf("MORPH FOUNDATION %s (%d failures)\n",failures?"FAIL":"PASS",failures);
     return failures?1:0;
 }
 
-int runFacialPerformanceBenchmark()
+int runMorphPerformanceBenchmark()
 {
     struct PROFILE
     {
@@ -441,14 +441,14 @@ int runFacialPerformanceBenchmark()
     bool passed = true;
     for (const PROFILE &profile : profiles)
     {
-        facial::ASSET sparseAsset;
+        morph::ASSET sparseAsset;
         sparseAsset.meshId = 1;
         sparseAsset.geometrySignature = 1;
         sparseAsset.vertexCount = profile.vertices;
         sparseAsset.targets.resize(profile.targets);
         for (uint32_t targetIndex = 0; targetIndex < profile.targets; ++targetIndex)
         {
-            facial::TARGET &target = sparseAsset.targets[targetIndex];
+            morph::TARGET &target = sparseAsset.targets[targetIndex];
             target.id = targetIndex + 1;
             target.name = std::to_string(targetIndex);
             target.positions.assign(profile.vertices, VEC3());
@@ -466,23 +466,23 @@ int runFacialPerformanceBenchmark()
         std::fill_n(weights.begin(), profile.active, 0.5f);
         std::vector<VEC3> positions, outputNormals;
         std::string error;
-        facial::ASSET denseAsset = sparseAsset;
-        for (facial::TARGET &target : denseAsset.targets)
+        morph::ASSET denseAsset = sparseAsset;
+        for (morph::TARGET &target : denseAsset.targets)
         {
             target.activeVertices.clear();
             target.sparseReady = false;
         }
-        const auto measure = [&](const facial::ASSET &asset, double &median, double &p95) {
+        const auto measure = [&](const morph::ASSET &asset, double &median, double &p95) {
             for (unsigned warmup = 0; warmup < 3; ++warmup)
             {
-                if (!facial::deform(asset, base, normals, weights, positions, outputNormals, error)) return false;
+                if (!morph::deform(asset, base, normals, weights, positions, outputNormals, error)) return false;
             }
             std::vector<double> samples;
             samples.reserve(12);
             for (unsigned sample = 0; sample < 12; ++sample)
             {
                 const auto start = std::chrono::steady_clock::now();
-                if (!facial::deform(asset, base, normals, weights, positions, outputNormals, error)) return false;
+                if (!morph::deform(asset, base, normals, weights, positions, outputNormals, error)) return false;
                 samples.push_back(std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - start).count());
             }
@@ -494,24 +494,24 @@ int runFacialPerformanceBenchmark()
         double denseMedian = 0, denseP95 = 0, sparseMedian = 0, sparseP95 = 0;
         if (!measure(denseAsset, denseMedian, denseP95) || !measure(sparseAsset, sparseMedian, sparseP95))
         {
-            std::fprintf(stderr, "FACIAL PERF FAIL profile=%s error=%s\n", profile.name, error.c_str());
+            std::fprintf(stderr, "MORPH PERF FAIL profile=%s error=%s\n", profile.name, error.c_str());
             return 1;
         }
         const uint64_t deltaBytes = static_cast<uint64_t>(profile.vertices) * profile.targets *
             static_cast<uint64_t>(sizeof(VEC3)) * 2u;
-        std::printf("FACIAL PERF profile=%s vertices=%u targets=%u active=%u denseMedianMs=%.3f "
+        std::printf("MORPH PERF profile=%s vertices=%u targets=%u active=%u denseMedianMs=%.3f "
                     "sparseMedianMs=%.3f denseP95Ms=%.3f sparseP95Ms=%.3f deltaBytes=%llu reference=cpu\n",
                     profile.name, profile.vertices, profile.targets, profile.active, denseMedian,
                     sparseMedian, denseP95, sparseP95,
                     static_cast<unsigned long long>(deltaBytes));
         passed = passed && !positions.empty() && positions.size() == profile.vertices;
     }
-    std::printf("FACIAL PERFORMANCE %s (reference CPU; no hard hardware threshold)\n",
+    std::printf("MORPH PERFORMANCE %s (reference CPU; no hard hardware threshold)\n",
                 passed ? "PASS" : "FAIL");
     return passed ? 0 : 1;
 }
 
-bool beginFacialRuntimeTests(const mbm::SCENE *scene, bool dqs)
+bool beginMorphRuntimeTests(const mbm::SCENE *scene, bool dqs)
 {
     failures=0; tick=0; asyncDone=false; asyncOk=false;
     if (!makeFixture(true,true,false,"runtime.msh") ||
@@ -523,35 +523,35 @@ bool beginFacialRuntimeTests(const mbm::SCENE *scene, bool dqs)
     if (dqs)
     {
         expect(first->setSkeletalSkinningMethod(SKELETAL_SHADER_METHOD::DQS_RIGID) &&
-            second->setSkeletalSkinningMethod(SKELETAL_SHADER_METHOD::DQS_RIGID), "select facial DQS");
+            second->setSkeletalSkinningMethod(SKELETAL_SHADER_METHOD::DQS_RIGID), "select morph DQS");
     }
     if (!first->load(path.c_str()) || !second->load(path.c_str())) return false;
     if (dqs)
     {
         expect(first->getResolvedSkeletalSkinningMethod()==SKELETAL_SHADER_METHOD::DQS_RIGID,
-            "facial instance actually resolves to DQS");
+            "morph instance actually resolves to DQS");
 #if defined(USE_METAL) || defined(USE_OPENGL_ES) || defined(USE_DIRECTX9) || defined(USE_DIRECTX11)
         expect(first->getResolvedSkeletalExecutionPath()==SKELETAL_EXECUTION_PATH::GPU,
-            "native backend AUTO selects GPU facial DQS composition");
+            "native backend AUTO selects GPU morph DQS composition");
 #endif
     }
     first->setPosition(VEC3(-120,0,0)); second->setPosition(VEC3(120,0,0));
-    expect(first->getTotalFacialTargets()==2 && first->getTotalFacialClips()==1,
-        "facial target and clip enumeration");
-    expect(first->playFacialAnimation("expression"),"start facial clip");
+    expect(first->getTotalMorphTargets()==2 && first->getTotalMorphClips()==1,
+        "morph target and clip enumeration");
+    expect(first->playMorphAnimation("expression"),"start morph clip");
     expect(first->playSkeletalAnimation("pose") && first->pauseSkeletalAnimation(),"start and pause skin pose");
-    expect(!first->setFacialWeight(99,1) && !first->setFacialWeight(0,std::numeric_limits<float>::quiet_NaN()),"invalid runtime weight rejected");
+    expect(!first->setMorphWeight(99,1) && !first->setMorphWeight(0,std::numeric_limits<float>::quiet_NaN()),"invalid runtime weight rejected");
     asyncMesh->loadAsync((directory/"async.msh").string().c_str(),[](bool ok){asyncDone=true;asyncOk=ok;});
     auto &camera=DEVICE::getInstance()->getCamera();
     camera.position=VEC3(0,0,-700); camera.focus=VEC3(0,0,0);
     return true;
 }
 
-int stepFacialRuntimeTests()
+int stepMorphRuntimeTests()
 {
     ++tick;
-    FACIAL_ANIMATION_REPORT a,b;
-    first->getFacialAnimationReport(a); second->getFacialAnimationReport(b);
+    MORPH_ANIMATION_REPORT a,b;
+    first->getMorphAnimationReport(a); second->getMorphAnimationReport(b);
     const bool gpuMorph = a.morphExecutionPath &&
         std::strcmp(a.morphExecutionPath,"gpu-indexed-deltas")==0;
     if (tick==10)
@@ -559,18 +559,18 @@ int stepFacialRuntimeTests()
         expect(a.ready && b.ready && a.targetCount==2 && a.clipCount==1 &&
             a.playing && a.clipName && std::strcmp(a.clipName,"expression")==0 &&
             (gpuMorph || a.uploadCount>0),
-            "runtime drew both instances and reports facial clip");
+            "runtime drew both instances and reports morph clip");
         if (gpuMorph)
             expect(a.morphStatus && std::strcmp(a.morphStatus,"gpu-morph-ready")==0,
-                "runtime selects indexed GPU facial morph");
+                "runtime selects indexed GPU morph");
         baseline=a;
-        expect(first->pauseFacialAnimation(),"pause facial clip for idle checks");
+        expect(first->pauseMorphAnimation(),"pause morph clip for idle checks");
     }
     if (tick==20)
     {
         expect(a.deformationCount==baseline.deformationCount && a.uploadCount==baseline.uploadCount,
             "idle pose does not deform/upload");
-        expect(first->setFacialWeightByName("jawOpen",.5f) && first->setFacialWeight(1,.25f),"set named and indexed weights");
+        expect(first->setMorphWeightByName("jawOpen",.5f) && first->setMorphWeight(1,.25f),"set named and indexed weights");
     }
     if (tick==30)
     {
@@ -579,31 +579,31 @@ int stepFacialRuntimeTests()
             (a.deformationCount==baseline.deformationCount+1 && a.uploadCount==baseline.uploadCount+1)),
             gpuMorph ? "GPU weight change updates shader inputs without CPU upload" :
             "weight change evaluates/uploads once");
-        float weight=-1; expect(second->getFacialWeight(0,&weight) && weight==0,"shared asset does not leak weights");
+        float weight=-1; expect(second->getMorphWeight(0,&weight) && weight==0,"shared asset does not leak weights");
         changed=a;
-        expect(first->setFacialWeight(0,.5f),"assign same weight");
+        expect(first->setMorphWeight(0,.5f),"assign same weight");
     }
     if (tick==40)
     {
         expect(a.deformationCount==changed.deformationCount && a.uploadCount==changed.uploadCount,"same weight stays idle");
-        expect(first->clearFacialWeightByName("jawOpen") && first->seekFacialAnimation(.5f) &&
-            first->seekSkeletalAnimation(.5f),"seek facial and skin poses with morphs active");
+        expect(first->clearMorphWeightByName("jawOpen") && first->seekMorphAnimation(.5f) &&
+            first->seekSkeletalAnimation(.5f),"seek morph and skin poses with morphs active");
     }
     if (tick==50)
     {
         expect(a.ready && (gpuMorph ? a.deformationCount==changed.deformationCount :
                            a.deformationCount==changed.deformationCount+1),
-            gpuMorph ? "GPU pose change keeps facial composition on GPU" :
+            gpuMorph ? "GPU pose change keeps morph composition on GPU" :
             "pose change recomposes after morphing");
         changed=a;
         first->setPosition(VEC3(100000,0,0));
-        first->setFacialWeight(0,.8f);
+        first->setMorphWeight(0,.8f);
     }
     if (tick==60)
     {
         expect(gpuMorph ? a.deformationCount==changed.deformationCount :
             a.deformationCount==changed.deformationCount+1,
-            gpuMorph ? "culled GPU facial mesh keeps GPU state ready" :
+            gpuMorph ? "culled GPU morph mesh keeps GPU state ready" :
             "culled mesh still prepares current deformed bounds");
         first->setPosition(VEC3(-120,0,0));
     }
@@ -612,18 +612,18 @@ int stepFacialRuntimeTests()
         second->release();
         expect(second->setSkeletalExecutionPath(SKELETAL_EXECUTION_PATH::CPU) &&
             second->load((directory/"runtime.msh").string().c_str()),
-            "select CPU skeletal policy before loading a facial instance");
+            "select CPU skeletal policy before loading a morph instance");
         const auto method = second->getResolvedSkeletalSkinningMethod();
         expect(method == first->getResolvedSkeletalSkinningMethod(), "CPU and GPU resolve same skinning method");
         first->release();
         expect(first->load((directory/"runtime.msh").string().c_str()),"reload instance");
-        float weight=-1; expect(first->getFacialWeight(0,&weight) && weight==0,"reload restores default weights");
+        float weight=-1; expect(first->getMorphWeight(0,&weight) && weight==0,"reload restores default weights");
         MESH_MBM_DEBUG copy;
         auto *asset=MESH_MANAGER::getInstance()->load((directory/"runtime.msh").string().c_str());
-        expect(copy.loadDebugFromMemory(asset) && save(copy,"runtime-extracted.msh",true),"runtime extraction preserves facial geometry and skeleton");
+        expect(copy.loadDebugFromMemory(asset) && save(copy,"runtime-extracted.msh",true),"runtime extraction preserves morph geometry and skeleton");
     }
     if (tick==75)
-        expect(second->playSkeletalAnimation("pose") && second->setFacialWeight(0,.5f),
+        expect(second->playSkeletalAnimation("pose") && second->setMorphWeight(0,.5f),
             "start CPU skeletal playback after GPU morph rendering");
     if (tick==90)
     {
@@ -634,14 +634,14 @@ int stepFacialRuntimeTests()
     {
         expect(b.uploadCount==changed.uploadCount && b.deformationCount==changed.deformationCount,
             "idle CPU composition does not evaluate or upload");
-        expect(second->seekSkeletalAnimation(.75f), "seek CPU pose with unchanged facial weights");
+        expect(second->seekSkeletalAnimation(.75f), "seek CPU pose with unchanged morph weights");
     }
     if (tick==110)
     {
         expect(b.uploadCount==changed.uploadCount+1 && b.deformationCount==changed.deformationCount+1,
             "skeletal-only CPU pose change evaluates and uploads once");
         changed=b;
-        expect(second->stopSkeletalAnimation(), "stop CPU pose with facial morphs active");
+        expect(second->stopSkeletalAnimation(), "stop CPU pose with morphs active");
     }
     if (tick==120)
     {
@@ -656,12 +656,12 @@ int stepFacialRuntimeTests()
             "CPU skeletal fallback preserves morph-then-skin and renders");
         expect(b.uploadCount==changed.uploadCount && b.deformationCount==changed.deformationCount,
             "stopped CPU pose remains idle");
-        FACIAL_ANIMATION_REPORT asyncReport; asyncMesh->getFacialAnimationReport(asyncReport);
+        MORPH_ANIMATION_REPORT asyncReport; asyncMesh->getMorphAnimationReport(asyncReport);
         const bool asyncGpuMorph = asyncReport.morphExecutionPath &&
             std::strcmp(asyncReport.morphExecutionPath,"gpu-indexed-deltas")==0;
         expect(asyncOk && asyncReport.ready && (asyncGpuMorph || asyncReport.uploadCount>0),
-            "async VB-only facial load renders");
-        std::printf("FACIAL RUNTIME %s status=%s morph=%s morph_status=%s targets=%u clips=%u evaluations=%llu uploads=%llu\n",
+            "async VB-only morph load renders");
+        std::printf("MORPH RUNTIME %s status=%s morph=%s morph_status=%s targets=%u clips=%u evaluations=%llu uploads=%llu\n",
             failures?"FAIL":"PASS",a.status,a.morphExecutionPath,a.morphStatus,a.targetCount,a.clipCount,
             static_cast<unsigned long long>(a.deformationCount),static_cast<unsigned long long>(a.uploadCount));
         return failures?-1:1;
@@ -670,7 +670,7 @@ int stepFacialRuntimeTests()
     return 0;
 }
 
-void endFacialRuntimeTests()
+void endMorphRuntimeTests()
 {
     asyncMesh.reset(); second.reset(); first.reset();
 }

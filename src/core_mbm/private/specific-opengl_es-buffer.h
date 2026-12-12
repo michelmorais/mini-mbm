@@ -55,19 +55,19 @@ namespace mbm
         uint32_t *vboBoneIndicesVB;
         uint32_t *vboBoneWeightsVB;
         uint32_t skinSubsetCount;
-        // Facial morph resources. The float texture stores position rows followed
+        // Morph resources. The float texture stores position rows followed
         // by optional normal rows for each target; the ID streams address its
         // canonical vertex order without changing the mesh index topology.
-        uint32_t facialMorphTexture;
-        uint32_t vboFacialVertexIdIB;
-        uint32_t *vboFacialVertexIdVB;
-        uint32_t facialMorphSubsetCount;
-        uint32_t facialMorphTextureWidth;
-        uint32_t facialMorphTextureHeight;
-        uint32_t facialMorphRowsPerTarget;
-        uint32_t facialMorphTargetCount;
-        bool facialMorphHasNormals;
-        void releaseFacialMorph();
+        uint32_t morphTexture;
+        uint32_t vboMorphVertexIdIB;
+        uint32_t *vboMorphVertexIdVB;
+        uint32_t morphSubsetCount;
+        uint32_t morphTextureWidth;
+        uint32_t morphTextureHeight;
+        uint32_t morphRowsPerTarget;
+        uint32_t morphTargetCount;
+        bool morphHasNormals;
+        void releaseMorph();
 #if USE_NORMAL_MAPPING_3D
         std::vector<NORMAL_MAP_GPU_SUBSET> normalMapSubsets;
         void releaseNormalMap();

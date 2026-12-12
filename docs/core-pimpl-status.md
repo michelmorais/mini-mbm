@@ -274,14 +274,14 @@ specific compatibility/ABI requirement calls for it, or an explicit subsystem
 redesign needs it. Strict PIMPL alone is not a reason to redesign gameplay values,
 file-format records, or authoring APIs.
 
-### Metal facial morph storage
+### Metal morph storage
 
-The macOS indexed facial morph texture is owned by the private Metal `BUFFER_SPECIFIC` and released
+The macOS indexed morph texture is owned by the private Metal `BUFFER_SPECIFIC` and released
 with the instance buffer. Morph shader metadata lives in the private Metal pipeline object; weights
-remain in the existing private facial render state. No new public handles, containers, or mutable
+remain in the existing private morph render state. No new public handles, containers, or mutable
 storage are exposed. Vertex buffer slots 22-23 and vertex texture 6 carry weights, subset offset,
 and immutable deltas without overlapping existing lighting, skeletal, or normal-map bindings.
 
-Facial/DQS composition keeps the resolved skinning method and compiled morph shader method in
-`private/facial-render-state.h`. The method selects the CPU reference and Metal shader palette
+Morph/DQS composition keeps the resolved skinning method and compiled morph shader method in
+`private/morph-render-state.h`. The method selects the CPU reference and Metal shader palette
 layout without adding public API storage or backend handles.

@@ -4489,6 +4489,7 @@ int onCheckboxImGuiLua(lua_State *lua)
     const char * p_label     = luaL_checkstring(lua,index_input++);
     bool active              = lua_toboolean(lua,index_input++);
     ImGui::Checkbox(p_label,&active);
+    // The Lua binding returns the resulting checked state only, not ImGui's changed flag.
     lua_pushboolean(lua,active);
     return 1;
 }

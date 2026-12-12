@@ -52,7 +52,7 @@ namespace mbm
         vertexBuffer = nil;
         indexBuffer  = nil;
         skinVertexBuffer = nil;
-        facialMorphTexture = nil;
+        morphTexture = nil;
         vertexCount  = 0;
         indexCount   = 0;
     }

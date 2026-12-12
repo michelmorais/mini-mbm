@@ -27,22 +27,23 @@
 #include <skeletal-execution-policy.h>
 
 #include <algorithm>
+#include <cstring>
 #include <memory>
 #include <vector>
 
-#include "private/facial-render-state.h"
+#include "private/morph-render-state.h"
 #include <cmath>
 
 namespace mbm
 {
     namespace
     {
-        bool hasActiveFacialPose(const MESH *owner,
-                                 const facial::RENDER_STATE *state) noexcept
+        bool hasActiveMorphPose(const MESH *owner,
+                                 const morph::RENDER_STATE *state) noexcept
         {
             if (!owner || !state || !state->targetCount)
                 return false;
-            // A selected clip remains the active facial pose after pause or natural end so
+            // A selected clip remains the active morph pose after pause or natural end so
             // switching to another render path cannot unexpectedly discard its last sample.
             if (state->clipIndex != UINT32_MAX)
                 return true;
@@ -50,7 +51,7 @@ namespace mbm
             {
                 if (index < state->manualOverrides.size() && state->manualOverrides[index])
                     return true;
-                const float defaultWeight = owner->getFacialTargetDefaultWeight(index);
+                const float defaultWeight = owner->getMorphTargetDefaultWeight(index);
                 if (defaultWeight != 0.0f)
                     return true;
                 if (index < state->weights.size() && state->weights[index] != defaultWeight)
@@ -107,7 +108,7 @@ namespace mbm
         this->clearRenderBounds();
         this->detachSkeletalPoseSharingSource();
         this->detachSkeletalPoseSharingFollowers();
-        this->facialState.reset();
+        this->morphState.reset();
         this->releaseAnimation();
         this->releaseCpuSkeletalRenderState();
         this->setIndexAnimation(0);
@@ -179,24 +180,24 @@ namespace mbm
 
     bool MESH::finishLoad(const char *fileName)
     {
-        this->facialState = std::make_unique<facial::RENDER_STATE>();
-        if (!this->mesh->initializeFacial(*facialState))
+        this->morphState = std::make_unique<morph::RENDER_STATE>();
+        if (!this->mesh->initializeMorph(*morphState))
         {
-            ERROR_LOG("facial mesh initialization failed for [%s]: %s", fileName ? fileName : "<unknown>",
-                      facialState->status.c_str());
+            ERROR_LOG("morph mesh initialization failed for [%s]: %s", fileName ? fileName : "<unknown>",
+                      morphState->status.c_str());
             this->mesh = nullptr;
             return false;
         }
         this->mesh->resolveSkeletalSkinningMethod(this->getSkeletalAnimationPlayer());
         this->resolveSkeletalExecutionPath();
-        if (facialState->targetCount && (!this->is3DObject() ||
+        if (morphState->targetCount && (!this->is3DObject() ||
             (cpuSkeletalRenderState->requestedExecutionPath == SKELETAL_EXECUTION_PATH::GPU &&
-             (!facial::supportsGpuSkinningMethod(getResolvedSkeletalSkinningMethod()) ||
+             (!morph::supportsGpuSkinningMethod(getResolvedSkeletalSkinningMethod()) ||
               !this->mesh->supportsGpuSkeletalPath(getResolvedSkeletalSkinningMethod())))))
         {
-            facialState->status = !this->is3DObject() ? "facial-requires-3d" :
-                "facial-gpu-skeletal-unsupported";
-            facialState->ready = false;
+            morphState->status = !this->is3DObject() ? "morph-requires-3d" :
+                "morph-gpu-skeletal-unsupported";
+            morphState->ready = false;
             this->mesh = nullptr;
             return false;
         }
@@ -503,17 +504,17 @@ namespace mbm
             cpuSkeletalRenderState->executionReason = "explicit-cpu";
             return;
         }
-        if (facialState && facialState->targetCount)
+        if (morphState && morphState->targetCount)
         {
             cpuSkeletalRenderState->resolvedExecutionPath = SKELETAL_EXECUTION_PATH::CPU;
             const SKELETAL_SHADER_METHOD method = getResolvedSkeletalSkinningMethod();
-            if (facial::supportsGpuSkinningMethod(method) && mesh && mesh->supportsGpuSkeletalPath(method))
+            if (morph::supportsGpuSkinningMethod(method) && mesh && mesh->supportsGpuSkeletalPath(method))
             {
                 cpuSkeletalRenderState->resolvedExecutionPath = SKELETAL_EXECUTION_PATH::GPU;
-                cpuSkeletalRenderState->executionReason = "facial-gpu-composite-auto";
+                cpuSkeletalRenderState->executionReason = "morph-gpu-composite-auto";
             }
             else
-                cpuSkeletalRenderState->executionReason = "facial-cpu-reference";
+                cpuSkeletalRenderState->executionReason = "morph-cpu-reference";
             return;
         }
         const char *cpuReason = nullptr;
@@ -965,213 +966,260 @@ namespace mbm
                                                          boneIdCount, time, errorOut, errorOutLen);
     }
 
-    bool MESH::setFacialWeight(uint32_t target, float weight)
+    bool MESH::setMorphWeight(uint32_t target, float weight)
     {
-        if (!mesh || !facialState || !facialState->ready || target >= facialState->weights.size() || !std::isfinite(weight)) return false;
+        if (!mesh || !morphState || !morphState->ready || target >= morphState->weights.size() || !std::isfinite(weight)) return false;
         const float clamped = std::max(0.0f, std::min(1.0f, weight));
-        if (facialState->weights[target] != clamped)
-            facialState->dirty = true;
-        facialState->weights[target] = clamped;
-        facialState->manualOverrides[target] = 1;
-        return mesh->refreshFacialWeights(*facialState);
+        if (morphState->weights[target] != clamped)
+            morphState->dirty = true;
+        morphState->weights[target] = clamped;
+        morphState->manualOverrides[target] = 1;
+        return mesh->refreshMorphWeights(*morphState);
     }
 
-    bool MESH::setFacialWeightByName(const char *name, float weight)
+    bool MESH::setMorphWeightByName(const char *name, float weight)
     {
         if (!mesh) return false;
-        const uint32_t index = mesh->findFacialTarget(name);
-        return index != UINT32_MAX && setFacialWeight(index, weight);
+        const uint32_t index = mesh->findMorphTarget(name);
+        return index != UINT32_MAX && setMorphWeight(index, weight);
     }
 
-    bool MESH::getFacialWeight(uint32_t target, float *weight) const noexcept
+    bool MESH::setMorphTextureBlend(const char *targetName, const char *targetTexturePath)
     {
-        if (!weight || !facialState || target >= facialState->weights.size()) return false;
-        *weight = facialState->weights[target];
+        if (!mesh || !morphState || !morphState->ready || !targetName || !targetName[0] ||
+            !targetTexturePath || !targetTexturePath[0])
+            return false;
+        uint32_t targetIndex = UINT32_MAX;
+        const uint32_t targetCount = mesh->getTotalMorphTargets();
+        for (uint32_t index = 0; index < targetCount; ++index)
+        {
+            const char *name = mesh->getMorphTargetName(index);
+            if (name && std::strcmp(name, targetName) == 0)
+            {
+                targetIndex = index;
+                break;
+            }
+        }
+        if (targetIndex == UINT32_MAX) return false;
+        TEXTURE_MANAGER *textureManager = TEXTURE_MANAGER::getInstance();
+        TEXTURE *targetTexture = textureManager ? textureManager->load(targetTexturePath, true) : nullptr;
+        if (!targetTexture || !targetTexture->isLoaded()) return false;
+        morphState->textureBlendTarget = targetTexture;
+        morphState->textureBlendTargetIndex = targetIndex;
+        if (morphState->initialized && morphState->buffer.pBufferGL)
+        {
+            for (uint32_t subset = 0; subset < morphState->buffer.totalSubset; ++subset)
+                morphState->buffer.pBufferGL->setTextureByStage(targetTexture, 6, subset);
+        }
+        morphState->morphShaderCompiled = false;
+        morphState->morphShaderOwner = nullptr;
         return true;
     }
 
-    bool MESH::getFacialWeightByName(const char *name, float *weight) const noexcept
+    bool MESH::clearMorphTextureBlend() noexcept
+    {
+        if (!morphState || !morphState->textureBlendTarget) return false;
+        morphState->textureBlendTarget = nullptr;
+        morphState->textureBlendTargetIndex = UINT32_MAX;
+        if (morphState->initialized && morphState->buffer.pBufferGL)
+        {
+            for (uint32_t subset = 0; subset < morphState->buffer.totalSubset; ++subset)
+                morphState->buffer.pBufferGL->setTextureByStage(nullptr, 6, subset);
+        }
+        morphState->morphShaderCompiled = false;
+        morphState->morphShaderOwner = nullptr;
+        return true;
+    }
+
+    bool MESH::getMorphWeight(uint32_t target, float *weight) const noexcept
+    {
+        if (!weight || !morphState || target >= morphState->weights.size()) return false;
+        *weight = morphState->weights[target];
+        return true;
+    }
+
+    bool MESH::getMorphWeightByName(const char *name, float *weight) const noexcept
     {
         if (!mesh) return false;
-        const uint32_t index = mesh->findFacialTarget(name);
-        return index != UINT32_MAX && getFacialWeight(index, weight);
+        const uint32_t index = mesh->findMorphTarget(name);
+        return index != UINT32_MAX && getMorphWeight(index, weight);
     }
 
-    bool MESH::clearFacialWeight(uint32_t target)
+    bool MESH::clearMorphWeight(uint32_t target)
     {
-        if (!mesh || !facialState || target >= facialState->weights.size() ||
-            target >= facialState->manualOverrides.size() || !facialState->manualOverrides[target]) return false;
-        facialState->manualOverrides[target] = 0;
-        return mesh->refreshFacialWeights(*facialState);
+        if (!mesh || !morphState || target >= morphState->weights.size() ||
+            target >= morphState->manualOverrides.size() || !morphState->manualOverrides[target]) return false;
+        morphState->manualOverrides[target] = 0;
+        return mesh->refreshMorphWeights(*morphState);
     }
 
-    bool MESH::clearFacialWeightByName(const char *name)
+    bool MESH::clearMorphWeightByName(const char *name)
     {
         if (!mesh) return false;
-        const uint32_t index = mesh->findFacialTarget(name);
-        return index != UINT32_MAX && clearFacialWeight(index);
+        const uint32_t index = mesh->findMorphTarget(name);
+        return index != UINT32_MAX && clearMorphWeight(index);
     }
 
-    bool MESH::resetFacialWeights()
+    bool MESH::resetMorphWeights()
     {
-        if (!mesh || !facialState || facialState->manualOverrides.empty()) return false;
+        if (!mesh || !morphState || morphState->manualOverrides.empty()) return false;
         bool changed = false;
-        for (uint8_t &overrideValue : facialState->manualOverrides)
+        for (uint8_t &overrideValue : morphState->manualOverrides)
         {
             changed = changed || overrideValue != 0;
             overrideValue = 0;
         }
         if (!changed) return true;
-        return mesh->refreshFacialWeights(*facialState);
+        return mesh->refreshMorphWeights(*morphState);
     }
 
-    uint32_t MESH::getTotalFacialTargets() const noexcept
+    uint32_t MESH::getTotalMorphTargets() const noexcept
     {
-        return mesh ? mesh->getTotalFacialTargets() : 0;
+        return mesh ? mesh->getTotalMorphTargets() : 0;
     }
 
-    const char *MESH::getFacialTargetName(uint32_t index) const noexcept
+    const char *MESH::getMorphTargetName(uint32_t index) const noexcept
     {
-        return mesh ? mesh->getFacialTargetName(index) : nullptr;
+        return mesh ? mesh->getMorphTargetName(index) : nullptr;
     }
 
-    uint64_t MESH::getFacialTargetId(uint32_t index) const noexcept
+    uint64_t MESH::getMorphTargetId(uint32_t index) const noexcept
     {
-        return mesh ? mesh->getFacialTargetId(index) : 0;
+        return mesh ? mesh->getMorphTargetId(index) : 0;
     }
 
-    const char *MESH::getFacialTargetConvention(uint32_t index) const noexcept
+    const char *MESH::getMorphTargetConvention(uint32_t index) const noexcept
     {
-        return mesh ? mesh->getFacialTargetConvention(index) : nullptr;
+        return mesh ? mesh->getMorphTargetConvention(index) : nullptr;
     }
 
-    float MESH::getFacialTargetDefaultWeight(uint32_t index) const noexcept
+    float MESH::getMorphTargetDefaultWeight(uint32_t index) const noexcept
     {
-        return mesh ? mesh->getFacialTargetDefaultWeight(index) : 0.0f;
+        return mesh ? mesh->getMorphTargetDefaultWeight(index) : 0.0f;
     }
 
-    uint32_t MESH::getTotalFacialClips() const noexcept
+    uint32_t MESH::getTotalMorphClips() const noexcept
     {
-        return mesh ? mesh->getTotalFacialClips() : 0;
+        return mesh ? mesh->getTotalMorphClips() : 0;
     }
 
-    const char *MESH::getFacialClipName(uint32_t index) const noexcept
+    const char *MESH::getMorphClipName(uint32_t index) const noexcept
     {
-        return mesh ? mesh->getFacialClipName(index) : nullptr;
+        return mesh ? mesh->getMorphClipName(index) : nullptr;
     }
 
-    bool MESH::getFacialClipDuration(uint32_t index, float *duration) const noexcept
+    bool MESH::getMorphClipDuration(uint32_t index, float *duration) const noexcept
     {
-        return mesh && mesh->getFacialClipDuration(index, duration);
+        return mesh && mesh->getMorphClipDuration(index, duration);
     }
 
-    bool MESH::playFacialAnimation(const char *name)
+    bool MESH::playMorphAnimation(const char *name)
     {
-        if (!mesh || !facialState || !facialState->ready) return false;
-        const uint32_t index = mesh->findFacialClip(name);
+        if (!mesh || !morphState || !morphState->ready) return false;
+        const uint32_t index = mesh->findMorphClip(name);
         if (index == UINT32_MAX) return false;
-        facialState->clipIndex = index;
-        facialState->clipTime = 0.0f;
-        facialState->clipPlaying = true;
-        facialState->clipPaused = false;
-        return mesh->refreshFacialWeights(*facialState);
+        morphState->clipIndex = index;
+        morphState->clipTime = 0.0f;
+        morphState->clipPlaying = true;
+        morphState->clipPaused = false;
+        return mesh->refreshMorphWeights(*morphState);
     }
 
-    bool MESH::pauseFacialAnimation() noexcept
+    bool MESH::pauseMorphAnimation() noexcept
     {
-        if (!facialState || facialState->clipIndex == UINT32_MAX || !facialState->clipPlaying) return false;
-        facialState->clipPaused = true;
+        if (!morphState || morphState->clipIndex == UINT32_MAX || !morphState->clipPlaying) return false;
+        morphState->clipPaused = true;
         return true;
     }
 
-    bool MESH::resumeFacialAnimation() noexcept
+    bool MESH::resumeMorphAnimation() noexcept
     {
-        if (!facialState || facialState->clipIndex == UINT32_MAX || !facialState->clipPlaying) return false;
-        facialState->clipPaused = false;
+        if (!morphState || morphState->clipIndex == UINT32_MAX || !morphState->clipPlaying) return false;
+        morphState->clipPaused = false;
         return true;
     }
 
-    bool MESH::stopFacialAnimation()
+    bool MESH::stopMorphAnimation()
     {
-        if (!mesh || !facialState || facialState->clipIndex == UINT32_MAX) return false;
-        facialState->clipIndex = UINT32_MAX;
-        facialState->clipTime = 0.0f;
-        facialState->clipPlaying = false;
-        facialState->clipPaused = false;
-        return mesh->refreshFacialWeights(*facialState);
+        if (!mesh || !morphState || morphState->clipIndex == UINT32_MAX) return false;
+        morphState->clipIndex = UINT32_MAX;
+        morphState->clipTime = 0.0f;
+        morphState->clipPlaying = false;
+        morphState->clipPaused = false;
+        return mesh->refreshMorphWeights(*morphState);
     }
 
-    bool MESH::seekFacialAnimation(float time)
+    bool MESH::seekMorphAnimation(float time)
     {
-        if (!mesh || !facialState || facialState->clipIndex == UINT32_MAX || !std::isfinite(time)) return false;
+        if (!mesh || !morphState || morphState->clipIndex == UINT32_MAX || !std::isfinite(time)) return false;
         float duration = 0.0f;
-        if (!mesh->getFacialClipDuration(facialState->clipIndex, &duration)) return false;
-        facialState->clipTime = std::max(0.0f, std::min(duration, time));
-        return mesh->refreshFacialWeights(*facialState);
+        if (!mesh->getMorphClipDuration(morphState->clipIndex, &duration)) return false;
+        morphState->clipTime = std::max(0.0f, std::min(duration, time));
+        return mesh->refreshMorphWeights(*morphState);
     }
 
-    bool MESH::getFacialAnimationTime(float *time) const noexcept
+    bool MESH::getMorphAnimationTime(float *time) const noexcept
     {
-        if (!time || !facialState || facialState->clipIndex == UINT32_MAX) return false;
-        *time = facialState->clipTime;
+        if (!time || !morphState || morphState->clipIndex == UINT32_MAX) return false;
+        *time = morphState->clipTime;
         return true;
     }
 
-    bool MESH::setFacialAnimationPlaybackSpeed(float speed) noexcept
+    bool MESH::setMorphAnimationPlaybackSpeed(float speed) noexcept
     {
-        if (!facialState || !std::isfinite(speed) || speed < 0.0f) return false;
-        facialState->clipSpeed = speed;
+        if (!morphState || !std::isfinite(speed) || speed < 0.0f) return false;
+        morphState->clipSpeed = speed;
         return true;
     }
 
-    float MESH::getFacialAnimationPlaybackSpeed() const noexcept
+    float MESH::getMorphAnimationPlaybackSpeed() const noexcept
     {
-        return facialState ? facialState->clipSpeed : 1.0f;
+        return morphState ? morphState->clipSpeed : 1.0f;
     }
 
-    void MESH::getFacialAnimationReport(FACIAL_ANIMATION_REPORT &out) const noexcept
+    void MESH::getMorphAnimationReport(MORPH_ANIMATION_REPORT &out) const noexcept
     {
         out = {};
-        if (!facialState) return;
-        out.targetCount = facialState->targetCount;
-        out.clipCount = facialState->clipCount;
-        out.deformationCount = facialState->evaluations;
-        out.uploadCount = facialState->uploads;
-        out.ready = facialState->ready && facialState->status == "ready";
-        out.playing = facialState->clipPlaying;
-        out.paused = facialState->clipPaused;
-        out.clipIndex = facialState->clipIndex;
-        out.clipTime = facialState->clipTime;
-        out.playbackSpeed = facialState->clipSpeed;
-        if (mesh && facialState->clipIndex < mesh->getTotalFacialClips())
+        if (!morphState) return;
+        out.targetCount = morphState->targetCount;
+        out.clipCount = morphState->clipCount;
+        out.deformationCount = morphState->evaluations;
+        out.uploadCount = morphState->uploads;
+        out.ready = morphState->ready && morphState->status == "ready";
+        out.playing = morphState->clipPlaying;
+        out.paused = morphState->clipPaused;
+        out.clipIndex = morphState->clipIndex;
+        out.clipTime = morphState->clipTime;
+        out.playbackSpeed = morphState->clipSpeed;
+        if (mesh && morphState->clipIndex < mesh->getTotalMorphClips())
         {
-            out.clipDuration = mesh->getFacialClipDurationValue(facialState->clipIndex);
-            out.clipName = mesh->getFacialClipName(facialState->clipIndex);
+            out.clipDuration = mesh->getMorphClipDurationValue(morphState->clipIndex);
+            out.clipName = mesh->getMorphClipName(morphState->clipIndex);
         }
-        out.executionPath = !facialState->targetCount ? "none" :
-            (facialState->ready ?
+        out.executionPath = !morphState->targetCount ? "none" :
+            (morphState->ready ?
                 (getResolvedSkeletalExecutionPath() == SKELETAL_EXECUTION_PATH::GPU
                     ? "gpu-skeletal-composite" : "cpu") : "unsupported");
-        out.morphExecutionPath = !facialState->targetCount ? "none" : facialState->morphExecutionPath;
-        out.morphStatus = !facialState->targetCount ? "no-facial-data" : facialState->morphStatus;
-        out.status = facialState->status.c_str();
+        out.morphExecutionPath = !morphState->targetCount ? "none" : morphState->morphExecutionPath;
+        out.morphStatus = !morphState->targetCount ? "no-morph-data" : morphState->morphStatus;
+        out.status = morphState->status.c_str();
     }
 
-    bool MESH::prepareFacial(bool advancePose)
+    bool MESH::prepareMorph(bool advancePose)
     {
         const bool shared = canUseSkeletalPoseSharing(nullptr);
         SKELETAL_ANIMATION_PLAYER &player = getSkeletalAnimationPlayer();
         if (advancePose && !shared && mesh->hasActiveSkeletalAnimation(player) &&
             !mesh->updateSkeletalAnimation(player, DEVICE::getInstance()->delta, this, getOnEndAnimation()))
-        { facialState->status = "facial-skeletal-update-failed"; return false; }
-        if (advancePose && !mesh->advanceFacial(*facialState, DEVICE::getInstance()->delta))
-        { facialState->status = "facial-clip-advance-failed"; return false; }
+        { morphState->status = "morph-skeletal-update-failed"; return false; }
+        if (advancePose && !mesh->advanceMorph(*morphState, DEVICE::getInstance()->delta))
+        { morphState->status = "morph-clip-advance-failed"; return false; }
         const SKELETAL_ANIMATION_PLAYER *source = shared ?
             &skeletalPoseSharingState->source->getSkeletalAnimationPlayer() : &player;
-        const uint64_t revision = facialState->evaluations;
+        const uint64_t revision = morphState->evaluations;
         const bool useGpuSkinning = getResolvedSkeletalExecutionPath() == SKELETAL_EXECUTION_PATH::GPU;
-        if (!mesh->prepareFacial(*facialState, source, useGpuSkinning)) return false;
-        if (revision != facialState->evaluations) updateAABB();
+        if (!mesh->prepareMorph(*morphState, source, useGpuSkinning)) return false;
+        if (revision != morphState->evaluations) updateAABB();
         return true;
     }
 
@@ -1191,17 +1239,17 @@ namespace mbm
         anim->updateAnimation(device->delta,this,this->getOnEndAnimation(),this->getOnEndFx());
         this->mesh->updateArticulatedAnimations(articulatedPlayer, device->delta,
                                                  this, this->getOnEndAnimation());
-        const bool hasFacialPose = hasActiveFacialPose(this, facialState.get());
-        if (hasFacialPose)
+        const bool hasMorphPose = hasActiveMorphPose(this, morphState.get());
+        if (hasMorphPose)
         {
-            const bool prepared = prepareFacial(!facialState->poseAdvancedForRender);
-            facialState->poseAdvancedForRender = false;
+            const bool prepared = prepareMorph(!morphState->poseAdvancedForRender);
+            morphState->poseAdvancedForRender = false;
             if (!prepared) return false;
         }
         const bool hasSharedSkeletal = this->canUseSkeletalPoseSharing(nullptr);
         const bool hasSkeletal = hasSharedSkeletal ||
             this->mesh->hasActiveSkeletalAnimation(skeletalPlayer);
-        if (!hasFacialPose && !hasSharedSkeletal && hasSkeletal && !this->mesh->updateSkeletalAnimation(
+        if (!hasMorphPose && !hasSharedSkeletal && hasSkeletal && !this->mesh->updateSkeletalAnimation(
                 skeletalPlayer, device->delta, this, this->getOnEndAnimation()))
             return false;
         const VEC3 &position = this->getPosition();
@@ -1241,14 +1289,14 @@ namespace mbm
         fx.bindTextureAnimationEffect(frameBuffer ? frameBuffer->getRenderBuffer() : nullptr);
         const uint32_t frameIndex = static_cast<unsigned int>(anim->getIndexCurrentFrame());
         bool rendered = false;
-        if (hasFacialPose)
+        if (hasMorphPose)
         {
             if (fx.fxVS->getCurrentShader() || fx.fxPS->getCurrentShader())
             {
-                facialState->status = "facial-custom-shader-unsupported";
+                morphState->status = "morph-custom-shader-unsupported";
                 return false;
             }
-            rendered = this->mesh->renderFacial(*facialState, &fx.shader, this);
+            rendered = this->mesh->renderMorph(*morphState, &fx.shader, this);
         }
         else if (hasSkeletal)
         {
@@ -1293,7 +1341,7 @@ namespace mbm
     {
         if (!mesh || index >= mesh->getTotalSkeletalWeightProfiles())
             return false;
-        if (index != 0 && facialState && facialState->targetCount)
+        if (index != 0 && morphState && morphState->targetCount)
             return false;
         if (skeletalWeightProfileIndex == index)
             return true;
@@ -1349,7 +1397,7 @@ namespace mbm
             return MESH_EDITOR_ACCESS::loadPreview(*this, path.c_str());
         }
         this->releaseCpuSkeletalRenderState();
-        this->facialState.reset();
+        this->morphState.reset();
 		this->mesh = nullptr;
         const char *internalFileName = this->getInternalFileName();
         const bool ret = this->load(internalFileName);
@@ -1372,11 +1420,11 @@ namespace mbm
     {
         if (this->mesh && this->mesh->isLoaded())
         {
-            const bool hasFacialPose = hasActiveFacialPose(this, facialState.get());
-            if (hasFacialPose)
+            const bool hasMorphPose = hasActiveMorphPose(this, morphState.get());
+            if (hasMorphPose)
             {
-                if (!prepareFacial(true)) return false;
-                facialState->poseAdvancedForRender = true;
+                if (!prepareMorph(true)) return false;
+                morphState->poseAdvancedForRender = true;
             }
             IS_ON_FRUSTUM verify(this);
             bool ret = verify.isOnFrustum(this->is3DObject(), this->is2dScreenObject());
@@ -1388,7 +1436,7 @@ namespace mbm
                 this->mesh->updateArticulatedAnimations(this->getArticulatedAnimationPlayer(), device->delta,
                                                          this, this->getOnEndAnimation());
                 const bool hasSharedSkeletal = this->canUseSkeletalPoseSharing(nullptr);
-                if (!hasFacialPose && !hasSharedSkeletal &&
+                if (!hasMorphPose && !hasSharedSkeletal &&
                     this->mesh->hasActiveSkeletalAnimation(this->getSkeletalAnimationPlayer()))
                     this->mesh->updateSkeletalAnimation(this->getSkeletalAnimationPlayer(),
                                                         device->delta, this,

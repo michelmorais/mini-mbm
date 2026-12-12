@@ -38,7 +38,7 @@ namespace util
 
 namespace mbm
 {
-    namespace facial { struct RENDER_STATE; }
+    namespace morph { struct RENDER_STATE; }
 
     enum class NORMAL_MAP_POLICY : uint8_t { PRESERVE, GENERATE, IMPORT };
     // Authoring value: one tangent per expanded triangle corner (not source vertex).
@@ -455,49 +455,49 @@ namespace mbm
         API_IMPL bool setAnimationEffectTexture(const uint32_t index, const char *fileName) noexcept;
         API_IMPL bool getSkeletalSharingCompatibility(const MESH_MBM_DEBUG &other,
                                                        SKELETAL_SHARING_COMPATIBILITY &out) const noexcept;
-        // Read-only facial authoring data for explicit round-trip/export operations. The asset
+        // Read-only morph authoring data for explicit round-trip/export operations. The asset
         // remains PIMPL-owned; callers receive scalar values and caller-owned copy-outs only.
-        API_IMPL uint64_t getFacialMeshId() const noexcept;
-        API_IMPL uint64_t getFacialGeometrySignature() const noexcept;
-        API_IMPL uint32_t getFacialVertexCount() const noexcept;
-        API_IMPL uint32_t getTotalFacialTargets() const noexcept;
-        API_IMPL const char *getFacialTargetName(const uint32_t index) const noexcept;
-        API_IMPL uint64_t getFacialTargetId(const uint32_t index) const noexcept;
-        API_IMPL const char *getFacialTargetConvention(const uint32_t index) const noexcept;
-        API_IMPL float getFacialTargetDefaultWeight(const uint32_t index) const noexcept;
-        API_IMPL bool getFacialTargetDelta(const uint32_t targetIndex, const uint32_t vertexIndex,
+        API_IMPL uint64_t getMorphMeshId() const noexcept;
+        API_IMPL uint64_t getMorphGeometrySignature() const noexcept;
+        API_IMPL uint32_t getMorphVertexCount() const noexcept;
+        API_IMPL uint32_t getTotalMorphTargets() const noexcept;
+        API_IMPL const char *getMorphTargetName(const uint32_t index) const noexcept;
+        API_IMPL uint64_t getMorphTargetId(const uint32_t index) const noexcept;
+        API_IMPL const char *getMorphTargetConvention(const uint32_t index) const noexcept;
+        API_IMPL float getMorphTargetDefaultWeight(const uint32_t index) const noexcept;
+        API_IMPL bool getMorphTargetDelta(const uint32_t targetIndex, const uint32_t vertexIndex,
                                            VEC3 *positionDelta, VEC3 *normalDelta) const noexcept;
-        // Transactionally creates, replaces, or removes dense facial target data. The input
+        // Transactionally creates, replaces, or removes dense morph target data. The input
         // arrays are caller-owned and contain exactly vertexCount entries. A null normal array
         // omits authored normal deformation; when frame 0 has normals, zero normal deltas are
         // stored so the candidate remains compatible with the base geometry. The candidate is
         // validated against frame 0 before any mutation becomes visible. Adding a target extends
-        // each existing facial clip key with a zero weight for the new target.
-        API_IMPL bool addFacialTarget(const char *name, const char *convention, const float defaultWeight,
+        // each existing morph clip key with a zero weight for the new target.
+        API_IMPL bool addMorphTarget(const char *name, const char *convention, const float defaultWeight,
                                       const VEC3 *positionDeltas, const VEC3 *normalDeltas,
                                       const uint32_t vertexCount, uint32_t *newIndexOut,
                                       char *errorOut, const int errorOutLen);
-        API_IMPL bool updateFacialTarget(const uint32_t targetIndex, const char *name,
+        API_IMPL bool updateMorphTarget(const uint32_t targetIndex, const char *name,
                                          const char *convention, const float defaultWeight,
                                          const VEC3 *positionDeltas, const VEC3 *normalDeltas,
                                          const uint32_t vertexCount, char *errorOut,
                                          const int errorOutLen);
-        API_IMPL bool removeFacialTarget(const uint32_t targetIndex, char *errorOut,
+        API_IMPL bool removeMorphTarget(const uint32_t targetIndex, char *errorOut,
                                          const int errorOutLen);
-        API_IMPL uint32_t getTotalFacialClips() const noexcept;
-        API_IMPL const char *getFacialClipName(const uint32_t index) const noexcept;
-        API_IMPL uint64_t getFacialClipId(const uint32_t index) const noexcept;
-        API_IMPL bool getFacialClipInfo(const uint32_t index, float *duration, bool *loop,
+        API_IMPL uint32_t getTotalMorphClips() const noexcept;
+        API_IMPL const char *getMorphClipName(const uint32_t index) const noexcept;
+        API_IMPL uint64_t getMorphClipId(const uint32_t index) const noexcept;
+        API_IMPL bool getMorphClipInfo(const uint32_t index, float *duration, bool *loop,
                                         uint8_t *interpolation, uint32_t *keyCount) const noexcept;
-        API_IMPL bool getFacialClipKey(const uint32_t clipIndex, const uint32_t keyIndex,
+        API_IMPL bool getMorphClipKey(const uint32_t clipIndex, const uint32_t keyIndex,
                                        float *time, float *weights, const uint32_t weightCapacity) const noexcept;
         // Appends a validated project-authored clip using target-order weights. The input arrays
         // are caller-owned and contain keyCount times followed by keyCount * targetCount weights.
-        API_IMPL bool addFacialClip(const char *name, const float duration, const bool loop,
+        API_IMPL bool addMorphClip(const char *name, const float duration, const bool loop,
                                     const uint8_t interpolation, const float *times,
                                     const float *weights, const uint32_t keyCount,
                                     uint32_t *newIndexOut, char *errorOut, const int errorOutLen);
-        API_IMPL bool removeFacialClip(const uint32_t clipIndex, char *errorOut, const int errorOutLen);
+        API_IMPL bool removeMorphClip(const uint32_t clipIndex, char *errorOut, const int errorOutLen);
         // Read-only views of the canonical skeleton compiled and validated during load.
         API_IMPL bool getSkeletonBindSummary(SKELETON_BIND_SUMMARY &out) const noexcept;
         API_IMPL bool getSkeletonBindBone(const uint32_t index, SKELETON_BIND_BONE_INFO &out,
@@ -875,7 +875,7 @@ namespace mbm
         // The definition is authoring data; Box2D/Bullet body state is never stored here.
         API_IMPL const util::PHYSICS_RIG_V11 *getPhysicsRig() const noexcept;
         // Returns explicit local-space geometry bounds when this asset has a safe static source.
-        // Rigged, articulated and facial assets deliberately return false until pose-aware bounds
+        // Rigged, articulated and morph assets deliberately return false until pose-aware bounds
         // are available.
         API_IMPL bool getRenderBounds(VEC3 &localMin, VEC3 &localMax) const noexcept;
         API_IMPL util::INFO_ANIMATION &getAnimationInfo() noexcept;
@@ -959,7 +959,7 @@ namespace mbm
         bool load(const char *fileNamePath);
         bool load(const char *fileNamePath, RENDERIZABLE *renderizable);
         // Builds a static one-frame/one-subset runtime preview. The source file remains the
-        // authoritative asset; animation, skeleton, articulated and facial payloads are omitted.
+        // authoritative asset; animation, skeleton, articulated and morph payloads are omitted.
         bool loadPreviewSubset(const char *fileNamePath, RENDERIZABLE *renderizable,
                                uint32_t frameIndex, uint32_t subsetIndex);
         // Reads the v11 section/TLV format. This is the only mesh format - it backs
@@ -981,23 +981,23 @@ namespace mbm
         bool canUseCpuSkeletalPath(SKELETAL_SHADER_METHOD method,
                                    const SKELETAL_ANIMATION_PLAYER *player = nullptr,
                                    const char **reason = nullptr) const noexcept;
-        bool initializeFacial(facial::RENDER_STATE &state) const;
-        bool refreshFacialWeights(facial::RENDER_STATE &state) const;
-        bool advanceFacial(facial::RENDER_STATE &state, float delta) const;
-        bool prepareFacial(facial::RENDER_STATE &state, const SKELETAL_ANIMATION_PLAYER *player,
+        bool initializeMorph(morph::RENDER_STATE &state) const;
+        bool refreshMorphWeights(morph::RENDER_STATE &state) const;
+        bool advanceMorph(morph::RENDER_STATE &state, float delta) const;
+        bool prepareMorph(morph::RENDER_STATE &state, const SKELETAL_ANIMATION_PLAYER *player,
                            bool useGpuSkinning) const;
-        bool renderFacial(facial::RENDER_STATE &state, SHADER *shader, const RENDERIZABLE *owner) const;
-        uint32_t findFacialTarget(const char *name) const noexcept;
-        uint32_t findFacialClip(const char *name) const noexcept;
-        uint32_t getTotalFacialTargets() const noexcept;
-        const char *getFacialTargetName(uint32_t index) const noexcept;
-        uint64_t getFacialTargetId(uint32_t index) const noexcept;
-        const char *getFacialTargetConvention(uint32_t index) const noexcept;
-        float getFacialTargetDefaultWeight(uint32_t index) const noexcept;
-        uint32_t getTotalFacialClips() const noexcept;
-        const char *getFacialClipName(uint32_t index) const noexcept;
-        bool getFacialClipDuration(uint32_t index, float *duration) const noexcept;
-        float getFacialClipDurationValue(uint32_t index) const noexcept;
+        bool renderMorph(morph::RENDER_STATE &state, SHADER *shader, const RENDERIZABLE *owner) const;
+        uint32_t findMorphTarget(const char *name) const noexcept;
+        uint32_t findMorphClip(const char *name) const noexcept;
+        uint32_t getTotalMorphTargets() const noexcept;
+        const char *getMorphTargetName(uint32_t index) const noexcept;
+        uint64_t getMorphTargetId(uint32_t index) const noexcept;
+        const char *getMorphTargetConvention(uint32_t index) const noexcept;
+        float getMorphTargetDefaultWeight(uint32_t index) const noexcept;
+        uint32_t getTotalMorphClips() const noexcept;
+        const char *getMorphClipName(uint32_t index) const noexcept;
+        bool getMorphClipDuration(uint32_t index, float *duration) const noexcept;
+        float getMorphClipDurationValue(uint32_t index) const noexcept;
         bool renderCpuSkeletal(const SKELETAL_ANIMATION_PLAYER &player,
                                const uint32_t indexFrame, BUFFER_MESH &dynamicBuffer,
                                std::vector<VEC3> &positions, std::vector<VEC3> &normals,

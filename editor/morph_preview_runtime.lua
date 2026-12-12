@@ -180,7 +180,7 @@ local function buildRuntimeSource(runtime,sourceDebug,topology,targets,call)
         return false,nil,'preview_runtime_source_unavailable'
     end
     call(function() return copy:removeNormalMap() end)
-    local dataOk,exportData=call(function() return copy:getFacialExportData() end)
+    local dataOk,exportData=call(function() return copy:getMorphExportData() end)
     if not dataOk or type(exportData)~='table' then
         call(function() return meshDebug:fakeRelease(sourcePath) end)
         os.remove(sourcePath)
@@ -201,11 +201,11 @@ local function buildRuntimeSource(runtime,sourceDebug,topology,targets,call)
             local callOk,result
             if entry then
                 callOk,result=call(function()
-                    return copy:updateFacialTarget(entry.index,name,'Manual',0,positions,entry.normalDeltas)
+                    return copy:updateMorphTarget(entry.index,name,'Manual',0,positions,entry.normalDeltas)
                 end)
             else
                 callOk,result=call(function()
-                    return copy:addFacialTarget(name,'Manual',0,positions,nil)
+                    return copy:addMorphTarget(name,'Manual',0,positions,nil)
                 end)
             end
             if not callOk or (result~=true and type(result)~='number') then
@@ -487,14 +487,14 @@ function M.applyMorphWeights(runtime,primary,expression,targets,weight,call)
     local targetById={}
     for _,target in ipairs(targets or {}) do targetById[target.id]=target end
     local function apply(meshObject)
-        local resetOk,reset=call(function() return meshObject:resetFacialWeights() end)
+        local resetOk,reset=call(function() return meshObject:resetMorphWeights() end)
         if not resetOk or reset==false then return false end
         for _,entry in ipairs(expression and expression.weights or {}) do
             local target=targetById[entry.targetId]
             local name=entry.targetName~='' and entry.targetName or target and target.name
             if name and name~='' then
                 local ok,result=call(function()
-                    return meshObject:setFacialWeight(name,(tonumber(entry.weight) or 0)*weight)
+                    return meshObject:setMorphWeight(name,(tonumber(entry.weight) or 0)*weight)
                 end)
                 if not ok or result==false then return false end
             end

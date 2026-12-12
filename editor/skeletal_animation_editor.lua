@@ -157,7 +157,7 @@ local state = {
     skeletonGizmoGeneration = 0,
     markersAlwaysOnTop = true,
     info = nil,
-    facialTargetCount = 0,
+    morphTargetCount = 0,
     bindReport = nil,
     bindTreeKeepExpanded = false,
     bindRenameBoneId = nil,
@@ -3286,9 +3286,9 @@ local function rebuildPreview(sourcePath)
     playback.weightProfileSelected=1
     sourcePath=sourcePath or state.fileName
     if not sourcePath then return end
-    local facialTargetCount=state.facialTargetCount or 0
-    -- Facial GPU DQS is available on the native skeletal shader backends.
-    if facialTargetCount>0 and not state.facialDqsSupported then
+    local morphTargetCount=state.morphTargetCount or 0
+    -- Morph GPU DQS is available on the native skeletal shader backends.
+    if morphTargetCount>0 and not state.morphDqsSupported then
         playback.method=2
         playback.poseStress=false
     end
@@ -3303,10 +3303,10 @@ local function rebuildPreview(sourcePath)
         if not preview:setSkeletalExecutionPath(execution) then preview:destroy(); return nil end
         if not preview:load(sourcePath) then preview:destroy(); return nil end
         preview:setSkeletalAnimationPlaybackSpeed(playback.speed)
-        -- Facial indexed morphs can update the runtime AABB after the mesh is loaded.
+        -- Morph indexed morphs can update the runtime AABB after the mesh is loaded.
         -- Keep this editor preview visible while the authoring camera is framed from
         -- the source mesh; otherwise frustum culling can discard the whole preview
-        -- even though the skeletal/facial shader path is ready.
+        -- even though the skeletal/morph shader path is ready.
         preview.alwaysRender=true
         preview:setPos(x,0,0)
         preview.visible=state.meshVisible
@@ -3661,8 +3661,8 @@ end
 local function showSkeletalPreviewControls()
     if tTutorials.consumeFocus('runtime_preview') then tImGui.SetScrollHereY(0.15) end
     local playback=state.skeletalPreview
-    local facialTargetCount=state.facialTargetCount or 0
-    local facialRequiresLbs=facialTargetCount>0 and not state.facialDqsSupported
+    local morphTargetCount=state.morphTargetCount or 0
+    local morphRequiresLbs=morphTargetCount>0 and not state.morphDqsSupported
     local sourceKey=not state.runtimePreviewFromMemory and 'swl_runtime_source_file' or
         state.runtimePreviewMemoryDirty and 'swl_runtime_source_memory_stale' or
         'swl_runtime_source_memory'
@@ -3680,10 +3680,10 @@ local function showSkeletalPreviewControls()
         rebuildSkeletonVisuals()
         applyWorkspaceVisibility()
     end
-    tImGui.BeginDisabled(facialRequiresLbs)
+    tImGui.BeginDisabled(morphRequiresLbs)
     local poseStress=tImGui.Checkbox(tLang.L('swl_pose_stress_compare'),playback.poseStress)
     tImGui.EndDisabled()
-    if facialRequiresLbs then
+    if morphRequiresLbs then
         tImGui.TextDisabled(tLang.L('swl_pose_stress_unavailable'))
     end
     if poseStress~=playback.poseStress then
@@ -3713,7 +3713,7 @@ local function showSkeletalPreviewControls()
         tImGui.TextWrapped(tLang.L('swl_gpu_cpu_layout'))
     end
     local methods={tLang.L('swl_skinning_auto'),tLang.L('swl_skinning_lbs'),tLang.L('swl_skinning_dqs')}
-    tImGui.BeginDisabled(swlHasRuntimeComparison() or facialRequiresLbs)
+    tImGui.BeginDisabled(swlHasRuntimeComparison() or morphRequiresLbs)
     tImGui.PushItemWidth(190)
     local methodChanged,method=tImGui.Combo(tLang.L('swl_skinning_method'),playback.method,methods,-1)
     tImGui.PopItemWidth()
@@ -3772,7 +3772,7 @@ local function showSkeletalPreviewControls()
     elseif executionPath=='gpu' then
         showItemTooltip(tLang.L('swl_execution_gpu_note'))
     end
-    tImGui.BeginDisabled(facialTargetCount>0)
+    tImGui.BeginDisabled(morphTargetCount>0)
     if #playback.weightProfiles>1 then
         tImGui.PushItemWidth(190)
         local profileChanged,profileSelected=tImGui.Combo(
@@ -3798,8 +3798,8 @@ local function showSkeletalPreviewControls()
         tImGui.TextDisabled(tLang.L('swl_weight_profile_none'))
     end
     tImGui.EndDisabled()
-    if facialTargetCount>0 and #playback.weightProfiles>1 then
-        tImGui.TextDisabled(tLang.L('swl_weight_profile_facial_unavailable'))
+    if morphTargetCount>0 and #playback.weightProfiles>1 then
+        tImGui.TextDisabled(tLang.L('swl_weight_profile_morph_unavailable'))
     end
     if swlHasRuntimeComparison() and state.comparisonPreview then
         local secondaryReport=state.comparisonPreview:getSkeletalSkinningReport()
@@ -4020,8 +4020,8 @@ local function loadMesh(path)
     state.paint.maskRestrictBrush=false
     destroySkeletonVisuals()
     state.fileName, state.meshD = path, meshD
-    local okFacial,totalFacial=safeCall(function() return meshD:getTotalFacialTargets() end)
-    state.facialTargetCount=okFacial and (tonumber(totalFacial) or 0) or 0
+    local okMorph,totalMorph=safeCall(function() return meshD:getTotalMorphTargets() end)
+    state.morphTargetCount=okMorph and (tonumber(totalMorph) or 0) or 0
     state.meshVisible = true
     state.info = meshDebug:getInfo(path)
     swlLoadRigPhysics(path)
@@ -4211,8 +4211,8 @@ local function cancelBoneEditorDrag()
         return false
     end
     state.meshD=restored
-    local okFacial,totalFacial=safeCall(function() return restored:getTotalFacialTargets() end)
-    state.facialTargetCount=okFacial and (tonumber(totalFacial) or 0) or 0
+    local okMorph,totalMorph=safeCall(function() return restored:getTotalMorphTargets() end)
+    state.morphTargetCount=okMorph and (tonumber(totalMorph) or 0) or 0
     state.modified=drag.snapshot.modified==true
     discardRollbackSnapshot(drag.snapshot)
     state.boneEditorDrag=nil
@@ -6626,8 +6626,8 @@ local function restoreHistoryEntry(entry)
     state.subsetBone.cachedMesh=nil
     state.subsetBone.cachedSubset=nil
     state.subsetBone.metrics=nil
-    local okFacial,totalFacial=safeCall(function() return restored:getTotalFacialTargets() end)
-    state.facialTargetCount=okFacial and (tonumber(totalFacial) or 0) or 0
+    local okMorph,totalMorph=safeCall(function() return restored:getTotalMorphTargets() end)
+    state.morphTargetCount=okMorph and (tonumber(totalMorph) or 0) or 0
     clearPaintVisuals()
     state.topologyAdjacency=nil
     state.coincidentSeams=nil
@@ -12054,7 +12054,7 @@ function onInitScene()
             applyResult and applyResult.prunedInfluences or 0),false,true)
         return true
     end
-    state.facialDqsSupported=mbm.get("USE_OPENGL_ES") or mbm.get("USE_DIRECTX9") or
+    state.morphDqsSupported=mbm.get("USE_OPENGL_ES") or mbm.get("USE_DIRECTX9") or
         mbm.get("USE_DIRECTX11") or mbm.get("USE_METAL")
     camera3d = mbm.getCamera('3d')
     camera3d:setFar(9999999)

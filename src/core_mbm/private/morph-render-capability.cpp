@@ -12,13 +12,13 @@
 | OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
 |-----------------------------------------------------------------------------------------------------------------------*/
 
-#include "facial-render-capability.h"
+#include "morph-render-capability.h"
 
 #include <mutex>
 #include <algorithm>
 #include <limits>
 
-namespace mbm::facial
+namespace mbm::morph
 {
     namespace
     {

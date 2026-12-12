@@ -732,7 +732,7 @@ silently switching to LBS.
 | `obj:getSkeletalAnimationDuration` | `(index: int)` | number or nil | Duration in seconds of the 1-based clip |
 | `obj:getTotalSkeletalWeightProfiles` | `()` | int | Number of available weight profiles, including the 1-based `default` profile |
 | `obj:getSkeletalWeightProfileName` | `(index: int)` | string or nil | Name of a 1-based profile; profile 1 is always `default` |
-| `obj:setSkeletalWeightProfile` | `(index: int)` | bool | Switch this mesh instance immediately to a 1-based profile; GPU-compatible alternate profiles upload an instance-owned influence buffer on first use and reuse it, while unsupported profiles use the CPU reference path; rejected while facial morph rendering is active |
+| `obj:setSkeletalWeightProfile` | `(index: int)` | bool | Switch this mesh instance immediately to a 1-based profile; GPU-compatible alternate profiles upload an instance-owned influence buffer on first use and reuse it, while unsupported profiles use the CPU reference path; rejected while morph rendering is active |
 | `obj:getSkeletalWeightProfile` | `()` | int | Current 1-based profile index; returns 1 for the default profile |
 | `obj:setSkeletalSkinningMethod` | `(method: "auto"|"lbs"|"dqs")` | bool | Select requested policy before `load`; returns `false` after the mesh is loaded |
 | `obj:getSkeletalSkinningMethod` | `()` | string | Requested method/policy |
@@ -779,85 +779,95 @@ silently switching to LBS.
 | `obj:getAutomaticSkeletalRootMotionBone` | `()` | table or nil | Return `{name, boneId, applyRotation}` for the currently enabled automatic root-motion bone, or `nil` when disabled |
 | `obj:setSkeletalAuthoringPalette` | `(method, palette, time, orderedBoneIds)` | bool, string or nil | Editor bridge: install an evaluated `"lbs"` or `"dqs"` palette as a paused in-memory pose after exact ordered-bone identity validation; failure returns a diagnostic reason |
 
-#### Facial targets and clips (`mesh`)
+#### Morph targets and clips (`mesh`)
 
-Facial controls are per mesh instance. Target arrays and authored clips remain immutable in the
+Morph controls are per mesh instance. Target arrays and authored clips remain immutable in the
 cached `.msh` asset; manual weights, the active clip, time, pause state, and playback speed belong
 to the individual `mesh` object. Target arguments accept either a 1-based target index or its
 unique name. Finite manual weights are clamped to `[0,1]`; a non-finite value returns `false`.
 Manual values override the sampled clip value for that target. Clearing one override or calling
-`resetFacialWeights` restores the clip/default contribution. Stopping a clip clears its sampled
+`resetMorphWeights` restores the clip/default contribution. Stopping a clip clears its sampled
 contribution while retaining manual overrides. Non-looping clips clamp at their duration and stop;
-looping clips wrap time. `seekFacialAnimation` clamps to the active clip interval and preserves its
+looping clips wrap time. `seekMorphAnimation` clamps to the active clip interval and preserves its
 playing/paused state.
 
-Facial morphing precedes skeletal deformation. Select `"dqs"` with
-`setSkeletalSkinningMethod` before loading to use rigid DQS with facial targets on the native
+Morph deformation precedes skeletal deformation. Select `"dqs"` with
+`setSkeletalSkinningMethod` before loading to use rigid DQS with morph targets on the native
 OpenGL ES, DirectX 9, DirectX 11, or Metal GPU skeletal path, or on the CPU reference. Indexed
-GPU facial morphing is capability-dependent; when unavailable, CPU morph output still feeds the
+GPU morph deformation is capability-dependent; when unavailable, CPU morph output still feeds the
 GPU DQS stage. Existing rigid-transform eligibility rules apply. Mesh Debug requests `"auto"` for
-facial previews, so its report resolves to DQS when the bind and all skeletal clips are rigid;
+morph previews, so its report resolves to DQS when the bind and all skeletal clips are rigid;
 otherwise it reports the LBS fallback and the compatibility reason.
 
 | Method | Signature | Returns | Description |
 |---|---|---|---|
-| `obj:getTotalFacialTargets` | `()` | int | Number of facial targets; available on runtime mesh and MeshDebug authoring objects |
-| `obj:getFacialTargetName` | `(index: int)` | string or nil | Name of the 1-based target |
-| `obj:getFacialTargetInfo` | `(index: int)` | table or nil | `{id, name, convention, defaultWeight}`; `id` is a hexadecimal string |
-| `meshD:addFacialTarget` | `(name, convention, defaultWeight, positionDeltas, normalDeltas?)` | int | MeshDebug only: append a validated dense target from frame-0 `{x,y,z}` delta arrays and return its 1-based index; normal deltas are optional and become zero deltas when the base mesh has normals; existing facial clip keys gain a zero weight for the new target |
-| `meshD:updateFacialTarget` | `(index, name, convention, defaultWeight, positionDeltas, normalDeltas?)` | bool | MeshDebug only: replace one target transactionally after frame-0 topology, finite-value, identity, and normal-delta validation |
-| `meshD:removeFacialTarget` | `(index)` | bool | MeshDebug only: remove a target transactionally and remove the corresponding target-order weight from every facial clip; removing the last target is allowed only when no clips remain |
-| `obj:setFacialWeight` | `(target: int\|string, weight)` | bool | Set a per-instance manual override, clamped to `[0,1]` |
-| `obj:getFacialWeight` | `(target: int\|string)` | number or nil | Current evaluated target weight |
-| `obj:clearFacialWeight` | `(target: int\|string)` | bool | Clear one manual override and restore clip/default contribution |
-| `obj:resetFacialWeights` | `()` | bool | Clear all manual overrides; returns `true` when no overrides are already active |
-| `obj:getTotalFacialClips` / `meshD:getTotalFacialClips` | `()` | int | Number of authored facial clips on a runtime mesh or MeshDebug candidate |
-| `obj:getFacialClipName` / `meshD:getFacialClipName` | `(index: int)` | string or nil | Name of the 1-based facial clip; `nil` for an invalid index |
-| `obj:getFacialClipDuration` | `(index: int)` | number or nil | Duration in seconds |
-| `meshD:addFacialClip` | `(name, duration, loop, interpolation, keys)` | int or Lua error | MeshDebug only: append a validated clip and return its 1-based index; each key is `{time, weights}` and `weights` follows the mesh target order |
-| `meshD:removeFacialClip` | `(index: int)` | bool or Lua error | MeshDebug only: remove a 1-based facial clip |
-| `obj:playFacialAnimation` | `(name)` | bool | Start or restart a facial clip at time zero |
-| `obj:pauseFacialAnimation` | `()` | bool | Pause the active facial clip |
-| `obj:resumeFacialAnimation` | `()` | bool | Resume the active facial clip |
-| `obj:stopFacialAnimation` | `()` | bool | Stop the active clip and restore default/manual weights |
-| `obj:seekFacialAnimation` | `(time)` | bool | Seek the active clip, clamped to its duration |
-| `obj:getFacialAnimationTime` | `()` | number or nil | Current active clip time |
-| `obj:setFacialAnimationPlaybackSpeed` | `(speed)` | bool | Set a finite non-negative per-instance playback multiplier |
-| `obj:getFacialAnimationPlaybackSpeed` | `()` | number | Current multiplier; defaults to `1` |
-| `obj:getFacialAnimationReport` | `()` | table | Target/clip counts, readiness, active clip state, evaluation/upload counters, skin execution path (`cpu` or `gpu-skeletal-composite`), morph execution path (`gpu-indexed-deltas` when the measured GLES2, DirectX 11, DirectX 9, or macOS Metal path is available, otherwise `cpu-reference`), morph capability status, and status. CPU morph with GPU skeletal DQS is a valid fallback combination. |
+| `obj:getTotalMorphTargets` | `()` | int | Number of morph targets; available on runtime mesh and MeshDebug authoring objects |
+| `obj:getMorphTargetName` | `(index: int)` | string or nil | Name of the 1-based target |
+| `obj:getMorphTargetInfo` | `(index: int)` | table or nil | `{id, name, convention, defaultWeight}`; `id` is a hexadecimal string |
+| `meshD:addMorphTarget` | `(name, convention, defaultWeight, positionDeltas, normalDeltas?)` | int | MeshDebug only: append a validated dense target from frame-0 `{x,y,z}` delta arrays and return its 1-based index; normal deltas are optional and become zero deltas when the base mesh has normals; existing morph clip keys gain a zero weight for the new target |
+| `meshD:updateMorphTarget` | `(index, name, convention, defaultWeight, positionDeltas, normalDeltas?)` | bool | MeshDebug only: replace one target transactionally after frame-0 topology, finite-value, identity, and normal-delta validation |
+| `meshD:removeMorphTarget` | `(index)` | bool | MeshDebug only: remove a target transactionally and remove the corresponding target-order weight from every morph clip; removing the last target is allowed only when no clips remain |
+| `obj:setMorphWeight` | `(target: int\|string, weight)` | bool | Set a per-instance manual override, clamped to `[0,1]` |
+| `obj:setMorphTextureBlend` | `(targetName: string, targetTexturePath: string)` | bool | Attach a transferred diffuse atlas to this runtime mesh instance and blend it from the current diffuse texture using the named target's evaluated weight |
+| `obj:clearMorphTextureBlend` | `()` | bool | Remove the per-instance target atlas; returns `false` if none was attached |
+| `obj:getMorphWeight` | `(target: int\|string)` | number or nil | Current evaluated target weight |
+| `obj:clearMorphWeight` | `(target: int\|string)` | bool | Clear one manual override and restore clip/default contribution |
+| `obj:resetMorphWeights` | `()` | bool | Clear all manual overrides; returns `true` when no overrides are already active |
+| `obj:getTotalMorphClips` / `meshD:getTotalMorphClips` | `()` | int | Number of authored morph clips on a runtime mesh or MeshDebug candidate |
+| `obj:getMorphClipName` / `meshD:getMorphClipName` | `(index: int)` | string or nil | Name of the 1-based morph clip; `nil` for an invalid index |
+| `obj:getMorphClipDuration` | `(index: int)` | number or nil | Duration in seconds |
+| `meshD:addMorphClip` | `(name, duration, loop, interpolation, keys)` | int or Lua error | MeshDebug only: append a validated clip and return its 1-based index; each key is `{time, weights}` and `weights` follows the mesh target order |
+| `meshD:removeMorphClip` | `(index: int)` | bool or Lua error | MeshDebug only: remove a 1-based morph clip |
+| `obj:playMorphAnimation` | `(name)` | bool | Start or restart a morph clip at time zero |
+| `obj:pauseMorphAnimation` | `()` | bool | Pause the active morph clip |
+| `obj:resumeMorphAnimation` | `()` | bool | Resume the active morph clip |
+| `obj:stopMorphAnimation` | `()` | bool | Stop the active clip and restore default/manual weights |
+| `obj:seekMorphAnimation` | `(time)` | bool | Seek the active clip, clamped to its duration |
+| `obj:getMorphAnimationTime` | `()` | number or nil | Current active clip time |
+| `obj:setMorphAnimationPlaybackSpeed` | `(speed)` | bool | Set a finite non-negative per-instance playback multiplier |
+| `obj:getMorphAnimationPlaybackSpeed` | `()` | number | Current multiplier; defaults to `1` |
+| `obj:getMorphAnimationReport` | `()` | table | Target/clip counts, readiness, active clip state, evaluation/upload counters, skin execution path (`cpu` or `gpu-skeletal-composite`), morph execution path (`gpu-indexed-deltas` when the measured GLES2, DirectX 11, DirectX 9, or macOS Metal path is available, otherwise `cpu-reference`), morph capability status, and status. CPU morph with GPU skeletal DQS is a valid fallback combination. |
+
+`setMorphTextureBlend` expects an atlas already transferred into this mesh's UV space; it does not
+project or remap UVs at runtime. The target texture is sampled with the mesh UVs across its subsets,
+and its blend amount follows that target's current evaluated morph weight. This transient path
+requires UVs and the engine's default morph shader. Keep any explicitly loaded `TEXTURE_INFO`
+handle alive while the atlas is attached, and call `clearMorphTextureBlend` before releasing that
+handle. Meshes without a target atlas retain their existing morph shader path without the extra
+diffuse sample. The association is per instance and is not stored in MSH yet.
 
 ```lua
 local face = mesh:new("3d")
 assert(face:load("character-face.msh"))
-for index = 1, face:getTotalFacialTargets() do
-    local target = face:getFacialTargetInfo(index)
+for index = 1, face:getTotalMorphTargets() do
+    local target = face:getMorphTargetInfo(index)
     print(target.name, target.id, target.defaultWeight)
 end
-assert(face:setFacialWeight("jawOpen", 0.35))
-assert(face:playFacialAnimation("speech"))
-face:setFacialAnimationPlaybackSpeed(0.75)
-local report = face:getFacialAnimationReport()
+assert(face:setMorphWeight("jawOpen", 0.35))
+assert(face:playMorphAnimation("speech"))
+face:setMorphAnimationPlaybackSpeed(0.75)
+local report = face:getMorphAnimationReport()
 print(report.clipName, report.clipTime, report.status)
-face:clearFacialWeight("jawOpen")
-face:stopFacialAnimation()
+face:clearMorphWeight("jawOpen")
+face:stopMorphAnimation()
 
 -- Authoring/export bridge (mesh-debug objects only):
 local meshD = meshDebug:new()
 assert(meshD:load("character-face.msh"))
-local clipIndex = meshD:addFacialClip("sorrir", 1.0, false, 1, {
+local clipIndex = meshD:addMorphClip("sorrir", 1.0, false, 1, {
     {time = 0.0, weights = {0, 0, 0, 0, 0, 0}},
     {time = 1.0, weights = {0, 0.8, 0, 0, 0, 0}},
 })
 assert(clipIndex)
-assert(meshD:getTotalFacialClips() >= 1)
-assert(meshD:getFacialClipName(clipIndex) == "sorrir")
-assert(meshD:removeFacialClip(clipIndex))
+assert(meshD:getTotalMorphClips() >= 1)
+assert(meshD:getMorphClipName(clipIndex) == "sorrir")
+assert(meshD:removeMorphClip(clipIndex))
 ```
 
-`addFacialClip` validates the complete candidate asset before committing it. It requires at
+`addMorphClip` validates the complete candidate asset before committing it. It requires at
 least two keys, a first key at time `0`, a final key at `duration`, and one finite weight per
-facial target. The call is intended for the facial editor's MSH export path; the editor maps its
-named project weights to this target order and replaces an embedded clip with the same name.
+morph target. An editor maps named project weights to this target order and replaces an embedded
+clip with the same name.
 
 ```lua
 local character = mesh:new("3d")
@@ -2421,7 +2431,7 @@ cache behavior and the usual skeletal initialization path.
 `meshDebug:loadMeshPreview(mesh, path, index_frame, index_subset)` is the static
 preview form. Both indices are required together and are one-based. The runtime
 loads only that frame/subset, compacting its vertices, indices, normals, UVs and
-material texture slots into one renderable subset. Skeletal, articulated, facial
+material texture slots into one renderable subset. Skeletal, articulated, morph
 and frame-animation payloads are intentionally omitted; the original MeshDebug
 asset remains authoritative for those data. The function returns `false` when the
 source or indices are invalid. Passing only one index is a Lua argument error.
@@ -2455,7 +2465,7 @@ operations below document their stronger validation contracts in detail.
 | Texture state | `getTexture(frame, subset)`, `setTexture(frame, subset, name)`, `getMaterialTexture(frame, subset, slot)`, `setMaterialTexture(frame, subset, slot, name)`, `getFxTexture(animation)`, `setFxTexture(animation, name)` |
 | Frame/subset editing | `addFrame()`, `removeFrame(frame)`, `addSubSet(frame)`, `removeSubset(frame, subset)`, `copyFrameFrom(target, source, frame)`, `copySubsetFrom(targetFrame, source, sourceFrame, sourceSubset)`, `copySubsetFromRigid(targetFrame, source, sourceFrame, sourceSubset, targetBone)`, `copySubsetFromUnskinned(targetFrame, source, sourceFrame, sourceSubset)`, `moveSubsetUp(frame, subset)`, `mergeSubsets(frame, subsets)` |
 | Legacy animation editing | `addAnim(...)`, `removeAnim(...)`, `copyAnimationsFromMesh(mesh)`, `updateAnim(...)`, `getAnim(...)` |
-| Facial export | `getFacialExportData()` |
+| Morph export | `getMorphExportData()` |
 | Geometry transforms | `centralize(frame, subset)`, `centralizeItself(frame, subset)`, `rotateFrame(frame, subset, ax, ay, az)`, `scaleFrame(frame, sx, sy, sz [, subset])`, `translateFrame(frame, subset, dx, dy, dz)`, `scaleSkeletalAsset(scale)` |
 | Skeletal sockets | `getSkeletalSocketReport()`, `addSkeletalSocket(...)`, `updateSkeletalSocket(...)`, `removeSkeletalSocket(index)` |
 | Vertex layout | `getStride()`, `setStride(stride)`, `enableNormal(bool)`, `removeNormals()`, `addNormals()`, `enableUv(bool)` |
@@ -2475,7 +2485,7 @@ string when none is present. `meshDebug:setDetail(fontInfo)` replaces font detai
 font asset; its table has `font_name`, `height`, `space_x`, `space_y`, and an optional `letters`
 array of `{char_id, index, width, height}` records. Other asset types raise an error.
 
-`meshDebug:getFacialExportData()` returns a read-only Lua snapshot with `meshId` and
+`meshDebug:getMorphExportData()` returns a read-only Lua snapshot with `meshId` and
 `geometrySignature` as 16-digit hexadecimal strings, `vertexCount`, `hasNormals`, and ordered
 `targets` and `clips` arrays. Target records contain `id`, `name`, `convention`, `defaultWeight`,
 `positionDeltas`, and `normalDeltas`; clip records contain `id`, `name`, `duration`, `loop`,
@@ -2495,16 +2505,17 @@ no canonical weights, use `copySubsetFromUnskinned` to import a subset without s
 explicit and discards any source skinning; it returns the new subset count or `nil, errorMessage`.
 It is rejected if the destination already contains canonical skin weights.
 
-Facial target authoring is transactional and currently operates on the in-memory MeshDebug
-candidate. `addFacialTarget`, `updateFacialTarget`, and `removeFacialTarget` preserve the previous
+Morph target authoring is transactional and currently operates on the in-memory MeshDebug
+candidate. `addMorphTarget`, `updateMorphTarget`, and `removeMorphTarget` preserve the previous
 valid candidate when validation fails. Position and normal delta arrays use the canonical frame-0
-vertex order and contain `{x,y,z}` tables. The first native Facial Rig Editor worktree uses these
-APIs for target identity and batch data operations. Its first sculpt-foundation controls apply
+vertex order and contain `{x,y,z}` tables. The native target-authoring worktree uses these APIs for
+target identity and batch data operations. Its sculpt controls apply
 translation, rotation around a target-specific 3D pivot, or reset to all vertices or to an
 existing project mask; the controls commit only on explicit Apply and have local undo/redo. The
-rotation gizmo provides X/Y/Z rings to set draft angles and axes to move the pivot. The pivot
-defaults to the placed face origin or mesh center and is stored as editor project metadata, keyed
-by target ID; only the resulting vertex deltas are written to the MSH. The displacement overlay
+rotation gizmo provides X/Y/Z rings to set draft angles and axes to move the pivot. The pivot is
+derived from the target selection's weighted center, falling back to the mesh bounds center when no
+selection point is available. An edited pivot is stored as editor project metadata with its target
+ID; only the resulting vertex deltas are written to the MSH. The displacement overlay
 updates its dynamic vertex buffers during a ring drag or angle input changes, before the candidate
 is committed. Entering Rotate enables this overlay; changing Preview weight hides it and shows the
 textured runtime mesh at the chosen weight. A new neutral target opens Edit with preview weight 1,
@@ -2512,11 +2523,11 @@ all vertices selected, and the textured mesh visible.
 In Edit, right click picks a neutral-surface vertex; in Paint, right drag applies a bounded
 move/smooth brush, optionally filtered through a project mask. The editor stages each stroke in Lua,
 calls
-`updateFacialTarget` once on release, and refreshes its runtime preview through a temporary MSH
+`updateMorphTarget` once on release, and refreshes its runtime preview through a temporary MSH
 when the candidate changes. The brush currently preserves existing normal deltas; deformed-surface
-picking and normal recomputation remain future work. The Facial Rig Editor now saves changed/new
-targets and deletions as sparse project edits relative to the source MSH; export a new MSH when the
-target payload is ready for runtime use.
+picking and normal recomputation remain future work. The authoring editor saves changed/new targets
+and deletions as sparse project edits relative to the source MSH; export a new MSH when the target
+payload is ready for runtime use.
 
 Mesh Debug can also mark one animation to start on each newly loaded instance of the saved V11
 asset:
@@ -2717,7 +2728,7 @@ scaling all frames and subsets through its shared Transform operation. This is e
 a side effect of `scaleFrame`; partial edits remain geometry-only. Uniform Keep Ratio resizing
 preserves articulated animation proportions without changing rotations, key scale factors or timing.
 
-For a coordinate-unit change of a complete skeletal or facial asset, use:
+For a coordinate-unit change of a complete skeletal or morph asset, use:
 
 ```lua
 meshD:scaleSkeletalAsset(scale)
@@ -2726,14 +2737,14 @@ meshD:scaleSkeletalAsset(scale)
 `scale` must be finite and greater than zero. For a skeletal asset, the call transactionally scales
 every geometry frame, canonical bind-local translations, bone radius/length metadata, translation
 values in every skeletal clip key, and physics bounds; it recompiles inverse bind and validates
-skeleton/clips before committing. For a facial asset, it also scales the base geometry and every
-facial position delta, preserves normals and normal deltas, recalculates the facial geometry
+skeleton/clips before committing. For a morph asset, it also scales the base geometry and every
+morph position delta, preserves normals and normal deltas, recalculates the morph geometry
 signature, and preserves target identities, weights, clips, indices, and vertex associations. A
-facial asset may contain skeletal data, in which case both payloads are scaled together. Weights,
+morph asset may contain skeletal data, in which case both payloads are scaled together. Weights,
 rotations, normals, and local scale channels are unchanged. Failure raises a Lua error without
 partially modifying the asset. Mesh Debug selects this operation automatically when its Transform
-node applies a positive uniform scale to all frames and subsets of a canonical skeletal or facial
-mesh. Partial transforms remain geometry-only; negative or non-uniform whole-asset skeletal/facial
+node applies a positive uniform scale to all frames and subsets of a canonical skeletal or morph
+mesh. Partial transforms remain geometry-only; negative or non-uniform whole-asset skeletal/morph
 scaling is rejected. The editor uses the same policy for preview clones and batch operations. It
 blocks whole-mesh rotation, translation, and centralization on canonical skeletal assets, including
 combined transforms containing those operations; the underlying geometry-only API methods do not

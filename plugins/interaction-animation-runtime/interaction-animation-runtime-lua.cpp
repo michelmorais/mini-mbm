@@ -486,7 +486,7 @@ void INTERACTION_INSTANCE::playClip(ACTOR_INSTANCE &actor, const std::string &ke
     const std::string kind = key.substr(0, separator);
     const char *name = key.c_str() + separator + 1;
     if (kind != "frame" && kind != "static" && kind != "skeletal" &&
-        kind != "facial" && kind != "articulated") return;
+        kind != "morph" && kind != "articulated") return;
     bool started = true;
     if (kind == "frame" || kind == "static")
     {
@@ -527,14 +527,14 @@ void INTERACTION_INSTANCE::playClip(ACTOR_INSTANCE &actor, const std::string &ke
                 }), actor.activeClips.end());
         }
     }
-    else if (kind == "facial")
+    else if (kind == "morph")
     {
-        started = actor.mesh->playFacialAnimation(name);
+        started = actor.mesh->playMorphAnimation(name);
         if (!started) return;
         actor.activeClips.erase(std::remove_if(actor.activeClips.begin(), actor.activeClips.end(),
             [](const ACTIVE_CLIP &active)
             {
-                return active.key.rfind("facial:", 0) == 0;
+                return active.key.rfind("morph:", 0) == 0;
             }), actor.activeClips.end());
     }
     else if (kind == "articulated")
@@ -575,7 +575,7 @@ void INTERACTION_INSTANCE::stopClip(ACTOR_INSTANCE &actor, const std::string &ke
         else
             actor.mesh->stopSkeletalAnimation();
     }
-    else if (kind == "facial") actor.mesh->stopFacialAnimation();
+    else if (kind == "morph") actor.mesh->stopMorphAnimation();
     else if (kind == "articulated") actor.mesh->disableArticulatedAnimation(name);
     actor.activeClips.erase(active);
     if (kind == "skeletal" && playAs == "base")
@@ -623,7 +623,7 @@ void INTERACTION_INSTANCE::pauseClip(ACTOR_INSTANCE &actor, const std::string &k
         else
             actor.mesh->pauseSkeletalAnimation();
     }
-    else if (kind == "facial") actor.mesh->pauseFacialAnimation();
+    else if (kind == "morph") actor.mesh->pauseMorphAnimation();
     else if (kind == "articulated") actor.mesh->pauseArticulatedAnimation(name);
 }
 

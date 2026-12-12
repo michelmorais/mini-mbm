@@ -19,76 +19,76 @@
 
 namespace mbm::skeletal
 {
-    inline void appendDirectX11FacialMorphFunctions(std::string &source, const uint32_t targetCount,
+    inline void appendDirectX11MorphFunctions(std::string &source, const uint32_t targetCount,
                                                     const uint32_t textureWidth, const uint32_t textureHeight,
                                                     const uint32_t rowsPerTarget, const bool includeNormals)
     {
         if (!targetCount || !textureWidth || !textureHeight || !rowsPerTarget)
             return;
-        source += "Texture2D facialMorphTexture:register(t6); cbuffer FacialMorph:register(b3){float4 facialMorphWeights[";
+        source += "Texture2D morphTexture:register(t6); cbuffer Morph:register(b3){float4 morphWeights[";
         source += std::to_string((targetCount + 3u) / 4u);
-        source += "];}; float4 sampleFacialDelta(float vertexId,float target,float normalOffset){uint vertex=(uint)(vertexId+0.5);"
+        source += "];}; float4 sampleMorphDelta(float vertexId,float target,float normalOffset){uint vertex=(uint)(vertexId+0.5);"
             "uint block=vertex/";
         source += std::to_string(textureWidth);
         source += ";uint column=vertex%";
         source += std::to_string(textureWidth);
         source += ";uint row=(uint)target*";
         source += std::to_string(rowsPerTarget);
-        source += "+block+(uint)normalOffset;return facialMorphTexture.Load(int3(column,row,0));}"
-            "void applyFacialMorph(inout float4 facialPosition";
+        source += "+block+(uint)normalOffset;return morphTexture.Load(int3(column,row,0));}"
+            "void applyMorph(inout float4 morphPosition";
         if (includeNormals)
-            source += ",inout float3 facialNormal";
-        source += ",float facialVertexId){[unroll]for(int facialTarget=0;facialTarget<";
+            source += ",inout float3 morphNormal";
+        source += ",float morphVertexId){[unroll]for(int morphTarget=0;morphTarget<";
         source += std::to_string(targetCount);
-        source += ";++facialTarget){float facialWeight=facialMorphWeights[facialTarget/4][facialTarget%4];if(abs(facialWeight)>0.000001){"
-            "facialPosition+=sampleFacialDelta(facialVertexId,(float)facialTarget,0.0)*facialWeight;";
+        source += ";++morphTarget){float morphWeight=morphWeights[morphTarget/4][morphTarget%4];if(abs(morphWeight)>0.000001){"
+            "morphPosition+=sampleMorphDelta(morphVertexId,(float)morphTarget,0.0)*morphWeight;";
         if (includeNormals)
         {
-            source += "facialNormal+=sampleFacialDelta(facialVertexId,(float)facialTarget,";
+            source += "morphNormal+=sampleMorphDelta(morphVertexId,(float)morphTarget,";
             source += std::to_string(rowsPerTarget / 2u);
-            source += ".0).xyz*facialWeight;";
+            source += ".0).xyz*morphWeight;";
         }
         source += "}}";
         if (includeNormals)
-            source += "facialNormal=normalize(facialNormal);";
+            source += "morphNormal=normalize(morphNormal);";
         source += "}";
     }
 
-    inline void appendDirectXFacialMorphFunctions(std::string &source, const uint32_t targetCount,
+    inline void appendDirectXMorphFunctions(std::string &source, const uint32_t targetCount,
                                                    const uint32_t textureWidth, const uint32_t textureHeight,
                                                    const uint32_t rowsPerTarget, const bool includeNormals)
     {
         if (!targetCount || !textureWidth || !textureHeight || !rowsPerTarget)
             return;
-        source += "sampler2D facialMorphTexture : register(s6); float facialMorphWeights[";
+        source += "sampler2D morphTexture : register(s6); float morphWeights[";
         source += std::to_string(targetCount);
-        source += "]; float4 sampleFacialDelta(float vertexId,float target,float normalOffset) {"
+        source += "]; float4 sampleMorphDelta(float vertexId,float target,float normalOffset) {"
             "float vertex=floor(vertexId+0.5); float block=floor(vertex/";
         source += std::to_string(textureWidth);
         source += ".0); float column=vertex-block*";
         source += std::to_string(textureWidth);
         source += ".0; float row=target*";
         source += std::to_string(rowsPerTarget);
-        source += ".0+block+normalOffset; return tex2Dlod(facialMorphTexture,float4((column+0.5)/";
+        source += ".0+block+normalOffset; return tex2Dlod(morphTexture,float4((column+0.5)/";
         source += std::to_string(textureWidth);
         source += ".0,(row+0.5)/";
         source += std::to_string(textureHeight);
-        source += ".0,0,0)); } void applyFacialMorph(inout float4 facialPosition";
+        source += ".0,0,0)); } void applyMorph(inout float4 morphPosition";
         if (includeNormals)
-            source += ",inout float3 facialNormal";
-        source += ",float facialVertexId) { for (int facialTarget=0; facialTarget<";
+            source += ",inout float3 morphNormal";
+        source += ",float morphVertexId) { for (int morphTarget=0; morphTarget<";
         source += std::to_string(targetCount);
-        source += "; ++facialTarget) { float facialWeight=facialMorphWeights[facialTarget];"
-            "if (abs(facialWeight)>0.000001) { facialPosition += sampleFacialDelta(facialVertexId,float(facialTarget),0.0)*facialWeight;";
+        source += "; ++morphTarget) { float morphWeight=morphWeights[morphTarget];"
+            "if (abs(morphWeight)>0.000001) { morphPosition += sampleMorphDelta(morphVertexId,float(morphTarget),0.0)*morphWeight;";
         if (includeNormals)
         {
-            source += " facialNormal += sampleFacialDelta(facialVertexId,float(facialTarget),";
+            source += " morphNormal += sampleMorphDelta(morphVertexId,float(morphTarget),";
             source += std::to_string(rowsPerTarget / 2u);
-            source += ".0).xyz*facialWeight;";
+            source += ".0).xyz*morphWeight;";
         }
         source += " } }";
         if (includeNormals)
-            source += " facialNormal=normalize(facialNormal);";
+            source += " morphNormal=normalize(morphNormal);";
         source += " }";
     }
 

@@ -17,12 +17,12 @@
 |                                                                                                                        |
 |-----------------------------------------------------------------------------------------------------------------------*/
 
-#ifndef FACIAL_ANIMATION_TESTS_H
-#define FACIAL_ANIMATION_TESTS_H
+#ifndef MORPH_ANIMATION_TESTS_H
+#define MORPH_ANIMATION_TESTS_H
 namespace mbm { class SCENE; }
-int runFacialFoundationTests();
-int runFacialPerformanceBenchmark();
-bool beginFacialRuntimeTests(const mbm::SCENE *scene, bool dqs = false);
-int stepFacialRuntimeTests(); // 0 running, 1 passed, -1 failed
-void endFacialRuntimeTests();
+int runMorphFoundationTests();
+int runMorphPerformanceBenchmark();
+bool beginMorphRuntimeTests(const mbm::SCENE *scene, bool dqs = false);
+int stepMorphRuntimeTests(); // 0 running, 1 passed, -1 failed
+void endMorphRuntimeTests();
 #endif

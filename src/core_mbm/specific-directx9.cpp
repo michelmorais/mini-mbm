@@ -37,8 +37,8 @@ namespace mbm
         vertex_declaration_pos_uv(nullptr),
         vertex_declaration_pos_norm_uv(nullptr),
         vertex_declaration_skeletal{nullptr, nullptr, nullptr, nullptr},
-        vertex_declaration_facial{nullptr, nullptr, nullptr, nullptr},
-        vertex_declaration_skeletal_facial{nullptr, nullptr, nullptr, nullptr}
+        vertex_declaration_morph{nullptr, nullptr, nullptr, nullptr},
+        vertex_declaration_skeletal_morph{nullptr, nullptr, nullptr, nullptr}
     {
     };
 
@@ -69,9 +69,9 @@ namespace mbm
             vertex_declaration_pos_norm_uv->Release();
         for (IDirect3DVertexDeclaration9 *declaration : vertex_declaration_skeletal)
             if (declaration) declaration->Release();
-        for (IDirect3DVertexDeclaration9 *declaration : vertex_declaration_facial)
+        for (IDirect3DVertexDeclaration9 *declaration : vertex_declaration_morph)
             if (declaration) declaration->Release();
-        for (IDirect3DVertexDeclaration9 *declaration : vertex_declaration_skeletal_facial)
+        for (IDirect3DVertexDeclaration9 *declaration : vertex_declaration_skeletal_morph)
             if (declaration) declaration->Release();
 
         vertex_declaration_pos = nullptr;
@@ -80,9 +80,9 @@ namespace mbm
         vertex_declaration_pos_norm_uv = nullptr;
         for (IDirect3DVertexDeclaration9 *&declaration : vertex_declaration_skeletal)
             declaration = nullptr;
-        for (IDirect3DVertexDeclaration9 *&declaration : vertex_declaration_facial)
+        for (IDirect3DVertexDeclaration9 *&declaration : vertex_declaration_morph)
             declaration = nullptr;
-        for (IDirect3DVertexDeclaration9 *&declaration : vertex_declaration_skeletal_facial)
+        for (IDirect3DVertexDeclaration9 *&declaration : vertex_declaration_skeletal_morph)
             declaration = nullptr;
 
         if (pd3dDevice)
@@ -110,15 +110,15 @@ namespace mbm
     }
 
     IDirect3DVertexDeclaration9* SPECIFIC_AUX_CONTEXT_DEVICE::getFVF(const FVF_PROVIDE_BY_ENGINE FVF,
-                                                                     const bool skeletal, const bool facialMorph)
+                                                                     const bool skeletal, const bool morph)
     {
         const uint32_t index = static_cast<uint32_t>(FVF) - static_cast<uint32_t>(FVF_PROVIDE_BY_ENGINE::FVF_POS);
         if (index >= 4u)
             return nullptr;
         if (skeletal)
         {
-            IDirect3DVertexDeclaration9 *&cached = facialMorph ?
-                vertex_declaration_skeletal_facial[index] : vertex_declaration_skeletal[index];
+            IDirect3DVertexDeclaration9 *&cached = morph ?
+                vertex_declaration_skeletal_morph[index] : vertex_declaration_skeletal[index];
             if (cached == nullptr)
             {
                 D3DVERTEXELEMENT9 elements[7] = {};
@@ -134,7 +134,7 @@ namespace mbm
                     elements[count++] = {0, offset, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0};
                 elements[count++] = {1, 0,  D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_BLENDINDICES, 0};
                 elements[count++] = {1, 16, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_BLENDWEIGHT, 0};
-                if (facialMorph)
+                if (morph)
                     elements[count++] = {2, 0, D3DDECLTYPE_FLOAT1, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1};
                 elements[count] = D3DDECL_END();
                 if (FAILED(pd3dDevice->CreateVertexDeclaration(elements, &cached)))
@@ -142,9 +142,9 @@ namespace mbm
             }
             return cached;
         }
-        if (facialMorph)
+        if (morph)
         {
-            IDirect3DVertexDeclaration9 *&cached = vertex_declaration_facial[index];
+            IDirect3DVertexDeclaration9 *&cached = vertex_declaration_morph[index];
             if (cached == nullptr)
             {
                 D3DVERTEXELEMENT9 elements[5] = {};
@@ -161,7 +161,7 @@ namespace mbm
                 elements[count++] = {1, 0, D3DDECLTYPE_FLOAT1, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1};
                 elements[count] = D3DDECL_END();
                 if (FAILED(pd3dDevice->CreateVertexDeclaration(elements, &cached)))
-                    ERROR_AT(__LINE__, __FILE__, "failed to create facial vertex declaration");
+                    ERROR_AT(__LINE__, __FILE__, "failed to create morph vertex declaration");
             }
             return cached;
         }
