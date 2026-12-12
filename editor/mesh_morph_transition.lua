@@ -228,8 +228,10 @@ setView = function(index)
     local progress=E.transitionProgress
     local transitionSource=index==7 and progress<=0
     local transitionDestination=index==7 and progress>=1
-    local transitionForward=index==7 and progress>0 and progress<=0.5
-    local transitionReverse=index==7 and progress>0.5 and progress<1
+    local transitionForward=index==7 and progress>0 and
+        (progress<0.5 or progress==0.5 and E.workspace~=2)
+    local transitionReverse=index==7 and
+        (progress>0.5 or progress==0.5 and E.workspace==2) and progress<1
     if E.source and E.source.mesh then E.source.mesh.visible = index == 1 or transitionSource end
     if E.destination and E.destination.mesh then
         E.destination.mesh.visible = index == 2 or transitionDestination
@@ -2083,7 +2085,11 @@ local function drawPairedAnimationControls(side)
         local sourceIndex=E.pairedSourceAnimationIndices[clipIndex]
         setPairedAnimationFromSource(sourceIndex,true)
         E.animationSampleStates={}
-        applyWorkspaceAnimationSamples()
+        if E.timelineAnimateClips then
+            syncTimelineSkeletalAnimation(E.transitionProgress,false)
+        else
+            applyWorkspaceAnimationSamples()
+        end
     end
     local isSource=side=='source'
     local sideData=isSource and E.source or E.destination
@@ -2096,7 +2102,11 @@ local function drawPairedAnimationControls(side)
         E[timeField],0,math.max(duration,0.001),'%.3f sec')
     if timeChanged then
         E[timeField]=time
-        applyWorkspaceAnimationSamples(side)
+        if E.timelineAnimateClips then
+            syncTimelineSkeletalAnimation(E.transitionProgress,false)
+        else
+            applyWorkspaceAnimationSamples(side)
+        end
     end
     tImGui.TextWrapped(L('paired_animation_time_note'))
 end
