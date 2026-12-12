@@ -31,6 +31,7 @@ local tRegionEditor = require 'mesh_morph_transition_regions'
 local tWeightTransfer = require 'mesh_morph_weight_transfer'
 local tTextureTransfer = require 'mesh_morph_texture_transfer'
 local tVolumes = require 'mesh_morph_transition_volumes'
+local tVolumeGizmo = require 'mesh_morph_transition_box_gizmo'
 local tAssetPaths = require 'editor_asset_paths'
 local tProject = require 'mesh_morph_transition_project'
 
@@ -139,6 +140,7 @@ local E = {
     activeVolumePair = 1,
     volumeOverlayLines = {source = nil, destination = nil},
     volumeOverlayDirty = true,
+    volumeGizmo = tVolumeGizmo.new(),
     sourceRegionWeights = nil,
     destinationRegionWeights = nil,
     limitDistance = false,
@@ -286,6 +288,23 @@ local function morphMappingsReady()
         E.reverseMappingStats~=nil and (E.reverseMappingStats.matched or 0)>0
 end
 
+local function activeVolumeGizmoBox()
+    local side
+    if E.workspace==E.workspaces.source and E.view==1 then
+        side='source'
+    elseif E.workspace==E.workspaces.destination and E.view==2 then
+        side='destination'
+    end
+    local pair=side and E.volumePairs[E.activeVolumePair] or nil
+    return side,pair and pair[side] or nil
+end
+
+local function updateVolumeGizmo()
+    local _,box=activeVolumeGizmoBox()
+    local visible=box~=nil and not E.regionEditing and E.projectRestorePending==nil
+    tVolumeGizmo.update(E.volumeGizmo,box,visible)
+end
+
 refreshVolumeOverlay=function()
     if E.volumeOverlayDirty then
         local pair=E.volumePairs[E.activeVolumePair]
@@ -312,9 +331,11 @@ refreshVolumeOverlay=function()
         end
         E.volumeOverlayDirty=false
     end
-    if E.volumeOverlayLines.source then E.volumeOverlayLines.source.visible=E.view==1 end
+    if E.volumeOverlayLines.source then
+        E.volumeOverlayLines.source.visible=E.workspace==E.workspaces.source and E.view==1
+    end
     if E.volumeOverlayLines.destination then
-        E.volumeOverlayLines.destination.visible=E.view==2
+        E.volumeOverlayLines.destination.visible=E.workspace==E.workspaces.destination and E.view==2
     end
 end
 
@@ -642,6 +663,7 @@ local function loadSide(side, selectedPath)
     }
     if selectedPath==nil then
         E.projectPath=nil
+        tVolumeGizmo.endDrag(E.volumeGizmo)
         E.volumePairs={}
         E.volumePairLabels={}
         E.activeVolumePair=1
@@ -2490,6 +2512,7 @@ local function drawVolumeControls(side)
         E.volumePairs[#E.volumePairs+1]=pair
         E.volumePairLabels[#E.volumePairLabels+1]=pair.name
         E.activeVolumePair=#E.volumePairs
+        tVolumeGizmo.endDrag(E.volumeGizmo)
         E.volumeOverlayDirty=true
         clearCorrespondence()
         setView(sourceName=='destination' and 2 or 1)
@@ -2500,12 +2523,14 @@ local function drawVolumeControls(side)
         local changed,index=tImGui.Combo(L('volume_pair_select')..'##mmtpVolumePair'..side,
             E.activeVolumePair,E.volumePairLabels)
         if changed then
+            tVolumeGizmo.endDrag(E.volumeGizmo)
             E.activeVolumePair=math.max(1,math.min(#E.volumePairs,index))
             E.volumeOverlayDirty=true
             refreshVolumeOverlay()
         end
         tImGui.SameLine()
         if tImGui.Button(L('volume_pair_remove')..'##mmtpVolumeRemove'..side) then
+            tVolumeGizmo.endDrag(E.volumeGizmo)
             table.remove(E.volumePairs,E.activeVolumePair)
             table.remove(E.volumePairLabels,E.activeVolumePair)
             E.activeVolumePair=math.max(1,math.min(#E.volumePairs,E.activeVolumePair))
@@ -2516,6 +2541,19 @@ local function drawVolumeControls(side)
         local pair=E.volumePairs[E.activeVolumePair]
         local box=pair and pair[sourceName]
         if box then
+            local modeIndex=E.volumeGizmo.mode=='move' and 1 or 2
+            modeIndex=tImGui.RadioButton(L('volume_gizmo_move')..'##mmtpVolumeGizmoMove'..side,
+                modeIndex,1)
+            tImGui.SameLine()
+            modeIndex=tImGui.RadioButton(L('volume_gizmo_rotate')..'##mmtpVolumeGizmoRotate'..side,
+                modeIndex,2)
+            local newMode=modeIndex==2 and 'rotate' or 'move'
+            if newMode~=E.volumeGizmo.mode then
+                E.volumeGizmo.mode=newMode
+                tVolumeGizmo.endDrag(E.volumeGizmo)
+            end
+            tImGui.TextWrapped(L(newMode=='move' and 'volume_gizmo_move_help' or
+                'volume_gizmo_rotate_help'))
             tImGui.Text(L(sourceName..'_volume_box'))
             tImGui.SetNextItemWidth(280)
             local changedCenter,center=tImGui.DragFloat3(
@@ -3403,6 +3441,7 @@ do
         E.bakeAtlasesOnSave=data.bakeAtlasesOnSave
         E.camera={fx=data.camera.fx,fy=data.camera.fy,fz=data.camera.fz,
             distance=data.camera.distance,azimuth=data.camera.azimuth,elevation=data.camera.elevation}
+        tVolumeGizmo.endDrag(E.volumeGizmo)
         E.volumePairs=tVolumes.copyPairs(data.volumePairs)
         E.volumePairLabels={}
         for index,pair in ipairs(E.volumePairs) do
@@ -3679,12 +3718,26 @@ function onLoop(delta)
     end
     drawMenuBar()
     drawPanel()
+    updateVolumeGizmo()
     drawTimelineWindow()
     updateStatusOverlay()
     tUtil.showOverlayMessage()
 end
 
 function onKeyDown(key)
+    if key==mbm.getKeyCode('ESC') and E.volumeGizmo.drag then
+        local drag=E.volumeGizmo.drag
+        local pair=E.volumePairs[drag.pairIndex]
+        local box=pair and pair[drag.side]
+        local changed=tVolumeGizmo.cancelDrag(E.volumeGizmo,box)
+        if changed then
+            E.volumeOverlayDirty=true
+            if not drag.mappingInvalidated then clearCorrespondence() end
+            refreshVolumeOverlay()
+            updateVolumeGizmo()
+        end
+        return
+    end
     if key==mbm.getKeyCode('control') then
         E.controlDown=true
         return
@@ -3727,11 +3780,35 @@ function onTouchDown(key, x, y)
         if key==2 then E.cameraPan={x=x,y=y} end
         return
     end
+    if key==0 then
+        local side,box=activeVolumeGizmoBox()
+        if box and tVolumeGizmo.beginDrag(E.volumeGizmo,box,x,y) then
+            E.volumeGizmo.drag.side=side
+            E.volumeGizmo.drag.pairIndex=E.activeVolumePair
+            return
+        end
+    end
     if key == 0 or key == 1 then E.cameraDrag = {x = x, y = y} end
     if key == 2 then E.cameraPan = {x = x, y = y} end
 end
 
 function onTouchMove(key, x, y)
+    local drag=E.volumeGizmo.drag
+    if drag then
+        local pair=E.volumePairs[drag.pairIndex]
+        local box=pair and pair[drag.side]
+        local changed=tVolumeGizmo.moveDrag(E.volumeGizmo,box,x,y)
+        if changed then
+            E.volumeOverlayDirty=true
+            if not drag.mappingInvalidated then
+                drag.mappingInvalidated=true
+                clearCorrespondence()
+            end
+            refreshVolumeOverlay()
+            updateVolumeGizmo()
+        end
+        return
+    end
     if E.cameraDrag then
         local dx, dy = x - E.cameraDrag.x, y - E.cameraDrag.y
         E.cameraDrag.x, E.cameraDrag.y = x, y
@@ -3749,6 +3826,7 @@ function onTouchMove(key, x, y)
 end
 
 function onTouchUp(key)
+    if key == 0 then tVolumeGizmo.endDrag(E.volumeGizmo) end
     if key == 0 or key == 1 then E.cameraDrag = nil end
     if key == 2 then E.cameraPan = nil end
 end
@@ -3762,6 +3840,7 @@ end
 function onEndScene()
     clearCorrespondence()
     tRegionEditor.destroy(E.regions)
+    tVolumeGizmo.destroy(E.volumeGizmo)
     for _,side in ipairs({'source','destination'}) do
         local object=E.volumeOverlayLines[side]
         if object then object:destroy(); E.volumeOverlayLines[side]=nil end
