@@ -139,6 +139,7 @@ local E = {
     volumePairLabels = {},
     activeVolumePair = 1,
     volumeOverlayLines = {source = nil, destination = nil},
+    volumeOverlayFaces = {source = nil, destination = nil},
     volumeOverlayDirty = true,
     volumeGizmo = tVolumeGizmo.new(),
     sourceRegionWeights = nil,
@@ -289,6 +290,7 @@ local function morphMappingsReady()
 end
 
 local function activeVolumeGizmoBox()
+    if E.useAnimationPose then return nil,nil end
     local side
     if E.workspace==E.workspaces.source and E.view==1 then
         side='source'
@@ -323,19 +325,51 @@ refreshVolumeOverlay=function()
             end
             object=E.volumeOverlayLines[side]
             if object then
-                object.alwaysOnTop=true
+                object.alwaysOnTop=false
+                object.alwaysOnTopPriority=0
                 object.alwaysRender=true
                 object:setColor(side=='source' and 0.1 or 1,
                     side=='source' and 0.85 or 0.62,side=='source' and 1 or 0.15,1)
+            end
+
+            local vertices=box and tVolumes.faceVertices(box) or {}
+            object=E.volumeOverlayFaces[side]
+            if #vertices==0 then
+                if object then object:destroy();E.volumeOverlayFaces[side]=nil end
+            else
+                if not object then
+                    object=shape:new('3d',0,0,0)
+                    E.volumeOverlayFaces[side]=object
+                end
+                if not object:create(vertices) then
+                    object:destroy()
+                    E.volumeOverlayFaces[side]=nil
+                else
+                    object:setColor(side=='source' and 0.1 or 1,
+                        side=='source' and 0.85 or 0.62,side=='source' and 1 or 0.15,0.12)
+                    object.alwaysOnTop=false
+                    object.alwaysOnTopPriority=0
+                    object.alwaysRender=true
+                end
             end
         end
         E.volumeOverlayDirty=false
     end
     if E.volumeOverlayLines.source then
-        E.volumeOverlayLines.source.visible=E.workspace==E.workspaces.source and E.view==1
+        E.volumeOverlayLines.source.visible=not E.useAnimationPose and
+            E.workspace==E.workspaces.source and E.view==1
     end
     if E.volumeOverlayLines.destination then
-        E.volumeOverlayLines.destination.visible=E.workspace==E.workspaces.destination and E.view==2
+        E.volumeOverlayLines.destination.visible=not E.useAnimationPose and
+            E.workspace==E.workspaces.destination and E.view==2
+    end
+    if E.volumeOverlayFaces.source then
+        E.volumeOverlayFaces.source.visible=not E.useAnimationPose and
+            E.workspace==E.workspaces.source and E.view==1
+    end
+    if E.volumeOverlayFaces.destination then
+        E.volumeOverlayFaces.destination.visible=not E.useAnimationPose and
+            E.workspace==E.workspaces.destination and E.view==2
     end
 end
 
@@ -2325,6 +2359,7 @@ local function setPreviewPoseMode(useAnimationPose)
     if not useAnimationPose then
         E.timelineAnimateClips=false
         applyWorkspaceAnimationSamples()
+        refreshVolumeOverlay()
         return
     end
     if E.timelineAnimateClips then
@@ -2332,9 +2367,11 @@ local function setPreviewPoseMode(useAnimationPose)
             E.timelinePlaying=false
             E.status=L('timeline_animation_failed')
         end
+        refreshVolumeOverlay()
         return
     end
     applyWorkspaceAnimationSamples()
+    refreshVolumeOverlay()
 end
 
 setWorkspace=function(index)
@@ -2397,6 +2434,8 @@ end
 local function drawRegionControls(side)
     local previousUseRegions=E.useRegions
     local useRegions=tImGui.Checkbox(L('use_regions')..'##mmtpUseRegions',previousUseRegions)
+    tImGui.SameLine()
+    tImGui.HelpMarker(L('use_regions_help'))
     if useRegions~=previousUseRegions then
         E.useRegions=useRegions
         E.regionEditing=false
@@ -2528,7 +2567,6 @@ local function drawVolumeControls(side)
             E.volumeOverlayDirty=true
             refreshVolumeOverlay()
         end
-        tImGui.SameLine()
         if tImGui.Button(L('volume_pair_remove')..'##mmtpVolumeRemove'..side) then
             tVolumeGizmo.endDrag(E.volumeGizmo)
             table.remove(E.volumePairs,E.activeVolumePair)
@@ -2703,6 +2741,8 @@ local function drawMappingOptions(side)
     drawVolumeControls(side)
     local oldLimit=E.limitDistance
     local limited=tImGui.Checkbox(L('limit_distance')..'##mmtpStageLimitDistance',oldLimit)
+    tImGui.SameLine()
+    tImGui.HelpMarker(L('limit_distance_help'))
     if limited~=oldLimit then
         E.limitDistance=limited
         clearCorrespondence()
@@ -3686,6 +3726,28 @@ local function drawPanel()
     tImGui.End()
 end
 
+local function drawCameraPanel()
+    local _,screenHeight=mbm.getRealSizeScreen()
+    local availableHeight=math.max(180,screenHeight-tImGui.GetMainMenuBarHeight()-
+        E.timelineHeight-20)
+    local windowHeight=math.min(220,availableHeight)
+    tUtil.setInitialWindowPositionRight('mmtp_camera',0,0,230,280,windowHeight)
+    local opened=tImGui.Begin(L('camera')..'##mmtpCamera',false,
+        tImGui.Flags('ImGuiWindowFlags_NoCollapse'))
+    if opened then
+        if tUtil.drawOrbitGizmo(E.camera,{size=120}) then applyCamera() end
+        tImGui.Separator()
+        tImGui.SetNextItemWidth(190)
+        local changed,distance=tImGui.DragFloat(L('camera_distance')..'##mmtpCameraDistance',
+            E.camera.distance,0.05,0,0,'%.2f',0)
+        if changed then
+            E.camera.distance=math.max(0.05,distance)
+            applyCamera()
+        end
+    end
+    tImGui.End()
+end
+
 function onInitScene()
     E.uiFlags.once=tImGui.Flags('ImGuiCond_Once')
     E.uiFlags.always=tImGui.Flags('ImGuiCond_Always')
@@ -3727,6 +3789,7 @@ function onLoop(delta)
     end
     drawMenuBar()
     drawPanel()
+    drawCameraPanel()
     updateVolumeGizmo()
     drawTimelineWindow()
     updateStatusOverlay()
@@ -3853,6 +3916,8 @@ function onEndScene()
     for _,side in ipairs({'source','destination'}) do
         local object=E.volumeOverlayLines[side]
         if object then object:destroy(); E.volumeOverlayLines[side]=nil end
+        object=E.volumeOverlayFaces[side]
+        if object then object:destroy(); E.volumeOverlayFaces[side]=nil end
     end
     if E.source then releaseRuntimeMesh(E.source.mesh); E.source = nil end
     if E.destination then releaseRuntimeMesh(E.destination.mesh); E.destination = nil end

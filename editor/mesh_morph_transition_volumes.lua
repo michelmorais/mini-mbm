@@ -161,6 +161,31 @@ function M.worldCorners(box)
     return corners
 end
 
+function M.faceVertices(box)
+    local corners = M.worldCorners(box)
+    if not corners then return {} end
+    -- worldCorners orders the corners as (-x,-y,-z), (-x,-y,+z), and so on.
+    -- Keep each triangle wound outward so the shape renders with normal face culling.
+    local faces = {
+        {2, 6, 8}, {2, 8, 4}, -- +Z
+        {1, 3, 7}, {1, 7, 5}, -- -Z
+        {1, 2, 4}, {1, 4, 3}, -- -X
+        {5, 7, 8}, {5, 8, 6}, -- +X
+        {1, 5, 6}, {1, 6, 2}, -- -Y
+        {3, 4, 8}, {3, 8, 7}  -- +Y
+    }
+    local vertices = {}
+    for _, face in ipairs(faces) do
+        for _, index in ipairs(face) do
+            local corner = corners[index]
+            vertices[#vertices + 1] = corner.x
+            vertices[#vertices + 1] = corner.y
+            vertices[#vertices + 1] = corner.z
+        end
+    end
+    return vertices
+end
+
 function M.worldBounds(box)
     local corners = M.worldCorners(box)
     return corners and boundsFromPoints(corners) or nil
