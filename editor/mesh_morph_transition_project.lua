@@ -107,7 +107,7 @@ end
 
 function M.defaults()
     return {
-        version = 4,
+        version = 5,
         language = 'en', workspace = 'source',
         sourcePath = '', destinationPath = '',
         sourceSubset = 1, destinationSubset = 1,
@@ -124,7 +124,13 @@ function M.defaults()
         volumePairs = {}, activeVolumePair = 1,
         transitionProgress = 0.5, sourceMorphPreviewProgress = 0,
         destinationMorphPreviewProgress = 1,
-        camera = {fx = 0, fy = 0, fz = 0, distance = 10, azimuth = 0.45, elevation = 0.22}
+        camera = {fx = 0, fy = 0, fz = 0, distance = 10, azimuth = 0.45, elevation = 0.22},
+        light = {
+            enabled = true,
+            ambientColor = {r = 0.2, g = 0.2, b = 0.2, a = 1},
+            directionalColor = {r = 1, g = 1, b = 1, a = 1},
+            directionalDirection = {x = -0.373, y = -0.635, z = -0.677}
+        }
     }
 end
 
@@ -148,7 +154,7 @@ end
 
 function M.validate(project)
     checkShape(project, M.defaults(), 'project')
-    assert(project.version == 4, 'Unsupported mesh morph project version')
+    assert(project.version == 5, 'Unsupported mesh morph project version')
     assert(project.language == 'en' or project.language == 'pt_br', 'Invalid project language')
     assert(project.workspace == 'source' or project.workspace == 'destination' or
         project.workspace == 'atlas' or project.workspace == 'morph' or
@@ -178,6 +184,11 @@ function M.validate(project)
         'Transition preview progress must be between 0 and 1')
     assert(project.camera.distance > 0 and math.abs(project.camera.elevation) < math.pi / 2,
         'Invalid camera')
+    local light=project.light
+    assert(type(light.enabled)=='boolean','Invalid light enabled state')
+    local direction=light.directionalDirection
+    assert(direction.x*direction.x+direction.y*direction.y+direction.z*direction.z>0.000001,
+        'Directional light direction cannot be zero')
     checkRegion(project.sourceRegion, 'sourceRegion')
     checkRegion(project.destinationRegion, 'destinationRegion')
     checkVolumePairs(project.volumePairs)
@@ -307,6 +318,8 @@ function M.load(path, fallbackLanguage)
     elseif project.version == 3 then
         project.version = 4
     end
+    if project.version == 4 then project.version = 5 end
+    project.light = project.light or M.defaults().light
     M.validate(project)
     local base = directory(path)
     project.sourcePath = absolute(project.sourcePath, base)

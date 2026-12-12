@@ -154,6 +154,13 @@ local E = {
     transitionProgress = 0.5,
     view = 1,
     camera = {fx = 0, fy = 0, fz = 0, distance = 10, azimuth = 0.45, elevation = 0.22},
+    light = {
+        enabled = true,
+        ambientColor = {r = 0.2, g = 0.2, b = 0.2, a = 1},
+        directionalColor = {r = 1, g = 1, b = 1, a = 1},
+        directionalDirection = {x = -0.373, y = -0.635, z = -0.677},
+        orbit = {azimuth = 0.504, elevation = 0.690}
+    },
     cameraDrag = nil,
     cameraPan = nil,
     sourceCarrierExported = false,
@@ -237,6 +244,70 @@ local function releaseRuntimeMesh(object)
     if not object then return end
     object.alwaysRender = false
     dpCall(function() object:destroy() end)
+end
+
+local function createRuntimeMeshWithMorphLighting(path)
+    local restoreEnabled = E.light and E.light.enabled == true
+    if not restoreEnabled then
+        dpCall(function() mbm.setLightEnabled('3d', true) end)
+    end
+    local createOk, object = dpCall(function() return mesh:new('3d') end)
+    if not createOk then object = nil end
+    local loadOk, loaded = false, false
+    if createOk and object then
+        loadOk, loaded = dpCall(function() return object:load(path) end)
+    end
+    if not restoreEnabled then
+        dpCall(function() mbm.setLightEnabled('3d', false) end)
+    end
+    return createOk and loadOk, object, loaded
+end
+
+local function refreshMorphLightState()
+    local ok, state = dpCall(function() return mbm.getLightState('3d') end)
+    if not ok or type(state) ~= 'table' then
+        state = {
+            enabled = true,
+            ambientColor = {r = 0.2, g = 0.2, b = 0.2, a = 1},
+            directionalColor = {r = 1, g = 1, b = 1, a = 1},
+            directionalDirection = {x = -0.373, y = -0.635, z = -0.677}
+        }
+    end
+    local ambient = state.ambientColor or {}
+    state.ambientColor = {r = ambient.r or 0.2, g = ambient.g or 0.2,
+        b = ambient.b or 0.2, a = ambient.a or 1}
+    local directionalColor = state.directionalColor or {}
+    state.directionalColor = {r = directionalColor.r or 1, g = directionalColor.g or 1,
+        b = directionalColor.b or 1, a = directionalColor.a or 1}
+    local direction = state.directionalDirection or {}
+    local directionLength = (direction.x or 0)^2 + (direction.y or 0)^2 + (direction.z or 0)^2
+    if directionLength < 0.000001 then
+        direction = {x = -0.373, y = -0.635, z = -0.677}
+    end
+    state.directionalDirection = {x = direction.x, y = direction.y, z = direction.z}
+    state.enabled = state.enabled == true
+    state.orbit = tUtil.orbitFromDir(state.directionalDirection)
+    E.light = state
+end
+
+local function applyMorphLightState(state)
+    E.light = {
+        enabled = state.enabled == true,
+        ambientColor = {r = state.ambientColor.r, g = state.ambientColor.g,
+            b = state.ambientColor.b, a = state.ambientColor.a or 1},
+        directionalColor = {r = state.directionalColor.r, g = state.directionalColor.g,
+            b = state.directionalColor.b, a = state.directionalColor.a or 1},
+        directionalDirection = {x = state.directionalDirection.x,
+            y = state.directionalDirection.y, z = state.directionalDirection.z}
+    }
+    E.light.orbit = tUtil.orbitFromDir(E.light.directionalDirection)
+    dpCall(function() mbm.setAmbientLight('3d', E.light.ambientColor) end)
+    dpCall(function() mbm.setDirectionalLightColor('3d', E.light.directionalColor) end)
+    dpCall(function()
+        local direction = E.light.directionalDirection
+        mbm.setDirectionalLightDirection('3d', direction.x, direction.y, direction.z)
+    end)
+    dpCall(function() mbm.setLightEnabled('3d', E.light.enabled) end)
 end
 
 local function applyCamera()
@@ -861,8 +932,7 @@ local function loadSide(side, selectedPath)
         return false
     end
 
-    local runtimeMesh = mesh:new('3d')
-    local loadOk, loaded = dpCall(function() return runtimeMesh:load(path) end)
+    local loadOk, runtimeMesh, loaded = createRuntimeMeshWithMorphLighting(path)
     if not loadOk or loaded == false then
         releaseRuntimeMesh(runtimeMesh)
         debugMesh = nil
@@ -2006,8 +2076,7 @@ local function createExactEndpointPreview()
         E.status=L('exact_endpoint_preview_save_failed')
         return
     end
-    local preview=mesh:new('3d')
-    local loadOk,loaded=dpCall(function() return preview:load(tempPath) end)
+    local loadOk,preview,loaded=createRuntimeMeshWithMorphLighting(tempPath)
     if not loadOk or loaded==false then
         releaseRuntimeMesh(preview)
         os.remove(tempPath)
@@ -2117,8 +2186,7 @@ local function createPreview()
         E.status = L('preview_save_failed')
         return
     end
-    local preview = mesh:new('3d')
-    local loadOk, loaded = dpCall(function() return preview:load(tempPath) end)
+    local loadOk, preview, loaded = createRuntimeMeshWithMorphLighting(tempPath)
     if not loadOk or loaded == false then
         releaseRuntimeMesh(preview)
         os.remove(tempPath)
@@ -2173,8 +2241,7 @@ local function createReversePreview()
         E.status=L('reverse_preview_save_failed')
         return
     end
-    local preview=mesh:new('3d')
-    local loadOk,loaded=dpCall(function() return preview:load(tempPath) end)
+    local loadOk,preview,loaded=createRuntimeMeshWithMorphLighting(tempPath)
     if not loadOk or loaded==false then
         releaseRuntimeMesh(preview)
         os.remove(tempPath)
@@ -2313,8 +2380,7 @@ local function createCarrierApproxPreview()
         E.status=L('carrier_approx_preview_save_failed')
         return
     end
-    local preview=mesh:new('3d')
-    local loadOk,loaded=dpCall(function() return preview:load(tempPath) end)
+    local loadOk,preview,loaded=createRuntimeMeshWithMorphLighting(tempPath)
     if not loadOk or loaded==false then
         releaseRuntimeMesh(preview)
         os.remove(tempPath)
@@ -3666,6 +3732,13 @@ do
         data.camera={fx=savedCamera.fx,fy=savedCamera.fy,fz=savedCamera.fz,
             distance=savedCamera.distance,azimuth=savedCamera.azimuth,
             elevation=savedCamera.elevation}
+        data.light={enabled=E.light.enabled,
+            ambientColor={r=E.light.ambientColor.r,g=E.light.ambientColor.g,
+                b=E.light.ambientColor.b,a=E.light.ambientColor.a or 1},
+            directionalColor={r=E.light.directionalColor.r,g=E.light.directionalColor.g,
+                b=E.light.directionalColor.b,a=E.light.directionalColor.a or 1},
+            directionalDirection={x=E.light.directionalDirection.x,
+                y=E.light.directionalDirection.y,z=E.light.directionalDirection.z}}
         return tProject.validate(data)
     end
 
@@ -3799,6 +3872,7 @@ do
 
     local function applyProject(data,path)
         tLang.setLanguage(data.language)
+        applyMorphLightState(data.light)
         E.projectPath=path
         E.sourceSubset=math.max(1,math.min(data.sourceSubset,#E.source.subsets))
         E.destinationSubset=math.max(1,math.min(data.destinationSubset,#E.destination.subsets))
@@ -4123,12 +4197,65 @@ local function drawCameraPanel()
     tImGui.End()
 end
 
+local function drawMorphLightPanel()
+    if E.workspace ~= E.workspaces.morph then return end
+    local _,screenHeight=mbm.getRealSizeScreen()
+    local availableHeight=math.max(180,screenHeight-tImGui.GetMainMenuBarHeight()-
+        E.timelineHeight-255)
+    tUtil.setInitialWindowPositionRight('mmtp_light',0,235,250,300,availableHeight)
+    local opened=tImGui.Begin(tLang.L('light_panel')..'##mmtpLight',false,
+        tImGui.Flags('ImGuiWindowFlags_NoCollapse'))
+    if opened then
+        local light=E.light
+        local enabled=tImGui.Checkbox(tLang.L('light_enabled')..'##mmtpLightEnabled',light.enabled)
+        if enabled~=light.enabled then
+            if dpCall(function() mbm.setLightEnabled('3d',enabled) end) then
+                light.enabled=enabled
+            end
+        end
+        local colorFlags=tImGui.Flags('ImGuiColorEditFlags_NoInputs')
+        local changed,color=tImGui.ColorEdit4(tLang.L('ambient')..'##mmtpLightAmbient',
+            light.ambientColor,colorFlags)
+        if changed and dpCall(function() mbm.setAmbientLight('3d',color) end) then
+            light.ambientColor=color
+        end
+        changed,color=tImGui.ColorEdit4(tLang.L('directional_color')..'##mmtpDirectionalColor',
+            light.directionalColor,colorFlags)
+        if changed and dpCall(function() mbm.setDirectionalLightColor('3d',color) end) then
+            light.directionalColor=color
+        end
+        tImGui.Text(tLang.L('direction_label'))
+        if tUtil.drawOrbitGizmo(light.orbit,{size=110}) then
+            local direction=tUtil.dirFromOrbit(light.orbit)
+            if dpCall(function()
+                return mbm.setDirectionalLightDirection('3d',direction.x,direction.y,direction.z)
+            end) then
+                light.directionalDirection=direction
+            end
+        end
+        local direction=light.directionalDirection
+        tImGui.TextDisabled(string.format('x=%.3f  y=%.3f  z=%.3f',
+            direction.x,direction.y,direction.z))
+        if tImGui.Button(tLang.L('reset_light')..'##mmtpResetLight') then
+            dpCall(function() mbm.resetLight('3d') end)
+            dpCall(function() mbm.setDirectionalLightDirection('3d',-0.373,-0.635,-0.677) end)
+            dpCall(function() mbm.setLightEnabled('3d',true) end)
+            refreshMorphLightState()
+        end
+        tImGui.TextWrapped(L('morph_light_help'))
+    end
+    tImGui.End()
+end
+
 function onInitScene()
     E.uiFlags.once=tImGui.Flags('ImGuiCond_Once')
     E.uiFlags.always=tImGui.Flags('ImGuiCond_Always')
     E.uiFlags.noCollapse=tImGui.Flags('ImGuiWindowFlags_NoCollapse')
     E.uiFlags.treeSelected=tImGui.Flags('ImGuiTreeNodeFlags_Selected')
     mbm.setColor(0.12, 0.12, 0.14)
+    refreshMorphLightState()
+    E.light.enabled=true
+    applyMorphLightState(E.light)
     local camera = mbm.getCamera('3d')
     camera:setFar(9999999)
     applyCamera()
@@ -4165,6 +4292,7 @@ function onLoop(delta)
     drawMenuBar()
     drawPanel()
     drawCameraPanel()
+    drawMorphLightPanel()
     updateVolumeGizmo()
     drawTimelineWindow()
     updateStatusOverlay()
