@@ -142,6 +142,7 @@ local E = {
     volumeOverlayFaces = {source = nil, destination = nil},
     volumeOverlayDirty = true,
     volumeGizmo = tVolumeGizmo.new(),
+    distancePreview = {side = nil, vertexIndex = nil, point = nil, lines = {}, picking = false},
     sourceRegionWeights = nil,
     destinationRegionWeights = nil,
     limitDistance = false,
@@ -176,6 +177,7 @@ local setView
 local applyWorkspaceAnimationSamples
 local stopPoseSample
 local refreshVolumeOverlay
+local refreshDistancePreview
 local textureAtlasBatch
 
 local function L(key)
@@ -307,6 +309,95 @@ local function updateVolumeGizmo()
     tVolumeGizmo.update(E.volumeGizmo,box,visible)
 end
 
+local function activeDistancePreviewSide()
+    if E.workspace==E.workspaces.source and E.view==1 then return 'source' end
+    if E.workspace==E.workspaces.destination and E.view==2 then return 'destination' end
+    return nil
+end
+
+local function clearDistancePreview()
+    local preview=E.distancePreview
+    for _,object in pairs(preview.lines) do
+        if object then object:destroy() end
+    end
+    preview.lines={}
+    preview.side=nil
+    preview.vertexIndex=nil
+    preview.point=nil
+    preview.picking=false
+end
+
+refreshDistancePreview=function(rebuild)
+    local preview=E.distancePreview
+    if rebuild and preview.point then
+        local radius=math.max(0,E.maxDistance or 0)
+        for plane=1,3 do
+            local points={}
+            for index=0,32 do
+                local angle=index/32*math.pi*2
+                local a,b=math.cos(angle)*radius,math.sin(angle)*radius
+                local x,y,z
+                if plane==1 then x,y,z=a,b,0
+                elseif plane==2 then x,y,z=a,0,b
+                else x,y,z=0,a,b end
+                points[#points+1]=preview.point.x+x
+                points[#points+1]=preview.point.y+y
+                points[#points+1]=preview.point.z+z
+            end
+            local object=preview.lines[plane]
+            if not object then
+                object=line:new('3d',0,0,0)
+                object:add(points)
+                preview.lines[plane]=object
+            else
+                object:set(points,1)
+            end
+            object:setColor(preview.side=='source' and 0.1 or 1,
+                preview.side=='source' and 0.85 or 0.62,
+                preview.side=='source' and 1 or 0.15,1)
+            object.alwaysOnTop=false
+            object.alwaysRender=true
+        end
+
+        if radius<=1e-6 then
+            local owner=E[preview.side]
+            local bounds=owner and owner.topology and owner.topology.bounds
+            local extent=bounds and math.max(bounds.maxX-bounds.minX,
+                bounds.maxY-bounds.minY,bounds.maxZ-bounds.minZ) or 1
+            local markerRadius=math.max(0.0001,extent*0.003)
+            local point=preview.point
+            local markerSegments={
+                {point.x-markerRadius,point.y,point.z,point.x+markerRadius,point.y,point.z},
+                {point.x,point.y-markerRadius,point.z,point.x,point.y+markerRadius,point.z},
+                {point.x,point.y,point.z-markerRadius,point.x,point.y,point.z+markerRadius}
+            }
+            local marker=preview.lines[4]
+            if not marker then
+                marker=line:new('3d',0,0,0)
+                for _,segment in ipairs(markerSegments) do marker:add(segment) end
+                preview.lines[4]=marker
+            else
+                for index,segment in ipairs(markerSegments) do marker:set(segment,index) end
+            end
+            marker:setColor(preview.side=='source' and 0.1 or 1,
+                preview.side=='source' and 0.85 or 0.62,
+                preview.side=='source' and 1 or 0.15,1)
+            marker.alwaysOnTop=false
+            marker.alwaysRender=true
+        end
+    end
+
+    local side=activeDistancePreviewSide()
+    local visible=preview.point~=nil and preview.side==side and E.limitDistance and
+        not E.useAnimationPose and not E.regionEditing
+    if preview.picking and (not side or not E.limitDistance or E.useAnimationPose) then
+        preview.picking=false
+    end
+    for index,object in pairs(preview.lines) do
+        object.visible=visible and (index~=4 or (E.maxDistance or 0)<=1e-6)
+    end
+end
+
 refreshVolumeOverlay=function()
     if E.volumeOverlayDirty then
         local pair=E.volumePairs[E.activeVolumePair]
@@ -421,6 +512,7 @@ setView = function(index)
         (index == 1 and 'source' or index == 2 and 'destination') or nil
     tRegionEditor.setVisible(E.regions, regionSide)
     if refreshVolumeOverlay then refreshVolumeOverlay() end
+    if refreshDistancePreview then refreshDistancePreview() end
 end
 
 local function clearPreview()
@@ -685,6 +777,8 @@ local function loadSide(side, selectedPath)
         releaseRuntimeMesh(E[side].mesh)
         E[side] = nil
     end
+    if E.distancePreview.side==side then clearDistancePreview() end
+    E.distancePreview.picking=false
     local skeletalAnimations,skeletalAnimationDurations=skeletalAnimationNames(runtimeMesh)
     E[side] = {
         path = path,
@@ -2360,6 +2454,7 @@ local function setPreviewPoseMode(useAnimationPose)
         E.timelineAnimateClips=false
         applyWorkspaceAnimationSamples()
         refreshVolumeOverlay()
+        refreshDistancePreview()
         return
     end
     if E.timelineAnimateClips then
@@ -2368,10 +2463,12 @@ local function setPreviewPoseMode(useAnimationPose)
             E.status=L('timeline_animation_failed')
         end
         refreshVolumeOverlay()
+        refreshDistancePreview()
         return
     end
     applyWorkspaceAnimationSamples()
     refreshVolumeOverlay()
+    refreshDistancePreview()
 end
 
 setWorkspace=function(index)
@@ -2457,6 +2554,7 @@ local function drawRegionControls(side)
     if editing~=previousEditing then
         E.regionEditing=editing
         if editing then setView(regionSide) end
+        refreshDistancePreview()
     end
     tImGui.TextWrapped(L('region_help'))
     local pointCount=#(region.points or {})
@@ -2760,8 +2858,33 @@ local function drawMappingOptions(side)
             E.maxDistance,0,maxExtent*2,'%.4f')
         if changed then
             E.maxDistance=value
+            refreshDistancePreview(true)
             clearCorrespondence()
             setView(E.workspace==2 and 2 or 1)
+        end
+        tImGui.TextWrapped(L('distance_preview_help'))
+        tImGui.BeginDisabled(E.useAnimationPose)
+        local pickKey=E.distancePreview.picking and 'cancel_distance_preview_pick' or
+            'pick_distance_preview_vertex'
+        if tImGui.Button(L(pickKey)..'##mmtpDistancePreviewPick'..side) then
+            if E.distancePreview.picking then
+                E.distancePreview.picking=false
+            else
+                clearDistancePreview()
+                E.distancePreview.picking=true
+                E.regionEditing=false
+                setView(side=='destination' and 2 or 1)
+                E.status=L('distance_preview_pick_prompt')
+            end
+            refreshDistancePreview()
+        end
+        tImGui.EndDisabled()
+        if E.useAnimationPose then
+            tImGui.TextDisabled(L('distance_preview_tpose_required'))
+        end
+        if E.distancePreview.vertexIndex and E.distancePreview.side==side then
+            tImGui.TextDisabled(string.format(L('distance_preview_sample_fmt'),
+                E.distancePreview.vertexIndex,E.maxDistance))
         end
     end
 end
@@ -3852,6 +3975,35 @@ function onTouchDown(key, x, y)
         if key==2 then E.cameraPan={x=x,y=y} end
         return
     end
+    if key==0 and E.distancePreview.picking then
+        local side=activeDistancePreviewSide()
+        local owner=side and E[side] or nil
+        E.distancePreview.picking=false
+        if not side or not owner or E.useAnimationPose or not E.limitDistance then
+            E.status=L('distance_preview_pick_failed')
+            refreshDistancePreview()
+            return
+        end
+        local rayOk,ox,oy,oz,dx,dy,dz=dpCall(mbm.getPickRay,x,y)
+        local vertex
+        if rayOk and ox and dx then
+            local hit=tTopology.intersectRaySurface(owner.topology,
+                {x=ox,y=oy,z=oz},{x=dx,y=dy,z=dz})
+            vertex=tTopology.nearestVertexOnSurfaceHit(owner.topology,hit)
+        end
+        if not vertex then
+            E.status=L('distance_preview_pick_failed')
+            refreshDistancePreview()
+            return
+        end
+        E.distancePreview.side=side
+        E.distancePreview.vertexIndex=vertex.index
+        E.distancePreview.point=vertex.point
+        refreshDistancePreview(true)
+        E.status=string.format(L('distance_preview_sample_fmt'),
+            vertex.index,E.maxDistance)
+        return
+    end
     if key==0 then
         local side,box=activeVolumeGizmoBox()
         if box and tVolumeGizmo.beginDrag(E.volumeGizmo,box,x,y) then
@@ -3911,6 +4063,7 @@ end
 
 function onEndScene()
     clearCorrespondence()
+    clearDistancePreview()
     tRegionEditor.destroy(E.regions)
     tVolumeGizmo.destroy(E.volumeGizmo)
     for _,side in ipairs({'source','destination'}) do
