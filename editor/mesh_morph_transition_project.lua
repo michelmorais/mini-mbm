@@ -58,7 +58,8 @@ end
 
 function M.defaults()
     return {
-        version = 1,
+        version = 2,
+        language = 'en', workspace = 'source',
         sourcePath = '', destinationPath = '',
         sourceSubset = 1, destinationSubset = 1,
         animationName = '', sourceHandoffTime = 0, destinationStartTime = 0,
@@ -70,6 +71,9 @@ function M.defaults()
         useAnimationPose = true, timelineAnimateClips = false,
         timelineDuration = 2,
         bakeAtlasesOnSave = false, sourceAtlasPath = '', destinationAtlasPath = '',
+        sourceAtlasBaked = false, destinationAtlasBaked = false,
+        transitionProgress = 0.5, sourceMorphPreviewProgress = 0,
+        destinationMorphPreviewProgress = 1,
         camera = {fx = 0, fy = 0, fz = 0, distance = 10, azimuth = 0.45, elevation = 0.22}
     }
 end
@@ -94,7 +98,10 @@ end
 
 function M.validate(project)
     checkShape(project, M.defaults(), 'project')
-    assert(project.version == 1, 'Unsupported mesh morph project version')
+    assert(project.version == 2, 'Unsupported mesh morph project version')
+    assert(project.language == 'en' or project.language == 'pt_br', 'Invalid project language')
+    assert(project.workspace == 'source' or project.workspace == 'destination' or
+        project.workspace == 'atlas' or project.workspace == 'morph', 'Invalid project workspace')
     checkPath(project.sourcePath, 'sourcePath')
     checkPath(project.destinationPath, 'destinationPath')
     checkPath(project.sourceAtlasPath, 'sourceAtlasPath')
@@ -113,6 +120,11 @@ function M.validate(project)
         'Morph target names must contain 1..31 bytes')
     assert(project.timelineDuration >= 0.5 and project.timelineDuration <= 10,
         'Timeline duration must be between 0.5 and 10 seconds')
+    assert(project.transitionProgress >= 0 and project.transitionProgress <= 1 and
+        project.sourceMorphPreviewProgress >= 0 and project.sourceMorphPreviewProgress <= 1 and
+        project.destinationMorphPreviewProgress >= 0 and
+        project.destinationMorphPreviewProgress <= 1,
+        'Transition preview progress must be between 0 and 1')
     assert(project.camera.distance > 0 and math.abs(project.camera.elevation) < math.pi / 2,
         'Invalid camera')
     checkRegion(project.sourceRegion, 'sourceRegion')
@@ -209,7 +221,7 @@ function M.save(path, project)
     publish(stage, path)
 end
 
-function M.load(path)
+function M.load(path, fallbackLanguage)
     local file, err = io.open(path, 'rb')
     assert(file, err)
     local source = file:read(MAX_PROJECT_BYTES + 1) or ''
@@ -221,6 +233,17 @@ function M.load(path)
     local ok, project = coroutine.resume(thread)
     debug.sethook(thread)
     assert(ok, project)
+    if project.version == 1 then
+        local defaults = M.defaults()
+        project.version = defaults.version
+        project.language = fallbackLanguage == 'pt_br' and 'pt_br' or 'en'
+        project.workspace = defaults.workspace
+        project.sourceAtlasBaked = defaults.sourceAtlasBaked
+        project.destinationAtlasBaked = defaults.destinationAtlasBaked
+        project.transitionProgress = defaults.transitionProgress
+        project.sourceMorphPreviewProgress = defaults.sourceMorphPreviewProgress
+        project.destinationMorphPreviewProgress = defaults.destinationMorphPreviewProgress
+    end
     M.validate(project)
     local base = directory(path)
     project.sourcePath = absolute(project.sourcePath, base)

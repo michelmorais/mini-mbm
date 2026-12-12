@@ -97,6 +97,7 @@ local E = {
     workspace = 1,
     workspaces = {source = 1, destination = 2, atlas = 3, morph = 4},
     projectPath = nil,
+    projectRestorePending = nil,
     bakeAtlasesOnSave = false,
     timelinePlaying = false,
     timelineDuration = 2,
@@ -105,6 +106,7 @@ local E = {
     timelineAnimateClips = false,
     timelineHeight = 250,
     panelRight = 410,
+    controlDown = false,
     uiFlags = {},
     animationSampleStates = {},
     sourceMorphPreviewProgress = 0,
@@ -143,6 +145,7 @@ local setWorkspace
 local setView
 local applyWorkspaceAnimationSamples
 local stopPoseSample
+local textureAtlasBatch
 
 local function L(key)
     return tLang.L('mmt_' .. key)
@@ -369,6 +372,8 @@ local function clearReverseTextureTransfer()
 end
 
 local function clearCorrespondence()
+    E.projectRestorePending=nil
+    textureAtlasBatch=nil
     if E.mappingJob and not E.mappingJob.done then
         tCorrespondence.cancelMapping(E.mappingJob)
     end
@@ -1244,6 +1249,55 @@ local function startReverseTextureTransfer(savedOutputPath)
     E.reverseTextureTransferCarrierPath=carrierPath
     E.reverseTextureTransferTargetPath=targetPath
     E.status=L('reverse_texture_transfer_started')
+end
+
+local function canBakeTextureAtlases()
+    return E.mapping~=nil and E.reverseMapping~=nil and E.mappingJob==nil and
+        E.reverseMappingJob==nil and E.mappingStats~=nil and
+        (E.mappingStats.matched or 0)>0 and E.reverseMappingStats~=nil and
+        (E.reverseMappingStats.matched or 0)>0 and not E.textureTransferJob and
+        not E.reverseTextureTransferJob and not textureAtlasBatch
+end
+
+local function advanceTextureAtlasBatch()
+    local batch=textureAtlasBatch
+    if not batch then return end
+    if batch.running then
+        local active=batch.running=='source' and E.textureTransferJob or
+            E.reverseTextureTransferJob
+        if active then return end
+        batch.running=nil
+    end
+    while batch.next<=#batch.directions do
+        local direction=batch.directions[batch.next]
+        batch.next=batch.next+1
+        if direction=='source' and batch.source then
+            startTextureTransfer(batch.sourcePath)
+            if E.textureTransferJob then batch.running='source';return end
+        elseif direction=='destination' and batch.destination then
+            startReverseTextureTransfer(batch.destinationPath)
+            if E.reverseTextureTransferJob then batch.running='destination';return end
+        end
+    end
+    textureAtlasBatch=nil
+end
+
+local function startTextureAtlasBatch(source,destination,sourcePath,destinationPath)
+    if not canBakeTextureAtlases() or not source and not destination then return false end
+    textureAtlasBatch={source=source==true,destination=destination==true,
+        sourcePath=sourcePath,destinationPath=destinationPath,
+        directions={'source','destination'},next=1,running=nil}
+    advanceTextureAtlasBatch()
+    return textureAtlasBatch~=nil or E.textureTransferJob~=nil or
+        E.reverseTextureTransferJob~=nil
+end
+
+local function startTextureAtlases()
+    if not canBakeTextureAtlases() then
+        E.status=L('texture_atlases_mapping_required')
+        return
+    end
+    startTextureAtlasBatch(true,true)
 end
 
 local function updateReverseTextureTransfer()
@@ -2354,17 +2408,13 @@ local function drawTextureAtlasControls(reverse)
     local info=reverse and E.reverseTextureTransferPreviewInfo or E.textureTransferPreviewInfo
     local width=reverse and E.reverseTextureTransferWidth or E.textureTransferWidth
     local height=reverse and E.reverseTextureTransferHeight or E.textureTransferHeight
-    local mappingJob=reverse and E.reverseMappingJob or E.mappingJob
-    local mapping=reverse and E.reverseMapping or E.mapping
-    local mappingStats=reverse and E.reverseMappingStats or E.mappingStats
-    local canBake=mapping~=nil and mappingJob==nil and mappingStats~=nil and
-        (mappingStats.matched or 0)>0
     if reverse then tImGui.Text(L('reverse_texture_transfer_section'))
     else tImGui.Text(L('texture_transfer_section')) end
     if job then
         local cancelKey=reverse and 'cancel_reverse_texture_transfer' or 'cancel_texture_transfer'
         if tImGui.Button(L(cancelKey)..(reverse and '##mmtpStageCancelReverseAtlas' or
                 '##mmtpStageCancelAtlas')) then
+            textureAtlasBatch=nil
             if reverse then clearReverseTextureTransfer() else clearTextureTransfer() end
             E.status=L(reverse and 'reverse_texture_transfer_cancelled' or 'texture_transfer_cancelled')
         end
@@ -2372,21 +2422,6 @@ local function drawTextureAtlasControls(reverse)
             'texture_transfer_progress_fmt'
         tImGui.Text(string.format(L(progressKey),math.floor(job.nextRow/job.height*100),
             job.stats.coveredPixels))
-    else
-        local bakeKey=reverse and 'bake_reverse_texture_transfer' or 'bake_texture_transfer'
-        local buttonId=reverse and '##mmtpStageBakeReverseAtlas' or '##mmtpStageBakeAtlas'
-        tImGui.BeginDisabled(not canBake)
-        if tImGui.Button(L(bakeKey)..buttonId) then
-            if reverse then startReverseTextureTransfer() else startTextureTransfer() end
-        end
-        tImGui.EndDisabled()
-        if not canBake and not info then
-            local messageKey=mappingJob and
-                (reverse and 'reverse_mapping_started' or 'mapping_started') or
-                (reverse and 'reverse_texture_transfer_mapping_required' or
-                    'texture_transfer_mapping_required')
-            tImGui.TextWrapped(L(messageKey))
-        end
     end
     if info then
         tImGui.Text(string.format(L('texture_transfer_dimensions_fmt'),width,height))
@@ -2506,6 +2541,15 @@ local function drawTextureAtlasWorkspace()
         return
     end
     tImGui.TextWrapped(L('texture_atlas_workspace_help'))
+    local canBake=canBakeTextureAtlases()
+    tImGui.BeginDisabled(not canBake)
+    if tImGui.Button(L('bake_target_atlases')..'##mmtpStageBakeAtlases') then
+        startTextureAtlases()
+    end
+    tImGui.EndDisabled()
+    if not canBake and not E.textureTransferJob and not E.reverseTextureTransferJob then
+        tImGui.TextWrapped(L('texture_atlases_mapping_required'))
+    end
     tImGui.Separator()
     drawTextureAtlasControls(false)
     tImGui.TextWrapped(L('texture_transfer_note'))
@@ -2806,6 +2850,11 @@ end
 
 E.projectActions={}
 do
+    local workspaceNames = {
+        [E.workspaces.source]='source', [E.workspaces.destination]='destination',
+        [E.workspaces.atlas]='atlas', [E.workspaces.morph]='morph'
+    }
+
     local function savedRegion(side)
         local region=tRegionEditor.get(E.regions,side)
         local result={closed=region.closed==true,points={}}
@@ -2821,6 +2870,9 @@ do
 
     local function projectData()
         local data=tProject.defaults()
+        data.language=tLang.getLanguage()
+        local restoring=E.projectRestorePending
+        data.workspace=restoring and restoring.workspace or workspaceNames[E.workspace] or 'source'
         data.sourcePath=tAssetPaths.normalize(E.source.path)
         data.destinationPath=tAssetPaths.normalize(E.destination.path)
         data.sourceSubset=E.sourceSubset
@@ -2841,6 +2893,15 @@ do
         data.bakeAtlasesOnSave=E.bakeAtlasesOnSave
         data.sourceAtlasPath=E.textureTransferSavedPath or ''
         data.destinationAtlasPath=E.reverseTextureTransferSavedPath or ''
+        data.sourceAtlasBaked=E.textureTransferSavedPath~=nil or
+            E.textureTransferBytes~=nil or E.textureTransferJob~=nil
+        data.destinationAtlasBaked=E.reverseTextureTransferSavedPath~=nil or
+            E.reverseTextureTransferBytes~=nil or E.reverseTextureTransferJob~=nil
+        data.transitionProgress=restoring and restoring.transitionProgress or E.transitionProgress
+        data.sourceMorphPreviewProgress=restoring and
+            restoring.sourceMorphPreviewProgress or E.sourceMorphPreviewProgress
+        data.destinationMorphPreviewProgress=restoring and
+            restoring.destinationMorphPreviewProgress or E.destinationMorphPreviewProgress
         data.camera={fx=E.camera.fx,fy=E.camera.fy,fz=E.camera.fz,
             distance=E.camera.distance,azimuth=E.camera.azimuth,elevation=E.camera.elevation}
         return tProject.validate(data)
@@ -2881,7 +2942,7 @@ do
     end
 
     local function restoreAtlas(path,isReverse)
-        if path=='' or not tAssetPaths.exists(path) then return true end
+        if path=='' or not tAssetPaths.exists(path) then return false end
         local readOk,bytes,width,height,readError=dpCall(function()
             return mbm.readImagePixels(path,'rgba')
         end)
@@ -2909,6 +2970,7 @@ do
     end
 
     local function applyProject(data,path)
+        tLang.setLanguage(data.language)
         E.projectPath=path
         E.sourceSubset=math.max(1,math.min(data.sourceSubset,#E.source.subsets))
         E.destinationSubset=math.max(1,math.min(data.destinationSubset,#E.destination.subsets))
@@ -2940,14 +3002,15 @@ do
         E.timelineDuration=data.timelineDuration
         E.timelinePlaying=false
         E.timelineElapsed=0
-        E.transitionProgress=0
-        E.sourceMorphPreviewProgress=0
-        E.destinationMorphPreviewProgress=1
+        E.transitionProgress=data.transitionProgress
+        E.sourceMorphPreviewProgress=data.sourceMorphPreviewProgress
+        E.destinationMorphPreviewProgress=data.destinationMorphPreviewProgress
         E.bakeAtlasesOnSave=data.bakeAtlasesOnSave
         E.camera={fx=data.camera.fx,fy=data.camera.fy,fz=data.camera.fz,
             distance=data.camera.distance,azimuth=data.camera.azimuth,elevation=data.camera.elevation}
         E.animationSampleStates={}
         E.workspace=E.workspaces.source
+        E.projectRestorePending=nil
         E.regionSide=1
         E.regionEditing=false
         restoreRegion('source',data.sourceRegion)
@@ -2958,15 +3021,90 @@ do
         applyCamera()
         applyWorkspaceAnimationSamples()
         setView(1)
-        restoreAtlas(data.sourceAtlasPath,false)
-        restoreAtlas(data.destinationAtlasPath,true)
+        startMapping()
+        startReverseMapping()
+        local sourceAtlasRestored=restoreAtlas(data.sourceAtlasPath,false)
+        local destinationAtlasRestored=restoreAtlas(data.destinationAtlasPath,true)
+        E.projectRestorePending={
+            workspace=data.workspace,
+            transitionProgress=data.transitionProgress,
+            sourceMorphPreviewProgress=data.sourceMorphPreviewProgress,
+            destinationMorphPreviewProgress=data.destinationMorphPreviewProgress,
+            bakeSourceAtlas=(data.sourceAtlasBaked or data.bakeAtlasesOnSave) and
+                not sourceAtlasRestored,
+            bakeDestinationAtlas=(data.destinationAtlasBaked or data.bakeAtlasesOnSave) and
+                not destinationAtlasRestored,
+            persistAtlases=data.bakeAtlasesOnSave,
+            atlasJobsStarted=false
+        }
+        E.status=L('project_restoring')
+    end
+
+    local function updateProjectRestore()
+        local pending=E.projectRestorePending
+        if not pending or E.mappingJob or E.reverseMappingJob then return end
+        if not E.mapping or not E.mappingStats or (E.mappingStats.matched or 0)==0 or
+                not E.reverseMapping or not E.reverseMappingStats or
+                (E.reverseMappingStats.matched or 0)==0 then
+            E.projectRestorePending=nil
+            E.status=L('project_restore_failed')
+            return
+        end
+        if not pending.atlasJobsStarted then
+            pending.atlasJobsStarted=true
+            local sourceAtlas,destinationAtlas=tProject.suggestedAtlasPaths(E.projectPath)
+            local sourceOutput=pending.persistAtlases and
+                tAssetPaths.normalize(mbm.getFullPath(sourceAtlas) or sourceAtlas) or nil
+            local destinationOutput=pending.persistAtlases and
+                tAssetPaths.normalize(mbm.getFullPath(destinationAtlas) or destinationAtlas) or nil
+            startTextureAtlasBatch(pending.bakeSourceAtlas,pending.bakeDestinationAtlas,
+                sourceOutput,destinationOutput)
+        end
+        if not E.previewMesh then createPreview() end
+        if not E.reversePreviewMesh then createReversePreview() end
+        if not E.previewMesh or not E.reversePreviewMesh then
+            E.projectRestorePending=nil
+            E.status=L('project_restore_failed')
+            return
+        end
+        if E.textureTransferJob or E.reverseTextureTransferJob then return end
+
+        E.workspace=E.workspaces[pending.workspace] or E.workspaces.source
+        E.transitionProgress=pending.transitionProgress
+        E.timelineElapsed=E.transitionProgress*E.timelineDuration
+        E.sourceMorphPreviewProgress=pending.sourceMorphPreviewProgress
+        E.destinationMorphPreviewProgress=pending.destinationMorphPreviewProgress
+        E.timelinePlaying=false
+        if E.workspace==E.workspaces.morph then
+            applyWorkspaceAnimationSamples()
+            setView(7)
+        elseif E.workspace==E.workspaces.destination then
+            applyWorkspaceAnimationSamples('destination')
+            if E.destinationMorphPreviewProgress<1 then
+                setTransitionProgress(0.5+E.destinationMorphPreviewProgress*0.5)
+                setView(7)
+            else
+                setView(2)
+            end
+        elseif E.workspace==E.workspaces.atlas then
+            setView(1)
+        else
+            applyWorkspaceAnimationSamples('source')
+            if E.sourceMorphPreviewProgress>0 then
+                setTransitionProgress(E.sourceMorphPreviewProgress*0.5)
+                setView(7)
+            else
+                setView(1)
+            end
+        end
+        E.projectRestorePending=nil
         E.status=L('project_loaded')
     end
 
     local function openProject()
         local path=mbm.openFile(E.projectPath or '','mmtp')
         if not path or path=='' then return end
-        local loadOk,data=dpCall(tProject.load,path)
+        local loadOk,data=dpCall(tProject.load,path,tLang.getLanguage())
         if not loadOk or not data then
             E.status=L('project_open_failed')
             return
@@ -2996,26 +3134,23 @@ do
         E.projectPath=path
         if not persistProject() then E.projectPath=previousProjectPath;return end
         local started=false
-        local hadMapping=(E.mappingStats and (E.mappingStats.matched or 0)>0) or
-            (E.reverseMappingStats and (E.reverseMappingStats.matched or 0)>0)
+        local hadMapping=E.mapping and E.reverseMapping and E.mappingJob==nil and
+            E.reverseMappingJob==nil and E.mappingStats and
+            (E.mappingStats.matched or 0)>0 and E.reverseMappingStats and
+            (E.reverseMappingStats.matched or 0)>0
         local attempted=false
         local bakeError
         if E.bakeAtlasesOnSave then
             local sourceAtlas,destinationAtlas=tProject.suggestedAtlasPaths(path)
-            if E.mapping and E.mappingJob==nil and E.mappingStats and
-                    (E.mappingStats.matched or 0)>0 then
+            if hadMapping then
                 attempted=true
-                startTextureTransfer(tAssetPaths.normalize(mbm.getFullPath(sourceAtlas) or sourceAtlas))
-                started=E.textureTransferJob~=nil or started
-                if not E.textureTransferJob then bakeError=E.status end
-            end
-            if E.reverseMapping and E.reverseMappingJob==nil and E.reverseMappingStats and
-                    (E.reverseMappingStats.matched or 0)>0 then
-                attempted=true
-                startReverseTextureTransfer(tAssetPaths.normalize(
-                    mbm.getFullPath(destinationAtlas) or destinationAtlas))
-                started=E.reverseTextureTransferJob~=nil or started
-                if not E.reverseTextureTransferJob then bakeError=E.status end
+                local sourceOutput=tAssetPaths.normalize(mbm.getFullPath(sourceAtlas) or sourceAtlas)
+                local destinationOutput=tAssetPaths.normalize(
+                    mbm.getFullPath(destinationAtlas) or destinationAtlas)
+                started=startTextureAtlasBatch(true,true,sourceOutput,destinationOutput)
+                if not started and (textureAtlasBatch or E.textureTransferJob or
+                        E.reverseTextureTransferJob) then started=true end
+                if not started then bakeError=E.status end
             end
         end
         if started and bakeError then
@@ -3031,6 +3166,7 @@ do
     end
 
     E.projectActions.persist=persistProject
+    E.projectActions.updateRestore=updateProjectRestore
     E.projectActions.open=openProject
     E.projectActions.save=function() saveProject(false) end
     E.projectActions.saveAs=function() saveProject(true) end
@@ -3039,9 +3175,9 @@ end
 local function drawMenuBar()
     if not tImGui.BeginMainMenuBar() then return end
     if tImGui.BeginMenu(L('project_menu')) then
-        if tImGui.MenuItem(L('open_project')) then dpCall(E.projectActions.open) end
+        if tImGui.MenuItem(L('open_project'),'Ctrl+O') then dpCall(E.projectActions.open) end
         tImGui.BeginDisabled(not E.source or not E.destination)
-        if tImGui.MenuItem(L('save_project')) then dpCall(E.projectActions.save) end
+        if tImGui.MenuItem(L('save_project'),'Ctrl+S') then dpCall(E.projectActions.save) end
         if tImGui.MenuItem(L('save_project_as')) then dpCall(E.projectActions.saveAs) end
         tImGui.EndDisabled()
         tImGui.Separator()
@@ -3095,6 +3231,10 @@ function onLoop(delta)
     updateWeightTransfer()
     updateTextureTransfer()
     updateReverseTextureTransfer()
+    advanceTextureAtlasBatch()
+    if E.projectActions and E.projectActions.updateRestore then
+        E.projectActions.updateRestore()
+    end
     if E.workspace==E.workspaces.morph and E.timelinePlaying then
         local previousProgress=E.transitionProgress
         E.timelineElapsed=math.min(E.timelineDuration,
@@ -3114,6 +3254,23 @@ function onLoop(delta)
     drawMenuBar()
     drawPanel()
     drawTimelineWindow()
+end
+
+function onKeyDown(key)
+    if key==mbm.getKeyCode('control') then
+        E.controlDown=true
+        return
+    end
+    if not E.controlDown or tImGui.IsAnyItemActive() then return end
+    if key==mbm.getKeyCode('O') then
+        dpCall(E.projectActions.open)
+    elseif key==mbm.getKeyCode('S') then
+        dpCall(E.projectActions.save)
+    end
+end
+
+function onKeyUp(key)
+    if key==mbm.getKeyCode('control') then E.controlDown=false end
 end
 
 function onTouchDown(key, x, y)
