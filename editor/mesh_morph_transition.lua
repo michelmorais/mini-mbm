@@ -131,6 +131,7 @@ local E = {
     reverseTargetName = 'morph_to_source',
     sourceSubset = 1,
     destinationSubset = 1,
+    mappingOptionMode = 1,
     useRegions = false,
     regionSide = 1,
     regionEditing = false,
@@ -292,7 +293,7 @@ local function morphMappingsReady()
 end
 
 local function activeVolumeGizmoBox()
-    if E.useAnimationPose then return nil,nil end
+    if E.mappingOptionMode~=3 or E.useAnimationPose then return nil,nil end
     local side
     if E.workspace==E.workspaces.source and E.view==1 then
         side='source'
@@ -388,9 +389,11 @@ refreshDistancePreview=function(rebuild)
     end
 
     local side=activeDistancePreviewSide()
-    local visible=preview.point~=nil and preview.side==side and E.limitDistance and
+    local visible=preview.point~=nil and preview.side==side and E.mappingOptionMode==2 and
+        E.limitDistance and
         not E.useAnimationPose and not E.regionEditing
-    if preview.picking and (not side or not E.limitDistance or E.useAnimationPose) then
+    if preview.picking and (not side or E.mappingOptionMode~=2 or not E.limitDistance or
+            E.useAnimationPose) then
         preview.picking=false
     end
     for index,object in pairs(preview.lines) do
@@ -447,19 +450,19 @@ refreshVolumeOverlay=function()
         E.volumeOverlayDirty=false
     end
     if E.volumeOverlayLines.source then
-        E.volumeOverlayLines.source.visible=not E.useAnimationPose and
+        E.volumeOverlayLines.source.visible=E.mappingOptionMode==3 and not E.useAnimationPose and
             E.workspace==E.workspaces.source and E.view==1
     end
     if E.volumeOverlayLines.destination then
-        E.volumeOverlayLines.destination.visible=not E.useAnimationPose and
+        E.volumeOverlayLines.destination.visible=E.mappingOptionMode==3 and not E.useAnimationPose and
             E.workspace==E.workspaces.destination and E.view==2
     end
     if E.volumeOverlayFaces.source then
-        E.volumeOverlayFaces.source.visible=not E.useAnimationPose and
+        E.volumeOverlayFaces.source.visible=E.mappingOptionMode==3 and not E.useAnimationPose and
             E.workspace==E.workspaces.source and E.view==1
     end
     if E.volumeOverlayFaces.destination then
-        E.volumeOverlayFaces.destination.visible=not E.useAnimationPose and
+        E.volumeOverlayFaces.destination.visible=E.mappingOptionMode==3 and not E.useAnimationPose and
             E.workspace==E.workspaces.destination and E.view==2
     end
 end
@@ -508,7 +511,8 @@ setView = function(index)
     if E.reversePreviewMesh then
         E.reversePreviewMesh.visible = index == 6 or transitionReverse
     end
-    local regionSide = E.useRegions and E.workspace~=E.workspaces.atlas and
+    local regionSide = E.mappingOptionMode==1 and E.useRegions and
+        E.workspace~=E.workspaces.atlas and
         (index == 1 and 'source' or index == 2 and 'destination') or nil
     tRegionEditor.setVisible(E.regions, regionSide)
     if refreshVolumeOverlay then refreshVolumeOverlay() end
@@ -2610,7 +2614,6 @@ local function drawRegionControls(side)
         clearCorrespondence()
         setView(E.workspace==2 and 2 or 1)
     end
-    drawDistanceControls(side)
     if not E.useRegions then return end
     if not E.source or not E.destination then
         tImGui.TextWrapped(L('regions_need_both'))
@@ -2690,14 +2693,10 @@ local function drawRegionControls(side)
 end
 
 local function drawVolumeControls(side)
-    if not tImGui.TreeNode(L('volume_constraints')..'##mmtpVolumeConstraints'..side) then
-        return
-    end
     tImGui.TextWrapped(L('volume_constraints_help'))
     local sourceName=side=='destination' and 'destination' or 'source'
     if not E.source or not E.destination then
         tImGui.TextWrapped(L('regions_need_both'))
-        tImGui.TreePop()
         return
     end
     tImGui.SetNextItemWidth(280)
@@ -2800,7 +2799,6 @@ local function drawVolumeControls(side)
             end
         end
     end
-    tImGui.TreePop()
 end
 
 local function drawPairedAnimationControls(side)
@@ -2907,8 +2905,29 @@ local function drawMappingOptions(side)
         clearCorrespondence()
         setView(E.workspace==2 and 2 or 1)
     end
-    drawRegionControls(side)
-    drawVolumeControls(side)
+    local mappingOptionMode=E.mappingOptionMode
+    mappingOptionMode=tImGui.RadioButton(L('mapping_mode_regions')..
+        '##mmtpMappingModeRegions',mappingOptionMode,1)
+    mappingOptionMode=tImGui.RadioButton(L('mapping_mode_distance')..
+        '##mmtpMappingModeDistance',mappingOptionMode,2)
+    mappingOptionMode=tImGui.RadioButton(L('mapping_mode_volumes')..
+        '##mmtpMappingModeVolumes',mappingOptionMode,3)
+    if mappingOptionMode~=E.mappingOptionMode then
+        E.mappingOptionMode=mappingOptionMode
+        E.regionEditing=false
+        E.distancePreview.picking=false
+        tVolumeGizmo.endDrag(E.volumeGizmo)
+        setView(E.view)
+        updateVolumeGizmo()
+    end
+    tImGui.TextWrapped(L('mapping_mode_help'))
+    if E.mappingOptionMode==1 then
+        drawRegionControls(side)
+    elseif E.mappingOptionMode==2 then
+        drawDistanceControls(side)
+    else
+        drawVolumeControls(side)
+    end
 end
 
 local function drawMappingStats(stats,doneKey)
@@ -3642,6 +3661,15 @@ do
             E.volumePairLabels[index]=pair.name
         end
         E.activeVolumePair=math.max(1,math.min(#E.volumePairs,data.activeVolumePair))
+        if E.useRegions then
+            E.mappingOptionMode=1
+        elseif E.limitDistance then
+            E.mappingOptionMode=2
+        elseif #E.volumePairs>0 then
+            E.mappingOptionMode=3
+        else
+            E.mappingOptionMode=1
+        end
         E.volumeOverlayDirty=true
         refreshVolumeOverlay()
         E.animationSampleStates={}
@@ -3973,7 +4001,7 @@ end
 
 function onTouchDown(key, x, y)
     if tImGui.GetWantCaptureMouse() then return end
-    if E.useRegions and E.regionEditing then
+    if E.mappingOptionMode==1 and E.useRegions and E.regionEditing then
         if key==0 and E.view==E.regionSide then
             local side=E.regionSide==2 and 'destination' or 'source'
             local owner=E[side]
@@ -3997,7 +4025,7 @@ function onTouchDown(key, x, y)
         if key==2 then E.cameraPan={x=x,y=y} end
         return
     end
-    if key==0 and E.distancePreview.picking then
+    if key==0 and E.mappingOptionMode==2 and E.distancePreview.picking then
         local side=activeDistancePreviewSide()
         local owner=side and E[side] or nil
         E.distancePreview.picking=false
