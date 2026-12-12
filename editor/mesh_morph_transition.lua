@@ -3020,7 +3020,11 @@ local function drawSourceWorkspace()
     drawPairedAnimationControls('source')
     tImGui.Separator()
     tImGui.Text(L('mapping_options_section'))
-    drawMappingOptions('source')
+    if E.useAnimationPose then
+        tImGui.TextWrapped(L('mapping_pose_required'))
+    else
+        drawMappingOptions('source')
+    end
     tImGui.Separator()
     tImGui.Text(L('forward_carrier_section'))
     if E.mappingJob then
@@ -3070,7 +3074,11 @@ local function drawDestinationWorkspace()
     drawPairedAnimationControls('destination')
     tImGui.Separator()
     tImGui.Text(L('mapping_options_section'))
-    drawMappingOptions('destination')
+    if E.useAnimationPose then
+        tImGui.TextWrapped(L('mapping_pose_required'))
+    else
+        drawMappingOptions('destination')
+    end
     tImGui.Separator()
     tImGui.Text(L('reverse_carrier_section'))
     if E.reverseMappingJob then
