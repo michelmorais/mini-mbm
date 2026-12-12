@@ -93,10 +93,13 @@ local E = {
     timelinePlaying = false,
     timelineDuration = 2,
     timelineElapsed = 0,
-    timelineHeight = 190,
+    timelineAnimateClips = false,
+    timelineHeight = 250,
     panelRight = 410,
     uiFlags = {},
     animationSampleStates = {},
+    sourceMorphPreviewProgress = 0,
+    destinationMorphPreviewProgress = 1,
     skeletalAnimationIndex = 1,
     destinationSkeletalAnimationIndex = 1,
     pairedAnimationNames = {},
@@ -188,6 +191,13 @@ local function morphPreviewReady()
         E.reversePreviewMesh~=nil
 end
 
+local function morphMappingsReady()
+    return E.source~=nil and E.destination~=nil and E.mapping~=nil and
+        E.reverseMapping~=nil and E.mappingJob==nil and E.reverseMappingJob==nil and
+        E.mappingStats~=nil and (E.mappingStats.matched or 0)>0 and
+        E.reverseMappingStats~=nil and (E.reverseMappingStats.matched or 0)>0
+end
+
 local function restoreWorkspaceAfterCarrierRemoval()
     E.timelinePlaying=false
     if E.workspace==3 and not morphPreviewReady() then
@@ -249,6 +259,7 @@ local function clearPreview()
     end
     E.previewTargetName = nil
     E.previewAnimationPlaying = false
+    E.sourceMorphPreviewProgress=0
     if E.view == 3 or E.view==7 then setView(1) end
     restoreWorkspaceAfterCarrierRemoval()
 end
@@ -290,6 +301,7 @@ local function clearReversePreview()
     end
     E.reversePreviewTargetName=nil
     E.reverseAnimationPlaying=false
+    E.destinationMorphPreviewProgress=1
     E.midpointPosesFrozen=false
     if E.view==6 then setView(E.previewMesh and 3 or E.destination and 2 or 1)
     elseif E.view==7 then setView(E.source and 1 or E.destination and 2 or 1) end
@@ -500,6 +512,7 @@ local function loadSide(side)
         E.destinationStartTime=(skeletalAnimationDurations[1] or 0)*0.5
     end
     rebuildSkeletalAnimationPairs()
+    if #E.pairedAnimationNames==0 then E.timelineAnimateClips=false end
     if E.source then
         local paired=setPairedAnimationFromSource(E.skeletalAnimationIndex,true)
         if not paired and #E.pairedSourceAnimationIndices>0 then
@@ -1824,7 +1837,7 @@ local function stopSkeletalAnimation(object,playingField)
     E[playingField]=false
 end
 
-local function sampleSkeletalAnimation(object,side,time,stateKey)
+local function sampleSkeletalAnimation(object,side,time,stateKey,playbackSpeed)
     local owner=E[side]
     if not object or not owner then return true end
     local sourceIndex=E.skeletalAnimationIndex
@@ -1851,8 +1864,11 @@ local function sampleSkeletalAnimation(object,side,time,stateKey)
         E.status=L('preview_animation_failed')
         return false
     end
-    local speedOk,frozen=dpCall(function() return object:setSkeletalAnimationPlaybackSpeed(0) end)
-    if not speedOk or frozen~=true then
+    local speed=playbackSpeed==nil and 0 or playbackSpeed
+    local speedOk,speedSet=dpCall(function()
+        return object:setSkeletalAnimationPlaybackSpeed(speed)
+    end)
+    if not speedOk or speedSet~=true then
         E.status=L('preview_animation_failed')
         return false
     end
@@ -1872,20 +1888,77 @@ applyWorkspaceAnimationSamples=function(side)
     end
 end
 
+local function syncTimelineSkeletalAnimation(progress,playing)
+    if #E.pairedAnimationNames==0 then return false end
+    local source=E.source
+    local destination=E.destination
+    if not source or not destination then return false end
+    local sourceIndex=E.skeletalAnimationIndex
+    local destinationIndex=E.pairedDestinationBySource[sourceIndex]
+    if not destinationIndex then return false end
+
+    local sourceDuration=source.skeletalAnimationDurations[sourceIndex] or 0
+    local destinationDuration=destination.skeletalAnimationDurations[destinationIndex] or 0
+    local sourceHandoff=math.max(0,math.min(sourceDuration,E.sourceHandoffTime or 0))
+    local destinationStart=math.max(0,math.min(destinationDuration,E.destinationStartTime or 0))
+    local sourcePhase=math.max(0,math.min(1,progress*2))
+    local destinationPhase=math.max(0,math.min(1,(progress-0.5)*2))
+    local sourceTime=sourceHandoff*sourcePhase
+    local destinationTime=destinationStart+
+        (destinationDuration-destinationStart)*destinationPhase
+    local sourceSpeed=0
+    local destinationSpeed=0
+    local halfDuration=math.max(0.001,E.timelineDuration*0.5)
+    if playing and progress<0.5 then
+        sourceSpeed=sourceHandoff/halfDuration
+    elseif playing and progress>0.5 then
+        destinationSpeed=(destinationDuration-destinationStart)/halfDuration
+    end
+
+    local sourceExactOk=sampleSkeletalAnimation(source.mesh,'source',sourceTime,'source',sourceSpeed)
+    local sourceCarrierOk=sampleSkeletalAnimation(E.previewMesh,'source',sourceTime,
+        'forward',sourceSpeed)
+    local destinationExactOk=sampleSkeletalAnimation(destination.mesh,'destination',
+        destinationTime,'destination',destinationSpeed)
+    local destinationCarrierOk=sampleSkeletalAnimation(E.reversePreviewMesh,'destination',
+        destinationTime,'reverse',destinationSpeed)
+    local succeeded=sourceExactOk and sourceCarrierOk and destinationExactOk and
+        destinationCarrierOk
+    if not succeeded then applyWorkspaceAnimationSamples() end
+    return succeeded
+end
+
 setWorkspace=function(index)
-    if index==3 and not morphPreviewReady() then return false end
+    if index==3 then
+        if not morphMappingsReady() then
+            E.status=L('morph_requirements')
+            return false
+        end
+        if not E.previewMesh then createPreview() end
+        if not E.previewMesh then return false end
+        if not E.reversePreviewMesh then createReversePreview() end
+        if not E.reversePreviewMesh then return false end
+    end
     E.timelinePlaying=false
     E.regionEditing=false
     E.workspace=index
     if index==1 then
         E.regionSide=1
+        E.sourceMorphPreviewProgress=0
+        E.transitionProgress=0
+        E.timelineElapsed=0
         applyWorkspaceAnimationSamples('source')
+        if E.timelineAnimateClips then syncTimelineSkeletalAnimation(0,false) end
         setView(1)
         return true
     end
     if index==2 then
         E.regionSide=2
+        E.destinationMorphPreviewProgress=1
+        E.transitionProgress=1
+        E.timelineElapsed=E.timelineDuration
         applyWorkspaceAnimationSamples('destination')
+        if E.timelineAnimateClips then syncTimelineSkeletalAnimation(1,false) end
         setView(2)
         return true
     end
@@ -1893,6 +1966,7 @@ setWorkspace=function(index)
     E.transitionProgress=0
     E.timelineElapsed=0
     applyWorkspaceAnimationSamples()
+    if E.timelineAnimateClips then syncTimelineSkeletalAnimation(0,false) end
     setView(7)
     return true
 end
@@ -1900,6 +1974,9 @@ end
 local function setTransitionProgress(progress)
     E.transitionProgress=math.max(0,math.min(1,progress or 0))
     E.timelineElapsed=E.transitionProgress*E.timelineDuration
+    if E.timelineAnimateClips then
+        syncTimelineSkeletalAnimation(E.transitionProgress,false)
+    end
     if E.workspace==3 then setView(7) end
 end
 
@@ -2022,6 +2099,49 @@ local function drawPairedAnimationControls(side)
         applyWorkspaceAnimationSamples(side)
     end
     tImGui.TextWrapped(L('paired_animation_time_note'))
+end
+
+local function sideMorphMappingReady(side)
+    if side=='source' then
+        return E.mapping~=nil and E.mappingJob==nil and E.mappingStats~=nil and
+            (E.mappingStats.matched or 0)>0
+    end
+    return E.reverseMapping~=nil and E.reverseMappingJob==nil and
+        E.reverseMappingStats~=nil and (E.reverseMappingStats.matched or 0)>0
+end
+
+local function drawSideMorphScrubber(side)
+    local isSource=side=='source'
+    local ready=sideMorphMappingReady(side)
+    local progressField=isSource and 'sourceMorphPreviewProgress' or
+        'destinationMorphPreviewProgress'
+    local label=isSource and L('source_transition_preview') or
+        L('destination_transition_preview')
+    local required=isSource and L('source_transition_mapping_required') or
+        L('destination_transition_mapping_required')
+    local widgetId=isSource and 'source' or 'destination'
+    tImGui.Text(label)
+    tImGui.SetNextItemWidth(280)
+    tImGui.BeginDisabled(not ready)
+    local changed,progress=tImGui.SliderFloat('##mmtpSideMorphPreview_'..widgetId,
+        E[progressField],0,1,'%.3f')
+    tImGui.EndDisabled()
+    if changed then
+        E.timelinePlaying=false
+        E.regionEditing=false
+        local preview=isSource and E.previewMesh or E.reversePreviewMesh
+        if not preview then
+            if isSource then createPreview() else createReversePreview() end
+            preview=isSource and E.previewMesh or E.reversePreviewMesh
+        end
+        E[progressField]=progress
+        if preview then
+            local globalProgress=isSource and progress*0.5 or 0.5+progress*0.5
+            setTransitionProgress(globalProgress)
+            setView(7)
+        end
+    end
+    if not ready then tImGui.TextWrapped(required) end
 end
 
 local function drawMappingOptions(side)
@@ -2158,6 +2278,7 @@ local function drawSourceWorkspace()
     if tImGui.Button(L('export_msh')..'##mmtpStageExportForward') then exportCandidate() end
     tImGui.EndDisabled()
     if E.previewMesh then tImGui.TextWrapped(L('forward_carrier_ready')) end
+    drawSideMorphScrubber('source')
     tImGui.Separator()
     drawTextureAtlasControls(false)
     tImGui.TextWrapped(L('texture_transfer_note'))
@@ -2210,6 +2331,7 @@ local function drawDestinationWorkspace()
     end
     tImGui.EndDisabled()
     if E.reversePreviewMesh then tImGui.TextWrapped(L('reverse_carrier_ready')) end
+    drawSideMorphScrubber('destination')
     tImGui.Separator()
     drawTextureAtlasControls(true)
     tImGui.TextWrapped(L('reverse_texture_transfer_note'))
@@ -2246,9 +2368,14 @@ local function drawWorkspaceSelector()
     tImGui.SameLine()
     selected=tImGui.RadioButton(L('workspace_destination')..'##mmtpWorkspaceDestination',selected,2)
     tImGui.SameLine()
-    tImGui.BeginDisabled(not morphPreviewReady())
+    tImGui.BeginDisabled(not morphMappingsReady())
     selected=tImGui.RadioButton(L('workspace_morph')..'##mmtpWorkspaceMorph',selected,3)
     tImGui.EndDisabled()
+    if not morphMappingsReady() then
+        tImGui.TextWrapped(L('morph_requirements'))
+    elseif not morphPreviewReady() then
+        tImGui.TextWrapped(L('morph_preview_autobuild_note'))
+    end
     if selected~=E.workspace then setWorkspace(selected) end
 end
 
@@ -2275,12 +2402,20 @@ local function drawTimelineWindow()
         if tImGui.Button(playbackLabel..'##mmtpTimelinePlayback') then
             if E.timelinePlaying then
                 E.timelinePlaying=false
+                if E.timelineAnimateClips then
+                    syncTimelineSkeletalAnimation(E.transitionProgress,false)
+                end
             else
                 if E.transitionProgress>=1 then
                     E.timelineElapsed=0
                     setTransitionProgress(0)
                 end
-                E.timelinePlaying=true
+                if E.timelineAnimateClips and not
+                        syncTimelineSkeletalAnimation(E.transitionProgress,true) then
+                    E.status=L('timeline_animation_failed')
+                else
+                    E.timelinePlaying=true
+                end
             end
         end
         tImGui.SameLine()
@@ -2288,6 +2423,28 @@ local function drawTimelineWindow()
             E.timelinePlaying=false
             E.timelineElapsed=0
             setTransitionProgress(0)
+        end
+        local hasAnimationPair=#E.pairedAnimationNames>0
+        local previousAnimate=E.timelineAnimateClips
+        tImGui.BeginDisabled(not hasAnimationPair)
+        local animate=tImGui.Checkbox(L('animate_paired_clips')..
+            '##mmtpTimelineAnimateClips',previousAnimate)
+        tImGui.EndDisabled()
+        if animate~=previousAnimate then
+            E.timelineAnimateClips=animate
+            if animate then
+                if not syncTimelineSkeletalAnimation(E.transitionProgress,E.timelinePlaying) then
+                    E.timelineAnimateClips=false
+                    E.status=L('timeline_animation_failed')
+                end
+            else
+                applyWorkspaceAnimationSamples()
+            end
+        end
+        if hasAnimationPair then
+            tImGui.TextWrapped(L('animate_paired_clips_help'))
+        else
+            tImGui.TextWrapped(L('timeline_animation_pair_required'))
         end
         local timeChanged,time=tImGui.SliderFloat(L('timeline_playhead')..
             '##mmtpTimelinePlayhead',E.timelineElapsed,0,E.timelineDuration,'%.3f sec')
@@ -2301,6 +2458,11 @@ local function drawTimelineWindow()
         if durationChanged then
             E.timelineDuration=duration
             E.timelineElapsed=E.transitionProgress*duration
+            if E.timelineAnimateClips and not
+                    syncTimelineSkeletalAnimation(E.transitionProgress,E.timelinePlaying) then
+                E.timelinePlaying=false
+                E.status=L('timeline_animation_failed')
+            end
         end
         tImGui.Text(L('timeline_source_label'))
         tImGui.SameLine()
@@ -2499,11 +2661,20 @@ function onLoop(delta)
     updateTextureTransfer()
     updateReverseTextureTransfer()
     if E.workspace==3 and E.timelinePlaying then
+        local previousProgress=E.transitionProgress
         E.timelineElapsed=math.min(E.timelineDuration,
             E.timelineElapsed+math.max(0,tonumber(delta) or 0))
         E.transitionProgress=E.timelineElapsed/E.timelineDuration
+        local finished=E.timelineElapsed>=E.timelineDuration
+        local crossedMidpoint=previousProgress<=0.5 and E.transitionProgress>0.5
+        if E.timelineAnimateClips and (crossedMidpoint or finished) then
+            if not syncTimelineSkeletalAnimation(E.transitionProgress,not finished) then
+                E.timelinePlaying=false
+                E.status=L('timeline_animation_failed')
+            end
+        end
         setView(7)
-        if E.timelineElapsed>=E.timelineDuration then E.timelinePlaying=false end
+        if finished then E.timelinePlaying=false end
     end
     drawMenuBar()
     drawPanel()
