@@ -107,7 +107,7 @@ end
 
 function M.defaults()
     return {
-        version = 3,
+        version = 4,
         language = 'en', workspace = 'source',
         sourcePath = '', destinationPath = '',
         sourceSubset = 1, destinationSubset = 1,
@@ -148,10 +148,11 @@ end
 
 function M.validate(project)
     checkShape(project, M.defaults(), 'project')
-    assert(project.version == 3, 'Unsupported mesh morph project version')
+    assert(project.version == 4, 'Unsupported mesh morph project version')
     assert(project.language == 'en' or project.language == 'pt_br', 'Invalid project language')
     assert(project.workspace == 'source' or project.workspace == 'destination' or
-        project.workspace == 'atlas' or project.workspace == 'morph', 'Invalid project workspace')
+        project.workspace == 'atlas' or project.workspace == 'morph' or
+        project.workspace == 'compare', 'Invalid project workspace')
     checkPath(project.sourcePath, 'sourcePath')
     checkPath(project.destinationPath, 'destinationPath')
     checkPath(project.sourceAtlasPath, 'sourceAtlasPath')
@@ -300,9 +301,11 @@ function M.load(path, fallbackLanguage)
         project.sourceMorphPreviewProgress = defaults.sourceMorphPreviewProgress
         project.destinationMorphPreviewProgress = defaults.destinationMorphPreviewProgress
     elseif project.version == 2 then
-        project.version = 3
+        project.version = 4
         project.volumePairs = project.volumePairs or {}
         project.activeVolumePair = project.activeVolumePair or 1
+    elseif project.version == 3 then
+        project.version = 4
     end
     M.validate(project)
     local base = directory(path)

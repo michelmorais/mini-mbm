@@ -101,7 +101,8 @@ local E = {
     reverseTextureTransferWidth = 0,
     reverseTextureTransferHeight = 0,
     workspace = 1,
-    workspaces = {source = 1, destination = 2, atlas = 3, morph = 4},
+    workspaces = {source = 1, destination = 2, atlas = 3, morph = 4, compare = 5},
+    poseComparison = {active = false},
     projectPath = nil,
     projectRestorePending = nil,
     bakeAtlasesOnSave = false,
@@ -246,6 +247,99 @@ local function applyCamera()
         c.fy + math.sin(c.elevation) * c.distance,
         c.fz + math.cos(c.azimuth) * horizontal)
     camera:setFocus(c.fx, c.fy, c.fz)
+end
+
+local function setPoseComparisonLayout(enabled, fitCamera)
+    local comparison=E.poseComparison
+    if enabled then
+        if comparison.active then return true end
+        if not E.source or not E.destination then return false end
+
+        local function copyPosition(object)
+            local ok,position=dpCall(function() return object:getPos() end)
+            if not ok or not position then return {x=0,y=0,z=0} end
+            return {x=tonumber(position.x) or 0,y=tonumber(position.y) or 0,
+                z=tonumber(position.z) or 0}
+        end
+        local function copyCamera(camera)
+            return {fx=camera.fx,fy=camera.fy,fz=camera.fz,distance=camera.distance,
+                azimuth=camera.azimuth,elevation=camera.elevation}
+        end
+
+        local sourcePosition=copyPosition(E.source.mesh)
+        local destinationPosition=copyPosition(E.destination.mesh)
+        local sourceBounds=E.source.topology.bounds
+        local destinationBounds=E.destination.topology.bounds
+        local sourceCenter={x=(sourceBounds.minX+sourceBounds.maxX)*0.5,
+            y=(sourceBounds.minY+sourceBounds.maxY)*0.5,
+            z=(sourceBounds.minZ+sourceBounds.maxZ)*0.5}
+        local destinationCenter={x=(destinationBounds.minX+destinationBounds.maxX)*0.5,
+            y=(destinationBounds.minY+destinationBounds.maxY)*0.5,
+            z=(destinationBounds.minZ+destinationBounds.maxZ)*0.5}
+        local sourceWidth=math.max(0.001,sourceBounds.maxX-sourceBounds.minX)
+        local destinationWidth=math.max(0.001,
+            destinationBounds.maxX-destinationBounds.minX)
+        local gap=math.max(0.001,math.max(sourceWidth,destinationWidth)*0.15)
+        local totalWidth=sourceWidth+gap+destinationWidth
+        local centerX=(sourcePosition.x+sourceCenter.x+
+            destinationPosition.x+destinationCenter.x)*0.5
+        local centerY=(sourcePosition.y+sourceCenter.y+
+            destinationPosition.y+destinationCenter.y)*0.5
+        local centerZ=(sourcePosition.z+sourceCenter.z+
+            destinationPosition.z+destinationCenter.z)*0.5
+        local sourceTargetX=centerX-totalWidth*0.5+sourceWidth*0.5
+        local destinationTargetX=centerX+totalWidth*0.5-destinationWidth*0.5
+
+        comparison.sourcePosition=sourcePosition
+        comparison.destinationPosition=destinationPosition
+        comparison.camera=copyCamera(E.camera)
+        comparison.active=true
+        dpCall(function()
+            E.source.mesh:setPos(sourceTargetX-sourceCenter.x,centerY-sourceCenter.y,
+                centerZ-sourceCenter.z)
+        end)
+        dpCall(function()
+            E.destination.mesh:setPos(destinationTargetX-destinationCenter.x,
+                centerY-destinationCenter.y,centerZ-destinationCenter.z)
+        end)
+        if fitCamera~=false then
+            local height=math.max(sourceBounds.maxY-sourceBounds.minY,
+                destinationBounds.maxY-destinationBounds.minY)
+            local depth=math.max(sourceBounds.maxZ-sourceBounds.minZ,
+                destinationBounds.maxZ-destinationBounds.minZ)
+            E.camera.fx=centerX
+            E.camera.fy=centerY
+            E.camera.fz=centerZ
+            E.camera.distance=math.max(1,
+                math.sqrt(totalWidth*totalWidth+height*height+depth*depth)*2)
+        end
+        applyCamera()
+        return true
+    end
+
+    if not comparison.active then return true end
+    if E.source and E.source.mesh and comparison.sourcePosition then
+        local position=comparison.sourcePosition
+        dpCall(function() E.source.mesh:setPos(position.x,position.y,position.z) end)
+    end
+    if E.destination and E.destination.mesh and comparison.destinationPosition then
+        local position=comparison.destinationPosition
+        dpCall(function() E.destination.mesh:setPos(position.x,position.y,position.z) end)
+    end
+    if comparison.camera then
+        E.camera.fx=comparison.camera.fx
+        E.camera.fy=comparison.camera.fy
+        E.camera.fz=comparison.camera.fz
+        E.camera.distance=comparison.camera.distance
+        E.camera.azimuth=comparison.camera.azimuth
+        E.camera.elevation=comparison.camera.elevation
+    end
+    comparison.active=false
+    comparison.sourcePosition=nil
+    comparison.destinationPosition=nil
+    comparison.camera=nil
+    applyCamera()
+    return true
 end
 
 local function stopHiddenSkeletalPreview(object,playingField)
@@ -501,9 +595,11 @@ setView = function(index)
         (progress<0.5 or progress==0.5 and E.workspace~=2)
     local transitionReverse=index==7 and
         (progress>0.5 or progress==0.5 and E.workspace==2) and progress<1
-    if E.source and E.source.mesh then E.source.mesh.visible = index == 1 or transitionSource end
+    if E.source and E.source.mesh then
+        E.source.mesh.visible = index == 1 or index==8 or transitionSource
+    end
     if E.destination and E.destination.mesh then
-        E.destination.mesh.visible = index == 2 or transitionDestination
+        E.destination.mesh.visible = index == 2 or index==8 or transitionDestination
     end
     if E.previewMesh then E.previewMesh.visible = index == 3 or transitionForward end
     if E.carrierApproxMesh then E.carrierApproxMesh.visible = index == 4 end
@@ -777,6 +873,7 @@ local function loadSide(side, selectedPath)
     runtimeMesh.alwaysRender = true
     runtimeMesh.visible = false
 
+    if E.poseComparison.active then setPoseComparisonLayout(false) end
     if E[side] then
         releaseRuntimeMesh(E[side].mesh)
         E[side] = nil
@@ -836,15 +933,29 @@ local function loadSide(side, selectedPath)
         E.camera.distance = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz) * 2)
         applyCamera()
     end
-    if E.workspace==1 then setView(1)
-    elseif E.workspace==2 then setView(2)
+    if E.workspace==E.workspaces.source then setView(1)
+    elseif E.workspace==E.workspaces.destination then setView(2)
     else setView(1) end
-    if E.workspace==1 and side=='source' then
+    if E.workspace==E.workspaces.source and side=='source' then
         applyWorkspaceAnimationSamples('source')
-    elseif E.workspace==2 and side=='destination' then
+    elseif E.workspace==E.workspaces.destination and side=='destination' then
         applyWorkspaceAnimationSamples('destination')
     end
+    local comparisonUnavailable=false
+    if E.workspace==E.workspaces.compare then
+        if E.source and E.destination and #E.pairedAnimationNames>0 then
+            E.useAnimationPose=true
+            setPoseComparisonLayout(true,true)
+            applyWorkspaceAnimationSamples()
+            setView(8)
+        else
+            E.workspace=E.source and E.workspaces.source or E.workspaces.destination
+            setView(E.workspace==E.workspaces.source and 1 or 2)
+            comparisonUnavailable=true
+        end
+    end
     E.status = string.format(L(side .. '_loaded_fmt'), path)
+    if comparisonUnavailable then E.status=L('pose_comparison_requirements') end
     return true
 end
 
@@ -2486,6 +2597,11 @@ local function setPreviewPoseMode(useAnimationPose)
 end
 
 setWorkspace=function(index)
+    if index==E.workspaces.compare and
+            (not E.source or not E.destination or #E.pairedAnimationNames==0) then
+        E.status=L('pose_comparison_requirements')
+        return false
+    end
     if index==E.workspaces.morph then
         if not morphMappingsReady() then
             E.status=L('morph_requirements')
@@ -2498,6 +2614,22 @@ setWorkspace=function(index)
     end
     E.timelinePlaying=false
     E.regionEditing=false
+    if E.poseComparison.active and index~=E.workspaces.compare then
+        setPoseComparisonLayout(false)
+    end
+    if index==E.workspaces.compare then
+        if not E.useAnimationPose then setPreviewPoseMode(true) end
+        E.workspace=index
+        E.regionSide=1
+        E.midpointPosesFrozen=false
+        if not setPoseComparisonLayout(true,true) then
+            E.status=L('pose_comparison_requirements')
+            return false
+        end
+        applyWorkspaceAnimationSamples()
+        setView(8)
+        return true
+    end
     E.workspace=index
     if index==1 then
         E.regionSide=1
@@ -2816,7 +2948,7 @@ local function drawVolumeControls(side)
     end
 end
 
-local function drawPairedAnimationControls(side)
+local function drawPairedAnimationControls(side,showClip,showTime,showNote)
     if not E.source or not E.destination then
         tImGui.TextWrapped(L('load_both_for_animation'))
         return
@@ -2825,22 +2957,27 @@ local function drawPairedAnimationControls(side)
         tImGui.TextWrapped(L('matching_skeletal_animation_none'))
         return
     end
-    local selectedPair=1
-    for pairIndex,sourceIndex in ipairs(E.pairedSourceAnimationIndices) do
-        if sourceIndex==E.skeletalAnimationIndex then selectedPair=pairIndex break end
-    end
-    local clipChanged,clipIndex=tImGui.Combo(L('paired_skeletal_animation_clip')..
-        '##mmtpStagePairedClip',selectedPair,E.pairedAnimationNames)
-    if clipChanged then
-        local sourceIndex=E.pairedSourceAnimationIndices[clipIndex]
-        setPairedAnimationFromSource(sourceIndex,true)
-        E.animationSampleStates={}
-        if E.timelineAnimateClips then
-            syncTimelineSkeletalAnimation(E.transitionProgress,false)
-        else
-            applyWorkspaceAnimationSamples()
+    if showClip~=false then
+        local selectedPair=1
+        for pairIndex,sourceIndex in ipairs(E.pairedSourceAnimationIndices) do
+            if sourceIndex==E.skeletalAnimationIndex then selectedPair=pairIndex break end
+        end
+        local clipChanged,clipIndex=tImGui.Combo(L('paired_skeletal_animation_clip')..
+            '##mmtpStagePairedClip',selectedPair,E.pairedAnimationNames)
+        if clipChanged then
+            local sourceIndex=E.pairedSourceAnimationIndices[clipIndex]
+            setPairedAnimationFromSource(sourceIndex,true)
+            E.animationSampleStates={}
+            if E.workspace==E.workspaces.compare then
+                applyWorkspaceAnimationSamples()
+            elseif E.timelineAnimateClips then
+                syncTimelineSkeletalAnimation(E.transitionProgress,false)
+            else
+                applyWorkspaceAnimationSamples()
+            end
         end
     end
+    if showTime==false then return end
     local isSource=side=='source'
     local sideData=isSource and E.source or E.destination
     local animationIndex=isSource and E.skeletalAnimationIndex or E.destinationSkeletalAnimationIndex
@@ -2848,17 +2985,19 @@ local function drawPairedAnimationControls(side)
     local timeField=isSource and 'sourceHandoffTime' or 'destinationStartTime'
     local timeLabel=isSource and L('source_handoff_time') or L('destination_start_time')
     tImGui.SetNextItemWidth(280)
-    local timeChanged,time=tImGui.SliderFloat(timeLabel..'##mmtpStageTransitionTime',
+    local timeChanged,time=tImGui.SliderFloat(timeLabel..'##mmtpStageTransitionTime'..side,
         E[timeField],0,math.max(duration,0.001),'%.3f sec')
     if timeChanged then
         E[timeField]=time
-        if E.timelineAnimateClips then
+        if E.workspace==E.workspaces.compare then
+            applyWorkspaceAnimationSamples(side)
+        elseif E.timelineAnimateClips then
             syncTimelineSkeletalAnimation(E.transitionProgress,false)
         else
             applyWorkspaceAnimationSamples(side)
         end
     end
-    tImGui.TextWrapped(L('paired_animation_time_note'))
+    if showNote~=false then tImGui.TextWrapped(L('paired_animation_time_note')) end
 end
 
 local function sideMorphMappingReady(side)
@@ -3146,6 +3285,20 @@ local function drawTextureAtlasWorkspace()
     tImGui.TextWrapped(L('reverse_texture_transfer_note'))
 end
 
+local function drawPoseComparisonWorkspace()
+    tImGui.TextWrapped(L('pose_comparison_help'))
+    if not E.source or not E.destination or #E.pairedAnimationNames==0 then
+        tImGui.TextWrapped(L('pose_comparison_requirements'))
+        return
+    end
+    tImGui.TextWrapped(L('workspace_source')..': '..tUtil.getShortName(E.source.path))
+    drawPairedAnimationControls('source',true,true,false)
+    tImGui.Separator()
+    tImGui.TextWrapped(L('workspace_destination')..': '..
+        tUtil.getShortName(E.destination.path))
+    drawPairedAnimationControls('destination',false,true,false)
+end
+
 local function drawMorphWorkspace()
     drawPreviewPoseControls()
     if not morphPreviewReady() then
@@ -3193,6 +3346,13 @@ local function drawWorkspaceTree()
     drawWorkspaceTreeNode(E.workspaces.source,'source',drawSourceWorkspace,true)
     drawWorkspaceTreeNode(E.workspaces.destination,'destination',drawDestinationWorkspace,true)
     drawWorkspaceTreeNode(E.workspaces.atlas,'atlas',drawTextureAtlasWorkspace,true)
+    local comparisonReady=E.source~=nil and E.destination~=nil and
+        #E.pairedAnimationNames>0
+    drawWorkspaceTreeNode(E.workspaces.compare,'compare',drawPoseComparisonWorkspace,
+        comparisonReady)
+    if not comparisonReady then
+        tImGui.TextWrapped(L('pose_comparison_requirements'))
+    end
     local morphReady=morphMappingsReady()
     drawWorkspaceTreeNode(E.workspaces.morph,'morph',drawMorphWorkspace,morphReady)
     if E.workspace==E.workspaces.morph and not morphPreviewReady() then
@@ -3441,7 +3601,8 @@ E.projectActions={}
 do
     local workspaceNames = {
         [E.workspaces.source]='source', [E.workspaces.destination]='destination',
-        [E.workspaces.atlas]='atlas', [E.workspaces.morph]='morph'
+        [E.workspaces.atlas]='atlas', [E.workspaces.morph]='morph',
+        [E.workspaces.compare]='compare'
     }
 
     local function savedRegion(side)
@@ -3501,8 +3662,10 @@ do
             restoring.sourceMorphPreviewProgress or E.sourceMorphPreviewProgress
         data.destinationMorphPreviewProgress=restoring and
             restoring.destinationMorphPreviewProgress or E.destinationMorphPreviewProgress
-        data.camera={fx=E.camera.fx,fy=E.camera.fy,fz=E.camera.fz,
-            distance=E.camera.distance,azimuth=E.camera.azimuth,elevation=E.camera.elevation}
+        local savedCamera=E.poseComparison.active and E.poseComparison.camera or E.camera
+        data.camera={fx=savedCamera.fx,fy=savedCamera.fy,fz=savedCamera.fz,
+            distance=savedCamera.distance,azimuth=savedCamera.azimuth,
+            elevation=savedCamera.elevation}
         return tProject.validate(data)
     end
 
@@ -3772,9 +3935,21 @@ do
         E.sourceMorphPreviewProgress=pending.sourceMorphPreviewProgress
         E.destinationMorphPreviewProgress=pending.destinationMorphPreviewProgress
         E.timelinePlaying=false
+        local comparisonRestoreFailed=false
         if E.workspace==E.workspaces.morph then
             applyWorkspaceAnimationSamples()
             setView(7)
+        elseif E.workspace==E.workspaces.compare then
+            if #E.pairedAnimationNames>0 and setPoseComparisonLayout(true,true) then
+                E.useAnimationPose=true
+                applyWorkspaceAnimationSamples()
+                setView(8)
+            else
+                E.workspace=E.workspaces.source
+                applyWorkspaceAnimationSamples('source')
+                setView(1)
+                comparisonRestoreFailed=true
+            end
         elseif E.workspace==E.workspaces.destination then
             applyWorkspaceAnimationSamples('destination')
             if E.destinationMorphPreviewProgress<1 then
@@ -3795,7 +3970,8 @@ do
             end
         end
         E.projectRestorePending=nil
-        E.status=L('project_loaded')
+        E.status=comparisonRestoreFailed and L('pose_comparison_requirements') or
+            L('project_loaded')
     end
 
     local function openProject()
@@ -3811,6 +3987,9 @@ do
             E.status=L('project_asset_missing')
             return
         end
+        if E.poseComparison.active then setPoseComparisonLayout(false) end
+        E.workspace=E.workspaces.source
+        setView(1)
         if not loadSide('source',data.sourcePath) or
                 not loadSide('destination',data.destinationPath) then return end
         applyProject(data,tAssetPaths.normalize(mbm.getFullPath(path) or path))
