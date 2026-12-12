@@ -93,6 +93,7 @@ local E = {
     timelinePlaying = false,
     timelineDuration = 2,
     timelineElapsed = 0,
+    useAnimationPose = true,
     timelineAnimateClips = false,
     timelineHeight = 250,
     panelRight = 410,
@@ -133,6 +134,7 @@ local E = {
 local setWorkspace
 local setView
 local applyWorkspaceAnimationSamples
+local stopPoseSample
 
 local function L(key)
     return tLang.L('mmt_' .. key)
@@ -1539,6 +1541,7 @@ local function createPreview()
     E.previewTempPath = tempPath
     E.previewTargetName = name
     E.previewAnimationPlaying = false
+    applyWorkspaceAnimationSamples('source')
     setView(E.workspace==2 and 2 or E.workspace==3 and 7 or 1)
     E.status = L('preview_ready')
 end
@@ -1595,6 +1598,7 @@ local function createReversePreview()
     E.reversePreviewTempPath=tempPath
     E.reversePreviewTargetName=name
     E.reverseAnimationPlaying=false
+    applyWorkspaceAnimationSamples('destination')
     setView(E.workspace==2 and 2 or E.workspace==3 and 7 or 1)
     E.status=L('reverse_preview_ready')
 end
@@ -1878,6 +1882,18 @@ local function sampleSkeletalAnimation(object,side,time,stateKey,playbackSpeed)
 end
 
 applyWorkspaceAnimationSamples=function(side)
+    if not E.useAnimationPose then
+        if side=='source' or side==nil then
+            stopPoseSample(E.source and E.source.mesh,'source')
+            stopPoseSample(E.previewMesh,'forward','previewAnimationPlaying')
+        end
+        if side=='destination' or side==nil then
+            stopPoseSample(E.destination and E.destination.mesh,'destination')
+            stopPoseSample(E.reversePreviewMesh,'reverse','reverseAnimationPlaying')
+        end
+        E.midpointPosesFrozen=false
+        return
+    end
     if side=='source' or side==nil then
         sampleSkeletalAnimation(E.source and E.source.mesh,'source',E.sourceHandoffTime,'source')
         sampleSkeletalAnimation(E.previewMesh,'source',E.sourceHandoffTime,'forward')
@@ -1890,7 +1906,17 @@ applyWorkspaceAnimationSamples=function(side)
     end
 end
 
+stopPoseSample=function(object,stateKey,playingField)
+    if object then
+        local ok=dpCall(function() return object:stopSkeletalAnimation() end)
+        if not ok then E.status=L('preview_animation_failed') end
+    end
+    E.animationSampleStates[stateKey]=nil
+    if playingField then E[playingField]=false end
+end
+
 local function syncTimelineSkeletalAnimation(progress,playing)
+    if not E.useAnimationPose then return false end
     if #E.pairedAnimationNames==0 then return false end
     local source=E.source
     local destination=E.destination
@@ -1928,6 +1954,25 @@ local function syncTimelineSkeletalAnimation(progress,playing)
         destinationCarrierOk
     if not succeeded then applyWorkspaceAnimationSamples() end
     return succeeded
+end
+
+local function setPreviewPoseMode(useAnimationPose)
+    if E.useAnimationPose==useAnimationPose then return end
+    E.useAnimationPose=useAnimationPose
+    E.midpointPosesFrozen=false
+    if not useAnimationPose then
+        E.timelineAnimateClips=false
+        applyWorkspaceAnimationSamples()
+        return
+    end
+    if E.timelineAnimateClips then
+        if not syncTimelineSkeletalAnimation(E.transitionProgress,E.timelinePlaying) then
+            E.timelinePlaying=false
+            E.status=L('timeline_animation_failed')
+        end
+        return
+    end
+    applyWorkspaceAnimationSamples()
 end
 
 setWorkspace=function(index)
@@ -2387,6 +2432,20 @@ local function drawWorkspaceSelector()
         tImGui.TextWrapped(L('morph_preview_autobuild_note'))
     end
     if selected~=E.workspace then setWorkspace(selected) end
+    tImGui.Separator()
+    tImGui.Text(L('preview_pose_label'))
+    local selectedPose=E.useAnimationPose and 1 or 2
+    tImGui.BeginDisabled(#E.pairedAnimationNames==0)
+    selectedPose=tImGui.RadioButton(L('preview_pose_animation')..
+        '##mmtpPreviewPoseAnimation',selectedPose,1)
+    tImGui.EndDisabled()
+    tImGui.SameLine()
+    selectedPose=tImGui.RadioButton(L('preview_pose_bind')..
+        '##mmtpPreviewPoseBind',selectedPose,2)
+    if selectedPose~=(E.useAnimationPose and 1 or 2) then
+        setPreviewPoseMode(selectedPose==1)
+    end
+    tImGui.TextWrapped(L('preview_pose_help'))
 end
 
 local function drawTimelineWindow()
@@ -2436,7 +2495,8 @@ local function drawTimelineWindow()
         end
         local hasAnimationPair=#E.pairedAnimationNames>0
         local previousAnimate=E.timelineAnimateClips
-        tImGui.BeginDisabled(not hasAnimationPair)
+        local canAnimate=hasAnimationPair and E.useAnimationPose
+        tImGui.BeginDisabled(not canAnimate)
         local animate=tImGui.Checkbox(L('animate_paired_clips')..
             '##mmtpTimelineAnimateClips',previousAnimate)
         tImGui.EndDisabled()
@@ -2451,8 +2511,10 @@ local function drawTimelineWindow()
                 applyWorkspaceAnimationSamples()
             end
         end
-        if hasAnimationPair then
+        if canAnimate then
             tImGui.TextWrapped(L('animate_paired_clips_help'))
+        elseif hasAnimationPair then
+            tImGui.TextWrapped(L('timeline_animation_pose_required'))
         else
             tImGui.TextWrapped(L('timeline_animation_pair_required'))
         end
