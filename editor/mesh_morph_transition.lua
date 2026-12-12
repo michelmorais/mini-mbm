@@ -4197,11 +4197,11 @@ local function drawCameraPanel()
     tImGui.End()
 end
 
-local function drawMorphLightPanel()
-    if E.workspace ~= E.workspaces.morph then return end
+local function drawLightPanel()
     local _,screenHeight=mbm.getRealSizeScreen()
+    local timelineHeight=E.workspace==E.workspaces.morph and E.timelineHeight or 0
     local availableHeight=math.max(180,screenHeight-tImGui.GetMainMenuBarHeight()-
-        E.timelineHeight-255)
+        timelineHeight-255)
     tUtil.setInitialWindowPositionRight('mmtp_light',0,235,250,300,availableHeight)
     local opened=tImGui.Begin(tLang.L('light_panel')..'##mmtpLight',false,
         tImGui.Flags('ImGuiWindowFlags_NoCollapse'))
@@ -4242,7 +4242,7 @@ local function drawMorphLightPanel()
             dpCall(function() mbm.setLightEnabled('3d',true) end)
             refreshMorphLightState()
         end
-        tImGui.TextWrapped(L('morph_light_help'))
+        tImGui.TextWrapped(L('light_help'))
     end
     tImGui.End()
 end
@@ -4292,7 +4292,7 @@ function onLoop(delta)
     drawMenuBar()
     drawPanel()
     drawCameraPanel()
-    drawMorphLightPanel()
+    drawLightPanel()
     updateVolumeGizmo()
     drawTimelineWindow()
     updateStatusOverlay()
