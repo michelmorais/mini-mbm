@@ -2528,6 +2528,77 @@ local function setTransitionProgress(progress)
     if E.workspace==E.workspaces.morph then setView(7) end
 end
 
+local function drawDistanceControls(side)
+    local oldLimit=E.limitDistance
+    local limited=tImGui.Checkbox(L('limit_distance')..'##mmtpStageLimitDistance',oldLimit)
+    tImGui.SameLine()
+    tImGui.HelpMarker(L('limit_distance_help'))
+    local limitChanged=limited~=oldLimit
+    if limitChanged then E.limitDistance=limited end
+    if not E.limitDistance then
+        if limitChanged then
+            clearCorrespondence()
+            setView(E.workspace==2 and 2 or 1)
+        end
+        return
+    end
+
+    local sourceBounds=E.source.topology.bounds
+    local destinationBounds=E.destination.topology.bounds
+    local maxExtent=math.max(
+        sourceBounds.maxX-sourceBounds.minX,
+        sourceBounds.maxY-sourceBounds.minY,
+        sourceBounds.maxZ-sourceBounds.minZ,
+        destinationBounds.maxX-destinationBounds.minX,
+        destinationBounds.maxY-destinationBounds.minY,
+        destinationBounds.maxZ-destinationBounds.minZ)
+    local maxDistance=math.max(0.0001,maxExtent*0.5)
+    local distanceChanged=false
+    if E.maxDistance>maxDistance then
+        E.maxDistance=maxDistance
+        distanceChanged=true
+    end
+
+    tImGui.SetNextItemWidth(280)
+    local changed,value=tImGui.SliderFloat(L('max_distance')..'##mmtpStageMaxDistance',
+        E.maxDistance,0,maxDistance,'%.4f')
+    if changed then
+        E.maxDistance=value
+        distanceChanged=true
+    end
+    if distanceChanged then
+        refreshDistancePreview(true)
+    end
+    if limitChanged or distanceChanged then
+        clearCorrespondence()
+        setView(E.workspace==2 and 2 or 1)
+    end
+    tImGui.TextWrapped(L('distance_preview_help'))
+    tImGui.BeginDisabled(E.useAnimationPose)
+    local pickKey=E.distancePreview.picking and 'cancel_distance_preview_pick' or
+        'pick_distance_preview_vertex'
+    if tImGui.Button(L(pickKey)..'##mmtpDistancePreviewPick'..side) then
+        if E.distancePreview.picking then
+            E.distancePreview.picking=false
+        else
+            clearDistancePreview()
+            E.distancePreview.picking=true
+            E.regionEditing=false
+            setView(side=='destination' and 2 or 1)
+            E.status=L('distance_preview_pick_prompt')
+        end
+        refreshDistancePreview()
+    end
+    tImGui.EndDisabled()
+    if E.useAnimationPose then
+        tImGui.TextDisabled(L('distance_preview_tpose_required'))
+    end
+    if E.distancePreview.vertexIndex and E.distancePreview.side==side then
+        tImGui.TextDisabled(string.format(L('distance_preview_sample_fmt'),
+            E.distancePreview.vertexIndex,E.maxDistance))
+    end
+end
+
 local function drawRegionControls(side)
     local previousUseRegions=E.useRegions
     local useRegions=tImGui.Checkbox(L('use_regions')..'##mmtpUseRegions',previousUseRegions)
@@ -2539,6 +2610,7 @@ local function drawRegionControls(side)
         clearCorrespondence()
         setView(E.workspace==2 and 2 or 1)
     end
+    drawDistanceControls(side)
     if not E.useRegions then return end
     if not E.source or not E.destination then
         tImGui.TextWrapped(L('regions_need_both'))
@@ -2837,56 +2909,6 @@ local function drawMappingOptions(side)
     end
     drawRegionControls(side)
     drawVolumeControls(side)
-    local oldLimit=E.limitDistance
-    local limited=tImGui.Checkbox(L('limit_distance')..'##mmtpStageLimitDistance',oldLimit)
-    tImGui.SameLine()
-    tImGui.HelpMarker(L('limit_distance_help'))
-    if limited~=oldLimit then
-        E.limitDistance=limited
-        clearCorrespondence()
-        setView(E.workspace==2 and 2 or 1)
-    end
-    if E.limitDistance then
-        local maxExtent=1
-        for _,meshSide in ipairs({E.source,E.destination}) do
-            local bounds=meshSide.topology.bounds
-            maxExtent=math.max(maxExtent,bounds.maxX-bounds.minX,
-                bounds.maxY-bounds.minY,bounds.maxZ-bounds.minZ)
-        end
-        tImGui.SetNextItemWidth(280)
-        local changed,value=tImGui.SliderFloat(L('max_distance')..'##mmtpStageMaxDistance',
-            E.maxDistance,0,maxExtent*2,'%.4f')
-        if changed then
-            E.maxDistance=value
-            refreshDistancePreview(true)
-            clearCorrespondence()
-            setView(E.workspace==2 and 2 or 1)
-        end
-        tImGui.TextWrapped(L('distance_preview_help'))
-        tImGui.BeginDisabled(E.useAnimationPose)
-        local pickKey=E.distancePreview.picking and 'cancel_distance_preview_pick' or
-            'pick_distance_preview_vertex'
-        if tImGui.Button(L(pickKey)..'##mmtpDistancePreviewPick'..side) then
-            if E.distancePreview.picking then
-                E.distancePreview.picking=false
-            else
-                clearDistancePreview()
-                E.distancePreview.picking=true
-                E.regionEditing=false
-                setView(side=='destination' and 2 or 1)
-                E.status=L('distance_preview_pick_prompt')
-            end
-            refreshDistancePreview()
-        end
-        tImGui.EndDisabled()
-        if E.useAnimationPose then
-            tImGui.TextDisabled(L('distance_preview_tpose_required'))
-        end
-        if E.distancePreview.vertexIndex and E.distancePreview.side==side then
-            tImGui.TextDisabled(string.format(L('distance_preview_sample_fmt'),
-                E.distancePreview.vertexIndex,E.maxDistance))
-        end
-    end
 end
 
 local function drawMappingStats(stats,doneKey)
