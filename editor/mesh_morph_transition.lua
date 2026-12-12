@@ -2541,19 +2541,28 @@ local function drawVolumeControls(side)
         local pair=E.volumePairs[E.activeVolumePair]
         local box=pair and pair[sourceName]
         if box then
-            local modeIndex=E.volumeGizmo.mode=='move' and 1 or 2
+            local modeIndex=1
+            if E.volumeGizmo.mode=='rotate' then modeIndex=2
+            elseif E.volumeGizmo.mode=='size' then modeIndex=3 end
             modeIndex=tImGui.RadioButton(L('volume_gizmo_move')..'##mmtpVolumeGizmoMove'..side,
                 modeIndex,1)
             tImGui.SameLine()
             modeIndex=tImGui.RadioButton(L('volume_gizmo_rotate')..'##mmtpVolumeGizmoRotate'..side,
                 modeIndex,2)
-            local newMode=modeIndex==2 and 'rotate' or 'move'
+            tImGui.SameLine()
+            modeIndex=tImGui.RadioButton(L('volume_gizmo_size')..'##mmtpVolumeGizmoSize'..side,
+                modeIndex,3)
+            local newMode='move'
+            if modeIndex==2 then newMode='rotate'
+            elseif modeIndex==3 then newMode='size' end
             if newMode~=E.volumeGizmo.mode then
                 E.volumeGizmo.mode=newMode
                 tVolumeGizmo.endDrag(E.volumeGizmo)
             end
-            tImGui.TextWrapped(L(newMode=='move' and 'volume_gizmo_move_help' or
-                'volume_gizmo_rotate_help'))
+            local helpKey='volume_gizmo_move_help'
+            if newMode=='rotate' then helpKey='volume_gizmo_rotate_help'
+            elseif newMode=='size' then helpKey='volume_gizmo_size_help' end
+            tImGui.TextWrapped(L(helpKey))
             tImGui.Text(L(sourceName..'_volume_box'))
             tImGui.SetNextItemWidth(280)
             local changedCenter,center=tImGui.DragFloat3(

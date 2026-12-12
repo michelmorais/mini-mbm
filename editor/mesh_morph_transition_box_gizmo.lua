@@ -17,7 +17,7 @@
 | OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
 |------------------------------------------------------------------------------------------------------------------------|
 
-   Viewport move and rotation gizmo for paired morph volume boxes.
+   Viewport move, rotation, and size gizmo for paired morph volume boxes.
 ]]--
 
 local M = {}
@@ -152,6 +152,27 @@ local function pickRotationRing(state,sx,sy)
     return best.ring,best.direction
 end
 
+local function pickSizeAxis(state,box,sx,sy)
+    local origin,handleLength=state.origin,state.sizeHandleLength
+    if not origin or not handleLength or not state.sizeAxesWorld then return nil end
+    local threshold=math.max(handleLength*0.14,0.05)
+    local bestName,bestAxis,bestDistance
+    for _,axis in ipairs(AXES) do
+        local worldAxis=state.sizeAxesWorld[axis.name]
+        local half=box.size[axis.name]*0.5
+        local first={x=origin.x+worldAxis.x*half,
+            y=origin.y+worldAxis.y*half,z=origin.z+worldAxis.z*half}
+        local last={x=origin.x+worldAxis.x*(half+handleLength),
+            y=origin.y+worldAxis.y*(half+handleLength),
+            z=origin.z+worldAxis.z*(half+handleLength)}
+        local distance=raySegmentDistance(sx,sy,first,last,threshold)
+        if distance and (not bestDistance or distance<bestDistance) then
+            bestName,bestAxis,bestDistance=axis.name,worldAxis,distance
+        end
+    end
+    return bestName,bestAxis
+end
+
 local function matrixFromEuler(rotation)
     local rx,ry,rz=math.rad(rotation.x),math.rad(rotation.y),math.rad(rotation.z)
     local cx,sx,cy,sy,cz,sz=math.cos(rx),math.sin(rx),math.cos(ry),math.sin(ry),
@@ -230,6 +251,38 @@ local function ringPoints(ring,radius)
     return points
 end
 
+local function transformVector(matrix,x,y,z)
+    return matrix[1]*x+matrix[2]*y+matrix[3]*z,
+        matrix[4]*x+matrix[5]*y+matrix[6]*z,
+        matrix[7]*x+matrix[8]*y+matrix[9]*z
+end
+
+local function sizeAxisPoints(box,axis,handleLength,matrix)
+    local half=box.size[axis.name]*0.5
+    local head=handleLength*0.22
+    local endDistance=half+handleLength
+    local baseDistance=endDistance-head
+    local points={}
+    local function append(x,y,z)
+        local wx,wy,wz=transformVector(matrix,x,y,z)
+        points[#points+1]=wx
+        points[#points+1]=wy
+        points[#points+1]=wz
+    end
+    append(axis.x*half,axis.y*half,axis.z*half)
+    append(axis.x*(endDistance-head*0.9),axis.y*(endDistance-head*0.9),
+        axis.z*(endDistance-head*0.9))
+    append(axis.x*endDistance,axis.y*endDistance,axis.z*endDistance)
+    append(axis.x*baseDistance+axis.px*head*0.48,
+        axis.y*baseDistance+axis.py*head*0.48,
+        axis.z*baseDistance+axis.pz*head*0.48)
+    append(axis.x*endDistance,axis.y*endDistance,axis.z*endDistance)
+    append(axis.x*baseDistance-axis.px*head*0.48,
+        axis.y*baseDistance-axis.py*head*0.48,
+        axis.z*baseDistance-axis.pz*head*0.48)
+    return points
+end
+
 local function makeLine(points,color,priority)
     local object=line:new('3d',0,0,0)
     object:add(points)
@@ -273,17 +326,42 @@ local function updateRingObjects(state,radiusChanged)
     end
 end
 
+local function updateSizeObjects(state,box,geometryChanged,matrix)
+    if geometryChanged then
+        state.sizeAxesWorld={}
+        for _,axis in ipairs(AXES) do
+            local x,y,z=transformVector(matrix,axis.x,axis.y,axis.z)
+            state.sizeAxesWorld[axis.name]={x=x,y=y,z=z}
+        end
+    end
+    for _,axis in ipairs(AXES) do
+        local object=state.sizeHandles[axis.name]
+        if not object then
+            object=makeLine(sizeAxisPoints(box,axis,state.sizeHandleLength,matrix),axis.color,12)
+            state.sizeHandles[axis.name]=object
+        elseif geometryChanged then
+            object:set(sizeAxisPoints(box,axis,state.sizeHandleLength,matrix),1)
+        end
+        if state.centerChanged then
+            object:setPos(state.origin.x,state.origin.y,state.origin.z)
+        end
+        object.visible=state.mode=='size'
+    end
+end
+
 function M.new()
-    return {mode='move',axes={},rings={},origin=nil,length=nil,radius=nil,drag=nil}
+    return {mode='move',axes={},rings={},sizeHandles={},origin=nil,length=nil,radius=nil,
+        sizeHandleLength=nil,sizeAxesWorld=nil,sizeSnapshot=nil,drag=nil}
 end
 
 function M.destroy(state)
     if not state then return end
-    for _,collection in ipairs({state.axes or {},state.rings or {}}) do
+    for _,collection in ipairs({state.axes or {},state.rings or {},state.sizeHandles or {}}) do
         for _,object in pairs(collection) do destroyObject(object) end
     end
-    state.axes,state.rings,state.drag={}, {},nil
+    state.axes,state.rings,state.sizeHandles,state.drag={}, {},{},nil
     state.origin,state.length,state.radius=nil,nil,nil
+    state.sizeHandleLength,state.sizeAxesWorld,state.sizeSnapshot=nil,nil,nil
 end
 
 function M.update(state,box,visible)
@@ -292,20 +370,40 @@ function M.update(state,box,visible)
         state.drag=nil
         for _,object in pairs(state.axes) do object.visible=false end
         for _,object in pairs(state.rings) do object.visible=false end
+        for _,object in pairs(state.sizeHandles) do object.visible=false end
         return
     end
     local center=box.center
     local extent=math.max(box.size.x,box.size.y,box.size.z)
     local length=math.max(extent*0.72,0.2)
     local radius=math.max(extent*0.8,0.22)
+    local sizeHandleLength=state.drag and state.drag.mode=='size' and state.sizeHandleLength or
+        math.max(extent*0.16,0.16)
     local radiusChanged=not state.length or math.abs(state.length-length)>1e-6 or
         not state.radius or math.abs(state.radius-radius)>1e-6
+    local sizeGeometryChanged=not state.sizeSnapshot or
+        not state.sizeHandles.x or
+        math.abs(state.sizeSnapshot.sx-box.size.x)>1e-6 or
+        math.abs(state.sizeSnapshot.sy-box.size.y)>1e-6 or
+        math.abs(state.sizeSnapshot.sz-box.size.z)>1e-6 or
+        math.abs(state.sizeSnapshot.rx-box.rotation.x)>1e-6 or
+        math.abs(state.sizeSnapshot.ry-box.rotation.y)>1e-6 or
+        math.abs(state.sizeSnapshot.rz-box.rotation.z)>1e-6 or
+        not state.sizeHandleLength or math.abs(state.sizeHandleLength-sizeHandleLength)>1e-6
+    local matrix
+    if sizeGeometryChanged then
+        matrix=matrixFromEuler(box.rotation)
+        state.sizeSnapshot={sx=box.size.x,sy=box.size.y,sz=box.size.z,
+            rx=box.rotation.x,ry=box.rotation.y,rz=box.rotation.z}
+    end
     state.centerChanged=not state.origin or not closeEnough(state.origin.x,center.x) or
         not closeEnough(state.origin.y,center.y) or not closeEnough(state.origin.z,center.z)
     if state.centerChanged then state.origin=copyVector(center) end
     state.length,state.radius=length,radius
+    state.sizeHandleLength=sizeHandleLength
     updateAxisObjects(state,radiusChanged)
     updateRingObjects(state,radiusChanged)
+    updateSizeObjects(state,box,sizeGeometryChanged,matrix)
     state.centerChanged=false
 end
 
@@ -321,11 +419,22 @@ function M.beginDrag(state,box,sx,sy)
             baseCenter=copyVector(box.center),baseRotation=copyVector(box.rotation)}
         return true
     end
-    local ring,direction=pickRotationRing(state,sx,sy)
-    if not ring or not direction then return false end
-    state.drag={mode='rotate',axis={x=ring.nx,y=ring.ny,z=ring.nz},
-        origin=copyVector(box.center),startDirection=direction,lastAngle=0,angle=0,
-        baseCenter=copyVector(box.center),baseRotation=copyVector(box.rotation)}
+    if state.mode=='rotate' then
+        local ring,direction=pickRotationRing(state,sx,sy)
+        if not ring or not direction then return false end
+        state.drag={mode='rotate',axis={x=ring.nx,y=ring.ny,z=ring.nz},
+            origin=copyVector(box.center),startDirection=direction,lastAngle=0,angle=0,
+            baseCenter=copyVector(box.center),baseRotation=copyVector(box.rotation)}
+        return true
+    end
+    local axisName,axis=pickSizeAxis(state,box,sx,sy)
+    if not axisName or not axis then return false end
+    local origin=copyVector(box.center)
+    local parameter=rayAxisParameter(sx,sy,origin,axis)
+    if not parameter then return false end
+    state.drag={mode='size',axis=axis,axisName=axisName,origin=origin,
+        startParameter=parameter,baseCenter=copyVector(box.center),
+        baseRotation=copyVector(box.rotation),baseSize=copyVector(box.size)}
     return true
 end
 
@@ -342,6 +451,15 @@ function M.moveDrag(state,box,sx,sy)
         if closeEnough(box.center.x,x) and closeEnough(box.center.y,y) and
                 closeEnough(box.center.z,z) then return false end
         box.center.x,box.center.y,box.center.z=x,y,z
+        return true
+    end
+    if drag.mode=='size' then
+        local parameter=rayAxisParameter(sx,sy,drag.origin,drag.axis)
+        if not parameter then return false end
+        local size=math.max(0.001,drag.baseSize[drag.axisName]+
+            2*(parameter-drag.startParameter))
+        if closeEnough(box.size[drag.axisName],size) then return false end
+        box.size[drag.axisName]=size
         return true
     end
     local x,y,z=rayPlaneHit(sx,sy,drag.origin,drag.axis)
@@ -389,10 +507,16 @@ function M.cancelDrag(state,box)
     local changed=not closeEnough(box.center.x,drag.baseCenter.x) or
         not closeEnough(box.center.y,drag.baseCenter.y) or
         not closeEnough(box.center.z,drag.baseCenter.z) or
+        drag.baseSize and (not closeEnough(box.size.x,drag.baseSize.x) or
+            not closeEnough(box.size.y,drag.baseSize.y) or
+            not closeEnough(box.size.z,drag.baseSize.z)) or
         not closeEnough(box.rotation.x,drag.baseRotation.x) or
         not closeEnough(box.rotation.y,drag.baseRotation.y) or
         not closeEnough(box.rotation.z,drag.baseRotation.z)
     box.center.x,box.center.y,box.center.z=drag.baseCenter.x,drag.baseCenter.y,drag.baseCenter.z
+    if drag.baseSize then
+        box.size.x,box.size.y,box.size.z=drag.baseSize.x,drag.baseSize.y,drag.baseSize.z
+    end
     box.rotation.x,box.rotation.y,box.rotation.z=
         drag.baseRotation.x,drag.baseRotation.y,drag.baseRotation.z
     state.drag=nil
