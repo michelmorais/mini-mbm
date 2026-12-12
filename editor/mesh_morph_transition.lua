@@ -864,9 +864,10 @@ local function startMapping()
     local sourceRegionWeights,destinationRegionWeights
     if E.useRegions then
         local sourceStatus,destinationStatus
-        sourceRegionWeights,sourceStatus=tRegionEditor.copyWeights(E.regions.source,E.source.topology)
+        sourceRegionWeights,sourceStatus=tRegionEditor.copyWeights(
+            E.regions.source,E.source.topology,E.sourceSubset)
         destinationRegionWeights,destinationStatus=tRegionEditor.copyWeights(
-            E.regions.destination,E.destination.topology)
+            E.regions.destination,E.destination.topology,E.destinationSubset)
         if not sourceRegionWeights or not destinationRegionWeights then
             E.status=string.format(L('regions_required_fmt'),
                 L('region_status_'..(sourceStatus or 'invalid_region')),
@@ -888,7 +889,11 @@ local function startMapping()
     local surfaceIndex, indexError = tCorrespondence.buildSurfaceIndex(
         E.destination.topology, 12, includeTriangle)
     if not surfaceIndex then
-        E.status = L('surface_index_failed') .. ': ' .. tostring(indexError)
+        if destinationRegionWeights and indexError=='surface-has-no-valid-triangles' then
+            E.status=string.format(L('region_surface_empty'),L('region_destination'))
+        else
+            E.status = L('surface_index_failed') .. ': ' .. tostring(indexError)
+        end
         return
     end
     local volumeSurfaceIndices,volumePointFilters={},{}
@@ -984,9 +989,10 @@ local function startReverseMapping()
     local sourceRegionWeights,destinationRegionWeights
     if E.useRegions then
         local sourceStatus,destinationStatus
-        sourceRegionWeights,sourceStatus=tRegionEditor.copyWeights(E.regions.source,E.source.topology)
+        sourceRegionWeights,sourceStatus=tRegionEditor.copyWeights(
+            E.regions.source,E.source.topology,E.sourceSubset)
         destinationRegionWeights,destinationStatus=tRegionEditor.copyWeights(
-            E.regions.destination,E.destination.topology)
+            E.regions.destination,E.destination.topology,E.destinationSubset)
         if not sourceRegionWeights or not destinationRegionWeights then
             E.status=string.format(L('regions_required_fmt'),
                 L('region_status_'..(sourceStatus or 'invalid_region')),
@@ -1008,7 +1014,11 @@ local function startReverseMapping()
     local surfaceIndex,indexError=tCorrespondence.buildSurfaceIndex(
         E.source.topology,12,includeTriangle)
     if not surfaceIndex then
-        E.status=L('reverse_surface_index_failed')..': '..tostring(indexError)
+        if sourceRegionWeights and indexError=='surface-has-no-valid-triangles' then
+            E.status=string.format(L('region_surface_empty'),L('region_source'))
+        else
+            E.status=L('reverse_surface_index_failed')..': '..tostring(indexError)
+        end
         return
     end
     local volumeSurfaceIndices,volumePointFilters={},{}
@@ -2633,15 +2643,18 @@ local function drawRegionControls(side)
     end
     tImGui.TextWrapped(L('region_help'))
     local pointCount=#(region.points or {})
-    local weightCount=#(region.derivedVertexWeights or {})
-    tImGui.Text(string.format(L('region_counts_fmt'),pointCount,weightCount))
-    local status=tRegionEditor.status(region,owner.topology)
+    local weightCount=tRegionEditor.affectedVertexCount(region)
+    local selectedSubset=side=='destination' and E.destinationSubset or E.sourceSubset
+    local triangleCount=tRegionEditor.completeTriangleCount(
+        region,owner.topology,selectedSubset)
+    tImGui.Text(string.format(L('region_counts_fmt'),pointCount,weightCount,triangleCount))
+    local status=tRegionEditor.status(region,owner.topology,selectedSubset)
     tImGui.Text(L('region_status')..': '..L('region_status_'..status))
 
     local closeMaskNeeded=pointCount>=3 and not region.closed
     tImGui.BeginDisabled(pointCount<3 or region.closed)
     if drawActionButton(L('region_close'),'##mmtpRegionClose',closeMaskNeeded) then
-        local ok,errorCode=tRegionEditor.close(region)
+        local ok,errorCode=tRegionEditor.close(region,owner.topology)
         if ok then
             E.regionEditing=false
             clearCorrespondence()
@@ -2678,8 +2691,10 @@ local function drawRegionControls(side)
         setView(E.workspace==2 and 2 or 1)
     end
     tImGui.EndDisabled()
-    local rebuildMaskNeeded=region.closed and pointCount>=3 and status~='ready'
-    tImGui.BeginDisabled(not region.closed or pointCount<3)
+    local canBuildMask=region.closed and pointCount>=3 and triangleCount>0 and
+        status~='ready'
+    local rebuildMaskNeeded=canBuildMask
+    tImGui.BeginDisabled(not canBuildMask)
     if drawActionButton(L('region_build_mask'),'##mmtpRegionBuild',rebuildMaskNeeded) then
         local ok,errorCode=tRegionEditor.rebuild(region,owner.topology)
         if not ok then
@@ -4022,7 +4037,7 @@ function onTouchDown(key, x, y)
             end
             return
         end
-        if key==2 then E.cameraPan={x=x,y=y} end
+        if key==1 then E.cameraPan={x=x,y=y} end
         return
     end
     if key==0 and E.mappingOptionMode==2 and E.distancePreview.picking then
@@ -4062,8 +4077,11 @@ function onTouchDown(key, x, y)
             return
         end
     end
-    if key == 0 or key == 1 then E.cameraDrag = {x = x, y = y} end
-    if key == 2 then E.cameraPan = {x = x, y = y} end
+    if key==0 then
+        E.cameraDrag={x=x,y=y}
+    elseif key==1 then
+        E.cameraPan={x=x,y=y}
+    end
 end
 
 function onTouchMove(key, x, y)
@@ -4093,7 +4111,7 @@ function onTouchMove(key, x, y)
         local dx, dy = x - E.cameraPan.x, y - E.cameraPan.y
         E.cameraPan.x, E.cameraPan.y = x, y
         local scale = E.camera.distance * 0.002
-        E.camera.fx = E.camera.fx - dx * scale
+        E.camera.fx = E.camera.fx + dx * scale
         E.camera.fy = E.camera.fy + dy * scale
         applyCamera()
     end
@@ -4101,8 +4119,8 @@ end
 
 function onTouchUp(key)
     if key == 0 then tVolumeGizmo.endDrag(E.volumeGizmo) end
-    if key == 0 or key == 1 then E.cameraDrag = nil end
-    if key == 2 then E.cameraPan = nil end
+    if key==0 then E.cameraDrag=nil end
+    if key==1 then E.cameraPan=nil end
 end
 
 function onTouchZoom(zoom)
