@@ -120,6 +120,7 @@ local E = {
     sourceHandoffTime = 0,
     destinationStartTime = 0,
     status = '',
+    lastOverlayStatus = '',
     targetName = 'morph_to_destination',
     reverseTargetName = 'morph_to_source',
     sourceSubset = 1,
@@ -165,6 +166,18 @@ local textureAtlasBatch
 
 local function L(key)
     return tLang.L('mmt_' .. key)
+end
+
+local function updateStatusOverlay(force)
+    local message=E.status
+    if type(message)~='string' then return end
+    if message=='' then E.lastOverlayStatus='';return end
+    if not force and message==E.lastOverlayStatus then return end
+    E.lastOverlayStatus=message
+    -- Progress is already visible in the workspace; keep the overlay for
+    -- discrete actions and their results instead of updating it every frame.
+    if message:match('%d+%%') then return end
+    tUtil.showMessage(message,6)
 end
 
 local function drawActionButton(label,id,needsAction)
@@ -3004,12 +3017,20 @@ do
         data.timelineAnimateClips=E.timelineAnimateClips
         data.timelineDuration=E.timelineDuration
         data.bakeAtlasesOnSave=E.bakeAtlasesOnSave
-        data.sourceAtlasPath=E.textureTransferSavedPath or ''
-        data.destinationAtlasPath=E.reverseTextureTransferSavedPath or ''
-        data.sourceAtlasBaked=E.textureTransferSavedPath~=nil or
-            E.textureTransferBytes~=nil or E.textureTransferJob~=nil
-        data.destinationAtlasBaked=E.reverseTextureTransferSavedPath~=nil or
-            E.reverseTextureTransferBytes~=nil or E.reverseTextureTransferJob~=nil
+        local sourceAtlasReady=type(E.textureTransferBytes)=='string' and
+            not E.actionDirty.sourceAtlas
+        local destinationAtlasReady=type(E.reverseTextureTransferBytes)=='string' and
+            not E.actionDirty.destinationAtlas
+        local sourceAtlasPending=E.textureTransferJob~=nil or
+            (textureAtlasBatch~=nil and textureAtlasBatch.source==true)
+        local destinationAtlasPending=E.reverseTextureTransferJob~=nil or
+            (textureAtlasBatch~=nil and textureAtlasBatch.destination==true)
+        data.sourceAtlasPath=sourceAtlasReady and (E.textureTransferSavedPath or '') or ''
+        data.destinationAtlasPath=destinationAtlasReady and
+            (E.reverseTextureTransferSavedPath or '') or ''
+        data.sourceAtlasBaked=sourceAtlasReady or sourceAtlasPending or E.bakeAtlasesOnSave
+        data.destinationAtlasBaked=destinationAtlasReady or destinationAtlasPending or
+            E.bakeAtlasesOnSave
         data.transitionProgress=restoring and restoring.transitionProgress or E.transitionProgress
         data.sourceMorphPreviewProgress=restoring and
             restoring.sourceMorphPreviewProgress or E.sourceMorphPreviewProgress
@@ -3018,6 +3039,63 @@ do
         data.camera={fx=E.camera.fx,fy=E.camera.fy,fz=E.camera.fz,
             distance=E.camera.distance,azimuth=E.camera.azimuth,elevation=E.camera.elevation}
         return tProject.validate(data)
+    end
+
+    local function fullPath(path)
+        return tAssetPaths.normalize(mbm.getFullPath(path) or path)
+    end
+
+    local function samePath(first,second)
+        first=tAssetPaths.normalize(first or '')
+        second=tAssetPaths.normalize(second or '')
+        if mbm.is('windows') or mbm.is('macos') then
+            first,second=first:lower(),second:lower()
+        end
+        return first==second
+    end
+
+    local function atlasOutputConflictsWithInput(outputPath)
+        for _,side in ipairs({E.source,E.destination}) do
+            local texturePath=side and side.topology and side.topology.sourceTexture
+            if type(texturePath)=='string' and texturePath~='' and texturePath:sub(1,1)~='#' then
+                local resolved=tAssetPaths.resolve(texturePath,side.path)
+                if samePath(outputPath,resolved) then return true end
+            end
+        end
+        return false
+    end
+
+    local function saveGeneratedAtlas(isReverse,outputPath)
+        local prefix=isReverse and 'reverseTextureTransfer' or 'textureTransfer'
+        local dirtyKey=isReverse and 'destinationAtlas' or 'sourceAtlas'
+        local exportedKey=isReverse and 'destinationAtlasExport' or 'sourceAtlasExport'
+        if E.actionDirty[dirtyKey] then return true end
+        local bytes=E[prefix..'Bytes']
+        if type(bytes)~='string' then return true end
+        if atlasOutputConflictsWithInput(outputPath) then
+            return false,L('texture_transfer_output_input_same')
+        end
+        local width=E[prefix..'Width']
+        local height=E[prefix..'Height']
+        local writeOk,saved,saveError=dpCall(mbm.writeImagePixels,outputPath,bytes,width,height)
+        if not writeOk or saved~=true then
+            return false,L('texture_transfer_write_failed')..': '..tostring(saveError or saved)
+        end
+        E[prefix..'SavedPath']=outputPath
+        E[isReverse and 'destinationAtlasExported' or 'sourceAtlasExported']=true
+        E.actionDirty[exportedKey]=false
+        return true
+    end
+
+    local function queueAtlasPersistence(sourceOutput,destinationOutput)
+        if E.textureTransferJob then E.textureTransferPendingSavePath=sourceOutput end
+        if E.reverseTextureTransferJob then
+            E.reverseTextureTransferPendingSavePath=destinationOutput
+        end
+        local batch=textureAtlasBatch
+        if not batch then return end
+        if batch.source then batch.sourcePath=sourceOutput end
+        if batch.destination then batch.destinationPath=destinationOutput end
     end
 
     local function persistProject()
@@ -3151,21 +3229,22 @@ do
         startReverseMapping()
         local sourceAtlasRestored=restoreAtlas(data.sourceAtlasPath,false)
         local destinationAtlasRestored=restoreAtlas(data.destinationAtlasPath,true)
+        local sourceAtlasWanted=data.sourceAtlasBaked or data.sourceAtlasPath~='' or
+            data.bakeAtlasesOnSave
+        local destinationAtlasWanted=data.destinationAtlasBaked or
+            data.destinationAtlasPath~='' or data.bakeAtlasesOnSave
         E.projectRestorePending={
             workspace=data.workspace,
             transitionProgress=data.transitionProgress,
             sourceMorphPreviewProgress=data.sourceMorphPreviewProgress,
             destinationMorphPreviewProgress=data.destinationMorphPreviewProgress,
-            bakeSourceAtlas=(data.sourceAtlasBaked or data.bakeAtlasesOnSave) and
-                not sourceAtlasRestored,
-            bakeDestinationAtlas=(data.destinationAtlasBaked or data.bakeAtlasesOnSave) and
-                not destinationAtlasRestored,
-            persistAtlases=data.bakeAtlasesOnSave,
+            bakeSourceAtlas=sourceAtlasWanted and not sourceAtlasRestored,
+            bakeDestinationAtlas=destinationAtlasWanted and not destinationAtlasRestored,
+            persistAtlases=sourceAtlasWanted or destinationAtlasWanted,
             atlasJobsStarted=false
         }
-        E.actionDirty.sourceAtlas=(data.sourceAtlasBaked or data.bakeAtlasesOnSave) and
-            not sourceAtlasRestored
-        E.actionDirty.destinationAtlas=(data.destinationAtlasBaked or data.bakeAtlasesOnSave) and
+        E.actionDirty.sourceAtlas=sourceAtlasWanted and not sourceAtlasRestored
+        E.actionDirty.destinationAtlas=destinationAtlasWanted and
             not destinationAtlasRestored
         E.sourceAtlasExported=data.sourceAtlasPath~=''
         E.destinationAtlasExported=data.destinationAtlasPath~=''
@@ -3267,37 +3346,47 @@ do
         path=tAssetPaths.normalize(mbm.getFullPath(path) or path)
         local previousProjectPath=E.projectPath
         E.projectPath=path
+        local sourceAtlas,destinationAtlas=tProject.suggestedAtlasPaths(path)
+        local sourceOutput=fullPath(sourceAtlas)
+        local destinationOutput=fullPath(destinationAtlas)
+        local sourceAtlasSaved,sourceAtlasError=saveGeneratedAtlas(false,sourceOutput)
+        local destinationAtlasSaved,destinationAtlasError=
+            saveGeneratedAtlas(true,destinationOutput)
         if not persistProject() then E.projectPath=previousProjectPath;return end
+        queueAtlasPersistence(sourceOutput,destinationOutput)
         local started=false
         local hadMapping=E.mapping and E.reverseMapping and E.mappingJob==nil and
             E.reverseMappingJob==nil and E.mappingStats and
             (E.mappingStats.matched or 0)>0 and E.reverseMappingStats and
             (E.reverseMappingStats.matched or 0)>0
-        local attempted=false
+        local needSourceBake=E.bakeAtlasesOnSave and
+            (type(E.textureTransferBytes)~='string' or E.actionDirty.sourceAtlas)
+        local needDestinationBake=E.bakeAtlasesOnSave and
+            (type(E.reverseTextureTransferBytes)~='string' or E.actionDirty.destinationAtlas)
+        local needsBake=needSourceBake or needDestinationBake
         local bakeError
-        if E.bakeAtlasesOnSave then
-            local sourceAtlas,destinationAtlas=tProject.suggestedAtlasPaths(path)
-            if hadMapping then
-                attempted=true
-                local sourceOutput=tAssetPaths.normalize(mbm.getFullPath(sourceAtlas) or sourceAtlas)
-                local destinationOutput=tAssetPaths.normalize(
-                    mbm.getFullPath(destinationAtlas) or destinationAtlas)
-                started=startTextureAtlasBatch(true,true,sourceOutput,destinationOutput)
-                if not started and (textureAtlasBatch or E.textureTransferJob or
-                        E.reverseTextureTransferJob) then started=true end
-                if not started then bakeError=E.status end
-            end
+        if needsBake and hadMapping then
+            started=startTextureAtlasBatch(needSourceBake,needDestinationBake,
+                sourceOutput,destinationOutput)
+            if not started and (textureAtlasBatch or E.textureTransferJob or
+                    E.reverseTextureTransferJob) then started=true end
+            if not started then bakeError=E.status end
         end
-        if started and bakeError then
+        local atlasSaveError=not sourceAtlasSaved and sourceAtlasError or
+            not destinationAtlasSaved and destinationAtlasError or nil
+        if atlasSaveError then
+            E.status=atlasSaveError
+        elseif started and bakeError then
             E.status=L('project_saved_baking_atlases_partial')
         elseif started then E.status=L('project_saved_baking_atlases')
-        elseif E.bakeAtlasesOnSave and not hadMapping then
+        elseif needsBake and not hadMapping then
             E.status=L('project_saved_atlas_mapping_required')
-        elseif attempted then
+        elseif needsBake then
             E.status=bakeError or L('project_saved')
         else
             E.status=L('project_saved')
         end
+        updateStatusOverlay(true)
     end
 
     E.projectActions.persist=persistProject
@@ -3360,6 +3449,7 @@ function onInitScene()
     camera:setFar(9999999)
     applyCamera()
     tUtil.sMessageOverlay = false
+    E.lastOverlayStatus=E.status
 end
 
 function onLoop(delta)
@@ -3391,6 +3481,8 @@ function onLoop(delta)
     drawMenuBar()
     drawPanel()
     drawTimelineWindow()
+    updateStatusOverlay()
+    tUtil.showOverlayMessage()
 end
 
 function onKeyDown(key)
