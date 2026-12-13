@@ -158,7 +158,7 @@ end
 
 function M.validate(project)
     checkShape(project, M.defaults(), 'project')
-    assert(project.version == 7, 'Unsupported mesh morph project version')
+    assert(project.version == M.defaults().version, 'Unsupported mesh morph project version')
     assert(project.language == 'en' or project.language == 'pt_br', 'Invalid project language')
     assert(project.workspace == 'source' or project.workspace == 'destination' or
         project.workspace == 'atlas' or project.workspace == 'morph' or
