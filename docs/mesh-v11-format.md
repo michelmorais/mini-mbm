@@ -169,7 +169,7 @@ section rejects a file carrying it.
 ### `SECTION_MORPH_TRANSITION = 52`, versions 1 and 2
 
 This optional descriptor is stored on an MSH copy prepared for runtime transition playback. Version
-1 is the legacy descriptor: it references external forward/reverse carrier MSH files, the exact
+1 is the descriptor mode that references external forward/reverse carrier MSH files, the exact
 destination MSH, and optional baked texture atlases. Version 2 adds a paired-endpoint mode so two
 runtime-ready endpoint MSHs can carry their own directional morph target and identify each other
 without a third carrier MSH. The runtime mesh loader exposes this metadata but does not load the
@@ -206,15 +206,15 @@ path strings must be empty. Store the section on both endpoint MSHs: the origin 
 forward morph target and the destination MSH contains the reverse morph target. The two metadata
 records must describe the same transition and resolve each atlas path to the same asset relative to
 the MSH that stores it. A target weight of zero preserves each endpoint as an ordinary standalone
-mesh. When paired mode is 0, the three legacy MSH paths are required, as in version 1.
+mesh. When paired mode is 0, the three MSH paths are required, as in version 1.
 
-The name, target names, and (in legacy mode) asset paths are required. Atlas paths may be empty, as
+The name, target names, and (in descriptor mode) asset paths are required. Atlas paths may be empty, as
 may both animation names; only one animation name cannot be empty. Paths are limited to 4096 bytes,
 the transition name to 128 bytes, target names to 31 bytes, and animation names to 255 bytes. The
 crossover must be strictly between 0 and 1, default duration must be positive, and clip times must
 be finite and non-negative. The section may appear at most once. A writer omits it when the MSH has
-no transition descriptor. The writer uses section version 2 only for paired mode; legacy descriptors
-remain version 1.
+no transition descriptor. The writer uses section version 2 only for paired mode; descriptor mode
+uses version 1.
 
 For a paired transition, progress 0 shows the origin MSH, progress `(0, crossoverProgress)` applies
 the forward target at weight `progress`, progress `[crossoverProgress, 1)` applies the reverse target

@@ -804,9 +804,9 @@ otherwise it reports the LBS fallback and the compatibility reason.
 | `obj:getTotalMorphTargets` | `()` | int | Number of morph targets; available on runtime mesh and MeshDebug authoring objects |
 | `obj:getMorphTargetName` | `(index: int)` | string or nil | Name of the 1-based target |
 | `obj:getMorphTargetInfo` | `(index: int)` | table or nil | `{id, name, convention, defaultWeight}`; `id` is a hexadecimal string |
-| `obj:getMorphTransitionInfo` | `()` | table or nil | Runtime mesh: read the optional section-52 descriptor, including `pairedMeshMode`, legacy asset paths, target names, atlas paths, paired animation names, crossover, duration, and independent clip times |
+| `obj:getMorphTransitionInfo` | `()` | table or nil | Runtime mesh: read the optional section-52 descriptor, including `pairedMeshMode`, asset paths, target names, atlas paths, paired animation names, crossover, duration, and independent clip times |
 | `meshD:getMorphTransitionInfo` | `()` | table or nil | MeshDebug: read the optional section-52 descriptor, including `pairedMeshMode` |
-| `meshD:setMorphTransitionInfo` | `(info: table)` | bool | MeshDebug: validate and stage section-52 transition metadata; paired mode allows empty legacy carrier/destination paths |
+| `meshD:setMorphTransitionInfo` | `(info: table)` | bool | MeshDebug: validate and stage section-52 transition metadata; paired mode allows empty carrier/destination paths |
 | `meshD:clearMorphTransitionInfo` | `()` | none | MeshDebug: remove transition metadata from the next save |
 | `meshD:addMorphTarget` | `(name, convention, defaultWeight, positionDeltas, normalDeltas?)` | int | MeshDebug only: append a validated dense target from frame-0 `{x,y,z}` delta arrays and return its 1-based index; normal deltas are optional and become zero deltas when the base mesh has normals; existing morph clip keys gain a zero weight for the new target |
 | `meshD:updateMorphTarget` | `(index, name, convention, defaultWeight, positionDeltas, normalDeltas?)` | bool | MeshDebug only: replace one target transactionally after frame-0 topology, finite-value, identity, and normal-delta validation |
@@ -908,9 +908,9 @@ completion to transfer the exact destination out of controller ownership; it rem
 native animations. `destroy()` releases the remaining mesh. If the destination is not taken,
 `destroy()` releases both endpoints.
 
-For older version-1 section-52 descriptors, `new(descriptorPath, '3d', options?)` remains supported
-and loads the legacy source, two carriers, and destination. The editor's current export uses the
-two-MSH paired form above.
+The plugin also accepts a version-1 section-52 descriptor path with
+`new(descriptorPath, '3d', options?)`. That descriptor references the source, two carrier meshes,
+and destination. The editor exports the two-MSH paired form described above.
 
 ```lua
 local face = mesh:new("3d")
