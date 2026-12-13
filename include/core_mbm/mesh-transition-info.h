@@ -28,6 +28,7 @@ namespace mbm
     // remain valid until the descriptor is changed, the mesh is reloaded, or the mesh is destroyed.
     struct MESH_MORPH_TRANSITION_INFO
     {
+        bool pairedMeshMode = false;
         const char *name = nullptr;
         const char *forwardCarrierPath = nullptr;
         const char *reverseCarrierPath = nullptr;

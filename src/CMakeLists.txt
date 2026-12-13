@@ -171,6 +171,7 @@ if (USE_LUA AND
      ENGINE_TARGET_PLATFORM STREQUAL "iOS" OR
      (ENGINE_TARGET_PLATFORM STREQUAL "MacOs" AND MAS_DELIVERY)))
     add_definitions(-DUSE_INTERACTION_ANIMATION_RUNTIME)
+    add_definitions(-DUSE_MESH_MORPH_TRANSITION_SCHEDULER)
     if(USE_ATTACHMENTS)
         add_definitions(-DUSE_ATTACHMENTS)
     endif()
@@ -2012,6 +2013,11 @@ if (${ENGINE_TARGET_PLATFORM} STREQUAL "Android")
     message(STATUS "Interaction animation runtime is enabled — linking statically for Android")
     target_link_libraries(mini-mbm ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
 
+    if(USE_LUA)
+        message(STATUS "Mesh morph transition scheduler is enabled - linking for Android")
+        target_link_libraries(mini-mbm ${MESH_MORPH_TRANSITION_SCHEDULER_LIBRARY})
+    endif()
+
     if(USE_ATTACHMENTS)
         message(STATUS "USE_ATTACHMENTS is enabled, ${ATTACHMENTS_LIBRARY} for ANDROID will be linked as workaround")
         target_link_libraries(mini-mbm ${ATTACHMENTS_LIBRARY})
@@ -2046,6 +2052,11 @@ if (${ENGINE_TARGET_PLATFORM} STREQUAL "iOS")
     message(STATUS "Interaction animation runtime is enabled — linking statically for iOS")
     target_link_libraries(mini-mbm ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
 
+    if(USE_LUA)
+        message(STATUS "Mesh morph transition scheduler is enabled - linking statically for iOS")
+        target_link_libraries(mini-mbm ${MESH_MORPH_TRANSITION_SCHEDULER_LIBRARY})
+    endif()
+
     if(USE_ATTACHMENTS)
         message(STATUS "USE_ATTACHMENTS is enabled - linking statically for iOS")
         target_link_libraries(mini-mbm ${ATTACHMENTS_LIBRARY})
@@ -2079,6 +2090,11 @@ if (${ENGINE_TARGET_PLATFORM} STREQUAL "MacOs" AND MAS_DELIVERY)
 
     message(STATUS "Interaction animation runtime is enabled — linking statically for macOS MAS")
     target_link_libraries(mini-mbm ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
+
+    if(USE_LUA)
+        message(STATUS "Mesh morph transition scheduler is enabled - linking statically for macOS MAS")
+        target_link_libraries(mini-mbm ${MESH_MORPH_TRANSITION_SCHEDULER_LIBRARY})
+    endif()
 
     if(USE_ATTACHMENTS)
         message(STATUS "USE_ATTACHMENTS is enabled - linking statically for macOS MAS")

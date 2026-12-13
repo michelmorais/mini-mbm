@@ -804,9 +804,9 @@ otherwise it reports the LBS fallback and the compatibility reason.
 | `obj:getTotalMorphTargets` | `()` | int | Number of morph targets; available on runtime mesh and MeshDebug authoring objects |
 | `obj:getMorphTargetName` | `(index: int)` | string or nil | Name of the 1-based target |
 | `obj:getMorphTargetInfo` | `(index: int)` | table or nil | `{id, name, convention, defaultWeight}`; `id` is a hexadecimal string |
-| `obj:getMorphTransitionInfo` | `()` | table or nil | Runtime mesh: read the optional section-52 descriptor with transition name, carrier/destination paths, target names, atlas paths, paired animation names, crossover, duration, and independent clip times |
-| `meshD:getMorphTransitionInfo` | `()` | table or nil | MeshDebug: read the optional section-52 descriptor |
-| `meshD:setMorphTransitionInfo` | `(info: table)` | bool | MeshDebug: validate and stage section-52 transition metadata for save |
+| `obj:getMorphTransitionInfo` | `()` | table or nil | Runtime mesh: read the optional section-52 descriptor, including `pairedMeshMode`, legacy asset paths, target names, atlas paths, paired animation names, crossover, duration, and independent clip times |
+| `meshD:getMorphTransitionInfo` | `()` | table or nil | MeshDebug: read the optional section-52 descriptor, including `pairedMeshMode` |
+| `meshD:setMorphTransitionInfo` | `(info: table)` | bool | MeshDebug: validate and stage section-52 transition metadata; paired mode allows empty legacy carrier/destination paths |
 | `meshD:clearMorphTransitionInfo` | `()` | none | MeshDebug: remove transition metadata from the next save |
 | `meshD:addMorphTarget` | `(name, convention, defaultWeight, positionDeltas, normalDeltas?)` | int | MeshDebug only: append a validated dense target from frame-0 `{x,y,z}` delta arrays and return its 1-based index; normal deltas are optional and become zero deltas when the base mesh has normals; existing morph clip keys gain a zero weight for the new target |
 | `meshD:updateMorphTarget` | `(index, name, convention, defaultWeight, positionDeltas, normalDeltas?)` | bool | MeshDebug only: replace one target transactionally after frame-0 topology, finite-value, identity, and normal-delta validation |
@@ -843,71 +843,72 @@ transition; the runtime coordinator loads it and attaches it with `setMorphTextu
 
 #### Runtime mesh morph transitions
 
-`mesh_morph_transition_runtime` is a Lua coordinator for an MSH with section 52. It loads the source
-MSH, its forward and reverse carrier MSHs, and the exact destination MSH up front. Optional atlas
-paths are resolved relative to the descriptor MSH and attached to the matching carriers. The
-coordinator owns these four renderables; call `destroy()` when the transition instance is no longer
-needed.
+`mesh_morph_transition_runtime` loads two runtime-ready MSH copies: the origin with a forward morph
+target and the destination with a reverse morph target. Both retain their own geometry, topology,
+UVs, texture, rig, and animations. The editor leaves the input MSH files unchanged; either input
+continues to work as an ordinary standalone mesh. Section 52 version 2 marks the files as a matched
+pair. Each optional atlas path is resolved relative to the MSH that stores it.
+
+By default, the engine's `mesh_morph_transition_scheduler` plugin advances playing controllers
+after Lua `onLoop` and before rendering, so the game only needs to call `play()`. The controller
+owns the two loaded renderables. Its stable `current` Lua table forwards mesh methods and
+properties to the active endpoint and carries the active renderable reference for APIs that accept
+mesh objects.
 
 ```lua
 local transitionRuntime = require 'mesh_morph_transition_runtime'
-local transition, err = transitionRuntime.new('assets/rat-transform.msh', '3d')
+local transition, err = transitionRuntime.new(
+    'assets/rat-transform-origin.msh',
+    'assets/rat-transform-destination.msh',
+    '3d')
 assert(transition, err)
 
--- Use the source mesh as the transform anchor. Active carriers and the destination
--- receive this transform as progress changes.
-transition.source:setPos(0, 0, 0)
-transition:play() -- starts at 0 and uses the descriptor's defaultDuration
-local transformedCharacter
-
-function onLoop(delta)
-    if transition:isPlaying() then
-        local ok, updateError = transition:update(delta)
-        if not ok then
-            print(updateError)
-        elseif transition:getProgress() >= 1 then
-            local handoffError
-            transformedCharacter, handoffError = transition:takeDestination()
-            if transformedCharacter then
-                transition:destroy() -- releases the source and carriers, not the destination
-                -- Keep transformedCharacter and continue with its native rig and animations.
-            else
-                print(handoffError)
-            end
-        end
-    end
-end
-
--- For a paused preview, seek also synchronizes the appropriate skeletal clip sample.
--- transition:seek(0.72)
--- local activeMesh, activeRole = transition:getActiveMesh()
--- Without takeDestination(), destroy() also releases the destination mesh.
+local characterMesh = transition.current -- same stable proxy as getCurrentMesh()
+characterMesh:setPos(0, 0, 0) -- transform is kept on both endpoints
+transition:setOnComplete(function(destinationMesh, currentProxy, controller)
+    -- Transfer the exact destination table if it will outlive the transition controller.
+    characterMesh = assert(controller:takeDestination())
+    controller:destroy()
+    characterMesh:playSkeletalAnimation('idle')
+end)
+transition:play() -- starts at 0 and uses the MSH pair's defaultDuration
 ```
 
-The controller switches from the exact source mesh to the forward carrier, switches to the reverse
-carrier at `crossoverProgress`, and activates the exact destination mesh at progress 1. Carrier
-weights follow the section-52 curves; the final mesh keeps its own topology, textures, rig, and
-clips. `play(duration?, animateClips?)` restarts from 0; omitting `duration` uses `defaultDuration`.
-`pause()` freezes playback, and `resume()` continues from the current progress.
-When both clip names are present, clip playback is enabled unless `animateClips` is false.
-The source clip reaches `sourceHandoffTime` at the crossover; the destination clip starts at
-`destinationStartTime` there and reaches its end at progress 1. The two times are independent.
-Each carrier must contain its paired clip, and the clip duration must match the source or
-destination counterpart within 0.0001 seconds, respectively. The authored handoff/start times must
-not exceed their clip durations; otherwise `new()` returns `nil, errorCode`.
-`update(delta)` advances a playing transition. `setProgress(progress)` scrubs the morph and pauses
-skeletal clips without seeking them; use `seek(progress, animateClips?)` to scrub geometry and the
-corresponding clip pose together. `getActiveMesh()` returns the active mesh and a role string
-(`source`, `forward`, `reverse`, or `destination`). The source mesh is the transform anchor. Because
-all four meshes are preloaded, starting playback and both handoffs do not load mesh files, at the
-cost of holding their memory for the controller's lifetime.
+`current` resolves to the origin at progress 0, to the directional endpoint during playback, and to
+the exact destination at progress 1. Method calls such as `current:playSkeletalAnimation(...)` are
+forwarded to whichever mesh is active when the call happens. Transform setters and transform
+properties (`x/y/z`, `sx/sy/sz`, `ax/ay/az`) are applied to both endpoints so the switch preserves
+placement. `getActiveMesh()` returns the actual active mesh table and its role (`source`, `forward`,
+`reverse`, or `destination`) for code that needs the concrete endpoint table. `getCurrentMesh()` and
+the `current` field return the stable proxy. Calling `current:destroy()` destroys the transition
+controller and both endpoints instead of destroying only the active endpoint.
 
-When playback completes or `seek(1)` is used, the selected destination clip is paused at its final
-sample; without a clip, the exact destination appears in its rest pose. `setProgress(1)` does not
-seek the clip. Call `takeDestination()` to remove the exact destination from controller ownership
-before destroying the controller; the returned mesh remains visible and can play its native
-destination animations. Retain its Lua table for as long as the game needs the object. Without that
-call, `destroy()` releases all four loaded meshes.
+`play(duration?, animateClips?)` starts or restarts at 0; omitting `duration` uses `defaultDuration`.
+`pause()` freezes playback, and `resume()` continues from the current progress. `setOnComplete(fn)`
+registers an optional callback called as `fn(destinationMesh, currentProxy, controller)` when playback
+reaches 1. `getCompletionError()` reports a callback error without interrupting the game loop.
+`pause()` and `resume()` register or remove the controller from the scheduler as needed.
+
+When both clip names are present, paired clip playback is enabled unless `animateClips` is false.
+The origin clip reaches `sourceHandoffTime` at the crossover; the destination clip starts at
+`destinationStartTime` there and reaches its end at progress 1. The two times are independent, and
+both meshes must contain the clips described in section 52 with their respective durations. The
+authored handoff/start times cannot exceed those clip durations; otherwise `new()` returns
+`nil, errorCode`.
+
+`update(delta)` is available for a controller created with `{autoUpdate = false}`; otherwise it
+returns `false, 'transition_uses_engine_auto_update'`. Pass options as the fourth argument:
+`transitionRuntime.new(originPath, destinationPath, '3d', {autoUpdate = false})`; manual mode calls
+`update(delta)` from `onLoop`. `setProgress(progress)` scrubs geometry and pauses skeletal clips
+without seeking them; use `seek(progress, animateClips?)` to scrub the corresponding clip pose too.
+`getLastError()` returns a scheduler update error, if one occurred. Call `takeDestination()` after
+completion to transfer the exact destination out of controller ownership; it remains usable for its
+native animations. `destroy()` releases the remaining mesh. If the destination is not taken,
+`destroy()` releases both endpoints.
+
+For older version-1 section-52 descriptors, `new(descriptorPath, '3d', options?)` remains supported
+and loads the legacy source, two carriers, and destination. The editor's current export uses the
+two-MSH paired form above.
 
 ```lua
 local face = mesh:new("3d")
@@ -2519,9 +2520,11 @@ mesh loading and are available through the collider list.
 `meshDebug:getMorphTransitionInfo()` reads an existing section-52 descriptor or returns `nil`.
 `meshDebug:setMorphTransitionInfo(info)` validates and stages a descriptor for the next save;
 `meshDebug:clearMorphTransitionInfo()` removes it. The setter accepts the fields returned by the
-runtime mesh getter. Required names and paths must be nonempty; atlas paths and both animation names
-may be empty, but animation names must be empty or present as a pair. Paths are stored as supplied,
-so use paths relative to the output MSH for portable assets.
+runtime mesh getter. Required names and target names must be nonempty; in legacy mode the carrier
+and destination paths are required, while `pairedMeshMode = true` requires those three paths to be
+empty. Atlas paths and both animation names may be empty, but animation names must be empty or
+present as a pair. Paths are stored as supplied, so use paths relative to the MSH that stores them
+for portable assets.
 
 ```lua
 local asset = meshDebug:new() -- or an asset already loaded for editing

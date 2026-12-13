@@ -166,16 +166,18 @@ profile zero is always the canonical type-42 data and profiles are selected per 
 Older meshes without types 47, 48, or 52 remain unchanged; a runtime that does not know an optional
 section rejects a file carrying it.
 
-### `SECTION_MORPH_TRANSITION = 52`, version 1
+### `SECTION_MORPH_TRANSITION = 52`, versions 1 and 2
 
-This optional descriptor is stored on a source MSH copy exported for runtime transition playback.
-It references the topology-specific carrier MSH files, exact destination MSH, and optional baked
-texture atlases; it does not embed another mesh, rig, or correspondence map. Paths are resolved
-relative to the MSH that contains this section. The runtime mesh loader exposes the descriptor but
-does not load the referenced assets or switch renderables by itself; the Lua
-`mesh_morph_transition_runtime` module coordinates that behavior.
+This optional descriptor is stored on an MSH copy prepared for runtime transition playback. Version
+1 is the legacy descriptor: it references external forward/reverse carrier MSH files, the exact
+destination MSH, and optional baked texture atlases. Version 2 adds a paired-endpoint mode so two
+runtime-ready endpoint MSHs can carry their own directional morph target and identify each other
+without a third carrier MSH. The runtime mesh loader exposes this metadata but does not load the
+referenced assets or switch renderables by itself; the Lua `mesh_morph_transition_runtime` module
+coordinates that behavior.
 
-The payload is ten length-prefixed strings (`uint16` byte length followed by that many bytes), in order:
+Both versions begin with ten length-prefixed strings (`uint16` byte length followed by that many
+bytes), in order:
 
 ```text
 name
@@ -199,19 +201,28 @@ sourceHandoffTime
 destinationStartTime
 ```
 
-The name, carrier paths, destination path, and target names are required. Atlas paths may be empty,
-as may both animation names; only one animation name cannot be empty. Paths are limited to 4096
-bytes, the transition name to 128 bytes, target names to 31 bytes, and animation names to 255 bytes.
-The crossover must be strictly between 0 and 1, default duration must be positive, and clip times
-must be finite and non-negative. The section may appear at most once. A writer omits it when the MSH
-has no transition descriptor.
+Version 2 appends a `uint8 pairedMeshMode` (0 or 1). When set to 1, the carrier and destination
+path strings must be empty. Store the section on both endpoint MSHs: the origin MSH contains the
+forward morph target and the destination MSH contains the reverse morph target. The two metadata
+records must describe the same transition and resolve each atlas path to the same asset relative to
+the MSH that stores it. A target weight of zero preserves each endpoint as an ordinary standalone
+mesh. When paired mode is 0, the three legacy MSH paths are required, as in version 1.
 
-The current MVP uses crossover 0.5. Progress 0 shows the source MSH, progress `(0, 0.5)` morphs the
-forward carrier from weight 0 to 0.5, progress `[0.5, 1)` morphs the reverse carrier from weight
-0.5 to 0, and progress 1 hands off to the referenced destination MSH. The animation names identify
-the source and destination clips independently; the selected handoff and start times need not be
-equal. These playback rules are implemented by the Lua coordinator, not encoded as runtime
-behavior in this section.
+The name, target names, and (in legacy mode) asset paths are required. Atlas paths may be empty, as
+may both animation names; only one animation name cannot be empty. Paths are limited to 4096 bytes,
+the transition name to 128 bytes, target names to 31 bytes, and animation names to 255 bytes. The
+crossover must be strictly between 0 and 1, default duration must be positive, and clip times must
+be finite and non-negative. The section may appear at most once. A writer omits it when the MSH has
+no transition descriptor. The writer uses section version 2 only for paired mode; legacy descriptors
+remain version 1.
+
+For a paired transition, progress 0 shows the origin MSH, progress `(0, crossoverProgress)` applies
+the forward target at weight `progress`, progress `[crossoverProgress, 1)` applies the reverse target
+at weight `1 - progress`, and progress 1 shows the exact destination MSH with its reverse target at
+weight zero. The default editor crossover is 0.5, so both directional endpoints meet at weight 0.5
+before the active mesh changes. The animation names identify the endpoint clips independently; the
+selected handoff and start times need not be equal. These playback rules are implemented by the Lua
+coordinator, not encoded as engine-level behavior in this section.
 
 ### `SECTION_RENDER_BOUNDS = 49`, version 1
 

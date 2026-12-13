@@ -1010,10 +1010,12 @@ namespace
             return (!required || !value.empty()) && value.size() <= maxLength &&
                    value.find('\0') == std::string::npos;
         };
-        return validText(info.name, 128, true) &&
-               validText(info.forwardCarrierPath, 4096, true) &&
-               validText(info.reverseCarrierPath, 4096, true) &&
-               validText(info.destinationPath, 4096, true) &&
+        const bool validAssetPaths = info.pairedMeshMode
+            ? info.forwardCarrierPath.empty() && info.reverseCarrierPath.empty() && info.destinationPath.empty()
+            : validText(info.forwardCarrierPath, 4096, true) &&
+              validText(info.reverseCarrierPath, 4096, true) &&
+              validText(info.destinationPath, 4096, true);
+        return validText(info.name, 128, true) && validAssetPaths &&
                validText(info.forwardTargetName, 31, true) &&
                validText(info.reverseTargetName, 31, true) &&
                validText(info.forwardTextureAtlasPath, 4096, false) &&
@@ -1031,7 +1033,7 @@ namespace
     bool readMorphTransitionSectionV11(util::MEM_CURSOR_V11 &cursor, const uint16_t sectionVersion,
                                        mbm::MORPH_TRANSITION_INFO_V11 &out)
     {
-        if (sectionVersion != 1)
+        if (sectionVersion != 1 && sectionVersion != 2)
             return false;
         mbm::MORPH_TRANSITION_INFO_V11 candidate;
         if (!util::readStringV11(cursor, candidate.name) ||
@@ -1047,8 +1049,17 @@ namespace
             !util::le_io::readF32LE(cursor, candidate.crossoverProgress) ||
             !util::le_io::readF32LE(cursor, candidate.defaultDuration) ||
             !util::le_io::readF32LE(cursor, candidate.sourceHandoffTime) ||
-            !util::le_io::readF32LE(cursor, candidate.destinationStartTime) ||
-            cursor.pos != cursor.size || !validateMorphTransitionInfo(candidate))
+            !util::le_io::readF32LE(cursor, candidate.destinationStartTime))
+            return false;
+        if (sectionVersion >= 2)
+        {
+            uint8_t pairedMeshMode = 0;
+            if (!util::le_io::readBytes(cursor, &pairedMeshMode, sizeof(pairedMeshMode)) ||
+                pairedMeshMode > 1)
+                return false;
+            candidate.pairedMeshMode = pairedMeshMode != 0;
+        }
+        if (cursor.pos != cursor.size || !validateMorphTransitionInfo(candidate))
             return false;
         out = std::move(candidate);
         return true;
@@ -1073,6 +1084,12 @@ namespace
             !util::le_io::writeF32LE(file, info.sourceHandoffTime) ||
             !util::le_io::writeF32LE(file, info.destinationStartTime))
             return false;
+        if (info.pairedMeshMode)
+        {
+            const uint8_t enabled = 1;
+            if (!util::le_io::writeBytes(file, &enabled, sizeof(enabled)))
+                return false;
+        }
         return true;
     }
 
@@ -2950,6 +2967,7 @@ namespace mbm
         if (!impl->hasMorphTransitionInfo)
             return false;
         const MORPH_TRANSITION_INFO_V11 &info = impl->morphTransitionInfo;
+        out.pairedMeshMode = info.pairedMeshMode;
         out.name = info.name.c_str();
         out.forwardCarrierPath = info.forwardCarrierPath.c_str();
         out.reverseCarrierPath = info.reverseCarrierPath.c_str();
@@ -2978,10 +2996,11 @@ namespace mbm
             return true;
         };
         MORPH_TRANSITION_INFO_V11 candidate;
+        candidate.pairedMeshMode = info.pairedMeshMode;
         if (!assign(info.name, candidate.name, true) ||
-            !assign(info.forwardCarrierPath, candidate.forwardCarrierPath, true) ||
-            !assign(info.reverseCarrierPath, candidate.reverseCarrierPath, true) ||
-            !assign(info.destinationPath, candidate.destinationPath, true) ||
+            !assign(info.forwardCarrierPath, candidate.forwardCarrierPath, !candidate.pairedMeshMode) ||
+            !assign(info.reverseCarrierPath, candidate.reverseCarrierPath, !candidate.pairedMeshMode) ||
+            !assign(info.destinationPath, candidate.destinationPath, !candidate.pairedMeshMode) ||
             !assign(info.forwardTargetName, candidate.forwardTargetName, true) ||
             !assign(info.reverseTargetName, candidate.reverseTargetName, true) ||
             !assign(info.forwardTextureAtlasPath, candidate.forwardTextureAtlasPath, false) ||
@@ -5520,7 +5539,7 @@ namespace mbm
         {
             util::SECTION_HEADER_V11 sectionHeader;
             sectionHeader.type = util::SECTION_MORPH_TRANSITION;
-            sectionHeader.sectionVersion = 1;
+            sectionHeader.sectionVersion = impl->morphTransitionInfo.pairedMeshMode ? 2 : 1;
             const bool ok = util::writeSectionV11Streamed(file, sectionHeader, [this](FILE *fp)
             {
                 return writeMorphTransitionSectionV11(fp, this->impl->morphTransitionInfo);
@@ -12081,6 +12100,7 @@ namespace mbm
         if (!impl->hasMorphTransitionInfo)
             return false;
         const MORPH_TRANSITION_INFO_V11 &info = impl->morphTransitionInfo;
+        out.pairedMeshMode = info.pairedMeshMode;
         out.name = info.name.c_str();
         out.forwardCarrierPath = info.forwardCarrierPath.c_str();
         out.reverseCarrierPath = info.reverseCarrierPath.c_str();

@@ -25,6 +25,7 @@ namespace mbm
 {
     struct MORPH_TRANSITION_INFO_V11
     {
+        bool pairedMeshMode = false;
         std::string name;
         std::string forwardCarrierPath;
         std::string reverseCarrierPath;

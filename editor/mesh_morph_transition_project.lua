@@ -107,10 +107,11 @@ end
 
 function M.defaults()
     return {
-        version = 6,
+        version = 7,
         language = 'en', workspace = 'source',
         sourcePath = '', destinationPath = '',
         forwardCarrierPath = '', reverseCarrierPath = '', runtimeOutputPath = '',
+        runtimeDestinationOutputPath = '',
         runtimeOutputCurrent = false,
         sourceSubset = 1, destinationSubset = 1,
         animationName = '', sourceHandoffTime = 0, destinationStartTime = 0,
@@ -156,7 +157,7 @@ end
 
 function M.validate(project)
     checkShape(project, M.defaults(), 'project')
-    assert(project.version == 6, 'Unsupported mesh morph project version')
+    assert(project.version == 7, 'Unsupported mesh morph project version')
     assert(project.language == 'en' or project.language == 'pt_br', 'Invalid project language')
     assert(project.workspace == 'source' or project.workspace == 'destination' or
         project.workspace == 'atlas' or project.workspace == 'morph' or
@@ -166,6 +167,7 @@ function M.validate(project)
     checkPath(project.forwardCarrierPath, 'forwardCarrierPath')
     checkPath(project.reverseCarrierPath, 'reverseCarrierPath')
     checkPath(project.runtimeOutputPath, 'runtimeOutputPath')
+    checkPath(project.runtimeDestinationOutputPath, 'runtimeDestinationOutputPath')
     checkPath(project.sourceAtlasPath, 'sourceAtlasPath')
     checkPath(project.destinationAtlasPath, 'destinationAtlasPath')
     assert(project.sourcePath ~= '' and project.destinationPath ~= '',
@@ -283,6 +285,9 @@ function M.save(path, project)
     if data.runtimeOutputPath ~= '' then
         data.runtimeOutputPath = relative(data.runtimeOutputPath, directory(path))
     end
+    if data.runtimeDestinationOutputPath ~= '' then
+        data.runtimeDestinationOutputPath = relative(data.runtimeDestinationOutputPath, directory(path))
+    end
     if data.sourceAtlasPath ~= '' then
         data.sourceAtlasPath = relative(data.sourceAtlasPath, directory(path))
     end
@@ -336,9 +341,13 @@ function M.load(path, fallbackLanguage)
     if project.version == 5 then
         project.version = 6
     end
+    if project.version == 6 then
+        project.version = 7
+    end
     project.forwardCarrierPath = project.forwardCarrierPath or ''
     project.reverseCarrierPath = project.reverseCarrierPath or ''
     project.runtimeOutputPath = project.runtimeOutputPath or ''
+    project.runtimeDestinationOutputPath = project.runtimeDestinationOutputPath or ''
     if project.runtimeOutputCurrent == nil then project.runtimeOutputCurrent = false end
     project.light = project.light or M.defaults().light
     M.validate(project)
@@ -353,6 +362,9 @@ function M.load(path, fallbackLanguage)
     end
     if project.runtimeOutputPath ~= '' then
         project.runtimeOutputPath = absolute(project.runtimeOutputPath, base)
+    end
+    if project.runtimeDestinationOutputPath ~= '' then
+        project.runtimeDestinationOutputPath = absolute(project.runtimeDestinationOutputPath, base)
     end
     if project.sourceAtlasPath ~= '' then
         project.sourceAtlasPath = absolute(project.sourceAtlasPath, base)

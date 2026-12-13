@@ -170,6 +170,7 @@ local E = {
     runtimeTransitionExported = false,
     runtimeTransitionDirty = true,
     runtimeTransitionOutputPath = nil,
+    runtimeTransitionDestinationOutputPath = nil,
     sourceAtlasExported = false,
     destinationAtlasExported = false,
     actionDirty = {
@@ -976,6 +977,7 @@ local function loadSide(side, selectedPath)
         E.runtimeTransitionExported=false
         E.runtimeTransitionDirty=true
         E.runtimeTransitionOutputPath=nil
+        E.runtimeTransitionDestinationOutputPath=nil
         tVolumeGizmo.endDrag(E.volumeGizmo)
         E.volumePairs={}
         E.volumePairLabels={}
@@ -2360,21 +2362,20 @@ local function exportCandidate()
 end
 
 E.exportRuntimeTransition=function()
-    if not E.source or not E.destination or not E.sourceCarrierExported or
-            not E.destinationCarrierExported or E.actionDirty.sourceCarrierExport or
-            E.actionDirty.destinationCarrierExport or not tAssetPaths.exists(E.sourceCarrierPath) or
-            not tAssetPaths.exists(E.destinationCarrierPath) then
+    if not morphMappingsReady() or E.actionDirty.sourceMapping or E.actionDirty.destinationMapping then
         E.status=L('runtime_transition_requirements')
         return
     end
-    local outputPath=mbm.saveFile('mesh_morph_transition_runtime','msh')
-    if not outputPath or outputPath=='' then return end
-    local outputFull=tAssetPaths.normalize(mbm.getFullPath(outputPath) or outputPath)
+    local originOutputPath=mbm.saveFile('mesh_morph_transition_origin_runtime','msh')
+    if not originOutputPath or originOutputPath=='' then return end
+    local destinationOutputPath=mbm.saveFile('mesh_morph_transition_destination_runtime','msh')
+    if not destinationOutputPath or destinationOutputPath=='' then return end
+    local originOutputFull=tAssetPaths.normalize(mbm.getFullPath(originOutputPath) or originOutputPath)
+    local destinationOutputFull=tAssetPaths.normalize(
+        mbm.getFullPath(destinationOutputPath) or destinationOutputPath)
     local paths={
         tAssetPaths.normalize(mbm.getFullPath(E.source.path) or E.source.path),
-        tAssetPaths.normalize(mbm.getFullPath(E.destination.path) or E.destination.path),
-        tAssetPaths.normalize(mbm.getFullPath(E.sourceCarrierPath) or E.sourceCarrierPath),
-        tAssetPaths.normalize(mbm.getFullPath(E.destinationCarrierPath) or E.destinationCarrierPath)
+        tAssetPaths.normalize(mbm.getFullPath(E.destination.path) or E.destination.path)
     }
     if not E.actionDirty.sourceAtlas and E.textureTransferSavedPath and
             tAssetPaths.exists(E.textureTransferSavedPath) then
@@ -2392,10 +2393,25 @@ E.exportRuntimeTransition=function()
         end
         return first==second
     end
-    for _,path in ipairs(paths) do
-        if samePath(outputFull,path) then
-            E.status=L('runtime_transition_output_input_same')
-            return
+    local outputPaths={originOutputFull,destinationOutputFull}
+    if samePath(originOutputFull,destinationOutputFull) then
+        E.status=L('runtime_transition_output_input_same')
+        return
+    end
+    if E.sourceCarrierPath and E.sourceCarrierPath~='' and tAssetPaths.exists(E.sourceCarrierPath) then
+        paths[#paths+1]=tAssetPaths.normalize(mbm.getFullPath(E.sourceCarrierPath) or E.sourceCarrierPath)
+    end
+    if E.destinationCarrierPath and E.destinationCarrierPath~='' and
+            tAssetPaths.exists(E.destinationCarrierPath) then
+        paths[#paths+1]=tAssetPaths.normalize(mbm.getFullPath(E.destinationCarrierPath) or
+            E.destinationCarrierPath)
+    end
+    for _,outputFull in ipairs(outputPaths) do
+        for _,path in ipairs(paths) do
+            if samePath(outputFull,path) then
+                E.status=L('runtime_transition_output_input_same')
+                return
+            end
         end
     end
     local sourceAnimation=E.source.skeletalAnimations[E.skeletalAnimationIndex] or ''
@@ -2404,32 +2420,35 @@ E.exportRuntimeTransition=function()
     if sourceAnimation=='' or destinationAnimation=='' then
         sourceAnimation,destinationAnimation='',''
     end
-    local sourceAtlas=''
-    local destinationAtlas=''
+    local sourceAtlasFull=''
+    local destinationAtlasFull=''
     if not E.actionDirty.sourceAtlas and E.textureTransferSavedPath and
             tAssetPaths.exists(E.textureTransferSavedPath) then
-        sourceAtlas=tAssetPaths.relative(
-            tAssetPaths.normalize(mbm.getFullPath(E.textureTransferSavedPath) or
-                E.textureTransferSavedPath),outputFull)
+        sourceAtlasFull=tAssetPaths.normalize(mbm.getFullPath(E.textureTransferSavedPath) or
+            E.textureTransferSavedPath)
     end
     if not E.actionDirty.destinationAtlas and E.reverseTextureTransferSavedPath and
             tAssetPaths.exists(E.reverseTextureTransferSavedPath) then
-        destinationAtlas=tAssetPaths.relative(
-            tAssetPaths.normalize(mbm.getFullPath(E.reverseTextureTransferSavedPath) or
-                E.reverseTextureTransferSavedPath),outputFull)
+        destinationAtlasFull=tAssetPaths.normalize(mbm.getFullPath(
+            E.reverseTextureTransferSavedPath) or E.reverseTextureTransferSavedPath)
     end
-    local outputName=outputFull:match('[^/]+$') or 'mesh_morph_transition'
+    local sourceAtlasOrigin=sourceAtlasFull~='' and
+        tAssetPaths.relative(sourceAtlasFull,originOutputFull) or ''
+    local destinationAtlasOrigin=destinationAtlasFull~='' and
+        tAssetPaths.relative(destinationAtlasFull,originOutputFull) or ''
+    local outputName=originOutputFull:match('[^/]+$') or 'mesh_morph_transition'
     outputName=outputName:gsub('%.[^.]+$','')
     outputName=outputName:sub(1,128)
     local info={
+        pairedMeshMode=true,
         name=outputName,
-        forwardCarrierPath=tAssetPaths.relative(paths[3],outputFull),
-        reverseCarrierPath=tAssetPaths.relative(paths[4],outputFull),
-        destinationPath=tAssetPaths.relative(paths[2],outputFull),
+        forwardCarrierPath='',
+        reverseCarrierPath='',
+        destinationPath='',
         forwardTargetName=E.targetName,
         reverseTargetName=E.reverseTargetName,
-        forwardTextureAtlasPath=sourceAtlas,
-        reverseTextureAtlasPath=destinationAtlas,
+        forwardTextureAtlasPath=sourceAtlasOrigin,
+        reverseTextureAtlasPath=destinationAtlasOrigin,
         sourceAnimationName=sourceAnimation,
         destinationAnimationName=destinationAnimation,
         crossoverProgress=0.5,
@@ -2437,29 +2456,59 @@ E.exportRuntimeTransition=function()
         sourceHandoffTime=E.sourceHandoffTime,
         destinationStartTime=E.destinationStartTime
     }
-    local candidate=meshDebug:new()
-    local loadedOk,loaded=dpCall(function() return candidate:load(E.source.path) end)
-    if not loadedOk or loaded~=true then
-        E.status=L('runtime_transition_source_clone_failed')
+    local destinationInfo={}
+    for key,value in pairs(info) do destinationInfo[key]=value end
+    destinationInfo.forwardTextureAtlasPath=sourceAtlasFull~='' and
+        tAssetPaths.relative(sourceAtlasFull,destinationOutputFull) or ''
+    destinationInfo.reverseTextureAtlasPath=destinationAtlasFull~='' and
+        tAssetPaths.relative(destinationAtlasFull,destinationOutputFull) or ''
+    local originCandidate,errorMessage=buildCandidate()
+    if not originCandidate then
+        E.status=errorMessage or L('runtime_transition_export_failed')
         return
     end
-    local setOk,set=dpCall(function() return candidate:setMorphTransitionInfo(info) end)
-    if not setOk or set~=true then
+    local destinationCandidate,destinationError=buildReverseCandidate()
+    if not destinationCandidate then
+        originCandidate=nil
+        E.status=destinationError or L('runtime_transition_export_failed')
+        return
+    end
+    local originMetadataOk,originMetadata=dpCall(function()
+        return originCandidate:setMorphTransitionInfo(info)
+    end)
+    local destinationMetadataOk,destinationMetadata=dpCall(function()
+        return destinationCandidate:setMorphTransitionInfo(destinationInfo)
+    end)
+    if not originMetadataOk or originMetadata~=true or
+            not destinationMetadataOk or destinationMetadata~=true then
+        originCandidate=nil
+        destinationCandidate=nil
         E.status=L('runtime_transition_metadata_failed')
         return
     end
-    local saveOk,saved=dpCall(function()
-        return candidate:save(outputPath,false,false,true,false,false,true)
+    local originSaveOk,originSaved=dpCall(function()
+        return originCandidate:save(originOutputPath,false,false,true,false,false,true)
     end)
-    candidate=nil
-    if not saveOk or saved~=true then
+    originCandidate=nil
+    if not originSaveOk or originSaved~=true then
+        destinationCandidate=nil
+        E.status=L('runtime_transition_export_failed')
+        return
+    end
+    local destinationSaveOk,destinationSaved=dpCall(function()
+        return destinationCandidate:save(destinationOutputPath,false,false,true,false,false,true)
+    end)
+    destinationCandidate=nil
+    if not destinationSaveOk or destinationSaved~=true then
         E.status=L('runtime_transition_export_failed')
         return
     end
     E.runtimeTransitionExported=true
     E.runtimeTransitionDirty=false
-    E.runtimeTransitionOutputPath=outputFull
-    E.status=string.format(L('runtime_transition_export_done_fmt'),outputPath)
+    E.runtimeTransitionOutputPath=originOutputFull
+    E.runtimeTransitionDestinationOutputPath=destinationOutputFull
+    E.status=string.format(L('runtime_transition_export_done_fmt'),originOutputPath,
+        destinationOutputPath)
 end
 
 local function exportCarrierApproximation()
@@ -3519,17 +3568,18 @@ local function drawMorphWorkspace()
     tImGui.TextWrapped(textureStatus)
     tImGui.Separator()
     tImGui.TextWrapped(L('runtime_transition_export_help'))
-    local canExportRuntime=E.sourceCarrierExported and E.destinationCarrierExported and
-        not E.actionDirty.sourceCarrierExport and not E.actionDirty.destinationCarrierExport and
-        tAssetPaths.exists(E.sourceCarrierPath) and tAssetPaths.exists(E.destinationCarrierPath)
+    local canExportRuntime=morphMappingsReady() and not E.actionDirty.sourceMapping and
+        not E.actionDirty.destinationMapping
     tImGui.BeginDisabled(not canExportRuntime)
     if drawActionButton(L('runtime_transition_export'),'##mmtpRuntimeExport',
             E.runtimeTransitionDirty or not E.runtimeTransitionExported) then
         E.exportRuntimeTransition()
     end
     tImGui.EndDisabled()
-    if E.runtimeTransitionOutputPath and E.runtimeTransitionExported then
-        tImGui.TextWrapped(E.runtimeTransitionOutputPath)
+    if E.runtimeTransitionOutputPath and E.runtimeTransitionDestinationOutputPath and
+            E.runtimeTransitionExported then
+        tImGui.TextWrapped(E.runtimeTransitionOutputPath..'\n'..
+            E.runtimeTransitionDestinationOutputPath)
     end
 end
 
@@ -3838,6 +3888,7 @@ do
         data.forwardCarrierPath=E.sourceCarrierPath or ''
         data.reverseCarrierPath=E.destinationCarrierPath or ''
         data.runtimeOutputPath=E.runtimeTransitionOutputPath or ''
+        data.runtimeDestinationOutputPath=E.runtimeTransitionDestinationOutputPath or ''
         data.runtimeOutputCurrent=E.runtimeTransitionExported and
             not E.runtimeTransitionDirty
         data.sourceSubset=E.sourceSubset
@@ -4060,8 +4111,11 @@ do
         E.runtimeTransitionDirty=true
         E.runtimeTransitionOutputPath=data.runtimeOutputPath~='' and
             data.runtimeOutputPath or nil
-        if E.runtimeTransitionOutputPath and tAssetPaths.exists(E.runtimeTransitionOutputPath) and
-                E.sourceCarrierExported and E.destinationCarrierExported then
+        E.runtimeTransitionDestinationOutputPath=data.runtimeDestinationOutputPath~='' and
+            data.runtimeDestinationOutputPath or nil
+        if E.runtimeTransitionOutputPath and E.runtimeTransitionDestinationOutputPath and
+                tAssetPaths.exists(E.runtimeTransitionOutputPath) and
+                tAssetPaths.exists(E.runtimeTransitionDestinationOutputPath) then
             E.runtimeTransitionExported=true
             E.runtimeTransitionDirty=not data.runtimeOutputCurrent
         end

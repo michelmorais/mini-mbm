@@ -571,6 +571,7 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
     set(TILED_LIB   		       ${PLUGINS}/tiled)
     set(STEAM_LUA_LIB              ${PLUGINS}/steam)
     set(INTERACTION_ANIMATION_RUNTIME_LIB ${PLUGINS}/interaction-animation-runtime)
+    set(MESH_MORPH_TRANSITION_SCHEDULER_LIB ${PLUGINS}/mesh-morph-transition-scheduler)
     set(ATTACHMENTS_LIB              ${PLUGINS}/attachments)
     set(PORT_AUDIO_LIB 		       ${THIRD_PARTY}/portaudio)
     set(BOX2D_LIB                  ${THIRD_PARTY}/box2d-${BOX2DLIB_VERSION})
@@ -589,6 +590,7 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
     set(PORT_AUDIO_WRAPPER_LIBRARY      pa_wrapper)
     set(PLUGIN_HELPER_LIBRARY           plugin_helper)
     set(INTERACTION_ANIMATION_RUNTIME_LIBRARY interaction_animation_runtime)
+    set(MESH_MORPH_TRANSITION_SCHEDULER_LIBRARY mesh_morph_transition_scheduler)
     set(ATTACHMENTS_LIBRARY             attachments)
     
     
@@ -1204,6 +1206,8 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
         add_subdirectory(${PLUGIN_LIB}                   ${PLUGIN_LIB})
         add_subdirectory(${INTERACTION_ANIMATION_RUNTIME_LIB}
                          ${INTERACTION_ANIMATION_RUNTIME_LIB})
+        add_subdirectory(${MESH_MORPH_TRANSITION_SCHEDULER_LIB}
+                         ${MESH_MORPH_TRANSITION_SCHEDULER_LIB})
         if(USE_ATTACHMENTS)
             add_subdirectory(${ATTACHMENTS_LIB} ${ATTACHMENTS_LIB})
         endif()
@@ -1251,9 +1255,8 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
         endif()
     endif()
 
-    # The Windows Lua runtime plugin is a DLL loaded by require().  Keep it in
-    # the build graph of the executable targets so a MinGW build cannot finish
-    # with mini-mbm present but interaction_animation_runtime.dll missing.
+    # Windows Lua runtime plugins are DLLs loaded by require(). Keep them in
+    # the executable build graph so mini-mbm cannot finish without its runtime modules.
     if (ENGINE_TARGET_PLATFORM STREQUAL "Windows"
         AND USE_LUA
         AND TARGET ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
@@ -1262,6 +1265,15 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
         endif()
         if (TARGET mini-mbm-dev)
             add_dependencies(mini-mbm-dev ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
+        endif()
+    endif()
+
+    if (USE_LUA AND TARGET ${MESH_MORPH_TRANSITION_SCHEDULER_LIBRARY})
+        if (TARGET mini-mbm)
+            add_dependencies(mini-mbm ${MESH_MORPH_TRANSITION_SCHEDULER_LIBRARY})
+        endif()
+        if (TARGET mini-mbm-dev)
+            add_dependencies(mini-mbm-dev ${MESH_MORPH_TRANSITION_SCHEDULER_LIBRARY})
         endif()
     endif()
 

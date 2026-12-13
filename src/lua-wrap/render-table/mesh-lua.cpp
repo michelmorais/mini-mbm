@@ -425,7 +425,8 @@ namespace mbm
             lua_pushnil(lua);
             return 1;
         }
-        lua_createtable(lua, 0, 14);
+        lua_createtable(lua, 0, 15);
+        lua_pushboolean(lua, info.pairedMeshMode ? 1 : 0); lua_setfield(lua, -2, "pairedMeshMode");
         lua_pushstring(lua, info.name); lua_setfield(lua, -2, "name");
         lua_pushstring(lua, info.forwardCarrierPath); lua_setfield(lua, -2, "forwardCarrierPath");
         lua_pushstring(lua, info.reverseCarrierPath); lua_setfield(lua, -2, "reverseCarrierPath");

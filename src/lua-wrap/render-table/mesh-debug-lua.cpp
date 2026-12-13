@@ -459,7 +459,8 @@ namespace mbm
             lua_pushnil(lua);
             return 1;
         }
-        lua_createtable(lua, 0, 14);
+        lua_createtable(lua, 0, 15);
+        lua_pushboolean(lua, info.pairedMeshMode ? 1 : 0); lua_setfield(lua, -2, "pairedMeshMode");
         lua_pushstring(lua, info.name); lua_setfield(lua, -2, "name");
         lua_pushstring(lua, info.forwardCarrierPath); lua_setfield(lua, -2, "forwardCarrierPath");
         lua_pushstring(lua, info.reverseCarrierPath); lua_setfield(lua, -2, "reverseCarrierPath");
@@ -481,11 +482,17 @@ namespace mbm
     {
         MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
         luaL_checktype(lua, 2, LUA_TTABLE);
+        lua_getfield(lua, 2, "pairedMeshMode");
+        const bool pairedMeshMode = lua_toboolean(lua, -1) != 0;
+        if (!lua_isnil(lua, -1) && !lua_isboolean(lua, -1))
+            return luaL_error(lua, "morph transition field 'pairedMeshMode' must be boolean");
+        lua_pop(lua, 1);
         std::string values[10];
         const char *keys[] = {"name", "forwardCarrierPath", "reverseCarrierPath", "destinationPath",
             "forwardTargetName", "reverseTargetName", "forwardTextureAtlasPath",
             "reverseTextureAtlasPath", "sourceAnimationName", "destinationAnimationName"};
-        const bool required[] = {true, true, true, true, true, true, false, false, false, false};
+        const bool required[] = {true, !pairedMeshMode, !pairedMeshMode, !pairedMeshMode,
+            true, true, false, false, false, false};
         for (int index = 0; index < 10; ++index)
         {
             lua_getfield(lua, 2, keys[index]);
@@ -502,6 +509,7 @@ namespace mbm
             lua_pop(lua, 1);
         }
         mbm::MESH_MORPH_TRANSITION_INFO info;
+        info.pairedMeshMode = pairedMeshMode;
         info.name = values[0].c_str();
         info.forwardCarrierPath = values[1].c_str();
         info.reverseCarrierPath = values[2].c_str();

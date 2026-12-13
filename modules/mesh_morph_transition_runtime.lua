@@ -17,10 +17,33 @@
 | OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
 |------------------------------------------------------------------------------------------------------------------------|
 
-    Runtime coordinator for MSH V11 morph-transition descriptors (section 52).
+    Runtime coordinator for paired runtime-ready MSH files with section-52 metadata.
 ]]--
 
 local M = {}
+local autoScheduler
+
+local function loadAutoScheduler()
+    if autoScheduler then return true end
+    local loaded, scheduler = pcall(require, 'mesh_morph_transition_scheduler')
+    if not loaded then
+        return false, 'automatic_scheduler_unavailable: ' .. tostring(scheduler)
+    end
+    if type(scheduler) ~= 'table' or type(scheduler.track) ~= 'function' or
+            type(scheduler.untrack) ~= 'function' then
+        return false, 'automatic_scheduler_invalid'
+    end
+    autoScheduler = scheduler
+    return true
+end
+
+local function schedulerAction(controller, action)
+    if not controller.autoUpdate then return true end
+    local ok, result = pcall(autoScheduler[action], controller)
+    if not ok then return false, tostring(result) end
+    if result ~= true then return false, 'automatic_scheduler_' .. action .. '_failed' end
+    return true
+end
 
 local function normalize(path)
     path = path:gsub('\\', '/')
@@ -82,21 +105,127 @@ local function copyTransform(source, object)
     object:setScale(source)
 end
 
+local function setCurrentNativeObject(controller, object)
+    if not controller.current then return end
+    rawset(controller.current, 1, object and rawget(object, 1) or nil)
+end
+
 local function setVisible(controller, active)
-    controller.source.visible = active == 'source'
-    controller.forward.visible = active == 'forward'
-    controller.reverse.visible = active == 'reverse'
-    controller.destination.visible = active == 'destination'
+    local visible = controller.userVisible ~= false
+    if controller.pairedMeshMode then
+        controller.source.visible = visible and (active == 'source' or active == 'forward')
+        controller.destination.visible = visible and (active == 'reverse' or active == 'destination')
+    else
+        controller.source.visible = visible and active == 'source'
+        controller.forward.visible = visible and active == 'forward'
+        controller.reverse.visible = visible and active == 'reverse'
+        controller.destination.visible = visible and active == 'destination'
+    end
     controller.active = active
+    local proxyObject = active == 'source' and controller.source or
+        active == 'forward' and controller.forward or
+        active == 'reverse' and controller.reverse or
+        active == 'destination' and controller.destination or nil
+    setCurrentNativeObject(controller, proxyObject)
 end
 
 local function activeObject(controller, progress)
+    if not controller then return nil, nil end
+    if controller.destinationTaken and controller.destination then
+        return controller.destination, 'destination'
+    end
+    if not controller.objects then return nil, nil end
     if progress <= 0 then return controller.source, 'source' end
     if progress >= 1 then return controller.destination, 'destination' end
     if progress < controller.info.crossoverProgress then
         return controller.forward, 'forward'
     end
     return controller.reverse, 'reverse'
+end
+
+local mirroredTransformMethods = {setPos = true, setAngle = true, setScale = true}
+local mirroredTransformProperties = {
+    x = true, y = true, z = true,
+    sx = true, sy = true, sz = true,
+    ax = true, ay = true, az = true
+}
+
+local function createCurrentProxy(controller)
+    local proxy = {}
+    local methods = {}
+    local meta = {}
+    meta.__index = function(_, key)
+        if key == 'destroy' then
+            if not methods.destroy then
+                methods.destroy = function() return M.destroy(controller) end
+            end
+            return methods.destroy
+        end
+        local object = activeObject(controller, controller.progress)
+        if not object then return nil end
+        local value = object[key]
+        if type(value) ~= 'function' then return value end
+        if methods[key] then return methods[key] end
+        methods[key] = function(_, ...)
+            local current = activeObject(controller, controller.progress)
+            if not current then return false, 'transition_destroyed' end
+            local method = current[key]
+            if type(method) ~= 'function' then return nil end
+            if mirroredTransformMethods[key] and controller.objects then
+                local results = table.pack(method(current, ...))
+                for _, other in ipairs(controller.objects) do
+                    if other ~= current and type(other[key]) == 'function' then
+                        other[key](other, ...)
+                    end
+                end
+                return table.unpack(results, 1, results.n)
+            end
+            return method(current, ...)
+        end
+        return methods[key]
+    end
+    meta.__newindex = function(_, key, value)
+        if key == 'visible' then
+            controller.userVisible = value ~= false
+            if controller.objects then setVisible(controller, controller.active) end
+            return
+        end
+        local object = activeObject(controller, controller.progress)
+        if not object then return end
+        object[key] = value
+        if mirroredTransformProperties[key] and controller.objects then
+            for _, other in ipairs(controller.objects) do
+                if other ~= object then other[key] = value end
+            end
+        end
+    end
+    meta.__pairs = function()
+        local object = activeObject(controller, controller.progress)
+        if object then return pairs(object) end
+        return next, {}, nil
+    end
+    meta.__metatable = 'mesh_morph_transition_current'
+    return setmetatable(proxy, meta)
+end
+
+local function pairedMetadataMatches(first, second, firstPath, secondPath)
+    local fields = {
+        'name', 'forwardTargetName', 'reverseTargetName',
+        'sourceAnimationName', 'destinationAnimationName',
+        'crossoverProgress', 'defaultDuration', 'sourceHandoffTime',
+        'destinationStartTime'
+    }
+    if not first.pairedMeshMode or not second.pairedMeshMode then return false end
+    for _, field in ipairs(fields) do
+        if first[field] ~= second[field] then return false end
+    end
+    if resolve(first.forwardTextureAtlasPath, firstPath) ~=
+            resolve(second.forwardTextureAtlasPath, secondPath) or
+            resolve(first.reverseTextureAtlasPath, firstPath) ~=
+            resolve(second.reverseTextureAtlasPath, secondPath) then
+        return false
+    end
+    return true
 end
 
 local function syncMorph(controller, progress)
@@ -167,7 +296,8 @@ local function startPair(controller, side, startTime, playbackSpeed)
     else
         first, second = controller.reverse, controller.destination
     end
-    for _, object in ipairs({first, second}) do
+    local pair = first == second and {first} or {first, second}
+    for _, object in ipairs(pair) do
         object:stopSkeletalAnimation()
         if not object:playSkeletalAnimation(clipName) or
                 not object:seekSkeletalAnimation(startTime) or
@@ -227,10 +357,40 @@ local function destroyObjects(controller)
     controller.objects = nil
 end
 
-function M.new(sourcePath, renderType)
+function M.new(sourcePath, destinationPathOrRenderType, renderTypeOrOptions, options)
     if type(sourcePath) ~= 'string' or sourcePath == '' then
         return nil, 'source_msh_path_required'
     end
+    local pairedMeshMode = type(destinationPathOrRenderType) == 'string' and
+        type(renderTypeOrOptions) == 'string'
+    local destinationPath
+    local renderType
+    if pairedMeshMode then
+        destinationPath = destinationPathOrRenderType
+        renderType = renderTypeOrOptions
+    else
+        renderType = destinationPathOrRenderType
+        if type(renderType) == 'table' and renderTypeOrOptions == nil then
+            options = renderType
+            renderType = options.renderType
+        elseif type(renderTypeOrOptions) == 'table' and options == nil then
+            options = renderTypeOrOptions
+        end
+    end
+    if pairedMeshMode and destinationPath == '' then
+        return nil, 'destination_msh_path_required'
+    end
+    options = options or {}
+    if type(options) ~= 'table' or (options.autoUpdate ~= nil and
+            type(options.autoUpdate) ~= 'boolean') then
+        return nil, 'invalid_transition_options'
+    end
+    local autoUpdate = options.autoUpdate ~= false
+    if autoUpdate then
+        local available, schedulerError = loadAutoScheduler()
+        if not available then return nil, schedulerError end
+    end
+
     local source, sourceError = loadMesh(sourcePath, renderType)
     if not source then return nil, sourceError end
     local info = source:getMorphTransitionInfo()
@@ -239,29 +399,61 @@ function M.new(sourcePath, renderType)
         return nil, 'source_msh_has_no_transition_descriptor'
     end
 
-    local resolved = {
-        forward = resolve(info.forwardCarrierPath, sourcePath),
-        reverse = resolve(info.reverseCarrierPath, sourcePath),
-        destination = resolve(info.destinationPath, sourcePath),
-        forwardAtlas = resolve(info.forwardTextureAtlasPath, sourcePath),
-        reverseAtlas = resolve(info.reverseTextureAtlasPath, sourcePath)
-    }
-    local forward, forwardError = loadMesh(resolved.forward, renderType)
-    if not forward then source:destroy(); return nil, forwardError end
-    local reverse, reverseError = loadMesh(resolved.reverse, renderType)
-    if not reverse then
-        source:destroy(); forward:destroy()
-        return nil, reverseError
-    end
-    local destination, destinationError = loadMesh(resolved.destination, renderType)
-    if not destination then
-        source:destroy(); forward:destroy(); reverse:destroy()
-        return nil, destinationError
+    local forward, reverse, destination
+    local forwardError, reverseError, destinationError
+    local forwardAtlas, reverseAtlas
+    if pairedMeshMode then
+        destination, destinationError = loadMesh(destinationPath, renderType)
+        if not destination then source:destroy(); return nil, destinationError end
+        local destinationInfo = destination:getMorphTransitionInfo()
+        if type(destinationInfo) ~= 'table' or not pairedMetadataMatches(
+                info, destinationInfo, sourcePath, destinationPath) then
+            source:destroy(); destination:destroy()
+            return nil, 'paired_transition_metadata_mismatch'
+        end
+        if info.pairedMeshMode ~= true then
+            source:destroy(); destination:destroy()
+            return nil, 'msh_pair_was_not_exported_for_transition'
+        end
+        forward, reverse = source, destination
+        forwardAtlas = resolve(info.forwardTextureAtlasPath, sourcePath)
+        reverseAtlas = resolve(info.reverseTextureAtlasPath, destinationPath)
+    else
+        if info.pairedMeshMode then
+            source:destroy()
+            return nil, 'paired_transition_requires_destination_path'
+        end
+        local resolved = {
+            forward = resolve(info.forwardCarrierPath, sourcePath),
+            reverse = resolve(info.reverseCarrierPath, sourcePath),
+            destination = resolve(info.destinationPath, sourcePath),
+            forwardAtlas = resolve(info.forwardTextureAtlasPath, sourcePath),
+            reverseAtlas = resolve(info.reverseTextureAtlasPath, sourcePath)
+        }
+        forward, forwardError = loadMesh(resolved.forward, renderType)
+        if not forward then source:destroy(); return nil, forwardError end
+        reverse, reverseError = loadMesh(resolved.reverse, renderType)
+        if not reverse then
+            source:destroy(); forward:destroy()
+            return nil, reverseError
+        end
+        destination, destinationError = loadMesh(resolved.destination, renderType)
+        if not destination then
+            source:destroy(); forward:destroy(); reverse:destroy()
+            return nil, destinationError
+        end
+        forwardAtlas = resolved.forwardAtlas
+        reverseAtlas = resolved.reverseAtlas
     end
 
-    local objects = {source, forward, reverse, destination}
-    if not applyTexture(forward, info.forwardTargetName, resolved.forwardAtlas) or
-            not applyTexture(reverse, info.reverseTargetName, resolved.reverseAtlas) then
+    local objects
+    if pairedMeshMode then
+        objects = {source, destination}
+    else
+        objects = {source, forward, reverse, destination}
+    end
+    if not applyTexture(forward, info.forwardTargetName, forwardAtlas) or
+            not applyTexture(reverse, info.reverseTargetName, reverseAtlas) then
         for _, object in ipairs(objects) do
             object:clearMorphTextureBlend()
             object:destroy()
@@ -303,6 +495,7 @@ function M.new(sourcePath, renderType)
         reverse = reverse,
         destination = destination,
         objects = objects,
+        pairedMeshMode = pairedMeshMode,
         duration = info.defaultDuration,
         elapsed = 0,
         progress = 0,
@@ -311,9 +504,15 @@ function M.new(sourcePath, renderType)
         animationSegment = nil,
         forwardWeight = nil,
         reverseWeight = nil,
+        autoUpdate = autoUpdate,
+        lastError = nil,
+        onComplete = nil,
+        completionNotified = false,
+        userVisible = true,
         sourceDuration = sourceDuration or 0,
         destinationDuration = destinationDuration or 0
     }
+    controller.current = createCurrentProxy(controller)
     setVisible(controller, 'source')
     return setmetatable(controller, {__index = M})
 end
@@ -326,6 +525,8 @@ function M.setProgress(controller, progress)
         return false, 'invalid_progress'
     end
     progress = math.max(0, math.min(1, progress))
+    local untracked, untrackError = schedulerAction(controller, 'untrack')
+    if not untracked then return false, untrackError end
     controller.playing = false
     for _, object in ipairs(controller.objects) do object:pauseSkeletalAnimation() end
     controller.animationSegment = nil
@@ -369,6 +570,9 @@ function M.play(controller, duration, animateClips)
     controller.duration = duration
     controller.elapsed = 0
     controller.progress = 0
+    controller.lastError = nil
+    controller.completionError = nil
+    controller.completionNotified = false
     controller.playing = true
     controller.animateClips = animateClips ~= false and
         controller.info.sourceAnimationName ~= '' and
@@ -380,11 +584,19 @@ function M.play(controller, duration, animateClips)
         controller.playing = false
         return false, 'could_not_start_transition_animation'
     end
+    local tracked, trackError = schedulerAction(controller, 'track')
+    if not tracked then
+        controller.playing = false
+        stopAnimations(controller)
+        return false, trackError
+    end
     return true
 end
 
 function M.pause(controller)
     if not controller or not controller.objects or controller.destinationTaken then return false end
+    local untracked, untrackError = schedulerAction(controller, 'untrack')
+    if not untracked then return false, untrackError end
     controller.playing = false
     for _, object in ipairs(controller.objects) do object:pauseSkeletalAnimation() end
     return true
@@ -396,30 +608,38 @@ function M.resume(controller)
     if controller.progress >= 1 then return false, 'transition_complete' end
     if controller.playing then return true end
     controller.playing = true
-    if not controller.animateClips then return true end
-    local side = controller.progress < controller.info.crossoverProgress and 'source' or
-        'destination'
-    if controller.animationSegment == side then
-        local first, second
-        if side == 'source' then
-            first, second = controller.source, controller.forward
-        else
-            first, second = controller.reverse, controller.destination
-        end
-        if not first:resumeSkeletalAnimation() or not second:resumeSkeletalAnimation() then
+    if controller.animateClips then
+        local side = controller.progress < controller.info.crossoverProgress and 'source' or
+            'destination'
+        if controller.animationSegment == side then
+            local first, second
+            if side == 'source' then
+                first, second = controller.source, controller.forward
+            else
+                first, second = controller.reverse, controller.destination
+            end
+            local pair = first == second and {first} or {first, second}
+            for _, object in ipairs(pair) do
+                if not object:resumeSkeletalAnimation() then
+                    controller.playing = false
+                    return false, 'could_not_resume_transition_animation'
+                end
+            end
+        elseif not configurePlayingSegment(controller, controller.progress) then
             controller.playing = false
-            return false, 'could_not_resume_transition_animation'
+            return false, 'could_not_start_transition_animation'
         end
-        return true
     end
-    if not configurePlayingSegment(controller, controller.progress) then
+    local tracked, trackError = schedulerAction(controller, 'track')
+    if not tracked then
         controller.playing = false
-        return false, 'could_not_start_transition_animation'
+        for _, object in ipairs(controller.objects) do object:pauseSkeletalAnimation() end
+        return false, trackError
     end
     return true
 end
 
-function M.update(controller, delta)
+local function advance(controller, delta)
     if not controller or not controller.objects then return false, 'transition_destroyed' end
     if controller.destinationTaken then return false, 'transition_handed_off' end
     if not controller.playing then return true end
@@ -443,7 +663,61 @@ function M.update(controller, delta)
     end
     local ok, err = syncMorph(controller, controller.progress)
     if not ok then controller.playing = false; return false, err end
-    if controller.progress >= 1 then controller.playing = false end
+    if controller.progress >= 1 then
+        controller.playing = false
+        if controller.onComplete and not controller.completionNotified then
+            controller.completionNotified = true
+            local callbackOk, callbackError = pcall(controller.onComplete,
+                controller.destination, controller.current, controller)
+            if not callbackOk then
+                controller.completionError = tostring(callbackError)
+            end
+        end
+    end
+    return true
+end
+
+function M.update(controller, delta)
+    if controller and controller.autoUpdate then
+        return false, 'transition_uses_engine_auto_update'
+    end
+    return advance(controller, delta)
+end
+
+function M.__engineAutoUpdate(controller, delta)
+    if not controller or not controller.autoUpdate or not controller.playing then
+        return false
+    end
+    local ok, err = advance(controller, delta)
+    if not ok then
+        controller.lastError = err
+        controller.playing = false
+        return false, err
+    end
+    return controller.playing, nil
+end
+
+function M.getLastError(controller)
+    return controller and controller.lastError or nil
+end
+
+function M.getCompletionError(controller)
+    return controller and controller.completionError or nil
+end
+
+function M.setOnComplete(controller, callback)
+    if not controller or not controller.objects then return false, 'transition_destroyed' end
+    if callback ~= nil and type(callback) ~= 'function' then
+        return false, 'completion_callback_must_be_function'
+    end
+    controller.onComplete = callback
+    controller.completionError = nil
+    if callback and not controller.playing and controller.progress >= 1 and
+            not controller.completionNotified then
+        controller.completionNotified = true
+        local ok, err = pcall(callback, controller.destination, controller.current, controller)
+        if not ok then controller.completionError = tostring(err) end
+    end
     return true
 end
 
@@ -460,6 +734,11 @@ function M.getActiveMesh(controller)
     return activeObject(controller, controller.progress)
 end
 
+function M.getCurrentMesh(controller)
+    if not controller then return nil end
+    return controller.current
+end
+
 function M.takeDestination(controller)
     if not controller or not controller.objects then return nil, 'transition_destroyed' end
     if controller.destinationTaken then return nil, 'destination_already_taken' end
@@ -471,18 +750,22 @@ function M.takeDestination(controller)
         end
     end
     controller.destinationTaken = true
+    setCurrentNativeObject(controller, controller.destination)
     return controller.destination
 end
 
 function M.destroy(controller)
     if not controller then return end
+    schedulerAction(controller, 'untrack')
     controller.playing = false
+    local destinationTaken = controller.destinationTaken == true
+    setCurrentNativeObject(controller, destinationTaken and controller.destination or nil)
     stopAnimations(controller)
     destroyObjects(controller)
     controller.source = nil
     controller.forward = nil
     controller.reverse = nil
-    controller.destination = nil
+    if not destinationTaken then controller.destination = nil end
 end
 
 return M
