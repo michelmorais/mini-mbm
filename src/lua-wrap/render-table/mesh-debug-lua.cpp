@@ -4059,6 +4059,17 @@ namespace mbm
         return 1;
     }
 
+    int onGetMorphTargetNameDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        const lua_Integer index = luaL_checkinteger(lua, 2);
+        const uint32_t total = meshDebug->mesh.getTotalMorphTargets();
+        const char *name = index > 0 && static_cast<uint64_t>(index) <= total
+            ? meshDebug->mesh.getMorphTargetName(static_cast<uint32_t>(index - 1)) : nullptr;
+        if (name) lua_pushstring(lua, name); else lua_pushnil(lua);
+        return 1;
+    }
+
     int onGetTotalMorphClipsDebugLua(lua_State *lua)
     {
         MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
@@ -4947,6 +4958,7 @@ namespace mbm
                                           {"clearMorphTransitionInfo", onClearMorphTransitionInfoDebugLua},
 #endif
                                           {"getTotalMorphTargets", onGetTotalMorphTargetsDebugLua},
+                                          {"getMorphTargetName", onGetMorphTargetNameDebugLua},
                                           {"getTotalMorphClips", onGetTotalMorphClipsDebugLua},
                                           {"getMorphClipName", onGetMorphClipNameDebugLua},
                                           {"addMorphTarget", onAddMorphTargetDebugLua},
