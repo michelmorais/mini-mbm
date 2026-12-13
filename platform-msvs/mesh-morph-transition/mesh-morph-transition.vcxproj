@@ -13,7 +13,6 @@
     <RootNamespace>mesh_morph_transition</RootNamespace>
     <TargetName>mesh_morph_transition</TargetName>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
-    <USE_MESH_MORPH_TRANSITION Condition="'$(USE_MESH_MORPH_TRANSITION)' == ''">false</USE_MESH_MORPH_TRANSITION>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration"><ConfigurationType Condition="'$(USE_MESH_MORPH_TRANSITION)' == 'true' or '$(USE_MESH_MORPH_TRANSITION)' == '1' or '$(USE_MESH_MORPH_TRANSITION)' == 'ON'">DynamicLibrary</ConfigurationType><ConfigurationType Condition="'$(USE_MESH_MORPH_TRANSITION)' != 'true' and '$(USE_MESH_MORPH_TRANSITION)' != '1' and '$(USE_MESH_MORPH_TRANSITION)' != 'ON'">Utility</ConfigurationType><UseDebugLibraries>true</UseDebugLibraries><PlatformToolset>v145</PlatformToolset><CharacterSet>MultiByte</CharacterSet></PropertyGroup>
@@ -28,6 +27,11 @@
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'"><Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" /></ImportGroup>
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64'"><Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" /></ImportGroup>
   <PropertyGroup Label="UserMacros" />
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'"><LinkIncremental>true</LinkIncremental><IncludePath>..\..\third-party;..\..\third-party\lua-5.4.1;..\..\include;..\..\third-party\gles;..\..\plugins</IncludePath><LibraryPath>$(Outdir);$(LibraryPath)</LibraryPath></PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'"><LinkIncremental>true</LinkIncremental><IncludePath>..\..\third-party;..\..\third-party\lua-5.4.1;..\..\include;..\..\third-party\gles;..\..\plugins</IncludePath><LibraryPath>$(Outdir);$(LibraryPath)</LibraryPath></PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'"><LinkIncremental>false</LinkIncremental><IncludePath>..\..\third-party;..\..\third-party\lua-5.4.1;..\..\include;..\..\third-party\gles;..\..\plugins</IncludePath><LibraryPath>$(Outdir);$(LibraryPath)</LibraryPath></PropertyGroup>
@@ -36,6 +40,7 @@
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'"><ClCompile><WarningLevel>Level3</WarningLevel><FunctionLevelLinking>true</FunctionLevelLinking><IntrinsicFunctions>true</IntrinsicFunctions><SDLCheck>true</SDLCheck><PreprocessorDefinitions>NOMINMAX;WIN32;NDEBUG;MESH_MORPH_TRANSITION_BUILD_DLL;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions><ConformanceMode>true</ConformanceMode><RuntimeLibrary>MultiThreaded</RuntimeLibrary></ClCompile><Link><SubSystem>Windows</SubSystem><EnableCOMDATFolding>true</EnableCOMDATFolding><OptimizeReferences>true</OptimizeReferences><GenerateDebugInformation>true</GenerateDebugInformation><EnableUAC>false</EnableUAC></Link></ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'"><ClCompile><WarningLevel>Level3</WarningLevel><SDLCheck>true</SDLCheck><PreprocessorDefinitions>NOMINMAX;_DEBUG;MESH_MORPH_TRANSITION_BUILD_DLL;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions><ConformanceMode>true</ConformanceMode></ClCompile><Link><SubSystem>Windows</SubSystem><GenerateDebugInformation>true</GenerateDebugInformation><EnableUAC>false</EnableUAC></Link></ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'"><ClCompile><WarningLevel>Level3</WarningLevel><FunctionLevelLinking>true</FunctionLevelLinking><IntrinsicFunctions>true</IntrinsicFunctions><SDLCheck>true</SDLCheck><PreprocessorDefinitions>NOMINMAX;NDEBUG;MESH_MORPH_TRANSITION_BUILD_DLL;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions><ConformanceMode>true</ConformanceMode></ClCompile><Link><SubSystem>Windows</SubSystem><EnableCOMDATFolding>true</EnableCOMDATFolding><OptimizeReferences>true</OptimizeReferences><GenerateDebugInformation>true</GenerateDebugInformation><EnableUAC>false</EnableUAC></Link></ItemDefinitionGroup>
+  <!-- Sources and headers are stored under plugins/ and enter this project when the shared feature flag is enabled. -->
   <ItemGroup Condition="'$(USE_MESH_MORPH_TRANSITION)' == 'true' or '$(USE_MESH_MORPH_TRANSITION)' == '1' or '$(USE_MESH_MORPH_TRANSITION)' == 'ON'">
     <ClCompile Include="..\..\plugins\mesh-morph-transition\mesh-morph-transition-lua.cpp" />
     <ClCompile Include="mesh-morph-transition-dllmain.cpp" />
