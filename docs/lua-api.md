@@ -804,16 +804,16 @@ otherwise it reports the LBS fallback and the compatibility reason.
 | `obj:getTotalMorphTargets` | `()` | int | Number of morph targets; available on runtime mesh and MeshDebug authoring objects |
 | `obj:getMorphTargetName` | `(index: int)` | string or nil | Name of the 1-based target |
 | `obj:getMorphTargetInfo` | `(index: int)` | table or nil | `{id, name, convention, defaultWeight}`; `id` is a hexadecimal string |
-| `obj:getMorphTransitionInfo` | `()` | table or nil | Runtime mesh: read the optional section-52 descriptor, including `pairedMeshMode`, asset paths, target names, atlas paths, paired animation names, crossover, duration, and independent clip times |
-| `meshD:getMorphTransitionInfo` | `()` | table or nil | MeshDebug: read the optional section-52 descriptor, including `pairedMeshMode` |
-| `meshD:setMorphTransitionInfo` | `(info: table)` | bool | MeshDebug: validate and stage section-52 transition metadata; paired mode allows empty carrier/destination paths |
-| `meshD:clearMorphTransitionInfo` | `()` | none | MeshDebug: remove transition metadata from the next save |
+| `obj:getMorphTransitionInfo` | `()` | table or nil | Runtime mesh: read optional section-52 transition metadata; available with `USE_MESH_MORPH_TRANSITION=1` |
+| `meshD:getMorphTransitionInfo` | `()` | table or nil | MeshDebug: read section-52 transition metadata; available with `USE_MESH_MORPH_TRANSITION=1` |
+| `meshD:setMorphTransitionInfo` | `(info: table)` | bool | MeshDebug: validate and stage section-52 transition metadata; paired mode allows empty carrier/destination paths; available with `USE_MESH_MORPH_TRANSITION=1` |
+| `meshD:clearMorphTransitionInfo` | `()` | none | MeshDebug: remove transition metadata from the next save; available with `USE_MESH_MORPH_TRANSITION=1` |
 | `meshD:addMorphTarget` | `(name, convention, defaultWeight, positionDeltas, normalDeltas?)` | int | MeshDebug only: append a validated dense target from frame-0 `{x,y,z}` delta arrays and return its 1-based index; normal deltas are optional and become zero deltas when the base mesh has normals; existing morph clip keys gain a zero weight for the new target |
 | `meshD:updateMorphTarget` | `(index, name, convention, defaultWeight, positionDeltas, normalDeltas?)` | bool | MeshDebug only: replace one target transactionally after frame-0 topology, finite-value, identity, and normal-delta validation |
 | `meshD:removeMorphTarget` | `(index)` | bool | MeshDebug only: remove a target transactionally and remove the corresponding target-order weight from every morph clip; removing the last target is allowed only when no clips remain |
 | `obj:setMorphWeight` | `(target: int\|string, weight)` | bool | Set a per-instance manual override, clamped to `[0,1]` |
-| `obj:setMorphTextureBlend` | `(targetName: string, targetTexturePath: string)` | bool | Attach a transferred diffuse atlas to this runtime mesh instance and blend it from the current diffuse texture using the named target's evaluated weight |
-| `obj:clearMorphTextureBlend` | `()` | bool | Remove the per-instance target atlas; returns `false` if none was attached |
+| `obj:setMorphTextureBlend` | `(targetName: string, targetTexturePath: string)` | bool | Attach a transferred diffuse atlas and blend it using the named target's evaluated weight; available with `USE_MESH_MORPH_TRANSITION=1` |
+| `obj:clearMorphTextureBlend` | `()` | bool | Remove the per-instance target atlas; available with `USE_MESH_MORPH_TRANSITION=1` |
 | `obj:getMorphWeight` | `(target: int\|string)` | number or nil | Current evaluated target weight |
 | `obj:clearMorphWeight` | `(target: int\|string)` | bool | Clear one manual override and restore clip/default contribution |
 | `obj:resetMorphWeights` | `()` | bool | Clear all manual overrides; returns `true` when no overrides are already active |
@@ -832,9 +832,10 @@ otherwise it reports the LBS fallback and the compatibility reason.
 | `obj:getMorphAnimationPlaybackSpeed` | `()` | number | Current multiplier; defaults to `1` |
 | `obj:getMorphAnimationReport` | `()` | table | Target/clip counts, readiness, active clip state, evaluation/upload counters, skin execution path (`cpu` or `gpu-skeletal-composite`), morph execution path (`gpu-indexed-deltas` when the measured GLES2, DirectX 11, DirectX 9, or macOS Metal path is available, otherwise `cpu-reference`), morph capability status, and status. CPU morph with GPU skeletal DQS is a valid fallback combination. |
 
-`setMorphTextureBlend` expects an atlas already transferred into this mesh's UV space; it does not
-project or remap UVs at runtime. The target texture is sampled with the mesh UVs across its subsets,
-and its blend amount follows that target's current evaluated morph weight. This transient path
+`setMorphTextureBlend` and `clearMorphTextureBlend` are compiled into the engine only with
+`USE_MESH_MORPH_TRANSITION=1`. The setter expects an atlas already transferred into this mesh's UV
+space; it does not project or remap UVs at runtime. The target texture is sampled with the mesh UVs
+across its subsets, and its blend amount follows that target's current evaluated morph weight. This transient path
 requires UVs and the engine's default morph shader. Keep any explicitly loaded `TEXTURE_INFO`
 handle alive while the atlas is attached, and call `clearMorphTextureBlend` before releasing that
 handle. Meshes without a target atlas retain their existing morph shader path without the extra
@@ -843,7 +844,8 @@ transition; the runtime coordinator loads it and attaches it with `setMorphTextu
 
 #### Runtime mesh morph transitions
 
-`mesh_morph_transition` loads two runtime-ready MSH copies: the origin with a forward morph
+The `mesh_morph_transition` API is available only when the build enables both `USE_LUA=1` and
+`USE_MESH_MORPH_TRANSITION=1`. It loads two runtime-ready MSH copies: the origin with a forward morph
 target and the destination with a reverse morph target. Both retain their own geometry, topology,
 UVs, texture, rig, and animations. The editor suggests separate output paths based on the input
 names, but an author may explicitly export over the matching input MSH; the editor project

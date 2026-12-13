@@ -171,7 +171,6 @@ if (USE_LUA AND
      ENGINE_TARGET_PLATFORM STREQUAL "iOS" OR
      (ENGINE_TARGET_PLATFORM STREQUAL "MacOs" AND MAS_DELIVERY)))
     add_definitions(-DUSE_INTERACTION_ANIMATION_RUNTIME)
-    add_definitions(-DUSE_MESH_MORPH_TRANSITION)
     if(USE_ATTACHMENTS)
         add_definitions(-DUSE_ATTACHMENTS)
     endif()
@@ -2013,7 +2012,7 @@ if (${ENGINE_TARGET_PLATFORM} STREQUAL "Android")
     message(STATUS "Interaction animation runtime is enabled — linking statically for Android")
     target_link_libraries(mini-mbm ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
 
-    if(USE_LUA)
+    if(USE_MESH_MORPH_TRANSITION)
         message(STATUS "Mesh morph transition plugin is enabled - linking for Android")
         target_link_libraries(mini-mbm ${MESH_MORPH_TRANSITION_LIBRARY})
     endif()
@@ -2052,7 +2051,7 @@ if (${ENGINE_TARGET_PLATFORM} STREQUAL "iOS")
     message(STATUS "Interaction animation runtime is enabled — linking statically for iOS")
     target_link_libraries(mini-mbm ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
 
-    if(USE_LUA)
+    if(USE_MESH_MORPH_TRANSITION)
         message(STATUS "Mesh morph transition plugin is enabled - linking statically for iOS")
         target_link_libraries(mini-mbm ${MESH_MORPH_TRANSITION_LIBRARY})
     endif()
@@ -2091,7 +2090,7 @@ if (${ENGINE_TARGET_PLATFORM} STREQUAL "MacOs" AND MAS_DELIVERY)
     message(STATUS "Interaction animation runtime is enabled — linking statically for macOS MAS")
     target_link_libraries(mini-mbm ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
 
-    if(USE_LUA)
+    if(USE_MESH_MORPH_TRANSITION)
         message(STATUS "Mesh morph transition plugin is enabled - linking statically for macOS MAS")
         target_link_libraries(mini-mbm ${MESH_MORPH_TRANSITION_LIBRARY})
     endif()
@@ -2142,7 +2141,6 @@ if (${ENGINE_TARGET_PLATFORM} STREQUAL "Linux")
         COMMAND cmake -E echo "alias for interaction_animation_editor"
         COMMAND cmake -E echo "alias for attachments_editor"
         COMMAND cmake -E echo "alias for morph_editor"
-        COMMAND cmake -E echo "alias for mesh_morph_transition"
         COMMAND cmake -E echo "alias for shader_editor"
         COMMAND cmake -E echo "alias for particle_editor"
         COMMAND cmake -E echo "alias for physic_editor"
@@ -2167,7 +2165,6 @@ if (${ENGINE_TARGET_PLATFORM} STREQUAL "Linux")
         COMMAND cmake -E echo "alias interaction_animation_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/interaction_animation_editor.lua --nosplash --name interaction_animation_editor'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias attachments_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/attachments_editor.lua --nosplash --name attachments_editor'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias morph_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/morph_region_editor.lua --nosplash --name morph_editor'" >> ${PATH_BIN}/shortcuts.sh
-        COMMAND cmake -E echo "alias mesh_morph_transition='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/mesh_morph_transition_editor.lua --nosplash --name mesh_morph_transition'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias mesh_to_sprite_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/mesh_to_sprite_editor.lua --nosplash --name mesh_to_sprite_editor'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias shader_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/shader_editor.lua  --nosplash --name shader_editor'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias particle_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/particle_editor.lua  --nosplash --name particle_editor'" >> ${PATH_BIN}/shortcuts.sh
@@ -2233,7 +2230,6 @@ elseif (${ENGINE_TARGET_PLATFORM} STREQUAL "MacOs")
         COMMAND cmake -E echo "alias for mesh_frame_editor"
         COMMAND cmake -E echo "alias for facial_rig_editor"
         COMMAND cmake -E echo "alias for morph_editor"
-        COMMAND cmake -E echo "alias for mesh_morph_transition"
         COMMAND cmake -E echo "alias for shader_editor"
         COMMAND cmake -E echo "alias for particle_editor"
         COMMAND cmake -E echo "alias for physic_editor"
@@ -2258,7 +2254,6 @@ elseif (${ENGINE_TARGET_PLATFORM} STREQUAL "MacOs")
         COMMAND cmake -E echo "alias interaction_animation_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/interaction_animation_editor.lua -w 1470 -h 900 --nosplash --name interaction_animation_editor'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias attachments_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/attachments_editor.lua -w 1470 -h 900 --nosplash --name attachments_editor'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias morph_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/morph_region_editor.lua -w 1470 -h 900 --nosplash --name morph_editor'" >> ${PATH_BIN}/shortcuts.sh
-        COMMAND cmake -E echo "alias mesh_morph_transition='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/mesh_morph_transition_editor.lua -w 1470 -h 900 --nosplash --name mesh_morph_transition'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias mesh_to_sprite_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/mesh_to_sprite_editor.lua -w 1470 -h 900 --nosplash --name mesh_to_sprite_editor'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias shader_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/shader_editor.lua -w 1470 -h 900 --nosplash --name shader_editor'" >> ${PATH_BIN}/shortcuts.sh
         COMMAND cmake -E echo "alias particle_editor='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/particle_editor.lua  -w 1470 -h 900 --nosplash --name particle_editor'" >> ${PATH_BIN}/shortcuts.sh
@@ -2302,4 +2297,13 @@ elseif (${ENGINE_TARGET_PLATFORM} STREQUAL "MacOs")
         COMMAND cmake -E echo ""
         COMMAND cmake -E echo "---------------------------------------------")
     endif()
+endif()
+
+if (USE_LUA AND USE_MESH_MORPH_TRANSITION AND
+    (ENGINE_TARGET_PLATFORM STREQUAL "Linux" OR ENGINE_TARGET_PLATFORM STREQUAL "MacOs"))
+    add_custom_target(mesh_morph_transition_editor_shortcut ALL
+        DEPENDS shortcuts ${MESH_MORPH_TRANSITION_LIBRARY}
+        COMMAND cmake -E echo "alias for mesh_morph_transition"
+        COMMAND cmake -E echo "alias mesh_morph_transition='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/mesh_morph_transition_editor.lua --nosplash --name mesh_morph_transition'" >> ${PATH_BIN}/shortcuts.sh
+        VERBATIM)
 endif()

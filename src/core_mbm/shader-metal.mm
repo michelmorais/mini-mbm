@@ -1546,6 +1546,9 @@ namespace mbm
                         const float *morphWeights, const uint32_t morphWeightCount,
                         const float morphTextureBlendWeight) const
     {
+#if !defined(USE_MESH_MORPH_TRANSITION)
+        (void)morphTextureBlendWeight;
+#endif
         const ScopedRenderizableContextMetal scopedRenderizableContext(renderizableOwner);
         void *backendShaderSpecific = getBackendShaderSpecific();
         if (!backendShaderSpecific || !pBufferId) return false;
@@ -1604,12 +1607,14 @@ namespace mbm
             [enc setVertexBytes:&uni   length:sizeof(uni) atIndex:1];
             [enc setFragmentBytes:&uni length:sizeof(uni) atIndex:1];
             [enc setFragmentSamplerState:getOrCreateSampler(ctx) atIndex:0];
+#if defined(USE_MESH_MORPH_TRANSITION)
             if (pair.morphTextureBlend)
             {
                 const float blendWeight = std::max(0.0f, std::min(1.0f, morphTextureBlendWeight));
                 [enc setFragmentSamplerState:getOrCreateSampler(ctx) atIndex:7];
                 [enc setFragmentBytes:&blendWeight length:sizeof(blendWeight) atIndex:24];
             }
+#endif
             uploadReservedLightBuffersMetal(enc, pBufferId, 0);
 
             // Bind stage-1 texture (constant across all subsets).
@@ -1674,6 +1679,7 @@ namespace mbm
                                     atIndex:4];
                     [enc setFragmentTexture:getMetalTextureForRole(pBufferId, i, mbm::TEXTURE_ROLE_MASK)
                                     atIndex:5];
+#if defined(USE_MESH_MORPH_TRANSITION)
                     if (pair.morphTextureBlend)
                     {
                         const mbm::TEXTURE *target = pBufferId->getTextureByStage(6, i);
@@ -1683,6 +1689,7 @@ namespace mbm
                         if (!targetTexture) return false;
                         [enc setFragmentTexture:targetTexture atIndex:7];
                     }
+#endif
                     uploadReservedLightBuffersMetal(enc, pBufferId, i);
 #if USE_NORMAL_MAPPING_3D
                     if (pair.normalMapping && drawNormalMapMetal(enc, pBufferId, i)) continue;
@@ -1715,6 +1722,7 @@ namespace mbm
                                     atIndex:4];
                     [enc setFragmentTexture:getMetalTextureForRole(pBufferId, i, mbm::TEXTURE_ROLE_MASK)
                                     atIndex:5];
+#if defined(USE_MESH_MORPH_TRANSITION)
                     if (pair.morphTextureBlend)
                     {
                         const mbm::TEXTURE *target = pBufferId->getTextureByStage(6, i);
@@ -1724,6 +1732,7 @@ namespace mbm
                         if (!targetTexture) return false;
                         [enc setFragmentTexture:targetTexture atIndex:7];
                     }
+#endif
                     uploadReservedLightBuffersMetal(enc, pBufferId, i);
 #if USE_NORMAL_MAPPING_3D
                     if (pair.normalMapping && drawNormalMapMetal(enc, pBufferId, i)) continue;

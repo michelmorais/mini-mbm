@@ -59,7 +59,7 @@ workflow uses the `bin/` and `libs/` directories described below.
 | **mini_mbm** | `mini-mbm/` | Main executable — Windows entry point, links the engine library and all enabled plugins |
 | **mini-mbm-lib** | `mini-mbm-lib/` | Core engine static library (rendering loop, Lua manager, plugin registration) |
 | **mini-mbm-launcher** | `mini-mbm-launcher/` | Launcher executable with script browser dialog — shown when the engine starts without a scene argument |
-| **mini-mbm-dev** | `mini-mbm-dev/` | Development / editor build — includes all plugins and the built-in Lua editors |
+| **mini-mbm-dev** | `mini-mbm-dev/` | Development / editor build — includes built-in Lua editors; optional plugins depend on their build flags |
 | **core_mbm** | `core_mbm/` | Foundational engine library (device, scene, input, camera, animation, audio) |
 | **lua5.4** | `lua5.4/` | Lua 5.4.1 static library |
 | **lsqlite3** | `lsqlite3/` | SQLite3 Lua bindings (used by the Asset Packager) |
@@ -71,7 +71,7 @@ workflow uses the `bin/` and `libs/` directories described below.
 | **tiny_obj_loader** | `tiny-obj-loader/` | Tiny OBJ mesh loader library |
 | **plugin-helper** | `plugin-helper/` | Shared utilities for plugin development (Lua shader bindings, class identification) |
 | **interaction-animation-runtime** | `interaction-animation-runtime/` | Lua runtime DLL for `require "interaction_animation_runtime"` |
-| **mesh-morph-transition** | `mesh-morph-transition/` | Runtime coordinator and engine-loop scheduler DLL for `require "mesh_morph_transition"` |
+| **mesh-morph-transition** | `mesh-morph-transition/` | Optional runtime coordinator DLL for `require "mesh_morph_transition"`; enable with `/p:USE_MESH_MORPH_TRANSITION=true` |
 | **attachments** | `attachments/` | Attachments and constraints runtime DLL for `require "attachments"` |
 | **distribution** | `distribution/` | Asset packaging DLL — AES-128-CBC encrypted SQLite archive library |
 | **distribution_exe** | `distribution-exe/` | `distribution.exe` CLI — packs/extracts `.asset` files; called by `package-game.bat` |
@@ -386,7 +386,8 @@ Lua:     require "interaction_animation_runtime"
 entry:   luaopen_interaction_animation_runtime
 ```
 
-The mesh morph transition plugin is built as `mesh_morph_transition.dll`.
+When `USE_MESH_MORPH_TRANSITION=true`, the mesh morph transition plugin is built as
+`mesh_morph_transition.dll`.
 Requiring it returns the transition API directly; the DLL embeds the coordinator
 and its plugin hook advances active transitions after the Lua scene loop.
 
@@ -503,6 +504,8 @@ its existing console-free behavior.
 Use a fresh build directory; **do not set `GAME_ASSETS_DIR`** for this workflow.
 The distribution requires Release, Lua, ImGui, SQLite, Tiled, Box2D and LiquidFun
 (`USE_ALL=1` enables these). `USE_BULLET3D=1` adds the optional 3D physics plugin.
+The mesh morph transition plugin is disabled by default in the Visual Studio solution; enable it
+with `/p:USE_MESH_MORPH_TRANSITION=true` when building the engine and runtime DLL.
 Steam is not enabled by `USE_ALL`; it requires a separately supplied Steamworks SDK.
 With `USE_STEAM=1`, the package includes the compiled `steam.dll` plugin and the SDK's
 `redistributable_bin/steam_api.dll` for x86 (or `redistributable_bin/win64/steam_api64.dll`

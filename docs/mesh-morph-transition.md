@@ -109,6 +109,29 @@ The plugin also accepts a version 1 section-52 descriptor path, which references
 forward and reverse carrier meshes, and a destination mesh. The editor's paired endpoint export
 uses the two-MSH form described above.
 
+## Build inclusion
+
+`USE_MESH_MORPH_TRANSITION` controls the runtime plugin and the engine integration used by it. In a
+normal build its default is OFF. CMake uses `USE_ALL` as the option default, so `-DUSE_ALL=1` opts in
+unless `-DUSE_MESH_MORPH_TRANSITION=0` is also supplied. `USE_LUA=1` alone never enables it. The
+feature requires Lua:
+
+```sh
+cmake ../.. -DPLAT=Linux -DUSE_LUA=1 -DUSE_MESH_MORPH_TRANSITION=1
+```
+
+With the feature enabled, CMake builds and loads the plugin. Android, iOS, and macOS App Store builds
+embed and link it into the executable. The Visual Studio solution accepts
+`/p:USE_MESH_MORPH_TRANSITION=true`; its plugin project is otherwise a Utility target and does not
+produce the DLL.
+
+When disabled, the plugin target, `require` registration, section-52 transition metadata handling,
+transition-only Lua methods, and per-instance target-texture blend API are compiled out. The
+per-frame uniform updates and target-texture sampler/bind calls for this blend are also compiled out
+in OpenGL ES, DirectX 9, DirectX 11, and Metal. MSH readers skip section 52 as an unknown optional
+section in this build, and MeshDebug saves omit it. Generic morph-target deformation and animation
+remain available independently.
+
 See [Lua API: runtime mesh morph transitions](lua-api.md#runtime-mesh-morph-transitions) for the
 complete method signatures and [MSH v11 section 52](mesh-v11-format.md#section_morph_transition--52-versions-1-and-2)
 for the metadata layout.

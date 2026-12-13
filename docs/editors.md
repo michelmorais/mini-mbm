@@ -9,6 +9,9 @@ All editors require the Lua and ImGui features. On Linux and macOS, the CMake bu
 shell aliases for the names in the table. On other platforms, launch the script with the
 engine's normal `--scene` option.
 
+The Mesh Morph Transition editor also requires `USE_MESH_MORPH_TRANSITION=1`, which builds its
+runtime plugin and enables the editor APIs. CMake emits its shell alias only when that feature is on.
+
 ## Launchers
 
 | Editor | Script | Shortcut | Documentation | Coverage |

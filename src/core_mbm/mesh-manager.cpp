@@ -151,8 +151,10 @@ namespace mbm
         skeletal::CANONICAL_ANIMATIONS canonicalAnimations;
         skeletal::CANONICAL_SOCKETS canonicalSockets;
         morph::ASSET morphAsset;
+#if defined(USE_MESH_MORPH_TRANSITION)
         MORPH_TRANSITION_INFO_V11 morphTransitionInfo;
         bool hasMorphTransitionInfo = false;
+#endif
         normal_map::ASSET_FRAMES normalMapFrames;
         normal_map::MATERIAL_SETTINGS_MAP normalMapMaterials;
         // FONT (INFO_BOUND_FONT*) or PARTICLE (std::vector<util::STAGE_PARTICLE*>*) detail data,
@@ -201,8 +203,10 @@ namespace mbm
               canonicalAnimations(std::move(other.canonicalAnimations)),
               canonicalSockets(std::move(other.canonicalSockets)),
               morphAsset(std::move(other.morphAsset)),
+#if defined(USE_MESH_MORPH_TRANSITION)
               morphTransitionInfo(std::move(other.morphTransitionInfo)),
               hasMorphTransitionInfo(other.hasMorphTransitionInfo),
+#endif
               normalMapFrames(std::move(other.normalMapFrames)),
               normalMapMaterials(std::move(other.normalMapMaterials))
         {
@@ -233,8 +237,10 @@ namespace mbm
             canonicalAnimations = std::move(other.canonicalAnimations);
             canonicalSockets = std::move(other.canonicalSockets);
             morphAsset = std::move(other.morphAsset);
+#if defined(USE_MESH_MORPH_TRANSITION)
             morphTransitionInfo = std::move(other.morphTransitionInfo);
             hasMorphTransitionInfo = other.hasMorphTransitionInfo;
+#endif
             normalMapFrames = std::move(other.normalMapFrames);
             normalMapMaterials = std::move(other.normalMapMaterials);
             renderBoundsMin = other.renderBoundsMin;
@@ -1002,6 +1008,7 @@ namespace
         return true;
     }
 
+#if defined(USE_MESH_MORPH_TRANSITION)
     bool validateMorphTransitionInfo(const mbm::MORPH_TRANSITION_INFO_V11 &info)
     {
         const auto validText = [](const std::string &value, const size_t maxLength,
@@ -1092,6 +1099,7 @@ namespace
         }
         return true;
     }
+#endif
 
     // Parses one SECTION_DETAIL_PARTICLE payload (already staged as `tmp`) into a freshly allocated
     // vector of STAGE_PARTICLE*, shared by MESH_MBM_DEBUG::loadV11 and parse_v11_intermediate.
@@ -1907,6 +1915,7 @@ namespace
                 }
                 out.hasPhysicsColliders = true;
             }
+#if defined(USE_MESH_MORPH_TRANSITION)
             else if (staged.header.type == util::SECTION_MORPH_TRANSITION)
             {
                 if (out.hasMorphTransitionInfo ||
@@ -1918,6 +1927,7 @@ namespace
                 }
                 out.hasMorphTransitionInfo = true;
             }
+#endif
             else if (staged.header.type == util::SECTION_RENDER_BOUNDS)
             {
                 if (staged.header.sectionVersion != 1 || out.hasRenderBounds ||
@@ -2962,6 +2972,7 @@ namespace mbm
         return true;
     }
 
+#if defined(USE_MESH_MORPH_TRANSITION)
     bool MESH_MBM_DEBUG::getMorphTransitionInfo(MESH_MORPH_TRANSITION_INFO &out) const noexcept
     {
         if (!impl->hasMorphTransitionInfo)
@@ -3024,6 +3035,7 @@ namespace mbm
         impl->morphTransitionInfo = {};
         impl->hasMorphTransitionInfo = false;
     }
+#endif
 
     void MESH_MBM_DEBUG::clearBlendOperations() noexcept
     {
@@ -5404,9 +5416,11 @@ namespace mbm
                 return log_util::onFailed(nullptr, __FILE__, __LINE__,
                                           "%s [%s]", rigError.c_str(), fileOut);
         }
+#if defined(USE_MESH_MORPH_TRANSITION)
         if (impl->hasMorphTransitionInfo && !validateMorphTransitionInfo(impl->morphTransitionInfo))
             return log_util::onFailed(nullptr, __FILE__, __LINE__,
                                       "invalid SECTION_MORPH_TRANSITION [%s]", fileOut);
+#endif
 
         // "wb+" (not "wb"): writeSectionV11Streamed seeks back and reads each section's just-written
         // payload bytes to compute crc32Value, which needs the stream open for reading too.
@@ -5441,7 +5455,10 @@ namespace mbm
                                      + ((impl->typeMe == util::TYPE_MESH_TILE_MAP) ? 1u : 0u)
                                      + (impl->hasPhysicsRig ? 1u : 0u)
                                      + ((impl->hasPhysicsColliders || impl->physicsColliders.getTotal() > 0) ? 1u : 0u)
-                                     + (impl->hasMorphTransitionInfo ? 1u : 0u);
+#if defined(USE_MESH_MORPH_TRANSITION)
+                                     + (impl->hasMorphTransitionInfo ? 1u : 0u)
+#endif
+                                     ;
         if (!util::writeFileHeaderV11(file, fileHeader))
             return log_util::onFailed(file,__FILE__, __LINE__, "failed to write v11 file header [%s]", fileOut);
 
@@ -5535,6 +5552,7 @@ namespace mbm
                                           "failed to write SECTION_PHYSICS_COLLIDERS [%s]", fileOut);
         }
 
+#if defined(USE_MESH_MORPH_TRANSITION)
         if (impl->hasMorphTransitionInfo)
         {
             util::SECTION_HEADER_V11 sectionHeader;
@@ -5548,6 +5566,7 @@ namespace mbm
                 return log_util::onFailed(file, __FILE__, __LINE__,
                                           "failed to write SECTION_MORPH_TRANSITION [%s]", fileOut);
         }
+#endif
 
         // Canonical skeletal sections are emitted only from canonical data already loaded/imported.
         // Legacy editor-only joints and name palettes are deliberately not converted here.
@@ -6536,6 +6555,7 @@ namespace mbm
                                               "failed to parse SECTION_PHYSICS_COLLIDERS [%s]", fileNamePath);
                 impl->hasPhysicsColliders = true;
             }
+#if defined(USE_MESH_MORPH_TRANSITION)
             else if (sectionHeader.type == util::SECTION_MORPH_TRANSITION)
             {
                 util::MEM_CURSOR_V11 tmp = stage_payload_as_cursor(payload);
@@ -6546,6 +6566,7 @@ namespace mbm
                                               "failed to parse SECTION_MORPH_TRANSITION [%s]", fileNamePath);
                 impl->hasMorphTransitionInfo = true;
             }
+#endif
             else if (sectionHeader.type == util::SECTION_RENDER_BOUNDS)
             {
                 util::MEM_CURSOR_V11 tmp = stage_payload_as_cursor(payload);
@@ -11916,8 +11937,10 @@ namespace mbm
         impl->skeletalWeightProfiles.clear();
         impl->canonicalAnimations = {};
         impl->morphAsset = {};
+#if defined(USE_MESH_MORPH_TRANSITION)
         impl->morphTransitionInfo = {};
         impl->hasMorphTransitionInfo = false;
+#endif
         impl->normalMapFrames.clear();
         impl->normalMapMaterials.clear();
     }
@@ -12095,6 +12118,7 @@ namespace mbm
         return this->impl->autoplayAnimation.name.empty() ? nullptr : this->impl->autoplayAnimation.name.c_str();
     }
 
+#if defined(USE_MESH_MORPH_TRANSITION)
     bool MESH_MBM::getMorphTransitionInfo(MESH_MORPH_TRANSITION_INFO &out) const noexcept
     {
         if (!impl->hasMorphTransitionInfo)
@@ -12117,6 +12141,7 @@ namespace mbm
         out.destinationStartTime = info.destinationStartTime;
         return true;
     }
+#endif
 
     int MESH_MBM::getArticulatedAnimationDefaultPriority(const char *name) const noexcept
     {
@@ -12213,8 +12238,10 @@ namespace mbm
         impl->skeletalWeightProfiles.clear();
         impl->canonicalAnimations = {};
         impl->morphAsset = {};
+#if defined(USE_MESH_MORPH_TRANSITION)
         impl->morphTransitionInfo = {};
         impl->hasMorphTransitionInfo = false;
+#endif
         impl->normalMapFrames.reset();
         impl->normalMapMaterials.clear();
         impl->gpuSkinningInput = {};
@@ -14917,8 +14944,10 @@ namespace mbm
                 state.buffer.pBufferGL->setTextureByStage(source.pBufferGL->getTextureByStage(0, subsetIndex), 0, subsetIndex);
                 for (uint32_t stage = 1; stage <= 5; ++stage)
                     state.buffer.pBufferGL->setTextureByStage(source.pBufferGL->getTextureByStage(stage, subsetIndex), stage, subsetIndex);
+#if defined(USE_MESH_MORPH_TRANSITION)
                 if (state.textureBlendTarget)
                     state.buffer.pBufferGL->setTextureByStage(state.textureBlendTarget, 6, subsetIndex);
+#endif
             }
 
             state.initialized = true;
@@ -14935,7 +14964,9 @@ namespace mbm
                     state.morphShaderCompiled = false;
                     state.morphShaderOwner = nullptr;
                     state.morphShaderPaletteSize = 0;
+#if defined(USE_MESH_MORPH_TRANSITION)
                     state.morphShaderTextureBlend = false;
+#endif
                     state.dirty = true;
                     state.uploadDirty = true;
                     state.morphExecutionPath = "cpu-reference";
@@ -14948,12 +14979,21 @@ namespace mbm
         }
 
         const uint32_t desiredPaletteSize = state.gpuSkinning ? impl->gpuSkinningInput.requiredBoneCount : 0u;
-        const bool usesTextureBlend = state.textureBlendTarget != nullptr;
+        const bool usesTextureBlend =
+#if defined(USE_MESH_MORPH_TRANSITION)
+            state.textureBlendTarget != nullptr;
+#else
+            false;
+#endif
         const bool needsSpecializedShader = state.gpuMorph || usesTextureBlend;
         const bool specializedShaderChanged = !state.morphShaderCompiled || state.morphShaderOwner != shader ||
             state.morphShaderPaletteSize != desiredPaletteSize ||
             state.morphShaderMethod != state.skinningMethod ||
+#if defined(USE_MESH_MORPH_TRANSITION)
             state.morphShaderTextureBlend != usesTextureBlend;
+#else
+            false;
+#endif
         if (needsSpecializedShader && specializedShaderChanged)
         {
             shader->releaseShader();
@@ -14978,15 +15018,21 @@ namespace mbm
             }
             if (!compiled)
             {
+#if defined(USE_MESH_MORPH_TRANSITION)
                 state.status = usesTextureBlend ? "morph-texture-blend-shader-unavailable" :
                     "morph-shader-unavailable";
+#else
+                state.status = "morph-shader-unavailable";
+#endif
                 return false;
             }
             state.morphShaderCompiled = true;
             state.morphShaderOwner = shader;
             state.morphShaderPaletteSize = desiredPaletteSize;
             state.morphShaderMethod = state.skinningMethod;
+#if defined(USE_MESH_MORPH_TRANSITION)
             state.morphShaderTextureBlend = usesTextureBlend;
+#endif
         }
         else if (!needsSpecializedShader &&
                  (state.morphShaderCompiled || !shader->isLoad()))
@@ -14998,7 +15044,9 @@ namespace mbm
             state.morphShaderCompiled = false;
             state.morphShaderOwner = nullptr;
             state.morphShaderPaletteSize = 0;
+#if defined(USE_MESH_MORPH_TRANSITION)
             state.morphShaderTextureBlend = false;
+#endif
         }
 
         // The morph buffer uses the same bind-vertex order as the canonical skeletal
@@ -15037,8 +15085,12 @@ namespace mbm
                                            state.gpuSkinning ? static_cast<uint32_t>(state.palette.size()) : 0u,
                                            state.gpuMorph ? state.weights.data() : nullptr,
                                            state.gpuMorph ? static_cast<uint32_t>(state.weights.size()) : 0u,
+#if defined(USE_MESH_MORPH_TRANSITION)
                                            usesTextureBlend && state.textureBlendTargetIndex < state.weights.size()
                                                ? state.weights[state.textureBlendTargetIndex] : 0.0f);
+#else
+                                           0.0f);
+#endif
         device->clearRenderMaterial();
         if (!result && state.gpuMorph)
         {
@@ -15046,7 +15098,9 @@ namespace mbm
             state.morphShaderCompiled = false;
             state.morphShaderOwner = nullptr;
             state.morphShaderPaletteSize = 0;
+#if defined(USE_MESH_MORPH_TRANSITION)
             state.morphShaderTextureBlend = false;
+#endif
             state.dirty = true;
             state.uploadDirty = true;
             state.morphExecutionPath = "cpu-reference";
@@ -15057,6 +15111,7 @@ namespace mbm
                 state.buffer.pBufferGL->fvf, paletteSize,
                 paletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE,
                 0, 0, 0, 0, false, usesTextureBlend);
+#if defined(USE_MESH_MORPH_TRANSITION)
             if (fallbackCompiled && usesTextureBlend)
             {
                 state.morphShaderCompiled = true;
@@ -15065,6 +15120,7 @@ namespace mbm
                 state.morphShaderMethod = state.skinningMethod;
                 state.morphShaderTextureBlend = true;
             }
+#endif
         }
         if (!result) state.status = "morph-draw-failed";
         return result;
@@ -15642,8 +15698,10 @@ namespace mbm
         impl->canonicalAnimations = std::move(in.canonicalAnimations);
         impl->canonicalSockets = std::move(in.canonicalSockets);
         impl->morphAsset = std::move(in.morphAsset);
+#if defined(USE_MESH_MORPH_TRANSITION)
         impl->morphTransitionInfo = std::move(in.morphTransitionInfo);
         impl->hasMorphTransitionInfo = in.hasMorphTransitionInfo;
+#endif
         if (impl->morphAsset.meshId)
         {
             // Morph rendering uses the geometric normals from the bind mesh and its
@@ -16726,8 +16784,10 @@ namespace mbm
             *meshMemory->impl->normalMapFrames : normal_map::ASSET_FRAMES{};
         impl->normalMapMaterials = meshMemory->impl->normalMapMaterials;
         impl->morphAsset = meshMemory->impl->morphAsset;
+#if defined(USE_MESH_MORPH_TRANSITION)
         impl->morphTransitionInfo = meshMemory->impl->morphTransitionInfo;
         impl->hasMorphTransitionInfo = meshMemory->impl->hasMorphTransitionInfo;
+#endif
         if (impl->morphAsset.meshId)
         {
             impl->canonicalSkeleton = meshMemory->impl->canonicalSkeleton;

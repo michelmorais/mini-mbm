@@ -427,6 +427,7 @@ namespace mbm
         }
     }
 
+#if defined(USE_MESH_MORPH_TRANSITION)
     static bool bindMorphTextureBlendOpenGlEs(const BUFFER_GL *pBufferId,
                                                const uint32_t subsetIndex,
                                                const GLES_PS_VS *shader)
@@ -438,6 +439,7 @@ namespace mbm
         GLBindTexture(GL_TEXTURE_2D, texture->getBackendTextureId());
         return true;
     }
+#endif
 
     static const std::vector<float> &getIdentityLbsPalette(const uint32_t boneCount)
     {
@@ -2017,6 +2019,9 @@ namespace mbm
                         const float *morphWeights, const uint32_t morphWeightCount,
                         const float morphTextureBlendWeight) const
     {
+#if !defined(USE_MESH_MORPH_TRANSITION)
+        (void)morphTextureBlendWeight;
+#endif
         const ScopedRenderizableContext scopedRenderizableContext(renderizableOwner);
         void *backendShaderSpecific = getBackendShaderSpecific();
         const GLES_PS_VS* gles_shaderSpecific = static_cast<const GLES_PS_VS*>(backendShaderSpecific);
@@ -2036,6 +2041,7 @@ namespace mbm
             if (!backendBuffer->vboVertNorTexIB[0])
                 return false;
             GLUseProgram(gles_shaderSpecific->programObject);
+#if defined(USE_MESH_MORPH_TRANSITION)
             if (gles_shaderSpecific->morphTextureBlendActive)
             {
                 if (gles_shaderSpecific->morphTextureBlendSamplerHandle < 0 ||
@@ -2045,6 +2051,7 @@ namespace mbm
                 GLUniform1f(gles_shaderSpecific->morphTextureBlendWeightHandle,
                     std::max(0.0f, std::min(1.0f, morphTextureBlendWeight)));
             }
+#endif
             //-----------------------------------------------------------------------------------------------------------
             GLBindBuffer(GL_ARRAY_BUFFER, backendBuffer->vboVertNorTexIB[0]);
             GLEnableVertexAttribArray(gles_shaderSpecific->positionHandle);
@@ -2106,7 +2113,9 @@ namespace mbm
                 bindTextureRoleOpenGlEs(pBufferId, i, TEXTURE_ROLE_SPECULAR, gles_shaderSpecific->samplerHandle3);
                 bindTextureRoleOpenGlEs(pBufferId, i, TEXTURE_ROLE_EMISSIVE, gles_shaderSpecific->samplerHandle4);
                 bindTextureRoleOpenGlEs(pBufferId, i, TEXTURE_ROLE_MASK, gles_shaderSpecific->samplerHandle5);
+#if defined(USE_MESH_MORPH_TRANSITION)
                 if (!bindMorphTextureBlendOpenGlEs(pBufferId, i, gles_shaderSpecific)) return false;
+#endif
                 uploadReservedLightUniformsOpenGlEs(gles_shaderSpecific->programObject, pBufferId, i);
                 disableUnusedVertexAttribs(gles_shaderSpecific, gles_shaderSpecific->normalHandle != -1, gles_shaderSpecific->texCoordHandle != -1);
 #if USE_NORMAL_MAPPING_3D
@@ -2131,6 +2140,7 @@ namespace mbm
             if (!backendBuffer->vboVertexSubsetVB)
                 return false;
             GLUseProgram(gles_shaderSpecific->programObject);
+#if defined(USE_MESH_MORPH_TRANSITION)
             if (gles_shaderSpecific->morphTextureBlendActive)
             {
                 if (gles_shaderSpecific->morphTextureBlendSamplerHandle < 0 ||
@@ -2140,6 +2150,7 @@ namespace mbm
                 GLUniform1f(gles_shaderSpecific->morphTextureBlendWeightHandle,
                     std::max(0.0f, std::min(1.0f, morphTextureBlendWeight)));
             }
+#endif
             if (!bindMorph(gles_shaderSpecific, backendBuffer,
                                  morphWeights, morphWeightCount))
                 return false;
@@ -2199,7 +2210,9 @@ namespace mbm
                 bindTextureRoleOpenGlEs(pBufferId, i, TEXTURE_ROLE_SPECULAR, gles_shaderSpecific->samplerHandle3);
                 bindTextureRoleOpenGlEs(pBufferId, i, TEXTURE_ROLE_EMISSIVE, gles_shaderSpecific->samplerHandle4);
                 bindTextureRoleOpenGlEs(pBufferId, i, TEXTURE_ROLE_MASK, gles_shaderSpecific->samplerHandle5);
+#if defined(USE_MESH_MORPH_TRANSITION)
                 if (!bindMorphTextureBlendOpenGlEs(pBufferId, i, gles_shaderSpecific)) return false;
+#endif
 
                 const bool useNormal = (gles_shaderSpecific->normalHandle != -1)
                     && backendBuffer->vboNormalSubsetVB && backendBuffer->vboNormalSubsetVB[i] != 0;

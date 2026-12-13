@@ -984,6 +984,7 @@ namespace mbm
         return index != UINT32_MAX && setMorphWeight(index, weight);
     }
 
+#if defined(USE_MESH_MORPH_TRANSITION)
     bool MESH::setMorphTextureBlend(const char *targetName, const char *targetTexturePath)
     {
         if (!mesh || !morphState || !morphState->ready || !targetName || !targetName[0] ||
@@ -1030,6 +1031,7 @@ namespace mbm
         morphState->morphShaderOwner = nullptr;
         return true;
     }
+#endif
 
     bool MESH::getMorphWeight(uint32_t target, float *weight) const noexcept
     {
@@ -1078,10 +1080,12 @@ namespace mbm
         return mesh ? mesh->getTotalMorphTargets() : 0;
     }
 
+#if defined(USE_MESH_MORPH_TRANSITION)
     bool MESH::getMorphTransitionInfo(MESH_MORPH_TRANSITION_INFO &out) const noexcept
     {
         return mesh && mesh->getMorphTransitionInfo(out);
     }
+#endif
 
     const char *MESH::getMorphTargetName(uint32_t index) const noexcept
     {

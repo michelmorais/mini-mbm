@@ -1399,6 +1399,9 @@ namespace mbm
                         const float *morphWeights, const uint32_t morphWeightCount,
                         const float morphTextureBlendWeight) const
     {
+#if !defined(USE_MESH_MORPH_TRANSITION)
+        (void)morphTextureBlendWeight;
+#endif
         const ScopedRenderizableContextD3D11 scopedRenderizableContext(renderizableOwner);
         if (!pBufferId)
             return false;
@@ -1431,7 +1434,9 @@ namespace mbm
         }
         const bool usesSkeletal = shaderData->skeletalPaletteSize > 0;
         const bool usesMorph = shaderData->morphActive;
+#if defined(USE_MESH_MORPH_TRANSITION)
         const bool usesMorphTextureBlend = shaderData->morphTextureBlendActive;
+#endif
         if (usesMorph && (!buffer->morphTextureView || !buffer->morphVertexIdBuffer ||
                                 !shaderData->morphWeightsBuffer || !morphWeights ||
                                 morphWeightCount != shaderData->morphTargetCount))
@@ -1447,6 +1452,7 @@ namespace mbm
             context->immediateContext->VSSetConstantBuffers(3, 1, &shaderData->morphWeightsBuffer);
             context->immediateContext->VSSetShaderResources(6, 1, &buffer->morphTextureView);
         }
+#if defined(USE_MESH_MORPH_TRANSITION)
         if (usesMorphTextureBlend)
         {
             if (!shaderData->morphTextureBlendBuffer)
@@ -1461,6 +1467,7 @@ namespace mbm
             context->immediateContext->Unmap(shaderData->morphTextureBlendBuffer, 0);
             context->immediateContext->PSSetConstantBuffers(4, 1, &shaderData->morphTextureBlendBuffer);
         }
+#endif
         if (usesSkeletal)
         {
             if (!buffer->skinVertexBuffer || !shaderData->skeletalPaletteBuffer)
@@ -1541,8 +1548,10 @@ namespace mbm
                 selectedSampler, selectedSampler, selectedSampler
             };
             context->immediateContext->PSSetSamplers(0, 6, samplers);
+#if defined(USE_MESH_MORPH_TRANSITION)
             if (usesMorphTextureBlend)
                 context->immediateContext->PSSetSamplers(7, 1, &selectedSampler);
+#endif
         }
         const uint32_t firstSubset = subsetIndex >= 0 ? static_cast<uint32_t>(subsetIndex) : 0u;
         const uint32_t lastSubset = subsetIndex >= 0 ? firstSubset + 1u : pBufferId->totalSubset;
@@ -1595,6 +1604,7 @@ namespace mbm
                 }
                 context->immediateContext->PSSetShaderResources(0, 6, textureViews);
             }
+#if defined(USE_MESH_MORPH_TRANSITION)
             if (usesMorphTextureBlend)
             {
                 TEXTURE *targetTexture = pBufferId->getTextureByStage(6, subset);
@@ -1603,6 +1613,7 @@ namespace mbm
                 if (!targetView) return false;
                 context->immediateContext->PSSetShaderResources(7, 1, &targetView);
             }
+#endif
 #if USE_NORMAL_MAPPING_3D
             const BUFFER_SPECIFIC::NORMAL_MAP_SUBSET *normalSubset = nullptr;
             if (shaderData->normalMapBuffer)

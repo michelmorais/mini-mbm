@@ -53,7 +53,7 @@ extern "C"
 #endif
 #endif
 
-#if defined USE_MESH_MORPH_TRANSITION
+#if defined USE_MESH_MORPH_TRANSITION_EMBEDDED
     #include <mesh-morph-transition/mesh-morph-transition-lua.h>
 #ifndef REQUIRE_EMBEDDED
     #define REQUIRE_EMBEDDED
@@ -108,7 +108,7 @@ extern "C"
                 return luaopen_interaction_animation_runtime(lua);
         #endif
 
-        #if defined USE_MESH_MORPH_TRANSITION
+        #if defined USE_MESH_MORPH_TRANSITION_EMBEDDED
             #pragma message("Using mesh morph transition plugin embedded for this platform")
             if((strcmp(name,"mesh_morph_transition") == 0 ||
                 strcmp(name,"libmesh_morph_transition") == 0))

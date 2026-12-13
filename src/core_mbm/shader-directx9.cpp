@@ -456,6 +456,7 @@ namespace mbm
         pd3dDevice->SetTexture(getTextureRoleBackendSlot(role), d3dTexture);
     }
 
+#if defined(USE_MESH_MORPH_TRANSITION)
     static bool bindMorphTextureBlendD3D9(IDirect3DDevice9 *pd3dDevice,
                                           const BUFFER_GL *buffer,
                                           const uint32_t subsetIndex)
@@ -477,6 +478,7 @@ namespace mbm
         }
         return true;
     }
+#endif
 
     BUFFER_SPECIFIC::BUFFER_SPECIFIC() noexcept :
         FVF(FVF_PROVIDE_BY_ENGINE::FVF_POS),
@@ -1919,6 +1921,9 @@ namespace mbm
                         const float *morphWeights, const uint32_t morphWeightCount,
                         const float morphTextureBlendWeight) const
     {
+#if !defined(USE_MESH_MORPH_TRANSITION)
+        (void)morphTextureBlendWeight;
+#endif
         const ScopedRenderizableContextD3D scopedRenderizableContext(renderizableOwner);
         BUFFER_SPECIFIC *backendBuffer = pBufferId ? pBufferId->getBackendBuffer() : nullptr;
         if (backendBuffer == nullptr || backendBuffer->pVertexBuffer == nullptr)
@@ -1940,7 +1945,9 @@ namespace mbm
         void *backendShaderSpecific = getBackendShaderSpecific();
         D3D_PS_VS* d3dPsVs = static_cast<D3D_PS_VS*>(backendShaderSpecific);
         const bool morph = d3dPsVs->morphActive;
+#if defined(USE_MESH_MORPH_TRANSITION)
         const bool morphTextureBlend = d3dPsVs->morphTextureBlendActive;
+#endif
         if (morph && (!backendBuffer->morphTexture || !morphWeights ||
                             morphWeightCount != d3dPsVs->morphTargetCount))
             return false;
@@ -2005,12 +2012,14 @@ namespace mbm
         }
         uploadReservedLightConstantsD3D(pd3dDevice, d3dPsVs->constantTablePS, pBufferId, 0);
         uploadReservedLightConstantsD3D(pd3dDevice, d3dPsVs->constantTableVS, pBufferId, 0);
+#if defined(USE_MESH_MORPH_TRANSITION)
         if (morphTextureBlend && (!d3dPsVs->constantTablePS ||
             !d3dPsVs->morphTextureBlendWeightHandle ||
             FAILED(d3dPsVs->constantTablePS->SetFloat(pd3dDevice,
                 d3dPsVs->morphTextureBlendWeightHandle,
                 std::max(0.0f, std::min(1.0f, morphTextureBlendWeight))))))
             return false;
+#endif
         #if defined DEBUG_SHADER_D3D_MINIMIZE_ERROR
         // You might have problem with shader, untill now the flow works fine, but in case suspicios if the constants are lost..
         // Re-apply PS/VS constants after shaders are bound (D3D9 can lose constants otherwise, e.g. pie.ps)
@@ -2123,7 +2132,9 @@ namespace mbm
                 bindTextureRoleD3D(pd3dDevice, pBufferId, i, TEXTURE_ROLE_SPECULAR);
                 bindTextureRoleD3D(pd3dDevice, pBufferId, i, TEXTURE_ROLE_EMISSIVE);
                 bindTextureRoleD3D(pd3dDevice, pBufferId, i, TEXTURE_ROLE_MASK);
+#if defined(USE_MESH_MORPH_TRANSITION)
                 if (morphTextureBlend && !bindMorphTextureBlendD3D9(pd3dDevice, pBufferId, i)) return false;
+#endif
                 uploadReservedLightConstantsD3D(pd3dDevice, d3dPsVs->constantTablePS, pBufferId, i);
                 uploadReservedLightConstantsD3D(pd3dDevice, d3dPsVs->constantTableVS, pBufferId, i);
 
@@ -2254,7 +2265,9 @@ namespace mbm
                 bindTextureRoleD3D(pd3dDevice, pBufferId, i, TEXTURE_ROLE_SPECULAR);
                 bindTextureRoleD3D(pd3dDevice, pBufferId, i, TEXTURE_ROLE_EMISSIVE);
                 bindTextureRoleD3D(pd3dDevice, pBufferId, i, TEXTURE_ROLE_MASK);
+#if defined(USE_MESH_MORPH_TRANSITION)
                 if (morphTextureBlend && !bindMorphTextureBlendD3D9(pd3dDevice, pBufferId, i)) return false;
+#endif
                 uploadReservedLightConstantsD3D(pd3dDevice, d3dPsVs->constantTablePS, pBufferId, i);
                 uploadReservedLightConstantsD3D(pd3dDevice, d3dPsVs->constantTableVS, pBufferId, i);
 

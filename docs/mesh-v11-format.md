@@ -163,18 +163,21 @@ The skeleton section currently writes version 3 (versions 1 and 2 remain explici
 weights, animation, sockets, and weight profiles remain version 1. Sockets are an optional section
 consumed by attachment queries. Weight profiles are optional alternate frame-zero weight sets;
 profile zero is always the canonical type-42 data and profiles are selected per runtime instance.
-Older meshes without types 47, 48, or 52 remain unchanged; a runtime that does not know an optional
-section rejects a file carrying it.
+Older meshes without types 47, 48, or 52 remain unchanged. A loader that does not implement an
+optional section skips it after validating its section boundary and payload checksum.
 
 ### `SECTION_MORPH_TRANSITION = 52`, versions 1 and 2
 
-This optional descriptor is stored on an MSH copy prepared for runtime transition playback. Version
+The engine reads and writes this section only when built with
+`USE_MESH_MORPH_TRANSITION=1`. Without that feature, section 52 is skipped as an unknown optional
+section and a MeshDebug save omits it. This optional descriptor is stored on an MSH copy prepared
+for runtime transition playback. Version
 1 is the descriptor mode that references external forward/reverse carrier MSH files, the exact
 destination MSH, and optional baked texture atlases. Version 2 adds a paired-endpoint mode so two
 runtime-ready endpoint MSHs can carry their own directional morph target and identify each other
-without a third carrier MSH. The runtime mesh loader exposes this metadata but does not load the
-referenced assets or switch renderables by itself; the `mesh_morph_transition` plugin
-coordinates that behavior and embeds its Lua runtime implementation.
+without a third carrier MSH. In feature-enabled builds, the runtime mesh loader exposes this
+metadata but does not load the referenced assets or switch renderables by itself; the
+`mesh_morph_transition` plugin coordinates that behavior and embeds its Lua runtime implementation.
 
 Both versions begin with ten length-prefixed strings (`uint16` byte length followed by that many
 bytes), in order:

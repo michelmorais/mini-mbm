@@ -450,6 +450,7 @@ namespace mbm
         return 1;
     }
 
+#if defined(USE_MESH_MORPH_TRANSITION)
     int onGetMorphTransitionInfoDebugLua(lua_State *lua)
     {
         MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
@@ -544,6 +545,7 @@ namespace mbm
         meshDebug->mesh.clearMorphTransitionInfo();
         return 0;
     }
+#endif
 
     int onFakeReleaseMeshManagerLua(lua_State *lua)
     {
@@ -4939,9 +4941,11 @@ namespace mbm
                                           {"updateSkeletalSocket", onUpdateSkeletalSocketDebugLua},
                                           {"removeSkeletalSocket", onRemoveSkeletalSocketDebugLua},
                                           {"getMorphExportData", onGetMorphExportDataDebugLua},
+#if defined(USE_MESH_MORPH_TRANSITION)
                                           {"getMorphTransitionInfo", onGetMorphTransitionInfoDebugLua},
                                           {"setMorphTransitionInfo", onSetMorphTransitionInfoDebugLua},
                                           {"clearMorphTransitionInfo", onClearMorphTransitionInfoDebugLua},
+#endif
                                           {"getTotalMorphTargets", onGetTotalMorphTargetsDebugLua},
                                           {"getTotalMorphClips", onGetTotalMorphClipsDebugLua},
                                           {"getMorphClipName", onGetMorphClipNameDebugLua},

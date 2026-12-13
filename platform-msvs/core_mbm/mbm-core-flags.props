@@ -6,6 +6,7 @@
     <MbmMissingDialogForFiles Condition="'$(MbmMissingDialogForFiles)' == ''">true</MbmMissingDialogForFiles>
     <MbmCoreFeatureDefines>AUDIO_ENGINE_PORT_AUDIO</MbmCoreFeatureDefines>
     <MbmCoreFeatureDefines Condition="'$(MbmMissingDialogForFiles)' != 'false' and '$(MbmMissingDialogForFiles)' != '0'">$(MbmCoreFeatureDefines);USE_MISSING_DIALOG_FOR_FILES</MbmCoreFeatureDefines>
+    <MbmCoreFeatureDefines Condition="'$(USE_MESH_MORPH_TRANSITION)' == 'true' or '$(USE_MESH_MORPH_TRANSITION)' == '1' or '$(USE_MESH_MORPH_TRANSITION)' == 'ON'">$(MbmCoreFeatureDefines);USE_MESH_MORPH_TRANSITION</MbmCoreFeatureDefines>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>

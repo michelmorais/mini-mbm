@@ -52,13 +52,17 @@ namespace mbm::morph
         const char *morphStatus = "gpu-morph-capability-unmeasured";
         GPU_MORPH_CAPABILITY morphCapability;
         GPU_MORPH_LAYOUT morphLayout;
+#if defined(USE_MESH_MORPH_TRANSITION)
         TEXTURE *textureBlendTarget = nullptr;
         uint32_t textureBlendTargetIndex = UINT32_MAX;
+#endif
         bool ready = false, dirty = true, uploadDirty = true, initialized = false;
         bool clipPlaying = false, clipPaused = false;
         bool hadSkin = false, gpuSkinning = false, gpuSkinningUploaded = false;
         bool gpuMorph = false, morphShaderCompiled = false, gpuMorphUploaded = false;
+#if defined(USE_MESH_MORPH_TRANSITION)
         bool morphShaderTextureBlend = false;
+#endif
         const SHADER *morphShaderOwner = nullptr;
         uint32_t morphShaderPaletteSize = 0;
         SKELETAL_SHADER_METHOD skinningMethod = SKELETAL_SHADER_METHOD::NONE;
