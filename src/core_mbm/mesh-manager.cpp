@@ -151,6 +151,8 @@ namespace mbm
         skeletal::CANONICAL_ANIMATIONS canonicalAnimations;
         skeletal::CANONICAL_SOCKETS canonicalSockets;
         morph::ASSET morphAsset;
+        MORPH_TRANSITION_INFO_V11 morphTransitionInfo;
+        bool hasMorphTransitionInfo = false;
         normal_map::ASSET_FRAMES normalMapFrames;
         normal_map::MATERIAL_SETTINGS_MAP normalMapMaterials;
         // FONT (INFO_BOUND_FONT*) or PARTICLE (std::vector<util::STAGE_PARTICLE*>*) detail data,
@@ -199,6 +201,8 @@ namespace mbm
               canonicalAnimations(std::move(other.canonicalAnimations)),
               canonicalSockets(std::move(other.canonicalSockets)),
               morphAsset(std::move(other.morphAsset)),
+              morphTransitionInfo(std::move(other.morphTransitionInfo)),
+              hasMorphTransitionInfo(other.hasMorphTransitionInfo),
               normalMapFrames(std::move(other.normalMapFrames)),
               normalMapMaterials(std::move(other.normalMapMaterials))
         {
@@ -229,6 +233,8 @@ namespace mbm
             canonicalAnimations = std::move(other.canonicalAnimations);
             canonicalSockets = std::move(other.canonicalSockets);
             morphAsset = std::move(other.morphAsset);
+            morphTransitionInfo = std::move(other.morphTransitionInfo);
+            hasMorphTransitionInfo = other.hasMorphTransitionInfo;
             normalMapFrames = std::move(other.normalMapFrames);
             normalMapMaterials = std::move(other.normalMapMaterials);
             renderBoundsMin = other.renderBoundsMin;
@@ -993,6 +999,80 @@ namespace
             }
             out.push_back(std::move(clip));
         }
+        return true;
+    }
+
+    bool validateMorphTransitionInfo(const mbm::MORPH_TRANSITION_INFO_V11 &info)
+    {
+        const auto validText = [](const std::string &value, const size_t maxLength,
+                                  const bool required)
+        {
+            return (!required || !value.empty()) && value.size() <= maxLength &&
+                   value.find('\0') == std::string::npos;
+        };
+        return validText(info.name, 128, true) &&
+               validText(info.forwardCarrierPath, 4096, true) &&
+               validText(info.reverseCarrierPath, 4096, true) &&
+               validText(info.destinationPath, 4096, true) &&
+               validText(info.forwardTargetName, 31, true) &&
+               validText(info.reverseTargetName, 31, true) &&
+               validText(info.forwardTextureAtlasPath, 4096, false) &&
+               validText(info.reverseTextureAtlasPath, 4096, false) &&
+               validText(info.sourceAnimationName, 255, false) &&
+               validText(info.destinationAnimationName, 255, false) &&
+               (info.sourceAnimationName.empty() == info.destinationAnimationName.empty()) &&
+               std::isfinite(info.crossoverProgress) && info.crossoverProgress > 0.0f &&
+               info.crossoverProgress < 1.0f && std::isfinite(info.defaultDuration) &&
+               info.defaultDuration > 0.0f && std::isfinite(info.sourceHandoffTime) &&
+               info.sourceHandoffTime >= 0.0f && std::isfinite(info.destinationStartTime) &&
+               info.destinationStartTime >= 0.0f;
+    }
+
+    bool readMorphTransitionSectionV11(util::MEM_CURSOR_V11 &cursor, const uint16_t sectionVersion,
+                                       mbm::MORPH_TRANSITION_INFO_V11 &out)
+    {
+        if (sectionVersion != 1)
+            return false;
+        mbm::MORPH_TRANSITION_INFO_V11 candidate;
+        if (!util::readStringV11(cursor, candidate.name) ||
+            !util::readStringV11(cursor, candidate.forwardCarrierPath) ||
+            !util::readStringV11(cursor, candidate.reverseCarrierPath) ||
+            !util::readStringV11(cursor, candidate.destinationPath) ||
+            !util::readStringV11(cursor, candidate.forwardTargetName) ||
+            !util::readStringV11(cursor, candidate.reverseTargetName) ||
+            !util::readStringV11(cursor, candidate.forwardTextureAtlasPath) ||
+            !util::readStringV11(cursor, candidate.reverseTextureAtlasPath) ||
+            !util::readStringV11(cursor, candidate.sourceAnimationName) ||
+            !util::readStringV11(cursor, candidate.destinationAnimationName) ||
+            !util::le_io::readF32LE(cursor, candidate.crossoverProgress) ||
+            !util::le_io::readF32LE(cursor, candidate.defaultDuration) ||
+            !util::le_io::readF32LE(cursor, candidate.sourceHandoffTime) ||
+            !util::le_io::readF32LE(cursor, candidate.destinationStartTime) ||
+            cursor.pos != cursor.size || !validateMorphTransitionInfo(candidate))
+            return false;
+        out = std::move(candidate);
+        return true;
+    }
+
+    bool writeMorphTransitionSectionV11(FILE *file,
+                                        const mbm::MORPH_TRANSITION_INFO_V11 &info)
+    {
+        if (!validateMorphTransitionInfo(info) ||
+            !util::writeStringV11(file, info.name) ||
+            !util::writeStringV11(file, info.forwardCarrierPath) ||
+            !util::writeStringV11(file, info.reverseCarrierPath) ||
+            !util::writeStringV11(file, info.destinationPath) ||
+            !util::writeStringV11(file, info.forwardTargetName) ||
+            !util::writeStringV11(file, info.reverseTargetName) ||
+            !util::writeStringV11(file, info.forwardTextureAtlasPath) ||
+            !util::writeStringV11(file, info.reverseTextureAtlasPath) ||
+            !util::writeStringV11(file, info.sourceAnimationName) ||
+            !util::writeStringV11(file, info.destinationAnimationName) ||
+            !util::le_io::writeF32LE(file, info.crossoverProgress) ||
+            !util::le_io::writeF32LE(file, info.defaultDuration) ||
+            !util::le_io::writeF32LE(file, info.sourceHandoffTime) ||
+            !util::le_io::writeF32LE(file, info.destinationStartTime))
+            return false;
         return true;
     }
 
@@ -1809,6 +1889,17 @@ namespace
                     return false;
                 }
                 out.hasPhysicsColliders = true;
+            }
+            else if (staged.header.type == util::SECTION_MORPH_TRANSITION)
+            {
+                if (out.hasMorphTransitionInfo ||
+                    !readMorphTransitionSectionV11(tmp, staged.header.sectionVersion,
+                                                   out.morphTransitionInfo))
+                {
+                    errorOut = "failed to parse SECTION_MORPH_TRANSITION";
+                    return false;
+                }
+                out.hasMorphTransitionInfo = true;
             }
             else if (staged.header.type == util::SECTION_RENDER_BOUNDS)
             {
@@ -2852,6 +2943,67 @@ namespace mbm
         impl->autoplayAnimation.kind = kindValue;
         impl->autoplayAnimation.name = name;
         return true;
+    }
+
+    bool MESH_MBM_DEBUG::getMorphTransitionInfo(MESH_MORPH_TRANSITION_INFO &out) const noexcept
+    {
+        if (!impl->hasMorphTransitionInfo)
+            return false;
+        const MORPH_TRANSITION_INFO_V11 &info = impl->morphTransitionInfo;
+        out.name = info.name.c_str();
+        out.forwardCarrierPath = info.forwardCarrierPath.c_str();
+        out.reverseCarrierPath = info.reverseCarrierPath.c_str();
+        out.destinationPath = info.destinationPath.c_str();
+        out.forwardTargetName = info.forwardTargetName.c_str();
+        out.reverseTargetName = info.reverseTargetName.c_str();
+        out.forwardTextureAtlasPath = info.forwardTextureAtlasPath.c_str();
+        out.reverseTextureAtlasPath = info.reverseTextureAtlasPath.c_str();
+        out.sourceAnimationName = info.sourceAnimationName.c_str();
+        out.destinationAnimationName = info.destinationAnimationName.c_str();
+        out.crossoverProgress = info.crossoverProgress;
+        out.defaultDuration = info.defaultDuration;
+        out.sourceHandoffTime = info.sourceHandoffTime;
+        out.destinationStartTime = info.destinationStartTime;
+        return true;
+    }
+
+    bool MESH_MBM_DEBUG::setMorphTransitionInfo(const MESH_MORPH_TRANSITION_INFO &info)
+    {
+        const auto assign = [](const char *source, std::string &destination,
+                               const bool required)
+        {
+            if (!source)
+                return !required;
+            destination = source;
+            return true;
+        };
+        MORPH_TRANSITION_INFO_V11 candidate;
+        if (!assign(info.name, candidate.name, true) ||
+            !assign(info.forwardCarrierPath, candidate.forwardCarrierPath, true) ||
+            !assign(info.reverseCarrierPath, candidate.reverseCarrierPath, true) ||
+            !assign(info.destinationPath, candidate.destinationPath, true) ||
+            !assign(info.forwardTargetName, candidate.forwardTargetName, true) ||
+            !assign(info.reverseTargetName, candidate.reverseTargetName, true) ||
+            !assign(info.forwardTextureAtlasPath, candidate.forwardTextureAtlasPath, false) ||
+            !assign(info.reverseTextureAtlasPath, candidate.reverseTextureAtlasPath, false) ||
+            !assign(info.sourceAnimationName, candidate.sourceAnimationName, false) ||
+            !assign(info.destinationAnimationName, candidate.destinationAnimationName, false))
+            return false;
+        candidate.crossoverProgress = info.crossoverProgress;
+        candidate.defaultDuration = info.defaultDuration;
+        candidate.sourceHandoffTime = info.sourceHandoffTime;
+        candidate.destinationStartTime = info.destinationStartTime;
+        if (!validateMorphTransitionInfo(candidate))
+            return false;
+        impl->morphTransitionInfo = std::move(candidate);
+        impl->hasMorphTransitionInfo = true;
+        return true;
+    }
+
+    void MESH_MBM_DEBUG::clearMorphTransitionInfo() noexcept
+    {
+        impl->morphTransitionInfo = {};
+        impl->hasMorphTransitionInfo = false;
     }
 
     void MESH_MBM_DEBUG::clearBlendOperations() noexcept
@@ -5233,6 +5385,9 @@ namespace mbm
                 return log_util::onFailed(nullptr, __FILE__, __LINE__,
                                           "%s [%s]", rigError.c_str(), fileOut);
         }
+        if (impl->hasMorphTransitionInfo && !validateMorphTransitionInfo(impl->morphTransitionInfo))
+            return log_util::onFailed(nullptr, __FILE__, __LINE__,
+                                      "invalid SECTION_MORPH_TRANSITION [%s]", fileOut);
 
         // "wb+" (not "wb"): writeSectionV11Streamed seeks back and reads each section's just-written
         // payload bytes to compute crc32Value, which needs the stream open for reading too.
@@ -5266,7 +5421,8 @@ namespace mbm
                                      + ((impl->typeMe == util::TYPE_MESH_FONT) ? 1u : 0u)
                                      + ((impl->typeMe == util::TYPE_MESH_TILE_MAP) ? 1u : 0u)
                                      + (impl->hasPhysicsRig ? 1u : 0u)
-                                     + ((impl->hasPhysicsColliders || impl->physicsColliders.getTotal() > 0) ? 1u : 0u);
+                                     + ((impl->hasPhysicsColliders || impl->physicsColliders.getTotal() > 0) ? 1u : 0u)
+                                     + (impl->hasMorphTransitionInfo ? 1u : 0u);
         if (!util::writeFileHeaderV11(file, fileHeader))
             return log_util::onFailed(file,__FILE__, __LINE__, "failed to write v11 file header [%s]", fileOut);
 
@@ -5358,6 +5514,20 @@ namespace mbm
             if (!ok)
                 return log_util::onFailed(file, __FILE__, __LINE__,
                                           "failed to write SECTION_PHYSICS_COLLIDERS [%s]", fileOut);
+        }
+
+        if (impl->hasMorphTransitionInfo)
+        {
+            util::SECTION_HEADER_V11 sectionHeader;
+            sectionHeader.type = util::SECTION_MORPH_TRANSITION;
+            sectionHeader.sectionVersion = 1;
+            const bool ok = util::writeSectionV11Streamed(file, sectionHeader, [this](FILE *fp)
+            {
+                return writeMorphTransitionSectionV11(fp, this->impl->morphTransitionInfo);
+            });
+            if (!ok)
+                return log_util::onFailed(file, __FILE__, __LINE__,
+                                          "failed to write SECTION_MORPH_TRANSITION [%s]", fileOut);
         }
 
         // Canonical skeletal sections are emitted only from canonical data already loaded/imported.
@@ -6346,6 +6516,16 @@ namespace mbm
                     return log_util::onFailed(fp, __FILE__, __LINE__,
                                               "failed to parse SECTION_PHYSICS_COLLIDERS [%s]", fileNamePath);
                 impl->hasPhysicsColliders = true;
+            }
+            else if (sectionHeader.type == util::SECTION_MORPH_TRANSITION)
+            {
+                util::MEM_CURSOR_V11 tmp = stage_payload_as_cursor(payload);
+                if (impl->hasMorphTransitionInfo ||
+                    !readMorphTransitionSectionV11(tmp, sectionHeader.sectionVersion,
+                                                   impl->morphTransitionInfo))
+                    return log_util::onFailed(fp, __FILE__, __LINE__,
+                                              "failed to parse SECTION_MORPH_TRANSITION [%s]", fileNamePath);
+                impl->hasMorphTransitionInfo = true;
             }
             else if (sectionHeader.type == util::SECTION_RENDER_BOUNDS)
             {
@@ -11717,6 +11897,8 @@ namespace mbm
         impl->skeletalWeightProfiles.clear();
         impl->canonicalAnimations = {};
         impl->morphAsset = {};
+        impl->morphTransitionInfo = {};
+        impl->hasMorphTransitionInfo = false;
         impl->normalMapFrames.clear();
         impl->normalMapMaterials.clear();
     }
@@ -11894,6 +12076,28 @@ namespace mbm
         return this->impl->autoplayAnimation.name.empty() ? nullptr : this->impl->autoplayAnimation.name.c_str();
     }
 
+    bool MESH_MBM::getMorphTransitionInfo(MESH_MORPH_TRANSITION_INFO &out) const noexcept
+    {
+        if (!impl->hasMorphTransitionInfo)
+            return false;
+        const MORPH_TRANSITION_INFO_V11 &info = impl->morphTransitionInfo;
+        out.name = info.name.c_str();
+        out.forwardCarrierPath = info.forwardCarrierPath.c_str();
+        out.reverseCarrierPath = info.reverseCarrierPath.c_str();
+        out.destinationPath = info.destinationPath.c_str();
+        out.forwardTargetName = info.forwardTargetName.c_str();
+        out.reverseTargetName = info.reverseTargetName.c_str();
+        out.forwardTextureAtlasPath = info.forwardTextureAtlasPath.c_str();
+        out.reverseTextureAtlasPath = info.reverseTextureAtlasPath.c_str();
+        out.sourceAnimationName = info.sourceAnimationName.c_str();
+        out.destinationAnimationName = info.destinationAnimationName.c_str();
+        out.crossoverProgress = info.crossoverProgress;
+        out.defaultDuration = info.defaultDuration;
+        out.sourceHandoffTime = info.sourceHandoffTime;
+        out.destinationStartTime = info.destinationStartTime;
+        return true;
+    }
+
     int MESH_MBM::getArticulatedAnimationDefaultPriority(const char *name) const noexcept
     {
         if (!name)
@@ -11989,6 +12193,8 @@ namespace mbm
         impl->skeletalWeightProfiles.clear();
         impl->canonicalAnimations = {};
         impl->morphAsset = {};
+        impl->morphTransitionInfo = {};
+        impl->hasMorphTransitionInfo = false;
         impl->normalMapFrames.reset();
         impl->normalMapMaterials.clear();
         impl->gpuSkinningInput = {};
@@ -15416,6 +15622,8 @@ namespace mbm
         impl->canonicalAnimations = std::move(in.canonicalAnimations);
         impl->canonicalSockets = std::move(in.canonicalSockets);
         impl->morphAsset = std::move(in.morphAsset);
+        impl->morphTransitionInfo = std::move(in.morphTransitionInfo);
+        impl->hasMorphTransitionInfo = in.hasMorphTransitionInfo;
         if (impl->morphAsset.meshId)
         {
             // Morph rendering uses the geometric normals from the bind mesh and its
@@ -16498,6 +16706,8 @@ namespace mbm
             *meshMemory->impl->normalMapFrames : normal_map::ASSET_FRAMES{};
         impl->normalMapMaterials = meshMemory->impl->normalMapMaterials;
         impl->morphAsset = meshMemory->impl->morphAsset;
+        impl->morphTransitionInfo = meshMemory->impl->morphTransitionInfo;
+        impl->hasMorphTransitionInfo = meshMemory->impl->hasMorphTransitionInfo;
         if (impl->morphAsset.meshId)
         {
             impl->canonicalSkeleton = meshMemory->impl->canonicalSkeleton;

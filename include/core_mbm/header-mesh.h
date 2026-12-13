@@ -584,6 +584,7 @@ namespace util
         SECTION_RENDER_BOUNDS      = 49, // precomputed local-space render bounds
         SECTION_PHYSICS_RIG        = 50, // colliders bound to bones, articulated parts or sockets
         SECTION_PHYSICS_COLLIDERS  = 51, // unbound local-space collider definitions
+        SECTION_MORPH_TRANSITION   = 52, // optional references for a runtime topology handoff
     };
 
     enum PHYSICS_RIG_TARGET_KIND_V11 : uint8_t

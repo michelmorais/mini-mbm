@@ -416,6 +416,33 @@ namespace mbm
         return 1;
     }
 
+    int onGetMorphTransitionInfoLua(lua_State *lua)
+    {
+        MESH *mesh = getMeshFromRawTable(lua, 1, 1);
+        MESH_MORPH_TRANSITION_INFO info;
+        if (!mesh->getMorphTransitionInfo(info))
+        {
+            lua_pushnil(lua);
+            return 1;
+        }
+        lua_createtable(lua, 0, 14);
+        lua_pushstring(lua, info.name); lua_setfield(lua, -2, "name");
+        lua_pushstring(lua, info.forwardCarrierPath); lua_setfield(lua, -2, "forwardCarrierPath");
+        lua_pushstring(lua, info.reverseCarrierPath); lua_setfield(lua, -2, "reverseCarrierPath");
+        lua_pushstring(lua, info.destinationPath); lua_setfield(lua, -2, "destinationPath");
+        lua_pushstring(lua, info.forwardTargetName); lua_setfield(lua, -2, "forwardTargetName");
+        lua_pushstring(lua, info.reverseTargetName); lua_setfield(lua, -2, "reverseTargetName");
+        lua_pushstring(lua, info.forwardTextureAtlasPath); lua_setfield(lua, -2, "forwardTextureAtlasPath");
+        lua_pushstring(lua, info.reverseTextureAtlasPath); lua_setfield(lua, -2, "reverseTextureAtlasPath");
+        lua_pushstring(lua, info.sourceAnimationName); lua_setfield(lua, -2, "sourceAnimationName");
+        lua_pushstring(lua, info.destinationAnimationName); lua_setfield(lua, -2, "destinationAnimationName");
+        lua_pushnumber(lua, info.crossoverProgress); lua_setfield(lua, -2, "crossoverProgress");
+        lua_pushnumber(lua, info.defaultDuration); lua_setfield(lua, -2, "defaultDuration");
+        lua_pushnumber(lua, info.sourceHandoffTime); lua_setfield(lua, -2, "sourceHandoffTime");
+        lua_pushnumber(lua, info.destinationStartTime); lua_setfield(lua, -2, "destinationStartTime");
+        return 1;
+    }
+
     int onSetMorphWeightLua(lua_State *lua)
     {
         MESH *mesh = getMeshFromRawTable(lua, 1, 1);
@@ -1414,6 +1441,7 @@ namespace mbm
                                                      {"getTotalMorphTargets", onGetTotalMorphTargetsLua},
                                                      {"getMorphTargetName", onGetMorphTargetNameLua},
                                                      {"getMorphTargetInfo", onGetMorphTargetInfoLua},
+                                                     {"getMorphTransitionInfo", onGetMorphTransitionInfoLua},
                                                      {"setMorphWeight", onSetMorphWeightLua},
                                                      {"setMorphTextureBlend", onSetMorphTextureBlendLua},
                                                      {"clearMorphTextureBlend", onClearMorphTextureBlendLua},
@@ -1540,6 +1568,7 @@ namespace mbm
                                                      {"getTotalMorphTargets", onGetTotalMorphTargetsLua},
                                                      {"getMorphTargetName", onGetMorphTargetNameLua},
                                                      {"getMorphTargetInfo", onGetMorphTargetInfoLua},
+                                                     {"getMorphTransitionInfo", onGetMorphTransitionInfoLua},
                                                      {"setMorphWeight", onSetMorphWeightLua},
                                                      {"setMorphTextureBlend", onSetMorphTextureBlendLua},
                                                      {"clearMorphTextureBlend", onClearMorphTextureBlendLua},

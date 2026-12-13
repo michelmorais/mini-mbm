@@ -27,6 +27,7 @@
 #include <core_mbm/shader-fx.h>
 #include <core_mbm/renderizable.h>
 #include <core_mbm/animation.h>
+#include <core_mbm/mesh-transition-info.h>
 #include <core_mbm/physics.h>
 #include <functional>
 #include <memory>
@@ -76,6 +77,7 @@ class MESH : public RENDERIZABLE, public ANIMATION_MANAGER
     API_IMPL bool clearMorphWeightByName(const char *name);
     API_IMPL bool resetMorphWeights();
     API_IMPL uint32_t getTotalMorphTargets() const noexcept;
+    API_IMPL bool getMorphTransitionInfo(MESH_MORPH_TRANSITION_INFO &out) const noexcept;
     API_IMPL const char *getMorphTargetName(uint32_t index) const noexcept;
     API_IMPL uint64_t getMorphTargetId(uint32_t index) const noexcept;
     API_IMPL const char *getMorphTargetConvention(uint32_t index) const noexcept;

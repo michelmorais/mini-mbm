@@ -26,6 +26,7 @@
 #include "physics.h"
 #include "texture-role.h"
 #include "animation.h"
+#include "mesh-transition-info.h"
 #include <map>
 #include <memory>
 #include <functional>
@@ -375,6 +376,11 @@ namespace mbm
         API_IMPL void appendAnimationHeader(util::INFO_ANIMATION::INFO_HEADER_ANIM *infoHead) noexcept;
         API_IMPL bool isAutoplayAnimation(const char *kind, const char *name) const noexcept;
         API_IMPL bool setAutoplayAnimation(const char *kind, const char *name);
+        // Optional V11 runtime handoff descriptor. Paths are resolved relative to the MSH that
+        // stores this descriptor. Empty texture-atlas and animation names are allowed.
+        API_IMPL bool getMorphTransitionInfo(MESH_MORPH_TRANSITION_INFO &out) const noexcept;
+        API_IMPL bool setMorphTransitionInfo(const MESH_MORPH_TRANSITION_INFO &info);
+        API_IMPL void clearMorphTransitionInfo() noexcept;
         API_IMPL void clearBlendOperations() noexcept;
         API_IMPL void resizeBlendOperations(const uint32_t totalAnimations);
         API_IMPL void setBlendOperation(const uint32_t index, const int blendOperation);
@@ -884,6 +890,7 @@ namespace mbm
         API_IMPL util::INFO_ANIMATION::INFO_HEADER_ANIM *getAnimationHeader(const uint32_t index) const noexcept;
         API_IMPL uint8_t getAutoplayAnimationKind() const noexcept;
         API_IMPL const char *getAutoplayAnimationName() const noexcept;
+        API_IMPL bool getMorphTransitionInfo(MESH_MORPH_TRANSITION_INFO &out) const noexcept;
         API_IMPL int getArticulatedAnimationDefaultPriority(const char *name) const noexcept;
         API_IMPL virtual ~MESH_MBM();
         API_IMPL void release();

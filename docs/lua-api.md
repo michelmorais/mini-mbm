@@ -804,6 +804,10 @@ otherwise it reports the LBS fallback and the compatibility reason.
 | `obj:getTotalMorphTargets` | `()` | int | Number of morph targets; available on runtime mesh and MeshDebug authoring objects |
 | `obj:getMorphTargetName` | `(index: int)` | string or nil | Name of the 1-based target |
 | `obj:getMorphTargetInfo` | `(index: int)` | table or nil | `{id, name, convention, defaultWeight}`; `id` is a hexadecimal string |
+| `obj:getMorphTransitionInfo` | `()` | table or nil | Runtime mesh: read the optional section-52 descriptor with transition name, carrier/destination paths, target names, atlas paths, paired animation names, crossover, duration, and independent clip times |
+| `meshD:getMorphTransitionInfo` | `()` | table or nil | MeshDebug: read the optional section-52 descriptor |
+| `meshD:setMorphTransitionInfo` | `(info: table)` | bool | MeshDebug: validate and stage section-52 transition metadata for save |
+| `meshD:clearMorphTransitionInfo` | `()` | none | MeshDebug: remove transition metadata from the next save |
 | `meshD:addMorphTarget` | `(name, convention, defaultWeight, positionDeltas, normalDeltas?)` | int | MeshDebug only: append a validated dense target from frame-0 `{x,y,z}` delta arrays and return its 1-based index; normal deltas are optional and become zero deltas when the base mesh has normals; existing morph clip keys gain a zero weight for the new target |
 | `meshD:updateMorphTarget` | `(index, name, convention, defaultWeight, positionDeltas, normalDeltas?)` | bool | MeshDebug only: replace one target transactionally after frame-0 topology, finite-value, identity, and normal-delta validation |
 | `meshD:removeMorphTarget` | `(index)` | bool | MeshDebug only: remove a target transactionally and remove the corresponding target-order weight from every morph clip; removing the last target is allowed only when no clips remain |
@@ -834,7 +838,76 @@ and its blend amount follows that target's current evaluated morph weight. This 
 requires UVs and the engine's default morph shader. Keep any explicitly loaded `TEXTURE_INFO`
 handle alive while the atlas is attached, and call `clearMorphTextureBlend` before releasing that
 handle. Meshes without a target atlas retain their existing morph shader path without the extra
-diffuse sample. The association is per instance and is not stored in MSH yet.
+diffuse sample. The association is per instance. Section 52 can store the atlas path for a mesh
+transition; the runtime coordinator loads it and attaches it with `setMorphTextureBlend`.
+
+#### Runtime mesh morph transitions
+
+`mesh_morph_transition_runtime` is a Lua coordinator for an MSH with section 52. It loads the source
+MSH, its forward and reverse carrier MSHs, and the exact destination MSH up front. Optional atlas
+paths are resolved relative to the descriptor MSH and attached to the matching carriers. The
+coordinator owns these four renderables; call `destroy()` when the transition instance is no longer
+needed.
+
+```lua
+local transitionRuntime = require 'mesh_morph_transition_runtime'
+local transition, err = transitionRuntime.new('assets/rat-transform.msh', '3d')
+assert(transition, err)
+
+-- Use the source mesh as the transform anchor. Active carriers and the destination
+-- receive this transform as progress changes.
+transition.source:setPos(0, 0, 0)
+transition:play() -- starts at 0 and uses the descriptor's defaultDuration
+local transformedCharacter
+
+function onLoop(delta)
+    if transition:isPlaying() then
+        local ok, updateError = transition:update(delta)
+        if not ok then
+            print(updateError)
+        elseif transition:getProgress() >= 1 then
+            local handoffError
+            transformedCharacter, handoffError = transition:takeDestination()
+            if transformedCharacter then
+                transition:destroy() -- releases the source and carriers, not the destination
+                -- Keep transformedCharacter and continue with its native rig and animations.
+            else
+                print(handoffError)
+            end
+        end
+    end
+end
+
+-- For a paused preview, seek also synchronizes the appropriate skeletal clip sample.
+-- transition:seek(0.72)
+-- local activeMesh, activeRole = transition:getActiveMesh()
+-- Without takeDestination(), destroy() also releases the destination mesh.
+```
+
+The controller switches from the exact source mesh to the forward carrier, switches to the reverse
+carrier at `crossoverProgress`, and activates the exact destination mesh at progress 1. Carrier
+weights follow the section-52 curves; the final mesh keeps its own topology, textures, rig, and
+clips. `play(duration?, animateClips?)` restarts from 0; omitting `duration` uses `defaultDuration`.
+`pause()` freezes playback, and `resume()` continues from the current progress.
+When both clip names are present, clip playback is enabled unless `animateClips` is false.
+The source clip reaches `sourceHandoffTime` at the crossover; the destination clip starts at
+`destinationStartTime` there and reaches its end at progress 1. The two times are independent.
+Each carrier must contain its paired clip, and the clip duration must match the source or
+destination counterpart within 0.0001 seconds, respectively. The authored handoff/start times must
+not exceed their clip durations; otherwise `new()` returns `nil, errorCode`.
+`update(delta)` advances a playing transition. `setProgress(progress)` scrubs the morph and pauses
+skeletal clips without seeking them; use `seek(progress, animateClips?)` to scrub geometry and the
+corresponding clip pose together. `getActiveMesh()` returns the active mesh and a role string
+(`source`, `forward`, `reverse`, or `destination`). The source mesh is the transform anchor. Because
+all four meshes are preloaded, starting playback and both handoffs do not load mesh files, at the
+cost of holding their memory for the controller's lifetime.
+
+When playback completes or `seek(1)` is used, the selected destination clip is paused at its final
+sample; without a clip, the exact destination appears in its rest pose. `setProgress(1)` does not
+seek the clip. Call `takeDestination()` to remove the exact destination from controller ownership
+before destroying the controller; the returned mesh remains visible and can play its native
+destination animations. Retain its Lua table for as long as the game needs the object. Without that
+call, `destroy()` releases all four loaded meshes.
 
 ```lua
 local face = mesh:new("3d")
@@ -2442,6 +2515,13 @@ uses `meshDebug:setPhysicsColliders(shapeTable)`, which writes `SECTION_PHYSICS_
 An empty table clears the collider values and writes an empty section 51, so that choice remains
 authoritative if the loaded mesh also contains section 20. Section-20 shapes are converted during
 mesh loading and are available through the collider list.
+
+`meshDebug:getMorphTransitionInfo()` reads an existing section-52 descriptor or returns `nil`.
+`meshDebug:setMorphTransitionInfo(info)` validates and stages a descriptor for the next save;
+`meshDebug:clearMorphTransitionInfo()` removes it. The setter accepts the fields returned by the
+runtime mesh getter. Required names and paths must be nonempty; atlas paths and both animation names
+may be empty, but animation names must be empty or present as a pair. Paths are stored as supplied,
+so use paths relative to the output MSH for portable assets.
 
 ```lua
 local asset = meshDebug:new() -- or an asset already loaded for editing

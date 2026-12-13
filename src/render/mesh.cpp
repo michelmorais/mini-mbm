@@ -1078,6 +1078,11 @@ namespace mbm
         return mesh ? mesh->getTotalMorphTargets() : 0;
     }
 
+    bool MESH::getMorphTransitionInfo(MESH_MORPH_TRANSITION_INFO &out) const noexcept
+    {
+        return mesh && mesh->getMorphTransitionInfo(out);
+    }
+
     const char *MESH::getMorphTargetName(uint32_t index) const noexcept
     {
         return mesh ? mesh->getMorphTargetName(index) : nullptr;

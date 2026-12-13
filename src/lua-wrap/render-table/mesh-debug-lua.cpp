@@ -26,6 +26,7 @@ extern "C"
 
 #include <new>
 #include <algorithm>
+#include <cmath>
 #include <climits>
 #include <map>
 #include <exception>
@@ -447,6 +448,93 @@ namespace mbm
             lua_pushboolean(lua, 0);
         }
         return 1;
+    }
+
+    int onGetMorphTransitionInfoDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        mbm::MESH_MORPH_TRANSITION_INFO info;
+        if (!meshDebug->mesh.getMorphTransitionInfo(info))
+        {
+            lua_pushnil(lua);
+            return 1;
+        }
+        lua_createtable(lua, 0, 14);
+        lua_pushstring(lua, info.name); lua_setfield(lua, -2, "name");
+        lua_pushstring(lua, info.forwardCarrierPath); lua_setfield(lua, -2, "forwardCarrierPath");
+        lua_pushstring(lua, info.reverseCarrierPath); lua_setfield(lua, -2, "reverseCarrierPath");
+        lua_pushstring(lua, info.destinationPath); lua_setfield(lua, -2, "destinationPath");
+        lua_pushstring(lua, info.forwardTargetName); lua_setfield(lua, -2, "forwardTargetName");
+        lua_pushstring(lua, info.reverseTargetName); lua_setfield(lua, -2, "reverseTargetName");
+        lua_pushstring(lua, info.forwardTextureAtlasPath); lua_setfield(lua, -2, "forwardTextureAtlasPath");
+        lua_pushstring(lua, info.reverseTextureAtlasPath); lua_setfield(lua, -2, "reverseTextureAtlasPath");
+        lua_pushstring(lua, info.sourceAnimationName); lua_setfield(lua, -2, "sourceAnimationName");
+        lua_pushstring(lua, info.destinationAnimationName); lua_setfield(lua, -2, "destinationAnimationName");
+        lua_pushnumber(lua, info.crossoverProgress); lua_setfield(lua, -2, "crossoverProgress");
+        lua_pushnumber(lua, info.defaultDuration); lua_setfield(lua, -2, "defaultDuration");
+        lua_pushnumber(lua, info.sourceHandoffTime); lua_setfield(lua, -2, "sourceHandoffTime");
+        lua_pushnumber(lua, info.destinationStartTime); lua_setfield(lua, -2, "destinationStartTime");
+        return 1;
+    }
+
+    int onSetMorphTransitionInfoDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        luaL_checktype(lua, 2, LUA_TTABLE);
+        std::string values[10];
+        const char *keys[] = {"name", "forwardCarrierPath", "reverseCarrierPath", "destinationPath",
+            "forwardTargetName", "reverseTargetName", "forwardTextureAtlasPath",
+            "reverseTextureAtlasPath", "sourceAnimationName", "destinationAnimationName"};
+        const bool required[] = {true, true, true, true, true, true, false, false, false, false};
+        for (int index = 0; index < 10; ++index)
+        {
+            lua_getfield(lua, 2, keys[index]);
+            if (lua_isnil(lua, -1) && !required[index])
+                values[index].clear();
+            else
+            {
+                size_t length = 0;
+                const char *value = luaL_checklstring(lua, -1, &length);
+                if (std::memchr(value, '\0', length))
+                    return luaL_error(lua, "morph transition field '%s' contains a null byte", keys[index]);
+                values[index].assign(value, length);
+            }
+            lua_pop(lua, 1);
+        }
+        mbm::MESH_MORPH_TRANSITION_INFO info;
+        info.name = values[0].c_str();
+        info.forwardCarrierPath = values[1].c_str();
+        info.reverseCarrierPath = values[2].c_str();
+        info.destinationPath = values[3].c_str();
+        info.forwardTargetName = values[4].c_str();
+        info.reverseTargetName = values[5].c_str();
+        info.forwardTextureAtlasPath = values[6].c_str();
+        info.reverseTextureAtlasPath = values[7].c_str();
+        info.sourceAnimationName = values[8].c_str();
+        info.destinationAnimationName = values[9].c_str();
+        const auto readNumber = [lua](const char *field, const float fallback)
+        {
+            lua_getfield(lua, 2, field);
+            const float value = lua_isnil(lua, -1) ? fallback :
+                static_cast<float>(luaL_checknumber(lua, -1));
+            lua_pop(lua, 1);
+            if (!std::isfinite(value))
+                luaL_error(lua, "morph transition field '%s' must be finite", field);
+            return value;
+        };
+        info.crossoverProgress = readNumber("crossoverProgress", 0.5f);
+        info.defaultDuration = readNumber("defaultDuration", 2.0f);
+        info.sourceHandoffTime = readNumber("sourceHandoffTime", 0.0f);
+        info.destinationStartTime = readNumber("destinationStartTime", 0.0f);
+        lua_pushboolean(lua, meshDebug->mesh.setMorphTransitionInfo(info) ? 1 : 0);
+        return 1;
+    }
+
+    int onClearMorphTransitionInfoDebugLua(lua_State *lua)
+    {
+        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        meshDebug->mesh.clearMorphTransitionInfo();
+        return 0;
     }
 
     int onFakeReleaseMeshManagerLua(lua_State *lua)
@@ -4843,6 +4931,9 @@ namespace mbm
                                           {"updateSkeletalSocket", onUpdateSkeletalSocketDebugLua},
                                           {"removeSkeletalSocket", onRemoveSkeletalSocketDebugLua},
                                           {"getMorphExportData", onGetMorphExportDataDebugLua},
+                                          {"getMorphTransitionInfo", onGetMorphTransitionInfoDebugLua},
+                                          {"setMorphTransitionInfo", onSetMorphTransitionInfoDebugLua},
+                                          {"clearMorphTransitionInfo", onClearMorphTransitionInfoDebugLua},
                                           {"getTotalMorphTargets", onGetTotalMorphTargetsDebugLua},
                                           {"getTotalMorphClips", onGetTotalMorphClipsDebugLua},
                                           {"getMorphClipName", onGetMorphClipNameDebugLua},

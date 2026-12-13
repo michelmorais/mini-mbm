@@ -39,8 +39,9 @@ enum value, checked once.
 
 ## 3. Section envelope (TLV)
 
-Every section, known or not, has the same fixed-size envelope so an unknown `type` can always be
-skipped by seeking `compressedLength` bytes forward — no need to even understand or decompress it.
+Every section, known or not, has the same fixed-size envelope. This makes an unknown payload
+mechanically skippable by seeking `compressedLength` bytes forward; each reader still decides
+whether it is safe to ignore that section or must reject the file.
 
 ```cpp
 struct SECTION_HEADER_V11
@@ -98,6 +99,7 @@ enum SECTION_TYPE : uint16_t
     SECTION_RENDER_BOUNDS      = 49, // precomputed local-space render bounds
     SECTION_PHYSICS_RIG        = 50, // colliders bound to bones, parts or sockets
     SECTION_PHYSICS_COLLIDERS  = 51, // unbound local-space collider definitions
+    SECTION_MORPH_TRANSITION   = 52, // optional external-asset runtime handoff descriptor
 };
 ```
 
@@ -138,7 +140,7 @@ Numeric section types 11 and 40 are unsupported and rejected. Runtime skeletal
 animation uses canonical sections 41–43; type 42 is the supported skeletal-weight
 representation.
 
-### Canonical skeletal-runtime and render-bound section types
+### Canonical skeletal-runtime, render-bound, and transition section types
 
 The following values are present in `SECTION_TYPE`; all listed values have explicit read/validate support
 in both real loaders and are emitted by `MESH_MBM_DEBUG::saveV11` where authoring data is present. The FBX importer produces the
@@ -154,14 +156,62 @@ SECTION_SKELETAL_WEIGHT_PROFILES = 48,
 SECTION_RENDER_BOUNDS            = 49,
 SECTION_PHYSICS_RIG              = 50,
 SECTION_PHYSICS_COLLIDERS        = 51,
+SECTION_MORPH_TRANSITION         = 52,
 ```
 
 The skeleton section currently writes version 3 (versions 1 and 2 remain explicitly readable);
 weights, animation, sockets, and weight profiles remain version 1. Sockets are an optional section
 consumed by attachment queries. Weight profiles are optional alternate frame-zero weight sets;
 profile zero is always the canonical type-42 data and profiles are selected per runtime instance.
-Older meshes without type 47 or 48 remain unchanged; a runtime that does not know one of those
-sections rejects a file carrying it.
+Older meshes without types 47, 48, or 52 remain unchanged; a runtime that does not know an optional
+section rejects a file carrying it.
+
+### `SECTION_MORPH_TRANSITION = 52`, version 1
+
+This optional descriptor is stored on a source MSH copy exported for runtime transition playback.
+It references the topology-specific carrier MSH files, exact destination MSH, and optional baked
+texture atlases; it does not embed another mesh, rig, or correspondence map. Paths are resolved
+relative to the MSH that contains this section. The runtime mesh loader exposes the descriptor but
+does not load the referenced assets or switch renderables by itself; the Lua
+`mesh_morph_transition_runtime` module coordinates that behavior.
+
+The payload is ten length-prefixed strings (`uint16` byte length followed by that many bytes), in order:
+
+```text
+name
+forwardCarrierPath
+reverseCarrierPath
+destinationPath
+forwardTargetName
+reverseTargetName
+forwardTextureAtlasPath
+reverseTextureAtlasPath
+sourceAnimationName
+destinationAnimationName
+```
+
+They are followed by four little-endian `float32` values:
+
+```text
+crossoverProgress
+defaultDuration
+sourceHandoffTime
+destinationStartTime
+```
+
+The name, carrier paths, destination path, and target names are required. Atlas paths may be empty,
+as may both animation names; only one animation name cannot be empty. Paths are limited to 4096
+bytes, the transition name to 128 bytes, target names to 31 bytes, and animation names to 255 bytes.
+The crossover must be strictly between 0 and 1, default duration must be positive, and clip times
+must be finite and non-negative. The section may appear at most once. A writer omits it when the MSH
+has no transition descriptor.
+
+The current MVP uses crossover 0.5. Progress 0 shows the source MSH, progress `(0, 0.5)` morphs the
+forward carrier from weight 0 to 0.5, progress `[0.5, 1)` morphs the reverse carrier from weight
+0.5 to 0, and progress 1 hands off to the referenced destination MSH. The animation names identify
+the source and destination clips independently; the selected handoff and start times need not be
+equal. These playback rules are implemented by the Lua coordinator, not encoded as runtime
+behavior in this section.
 
 ### `SECTION_RENDER_BOUNDS = 49`, version 1
 
