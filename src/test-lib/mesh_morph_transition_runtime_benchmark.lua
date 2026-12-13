@@ -29,7 +29,7 @@
     /proc/self/status; run with one selected count for an isolated process-memory measurement.
 ]]--
 
-local Runtime = require 'mesh_morph_transition_scheduler'
+local mesh_morph = require 'mesh_morph_transition'
 local instances = {}
 local runtimePath
 local directoryPath
@@ -209,7 +209,7 @@ local function loadCount(bounds, count)
     local startedWall = mbm.getTimeRun()
     local startedCpu = os.clock()
     for index = 1, count do
-        local controller, err = Runtime.new(runtimePath, '3d', {autoUpdate = false})
+        local controller, err = mesh_morph.new(runtimePath, '3d', {autoUpdate = false})
         assert(controller, err)
         instances[#instances + 1] = controller
     end

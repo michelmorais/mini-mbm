@@ -16,7 +16,7 @@
 | OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
 |-----------------------------------------------------------------------------------------------------------------------*/
 
-#include "mesh-morph-transition-scheduler-lua.h"
+#include "mesh-morph-transition-lua.h"
 
 #include <plugin-helper/plugin-helper.h>
 #include <core_mbm/plugin-callback.h>
@@ -32,15 +32,15 @@ namespace
     constexpr const char *PLUGIN_METATABLE = "_mbmMeshMorphTransitionSchedulerPlugin";
     int PLUGIN_IDENTIFIER = 1;
 
-    class MESH_MORPH_TRANSITION_SCHEDULER final : public PLUGIN
+    class MESH_MORPH_TRANSITION final : public PLUGIN
     {
       public:
-        explicit MESH_MORPH_TRANSITION_SCHEDULER(lua_State *mainLua) noexcept
+        explicit MESH_MORPH_TRANSITION(lua_State *mainLua) noexcept
             : mainLua(mainLua)
         {
         }
 
-        ~MESH_MORPH_TRANSITION_SCHEDULER() override
+        ~MESH_MORPH_TRANSITION() override
         {
             onDestroy();
         }
@@ -99,7 +99,7 @@ namespace
                 if (lua_pcall(mainLua, 2, 2, 0) != LUA_OK)
                 {
                     const char *message = lua_tostring(mainLua, -1);
-                    ERROR_LOG("mesh_morph_transition_scheduler update failed: %s",
+                    ERROR_LOG("mesh_morph_transition update failed: %s",
                         message ? message : "unknown Lua error");
                     lua_pushvalue(mainLua, -1);
                     lua_setfield(mainLua, controllerIndex, "lastError");
@@ -116,7 +116,7 @@ namespace
                 {
                     const char *message = lua_tostring(mainLua, -1);
                     if (message && message[0])
-                        ERROR_LOG("mesh_morph_transition_scheduler stopped: %s", message);
+                        ERROR_LOG("mesh_morph_transition stopped: %s", message);
                 }
                 lua_settop(mainLua, stackTop);
                 if (!keepUpdating || controllers.find(key) == controllers.end())
@@ -180,7 +180,7 @@ namespace
 
     int onTrackControllerLua(lua_State *lua)
     {
-        auto *scheduler = static_cast<MESH_MORPH_TRANSITION_SCHEDULER *>(
+        auto *scheduler = static_cast<MESH_MORPH_TRANSITION *>(
             lua_touserdata(lua, lua_upvalueindex(1)));
         luaL_checktype(lua, 1, LUA_TTABLE);
         lua_pushboolean(lua, scheduler && scheduler->track(lua, 1));
@@ -189,7 +189,7 @@ namespace
 
     int onUntrackControllerLua(lua_State *lua)
     {
-        auto *scheduler = static_cast<MESH_MORPH_TRANSITION_SCHEDULER *>(
+        auto *scheduler = static_cast<MESH_MORPH_TRANSITION *>(
             lua_touserdata(lua, lua_upvalueindex(1)));
         luaL_checktype(lua, 1, LUA_TTABLE);
         lua_pushboolean(lua, scheduler && scheduler->untrack(lua, 1));
@@ -199,7 +199,7 @@ namespace
     int onPluginGc(lua_State *lua)
     {
         lua_rawgeti(lua, 1, 1);
-        auto **scheduler = static_cast<MESH_MORPH_TRANSITION_SCHEDULER **>(lua_touserdata(lua, -1));
+        auto **scheduler = static_cast<MESH_MORPH_TRANSITION **>(lua_touserdata(lua, -1));
         lua_pop(lua, 1);
         if (scheduler && *scheduler)
         {
@@ -220,15 +220,15 @@ namespace
     }
 }
 
-extern "C" MESH_MORPH_TRANSITION_SCHEDULER_API int luaopen_mesh_morph_transition_scheduler(lua_State *lua)
+extern "C" MESH_MORPH_TRANSITION_API int luaopen_mesh_morph_transition(lua_State *lua)
 {
     ensurePluginMetatable(lua);
     lua_newtable(lua);
     const int module = lua_absindex(lua, -1);
-    auto **userdata = static_cast<MESH_MORPH_TRANSITION_SCHEDULER **>(
-        lua_newuserdata(lua, sizeof(MESH_MORPH_TRANSITION_SCHEDULER *)));
-    *userdata = new MESH_MORPH_TRANSITION_SCHEDULER(mbm::getMainLuaState(lua));
-    MESH_MORPH_TRANSITION_SCHEDULER *scheduler = *userdata;
+    auto **userdata = static_cast<MESH_MORPH_TRANSITION **>(
+        lua_newuserdata(lua, sizeof(MESH_MORPH_TRANSITION *)));
+    *userdata = new MESH_MORPH_TRANSITION(mbm::getMainLuaState(lua));
+    MESH_MORPH_TRANSITION *scheduler = *userdata;
     mbm::plugin_stamp_userdata(lua, &PLUGIN_IDENTIFIER);
     lua_rawseti(lua, module, 1);
     luaL_getmetatable(lua, PLUGIN_METATABLE);
@@ -241,11 +241,11 @@ extern "C" MESH_MORPH_TRANSITION_SCHEDULER_API int luaopen_mesh_morph_transition
     lua_pushcclosure(lua, onUntrackControllerLua, 1);
     lua_setfield(lua, module, "untrack");
 
-    mbm::plugin_doSubscribe(lua, module, "mesh_morph_transition_scheduler");
+    mbm::plugin_doSubscribe(lua, module, "mesh_morph_transition");
 
-    if (luaL_loadbuffer(lua, mesh_morph_transition_scheduler_detail::runtimeModuleLua,
-            sizeof(mesh_morph_transition_scheduler_detail::runtimeModuleLua) - 1,
-            "@mesh_morph_transition_scheduler/runtime.lua") != LUA_OK)
+    if (luaL_loadbuffer(lua, mesh_morph_transition_detail::runtimeModuleLua,
+            sizeof(mesh_morph_transition_detail::runtimeModuleLua) - 1,
+            "@mesh_morph_transition/runtime.lua") != LUA_OK)
         return lua_error(lua);
     lua_pushvalue(lua, module);
     if (lua_pcall(lua, 1, 1, 0) != LUA_OK)
@@ -254,7 +254,7 @@ extern "C" MESH_MORPH_TRANSITION_SCHEDULER_API int luaopen_mesh_morph_transition
     return 1;
 }
 
-extern "C" MESH_MORPH_TRANSITION_SCHEDULER_API int luaopen_libmesh_morph_transition_scheduler(lua_State *lua)
+extern "C" MESH_MORPH_TRANSITION_API int luaopen_libmesh_morph_transition(lua_State *lua)
 {
-    return luaopen_mesh_morph_transition_scheduler(lua);
+    return luaopen_mesh_morph_transition(lua);
 }

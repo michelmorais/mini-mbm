@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION ${CMAKE_VERSION_MAJOR} FATAL_ERROR)
 cmake_policy(SET CMP0054 NEW)
-project(${MESH_MORPH_TRANSITION_SCHEDULER_LIBRARY})
+project(${MESH_MORPH_TRANSITION_LIBRARY})
 
 set(CORE_MBM_INCLUDES ${CMAKE_SOURCE_DIR}/include)
 set(PLUGIN_HELPER_INC ${CMAKE_SOURCE_DIR}/plugins)
@@ -10,25 +10,25 @@ set(LUA_INCLUDE ${THIRD_PARTY}/lua-${LUA_LIB_VERSION})
 set(CMAKE_SHARED_LIBRARY_PREFIX "")
 
 if (${ENGINE_TARGET_PLATFORM} STREQUAL "iOS" OR MAS_DELIVERY)
-    add_library(${MESH_MORPH_TRANSITION_SCHEDULER_LIBRARY} STATIC
-        mesh-morph-transition-scheduler-lua.cpp)
+    add_library(${MESH_MORPH_TRANSITION_LIBRARY} STATIC
+        mesh-morph-transition-lua.cpp)
 else()
-    add_library(${MESH_MORPH_TRANSITION_SCHEDULER_LIBRARY} SHARED
-        mesh-morph-transition-scheduler-lua.cpp)
+    add_library(${MESH_MORPH_TRANSITION_LIBRARY} SHARED
+        mesh-morph-transition-lua.cpp)
 endif()
 
-target_include_directories(${MESH_MORPH_TRANSITION_SCHEDULER_LIBRARY} PRIVATE
+target_include_directories(${MESH_MORPH_TRANSITION_LIBRARY} PRIVATE
     ${CORE_MBM_INCLUDES}
     ${PLUGIN_HELPER_INC}
     ${LUA_INCLUDE})
 
 if (${ENGINE_TARGET_PLATFORM} STREQUAL "Windows")
-    target_compile_definitions(${MESH_MORPH_TRANSITION_SCHEDULER_LIBRARY} PRIVATE
-        MESH_MORPH_TRANSITION_SCHEDULER_BUILD_DLL)
+    target_compile_definitions(${MESH_MORPH_TRANSITION_LIBRARY} PRIVATE
+        MESH_MORPH_TRANSITION_BUILD_DLL)
 endif()
 
 if (NOT (${ENGINE_TARGET_PLATFORM} STREQUAL "iOS" OR MAS_DELIVERY))
-    target_link_libraries(${MESH_MORPH_TRANSITION_SCHEDULER_LIBRARY} PRIVATE
+    target_link_libraries(${MESH_MORPH_TRANSITION_LIBRARY} PRIVATE
         ${LUA_LIBRARY}
         ${CORE_MBM_LIBRARY}
         ${PLUGIN_HELPER_LIBRARY})

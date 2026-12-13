@@ -19,7 +19,7 @@
 #ifndef MESH_MORPH_TRANSITION_RUNTIME_LUA_H
 #define MESH_MORPH_TRANSITION_RUNTIME_LUA_H
 
-namespace mesh_morph_transition_scheduler_detail
+namespace mesh_morph_transition_detail
 {
     static const char runtimeModuleLua[] =
 R"mmt_runtime_lua(
@@ -42,13 +42,13 @@ R"mmt_runtime_lua(
 | OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
 |------------------------------------------------------------------------------------------------------------------------|
 
-    Runtime coordinator embedded in the mesh_morph_transition_scheduler plugin.
+    Runtime coordinator embedded in the mesh_morph_transition plugin.
 ]]--
 
 local autoScheduler = ...
 if type(autoScheduler) ~= 'table' or type(autoScheduler.track) ~= 'function' or
         type(autoScheduler.untrack) ~= 'function' then
-    error('mesh_morph_transition_scheduler_internal_api_invalid')
+    error('mesh_morph_transition_internal_api_invalid')
 end
 
 local M = {}

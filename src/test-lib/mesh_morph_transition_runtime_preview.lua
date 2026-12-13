@@ -27,7 +27,7 @@
 
 tImGui = require 'ImGui'
 
-local Runtime = require 'mesh_morph_transition_scheduler'
+local mesh_morph = require 'mesh_morph_transition'
 local runtime
 local runtimePath
 local loadError
@@ -90,7 +90,7 @@ local function loadRuntime()
     runtimePath = runtimePath:gsub('\\', '/')
     mbm.addPath(directory(runtimePath))
 
-    local created, err = Runtime.new(runtimePath, '3d')
+    local created, err = mesh_morph.new(runtimePath, '3d')
     if not created then return false, err end
     runtime = created
     runtime.source:setPos(0, 0, 0)

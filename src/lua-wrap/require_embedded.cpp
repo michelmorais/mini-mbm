@@ -53,8 +53,8 @@ extern "C"
 #endif
 #endif
 
-#if defined USE_MESH_MORPH_TRANSITION_SCHEDULER
-    #include <mesh-morph-transition-scheduler/mesh-morph-transition-scheduler-lua.h>
+#if defined USE_MESH_MORPH_TRANSITION
+    #include <mesh-morph-transition/mesh-morph-transition-lua.h>
 #ifndef REQUIRE_EMBEDDED
     #define REQUIRE_EMBEDDED
 #endif
@@ -108,11 +108,11 @@ extern "C"
                 return luaopen_interaction_animation_runtime(lua);
         #endif
 
-        #if defined USE_MESH_MORPH_TRANSITION_SCHEDULER
-            #pragma message("Using mesh morph transition scheduler embedded for this platform")
-            if((strcmp(name,"mesh_morph_transition_scheduler") == 0 ||
-                strcmp(name,"libmesh_morph_transition_scheduler") == 0))
-                return luaopen_mesh_morph_transition_scheduler(lua);
+        #if defined USE_MESH_MORPH_TRANSITION
+            #pragma message("Using mesh morph transition plugin embedded for this platform")
+            if((strcmp(name,"mesh_morph_transition") == 0 ||
+                strcmp(name,"libmesh_morph_transition") == 0))
+                return luaopen_mesh_morph_transition(lua);
         #endif
 
         #if defined USE_ATTACHMENTS

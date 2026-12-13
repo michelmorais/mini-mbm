@@ -30,7 +30,7 @@ local function commonLines(originPath, destinationPath, animateClips)
     return {
         'local originPath = ' .. luaString(originPath),
         'local destinationPath = ' .. luaString(destinationPath),
-        "local Runtime = require 'mesh_morph_transition_scheduler'",
+        "local mesh_morph = require 'mesh_morph_transition'",
         'local transition',
         'local progress = 0',
         'local animateClips = ' .. tostring(animateClips == true),
@@ -84,7 +84,7 @@ local function commonLines(originPath, destinationPath, animateClips)
         'end',
         '',
         'local function prepareTransition()',
-        "    local created, err = Runtime.new(originPath, destinationPath, '3d')",
+        "    local created, err = mesh_morph.new(originPath, destinationPath, '3d')",
         '    if not created then return false, err end',
         '    transition = created',
         '    animateClips = animateClips and transition.info.sourceAnimationName ~= "" and',

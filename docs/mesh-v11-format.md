@@ -173,7 +173,7 @@ This optional descriptor is stored on an MSH copy prepared for runtime transitio
 destination MSH, and optional baked texture atlases. Version 2 adds a paired-endpoint mode so two
 runtime-ready endpoint MSHs can carry their own directional morph target and identify each other
 without a third carrier MSH. The runtime mesh loader exposes this metadata but does not load the
-referenced assets or switch renderables by itself; the `mesh_morph_transition_scheduler` plugin
+referenced assets or switch renderables by itself; the `mesh_morph_transition` plugin
 coordinates that behavior and embeds its Lua runtime implementation.
 
 Both versions begin with ten length-prefixed strings (`uint16` byte length followed by that many

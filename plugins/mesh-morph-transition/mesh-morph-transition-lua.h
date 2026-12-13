@@ -16,17 +16,17 @@
 | OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
 |-----------------------------------------------------------------------------------------------------------------------*/
 
-#ifndef MESH_MORPH_TRANSITION_SCHEDULER_LUA_H
-#define MESH_MORPH_TRANSITION_SCHEDULER_LUA_H
+#ifndef MESH_MORPH_TRANSITION_LUA_H
+#define MESH_MORPH_TRANSITION_LUA_H
 
 #if defined (_WIN32) || defined (WIN32)
-    #ifdef MESH_MORPH_TRANSITION_SCHEDULER_BUILD_DLL
-        #define MESH_MORPH_TRANSITION_SCHEDULER_API __declspec(dllexport)
+    #ifdef MESH_MORPH_TRANSITION_BUILD_DLL
+        #define MESH_MORPH_TRANSITION_API __declspec(dllexport)
     #else
-        #define MESH_MORPH_TRANSITION_SCHEDULER_API __declspec(dllimport)
+        #define MESH_MORPH_TRANSITION_API __declspec(dllimport)
     #endif
 #elif defined (__GNUC__)
-    #define MESH_MORPH_TRANSITION_SCHEDULER_API __attribute__ ((__visibility__("default")))
+    #define MESH_MORPH_TRANSITION_API __attribute__ ((__visibility__("default")))
 #endif
 
 extern "C"
@@ -36,7 +36,7 @@ extern "C"
     #include <lualib.h>
 }
 
-extern "C" MESH_MORPH_TRANSITION_SCHEDULER_API int luaopen_mesh_morph_transition_scheduler(lua_State *lua);
-extern "C" MESH_MORPH_TRANSITION_SCHEDULER_API int luaopen_libmesh_morph_transition_scheduler(lua_State *lua);
+extern "C" MESH_MORPH_TRANSITION_API int luaopen_mesh_morph_transition(lua_State *lua);
+extern "C" MESH_MORPH_TRANSITION_API int luaopen_libmesh_morph_transition(lua_State *lua);
 
-#endif // !MESH_MORPH_TRANSITION_SCHEDULER_LUA_H
+#endif // !MESH_MORPH_TRANSITION_LUA_H
