@@ -4100,12 +4100,14 @@ do
             tAssetPaths.exists(E.runtimeTransitionDestinationOutputPath)
     end
 
-    local function writeRuntimePreview(path)
+    local function writeRuntimePreview(path,autoPlay)
         if not runtimePreviewReady() then
             E.status=L('runtime_preview_requirements')
             return false
         end
-        local writeOk,wrote,writeError=dpCall(tRuntimePreview.write,path,
+        local writer=autoPlay and tRuntimePreview.writeAutoPlayPreview or
+            tRuntimePreview.writeRunPreview
+        local writeOk,wrote,writeError=dpCall(writer,path,
             E.runtimeTransitionOutputPath,E.runtimeTransitionDestinationOutputPath,
             E.timelineAnimateClips)
         if not writeOk or wrote~=true then
@@ -4121,7 +4123,7 @@ do
             return
         end
         local path=tUtil.getTemporaryFilePath('_mesh_morph_transition_preview.lua')
-        if not writeRuntimePreview(path) then return end
+        if not writeRuntimePreview(path,false) then return end
         local width,height=mbm.getSizeScreen()
         width,height=math.max(320,math.floor(width or 1280)),
             math.max(240,math.floor(height or 720))
@@ -4138,7 +4140,7 @@ do
             E.runtimeTransitionDestinationOutputPath)
         local path=mbm.saveFile(suggested,'lua')
         if not path or path=='' then return end
-        if not writeRuntimePreview(path) then return end
+        if not writeRuntimePreview(path,true) then return end
         E.status=string.format(L('runtime_preview_saved'),path)
     end
 

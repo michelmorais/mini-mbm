@@ -26,17 +26,15 @@ local function luaString(value)
     return string.format('%q', value)
 end
 
-function M.generate(originPath, destinationPath, animateClips)
-    local lines = {
+local function commonLines(originPath, destinationPath, animateClips)
+    return {
         "package.path = 'modules/?.lua;' .. package.path",
         'local originPath = ' .. luaString(originPath),
         'local destinationPath = ' .. luaString(destinationPath),
         "local Runtime = require 'mesh_morph_transition_runtime'",
-        "local ImGui = require 'ImGui'",
         'local transition',
         'local progress = 0',
         'local animateClips = ' .. tostring(animateClips == true),
-        "local status = 'Loading runtime MSH pair.'",
         '',
         'local function includeBounds(path, bounds)',
         '    local inspection = meshDebug:new()',
@@ -86,7 +84,7 @@ function M.generate(originPath, destinationPath, animateClips)
         '    return true',
         'end',
         '',
-        'local function startTransition()',
+        'local function prepareTransition()',
         "    local created, err = Runtime.new(originPath, destinationPath, '3d')",
         '    if not created then return false, err end',
         '    transition = created',
@@ -95,16 +93,20 @@ function M.generate(originPath, destinationPath, animateClips)
         '    transition.current:setPos(0, 0, 0)',
         '    local cameraOk, cameraError = fitCamera()',
         '    if not cameraOk then transition:destroy(); transition = nil; return false, cameraError end',
-        '    local started, startError = transition:play(nil, animateClips)',
-        '    if not started then transition:destroy(); transition = nil; return false, startError end',
-        "    status = 'Playing.'",
         '    return true',
-        'end',
+        'end'
+    }
+end
+
+function M.generateRunPreview(originPath, destinationPath, animateClips)
+    local lines = commonLines(originPath, destinationPath, animateClips)
+    local uiLines = {
+        "local ImGui = require 'ImGui'",
+        "local status = 'Ready. Click Play to start the transition.'",
         '',
         'function onInitScene()',
-        '    local ok, started, err = pcall(startTransition)',
-        '    if not ok then status = tostring(started)',
-        "    elseif not started then status = tostring(err or 'Could not start preview.') end",
+        '    local ok, err = prepareTransition()',
+        "    if not ok then status = tostring(err or 'Could not load the runtime pair.') end",
         'end',
         '',
         'function onLoop()',
@@ -120,7 +122,7 @@ function M.generate(originPath, destinationPath, animateClips)
         '        ImGui.TextWrapped(destinationPath)',
         '        if transition then',
         '            ImGui.Text(string.format("Duration: %.3f sec", transition.duration))',
-        '            if ImGui.Button("Play from start") then',
+        '            if ImGui.Button("Play") then',
         '                local ok, err = transition:play(nil, animateClips)',
         '                status = ok and "Playing." or tostring(err)',
         '            end',
@@ -160,27 +162,57 @@ function M.generate(originPath, destinationPath, animateClips)
         '    ImGui.End()',
         'end',
         '',
-        'function onEndScene()',
-        '    if transition then transition:destroy(); transition = nil end',
-        'end',
-        '',
         'function onKeyDown(key)',
         "    if key == mbm.getKeyCode('ESC') then mbm.quit() end",
         'end'
     }
+    for _, line in ipairs(uiLines) do lines[#lines + 1] = line end
+    lines[#lines + 1] = ''
+    lines[#lines + 1] = 'function onEndScene()'
+    lines[#lines + 1] = '    if transition then transition:destroy(); transition = nil end'
+    lines[#lines + 1] = 'end'
     return table.concat(lines, '\n') .. '\n'
 end
 
-function M.write(path, originPath, destinationPath, animateClips)
+function M.generateAutoPlayPreview(originPath, destinationPath, animateClips)
+    local lines = commonLines(originPath, destinationPath, animateClips)
+    local runtimeLines = {
+        '',
+        'function onInitScene()',
+        '    local ok, err = prepareTransition()',
+        '    assert(ok, err or "Could not load the runtime pair.")',
+        '    local started, startError = transition:play(nil, animateClips)',
+        '    assert(started, startError or "Could not start the transition.")',
+        'end',
+        '',
+        'function onLoop() end',
+        '',
+        'function onEndScene()',
+        '    if transition then transition:destroy(); transition = nil end',
+        'end'
+    }
+    for _, line in ipairs(runtimeLines) do lines[#lines + 1] = line end
+    return table.concat(lines, '\n') .. '\n'
+end
+
+local function writeSource(path, source)
     local file, err = io.open(path, 'w')
     if not file then return false, err end
-    local wrote, writeError = file:write(M.generate(originPath, destinationPath, animateClips))
+    local wrote, writeError = file:write(source)
     local closed, closeError = file:close()
     if not wrote or not closed then
         os.remove(path)
         return false, writeError or closeError
     end
     return true
+end
+
+function M.writeRunPreview(path, originPath, destinationPath, animateClips)
+    return writeSource(path, M.generateRunPreview(originPath, destinationPath, animateClips))
+end
+
+function M.writeAutoPlayPreview(path, originPath, destinationPath, animateClips)
+    return writeSource(path, M.generateAutoPlayPreview(originPath, destinationPath, animateClips))
 end
 
 return M
