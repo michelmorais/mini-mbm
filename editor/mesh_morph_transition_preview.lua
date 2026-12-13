@@ -26,11 +26,18 @@ local function luaString(value)
     return string.format('%q', value)
 end
 
-local function commonLines(originPath, destinationPath, animateClips)
-    return {
+local function commonLines(originPath, destinationPath, animateClips, assetPaths)
+    local lines = {
         'local originPath = ' .. luaString(originPath),
         'local destinationPath = ' .. luaString(destinationPath),
         "local mesh_morph = require 'mesh_morph_transition'",
+        'local assetPaths = {'
+    }
+    for _, path in ipairs(assetPaths or {}) do
+        lines[#lines + 1] = '    ' .. luaString(path) .. ','
+    end
+    local setupLines = {
+        '}',
         'local transition',
         'local progress = 0',
         'local animateClips = ' .. tostring(animateClips == true),
@@ -84,6 +91,7 @@ local function commonLines(originPath, destinationPath, animateClips)
         'end',
         '',
         'local function prepareTransition()',
+        '    for _, path in ipairs(assetPaths) do mbm.addPath(path) end',
         "    local created, err = mesh_morph.new(originPath, destinationPath, '3d')",
         '    if not created then return false, err end',
         '    transition = created',
@@ -95,10 +103,12 @@ local function commonLines(originPath, destinationPath, animateClips)
         '    return true',
         'end'
     }
+    for _, line in ipairs(setupLines) do lines[#lines + 1] = line end
+    return lines
 end
 
-function M.generateRunPreview(originPath, destinationPath, animateClips)
-    local lines = commonLines(originPath, destinationPath, animateClips)
+function M.generateRunPreview(originPath, destinationPath, animateClips, assetPaths)
+    local lines = commonLines(originPath, destinationPath, animateClips, assetPaths)
     local uiLines = {
         "local ImGui = require 'ImGui'",
         "local status = 'Ready. Click Play to start the transition.'",
@@ -173,8 +183,8 @@ function M.generateRunPreview(originPath, destinationPath, animateClips)
     return table.concat(lines, '\n') .. '\n'
 end
 
-function M.generateAutoPlayPreview(originPath, destinationPath, animateClips)
-    local lines = commonLines(originPath, destinationPath, animateClips)
+function M.generateAutoPlayPreview(originPath, destinationPath, animateClips, assetPaths)
+    local lines = commonLines(originPath, destinationPath, animateClips, assetPaths)
     local runtimeLines = {
         '',
         'function onInitScene()',
@@ -206,12 +216,14 @@ local function writeSource(path, source)
     return true
 end
 
-function M.writeRunPreview(path, originPath, destinationPath, animateClips)
-    return writeSource(path, M.generateRunPreview(originPath, destinationPath, animateClips))
+function M.writeRunPreview(path, originPath, destinationPath, animateClips, assetPaths)
+    return writeSource(path, M.generateRunPreview(originPath, destinationPath, animateClips,
+        assetPaths))
 end
 
-function M.writeAutoPlayPreview(path, originPath, destinationPath, animateClips)
-    return writeSource(path, M.generateAutoPlayPreview(originPath, destinationPath, animateClips))
+function M.writeAutoPlayPreview(path, originPath, destinationPath, animateClips, assetPaths)
+    return writeSource(path, M.generateAutoPlayPreview(originPath, destinationPath, animateClips,
+        assetPaths))
 end
 
 return M

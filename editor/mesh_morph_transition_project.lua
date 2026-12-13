@@ -107,7 +107,7 @@ end
 
 function M.defaults()
     return {
-        version = 7,
+        version = 8,
         language = 'en', workspace = 'source',
         sourcePath = '', destinationPath = '',
         forwardCarrierPath = '', reverseCarrierPath = '', runtimeOutputPath = '',
@@ -123,6 +123,7 @@ function M.defaults()
         useAnimationPose = true, timelineAnimateClips = false,
         timelineDuration = 2,
         bakeAtlasesOnSave = false, sourceAtlasPath = '', destinationAtlasPath = '',
+        sourceTexturePath = '', destinationTexturePath = '',
         sourceAtlasBaked = false, destinationAtlasBaked = false,
         volumePairs = {}, activeVolumePair = 1,
         transitionProgress = 0.5, sourceMorphPreviewProgress = 0,
@@ -170,6 +171,8 @@ function M.validate(project)
     checkPath(project.runtimeDestinationOutputPath, 'runtimeDestinationOutputPath')
     checkPath(project.sourceAtlasPath, 'sourceAtlasPath')
     checkPath(project.destinationAtlasPath, 'destinationAtlasPath')
+    checkPath(project.sourceTexturePath, 'sourceTexturePath')
+    checkPath(project.destinationTexturePath, 'destinationTexturePath')
     assert(project.sourcePath ~= '' and project.destinationPath ~= '',
         'A project requires both source and destination meshes')
     assert(project.sourceSubset >= 1 and project.sourceSubset % 1 == 0 and
@@ -392,6 +395,12 @@ function M.save(path, project)
     if data.destinationAtlasPath ~= '' then
         data.destinationAtlasPath = relative(data.destinationAtlasPath, directory(path))
     end
+    if data.sourceTexturePath ~= '' then
+        data.sourceTexturePath = relative(data.sourceTexturePath, directory(path))
+    end
+    if data.destinationTexturePath ~= '' then
+        data.destinationTexturePath = relative(data.destinationTexturePath, directory(path))
+    end
     local stage = path .. '.tmp'
     local file, err = io.open(stage, 'wb')
     assert(file, err)
@@ -416,8 +425,13 @@ function M.load(path)
     local ok, project = coroutine.resume(thread)
     debug.sethook(thread)
     assert(ok, project)
-    assert(type(project) == 'table' and project.version == M.defaults().version,
-        'Unsupported mesh morph project version')
+    assert(type(project) == 'table', 'Invalid mesh morph project')
+    if project.version == 7 then
+        project.version = 8
+        project.sourceTexturePath = project.sourceTexturePath or ''
+        project.destinationTexturePath = project.destinationTexturePath or ''
+    end
+    assert(project.version == M.defaults().version, 'Unsupported mesh morph project version')
     M.validate(project)
     local base = directory(path)
     project.sourcePath = absolute(project.sourcePath, base)
@@ -439,6 +453,12 @@ function M.load(path)
     end
     if project.destinationAtlasPath ~= '' then
         project.destinationAtlasPath = absolute(project.destinationAtlasPath, base)
+    end
+    if project.sourceTexturePath ~= '' then
+        project.sourceTexturePath = absolute(project.sourceTexturePath, base)
+    end
+    if project.destinationTexturePath ~= '' then
+        project.destinationTexturePath = absolute(project.destinationTexturePath, base)
     end
     return project
 end

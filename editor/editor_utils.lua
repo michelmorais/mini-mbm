@@ -862,7 +862,9 @@ end
 tUtil.newInstance = function(width, height, expected_width, expected_height, sFileNameScene)
     local exe = mbm.get('Exe Name')
     if mbm.is('Windows') then
-        -- Windows: use exe name as-is
+        if type(mbm.getExecutablePath)=='function' then
+            exe=mbm.getExecutablePath() or exe
+        end
     elseif mbm.is('Linux') then
         -- In the shell spawned by io.popen, $PPID is the PID of the mini-mbm process.
         -- readlink /proc/$PPID/exe resolves to the absolute path of the mini-mbm binary.
@@ -909,18 +911,29 @@ tUtil.newInstance = function(width, height, expected_width, expected_height, sFi
             print('resize to ',width,height)
         end
     end
-    local command
     if mbm.is('Windows') then
-        -- Use "start" so the command passed to cmd.exe /c does NOT begin with a
-        -- double-quote.  When the first token IS a quoted string, cmd.exe strips
-        -- the leading and trailing quote from the whole command line, mangling
-        -- paths.  "start" is a cmd-builtin that accepts an empty window-title
-        -- ("") followed by a quoted executable path, bypassing that quirk.
-        -- %q must NOT be used here: it adds Lua backslash escaping (C:\foo ->
-        -- "C:\\foo") which makes Windows reject the path with ERROR_INVALID_NAME.
-        command = string.format('"%s" -w %d -h %d -ew %d -eh %d --showConsole --nosplash --scene "%s" --name "%s"',
-            exe, width, height, expected_width, expected_height, sFileNameScene, tUtil.getShortName(sFileNameScene))
-    elseif mbm.is('Linux') then
+        local process,processError=mbm.executeProcessAsync({
+            executable=exe,
+            arguments={
+                '-w',tostring(math.floor(width)),'-h',tostring(math.floor(height)),
+                '-ew',tostring(math.floor(expected_width)),'-eh',tostring(math.floor(expected_height)),
+                '--showConsole','--nosplash','--scene',sFileNameScene,
+                '--name',tUtil.getShortName(sFileNameScene)
+            },
+            hidden=false
+        })
+        if not process then
+            local message=tostring(processError or 'Could not start the new engine instance.')
+            print('Failed to launch:',message)
+            tUtil.showMessageWarn(message)
+            return false,message
+        end
+        process:destroy()
+        tUtil.showMessage(tLang.L("command_executed"))
+        return true
+    end
+    local command
+    if mbm.is('Linux') then
         -- The X11 socket is now marked FD_CLOEXEC in C++ (initializeWindowx11), so the
         -- child process never inherits it. Use setsid to put mini-mbm in a new session
         -- (detached from the terminal) and & to return immediately from system().
@@ -934,6 +947,7 @@ tUtil.newInstance = function(width, height, expected_width, expected_height, sFi
     print('Launching:', command)
     mbm.executeInThread(command)
     tUtil.showMessage(tLang.L("command_executed"))
+    return true
 end
 
 tUtil.deepCopyTable = function(orig)

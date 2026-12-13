@@ -87,6 +87,8 @@ local E = {
     textureTransferBytes = nil,
     textureTransferSourcePath = nil,
     textureTransferDestinationPath = nil,
+    sourceTexturePath = '',
+    destinationTexturePath = '',
     textureTransferStats = nil,
     textureTransferWidth = 0,
     textureTransferHeight = 0,
@@ -970,6 +972,7 @@ local function loadSide(side, selectedPath)
         skeletalAnimationDurations = skeletalAnimationDurations
     }
     if selectedPath==nil then
+        E[side..'TexturePath']=''
         E.projectPath=nil
         E.sourceCarrierPath=''
         E.destinationCarrierPath=''
@@ -1598,15 +1601,76 @@ local function updateWeightTransfer()
     end
 end
 
-local function loadTextureTransferImage(side)
+E.resolveMeshTexturePath = function(side, sideName, promptForMissing)
+    local texturePath=side and side.topology and side.topology.sourceTexture
+    if type(texturePath)~='string' or texturePath=='' or texturePath:sub(1,1)=='#' then
+        return nil
+    end
+    local overrideField=sideName..'TexturePath'
+    local resolved
+    local override=E[overrideField]
+    if type(override)=='string' and override~='' then
+        resolved=tAssetPaths.resolve(override,E.projectPath or side.path)
+    end
+    if not resolved or not tAssetPaths.exists(resolved) then
+        resolved=tAssetPaths.resolve(texturePath,side.path)
+    end
+    if not tAssetPaths.exists(resolved) then
+        local enginePath=mbm.getFullPath(texturePath)
+        if type(enginePath)=='string' and enginePath~='' then
+            enginePath=tAssetPaths.normalize(enginePath)
+            if tAssetPaths.exists(enginePath) then resolved=enginePath end
+        end
+    end
+    if tAssetPaths.exists(resolved) then
+        local directory=tAssetPaths.directory(resolved)
+        if directory~='' and directory~='.' then mbm.addPath(directory) end
+        return resolved
+    end
+    if not promptForMissing then return nil,L('texture_transfer_texture_missing')..': '..resolved end
+    local dialogPath=resolved
+    if not tAssetPaths.exists(tAssetPaths.directory(resolved)) then dialogPath=side.path end
+    local selected=mbm.openFile(dialogPath,'*.png','*.jpg','*.jpeg','*.bmp','*.tga')
+    if not selected or selected=='' then
+        return nil,L('texture_transfer_texture_missing')..': '..resolved
+    end
+    selected=tAssetPaths.normalize(mbm.getFullPath(selected) or selected)
+    if not tAssetPaths.exists(selected) then
+        return nil,L('texture_transfer_texture_missing')..': '..selected
+    end
+    E[overrideField]=selected
+    local directory=tAssetPaths.directory(selected)
+    if directory~='' and directory~='.' then mbm.addPath(directory) end
+    return selected
+end
+
+E.runtimeTextureSearchPaths = function()
+    local paths,seen={},{}
+    for _,entry in ipairs({{'source',E.source},{'destination',E.destination}}) do
+        local sideName,side=entry[1],entry[2]
+        local texturePath=side and side.topology and side.topology.sourceTexture
+        if type(texturePath)=='string' and texturePath~='' and texturePath:sub(1,1)~='#' then
+            local resolved,resolveError=E.resolveMeshTexturePath(side,sideName,true)
+            if not resolved then return nil,resolveError end
+            local directory=tAssetPaths.directory(resolved)
+            local key=directory
+            if mbm.is('windows') or mbm.is('macos') then key=key:lower() end
+            if not seen[key] then
+                seen[key]=true
+                paths[#paths+1]=directory
+            end
+        end
+    end
+    return paths
+end
+
+local function loadTextureTransferImage(side,sideName)
     local texturePath=side and side.topology and side.topology.sourceTexture
     if type(texturePath)~='string' or texturePath=='' or texturePath:sub(1,1)=='#' then
         return nil,nil,L('texture_transfer_texture_required')
     end
-    local resolved=tAssetPaths.resolve(texturePath,side.path)
-    if not tAssetPaths.exists(resolved) then
-        return nil,nil,L('texture_transfer_texture_missing')..': '..resolved
-    end
+    local resolved,resolveError=E.resolveMeshTexturePath(side,sideName,true)
+    if not resolved then return nil,nil,resolveError or L('texture_transfer_texture_missing') end
     local infoOk,info=dpCall(function() return meshDebug:getInfo(side.path) end)
     if not infoOk or type(info)~='table' or info.hasTexture~=true then
         return nil,nil,L('texture_transfer_uv_required')
@@ -1636,12 +1700,13 @@ local function startTextureTransfer(savedOutputPath)
         E.status=L('texture_transfer_mapping_required')
         return
     end
-    local sourceImage,sourcePath,sourceError=loadTextureTransferImage(E.source)
+    local sourceImage,sourcePath,sourceError=loadTextureTransferImage(E.source,'source')
     if not sourceImage then
         E.status=sourceError or L('texture_transfer_read_failed')
         return
     end
-    local destinationImage,destinationPath,destinationError=loadTextureTransferImage(E.destination)
+    local destinationImage,destinationPath,destinationError=loadTextureTransferImage(
+        E.destination,'destination')
     if not destinationImage then
         E.status=destinationError or L('texture_transfer_read_failed')
         return
@@ -1803,12 +1868,13 @@ local function startReverseTextureTransfer(savedOutputPath)
         E.status=L('reverse_texture_transfer_mapping_required')
         return
     end
-    local carrierImage,carrierPath,carrierError=loadTextureTransferImage(E.destination)
+    local carrierImage,carrierPath,carrierError=loadTextureTransferImage(
+        E.destination,'destination')
     if not carrierImage then
         E.status=carrierError or L('texture_transfer_read_failed')
         return
     end
-    local targetImage,targetPath,targetError=loadTextureTransferImage(E.source)
+    local targetImage,targetPath,targetError=loadTextureTransferImage(E.source,'source')
     if not targetImage then
         E.status=targetError or L('texture_transfer_read_failed')
         return
@@ -3966,6 +4032,10 @@ do
         data.workspace=restoring and restoring.workspace or workspaceNames[E.workspace] or 'source'
         data.sourcePath=tAssetPaths.normalize(E.source.path)
         data.destinationPath=tAssetPaths.normalize(E.destination.path)
+        data.sourceTexturePath=(E.sourceTexturePath or '')~='' and
+            tAssetPaths.saved(E.sourceTexturePath,E.projectPath) or ''
+        data.destinationTexturePath=(E.destinationTexturePath or '')~='' and
+            tAssetPaths.saved(E.destinationTexturePath,E.projectPath) or ''
         data.forwardCarrierPath=E.sourceCarrierPath or ''
         data.reverseCarrierPath=E.destinationCarrierPath or ''
         data.runtimeOutputPath=E.runtimeTransitionOutputPath or ''
@@ -4105,11 +4175,16 @@ do
             E.status=L('runtime_preview_requirements')
             return false
         end
+        local assetPaths,assetPathError=E.runtimeTextureSearchPaths()
+        if not assetPaths then
+            E.status=assetPathError or L('texture_transfer_texture_missing')
+            return false
+        end
         local writer=autoPlay and tRuntimePreview.writeAutoPlayPreview or
             tRuntimePreview.writeRunPreview
         local writeOk,wrote,writeError=dpCall(writer,path,
             E.runtimeTransitionOutputPath,E.runtimeTransitionDestinationOutputPath,
-            E.timelineAnimateClips)
+            E.timelineAnimateClips,assetPaths)
         if not writeOk or wrote~=true then
             E.status=L('runtime_preview_write_failed')..': '..tostring(writeError or wrote)
             return false
@@ -4127,7 +4202,11 @@ do
         local width,height=mbm.getSizeScreen()
         width,height=math.max(320,math.floor(width or 1280)),
             math.max(240,math.floor(height or 720))
-        tUtil.newInstance(width,height,width,height,path)
+        local started,launchError=tUtil.newInstance(width,height,width,height,path)
+        if started==false then
+            E.status=L('runtime_preview_launch_failed')..': '..tostring(launchError)
+            return
+        end
         E.status=L('runtime_preview_started')
     end
 
@@ -4207,6 +4286,8 @@ do
         tLang.setLanguage(data.language)
         applyMorphLightState(data.light)
         E.projectPath=path
+        E.sourceTexturePath=data.sourceTexturePath or ''
+        E.destinationTexturePath=data.destinationTexturePath or ''
         E.sourceSubset=math.max(1,math.min(data.sourceSubset,#E.source.subsets))
         E.destinationSubset=math.max(1,math.min(data.destinationSubset,#E.destination.subsets))
         E.skeletalAnimationIndex=1
@@ -4417,6 +4498,13 @@ do
                 not tAssetPaths.exists(data.destinationPath) then
             E.status=L('project_asset_missing')
             return
+        end
+        E.sourceTexturePath=data.sourceTexturePath or ''
+        E.destinationTexturePath=data.destinationTexturePath or ''
+        for _,texturePath in ipairs({E.sourceTexturePath,E.destinationTexturePath}) do
+            if texturePath~='' and tAssetPaths.exists(texturePath) then
+                mbm.addPath(tAssetPaths.directory(texturePath))
+            end
         end
         if E.poseComparison.active then setPoseComparisonLayout(false) end
         E.workspace=E.workspaces.source
