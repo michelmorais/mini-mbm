@@ -843,7 +843,7 @@ transition; the runtime coordinator loads it and attaches it with `setMorphTextu
 
 #### Runtime mesh morph transitions
 
-`mesh_morph_transition_runtime` loads two runtime-ready MSH copies: the origin with a forward morph
+`mesh_morph_transition_scheduler` loads two runtime-ready MSH copies: the origin with a forward morph
 target and the destination with a reverse morph target. Both retain their own geometry, topology,
 UVs, texture, rig, and animations. The editor suggests separate output paths based on the input
 names, but an author may explicitly export over the matching input MSH; the editor project
@@ -851,14 +851,14 @@ remembers the selected output paths. Each file remains usable as an ordinary sta
 because its directional target defaults to weight zero. Section 52 version 2 marks the files as a
 matched pair. Each optional atlas path is resolved relative to the MSH that stores it.
 
-By default, the engine's `mesh_morph_transition_scheduler` plugin advances playing controllers
-after Lua `onLoop` and before rendering, so the game only needs to call `play()`. The controller
-owns the two loaded renderables. Its stable `current` Lua table forwards mesh methods and
+The `mesh_morph_transition_scheduler` plugin contains the transition coordinator and advances
+playing controllers after Lua `onLoop` and before rendering, so the game only needs to call
+`play()`. The controller owns the two loaded renderables. Its stable `current` Lua table forwards mesh methods and
 properties to the active endpoint and carries the active renderable reference for APIs that accept
 mesh objects.
 
 ```lua
-local transitionRuntime = require 'mesh_morph_transition_runtime'
+local transitionRuntime = require 'mesh_morph_transition_scheduler'
 local transition, err = transitionRuntime.new(
     'assets/rat-transform-origin.msh',
     'assets/rat-transform-destination.msh',

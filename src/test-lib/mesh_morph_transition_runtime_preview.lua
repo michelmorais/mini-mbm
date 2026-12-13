@@ -25,10 +25,9 @@
         --disable_select_monitor --nosplash
 ]]--
 
-package.path = 'modules/?.lua;' .. package.path
 tImGui = require 'ImGui'
 
-local Runtime = require 'mesh_morph_transition_runtime'
+local Runtime = require 'mesh_morph_transition_scheduler'
 local runtime
 local runtimePath
 local loadError

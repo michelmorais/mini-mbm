@@ -21,6 +21,7 @@
 #include <plugin-helper/plugin-helper.h>
 #include <core_mbm/plugin-callback.h>
 #include <core_mbm/util-interface.h>
+#include "mesh-morph-transition-runtime-lua.h"
 
 #include <string>
 #include <unordered_set>
@@ -241,6 +242,15 @@ extern "C" MESH_MORPH_TRANSITION_SCHEDULER_API int luaopen_mesh_morph_transition
     lua_setfield(lua, module, "untrack");
 
     mbm::plugin_doSubscribe(lua, module, "mesh_morph_transition_scheduler");
+
+    if (luaL_loadbuffer(lua, mesh_morph_transition_scheduler_detail::runtimeModuleLua,
+            sizeof(mesh_morph_transition_scheduler_detail::runtimeModuleLua) - 1,
+            "@mesh_morph_transition_scheduler/runtime.lua") != LUA_OK)
+        return lua_error(lua);
+    lua_pushvalue(lua, module);
+    if (lua_pcall(lua, 1, 1, 0) != LUA_OK)
+        return lua_error(lua);
+    lua_remove(lua, module);
     return 1;
 }
 

@@ -71,7 +71,7 @@ workflow uses the `bin/` and `libs/` directories described below.
 | **tiny_obj_loader** | `tiny-obj-loader/` | Tiny OBJ mesh loader library |
 | **plugin-helper** | `plugin-helper/` | Shared utilities for plugin development (Lua shader bindings, class identification) |
 | **interaction-animation-runtime** | `interaction-animation-runtime/` | Lua runtime DLL for `require "interaction_animation_runtime"` |
-| **mesh-morph-transition-scheduler** | `mesh-morph-transition-scheduler/` | Engine-loop scheduler DLL for automatic playback in `mesh_morph_transition_runtime` |
+| **mesh-morph-transition-scheduler** | `mesh-morph-transition-scheduler/` | Runtime coordinator and engine-loop scheduler DLL for `require "mesh_morph_transition_scheduler"` |
 | **attachments** | `attachments/` | Attachments and constraints runtime DLL for `require "attachments"` |
 | **distribution** | `distribution/` | Asset packaging DLL — AES-128-CBC encrypted SQLite archive library |
 | **distribution_exe** | `distribution-exe/` | `distribution.exe` CLI — packs/extracts `.asset` files; called by `package-game.bat` |
@@ -387,8 +387,8 @@ entry:   luaopen_interaction_animation_runtime
 ```
 
 The mesh morph transition scheduler is built as `mesh_morph_transition_scheduler.dll`.
-The runtime module loads it automatically when `Runtime.new()` is called, and its
-plugin hook advances active transitions after the Lua scene loop.
+Requiring it returns the `Runtime` API directly; the DLL embeds the transition coordinator
+and its plugin hook advances active transitions after the Lua scene loop.
 
 For a new plugin:
 

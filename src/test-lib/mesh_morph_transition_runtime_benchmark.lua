@@ -29,9 +29,7 @@
     /proc/self/status; run with one selected count for an isolated process-memory measurement.
 ]]--
 
-package.path = 'modules/?.lua;' .. package.path
-
-local Runtime = require 'mesh_morph_transition_runtime'
+local Runtime = require 'mesh_morph_transition_scheduler'
 local instances = {}
 local runtimePath
 local directoryPath

@@ -1,3 +1,28 @@
+/*-----------------------------------------------------------------------------------------------------------------------|
+| MIT License (MIT)                                                                                                      |
+| Copyright (C) 2026      by Michel Braz de Morais  <michel.braz.morais@gmail.com>                                        |
+|                                                                                                                        |
+| Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated           |
+| documentation files (the "Software"), to deal in the Software without restriction, including without limitation the    |
+| rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to        |
+| permit persons to whom the Software is furnished to do so, subject to the following conditions:                         |
+|                                                                                                                        |
+| The above copyright notice and this permission notice shall be included in all copies or substantial portions of the   |
+| Software.                                                                                                              |
+|                                                                                                                        |
+| THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE  |
+| WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR |
+| COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR       |
+| OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
+|-----------------------------------------------------------------------------------------------------------------------*/
+
+#ifndef MESH_MORPH_TRANSITION_RUNTIME_LUA_H
+#define MESH_MORPH_TRANSITION_RUNTIME_LUA_H
+
+namespace mesh_morph_transition_scheduler_detail
+{
+    static const char runtimeModuleLua[] =
+R"mmt_runtime_lua(
 --[[
 -------------------------------------------------------------------------------------------------------------------------|
 | MIT License (MIT)                                                                                                      |
@@ -17,25 +42,16 @@
 | OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
 |------------------------------------------------------------------------------------------------------------------------|
 
-    Runtime coordinator for paired runtime-ready MSH files with section-52 metadata.
+    Runtime coordinator embedded in the mesh_morph_transition_scheduler plugin.
 ]]--
 
-local M = {}
-local autoScheduler
-
-local function loadAutoScheduler()
-    if autoScheduler then return true end
-    local loaded, scheduler = pcall(require, 'mesh_morph_transition_scheduler')
-    if not loaded then
-        return false, 'automatic_scheduler_unavailable: ' .. tostring(scheduler)
-    end
-    if type(scheduler) ~= 'table' or type(scheduler.track) ~= 'function' or
-            type(scheduler.untrack) ~= 'function' then
-        return false, 'automatic_scheduler_invalid'
-    end
-    autoScheduler = scheduler
-    return true
+local autoScheduler = ...
+if type(autoScheduler) ~= 'table' or type(autoScheduler.track) ~= 'function' or
+        type(autoScheduler.untrack) ~= 'function' then
+    error('mesh_morph_transition_scheduler_internal_api_invalid')
 end
+
+local M = {}
 
 local function schedulerAction(controller, action)
     if not controller.autoUpdate then return true end
@@ -386,11 +402,6 @@ function M.new(sourcePath, destinationPathOrRenderType, renderTypeOrOptions, opt
         return nil, 'invalid_transition_options'
     end
     local autoUpdate = options.autoUpdate ~= false
-    if autoUpdate then
-        local available, schedulerError = loadAutoScheduler()
-        if not available then return nil, schedulerError end
-    end
-
     local source, sourceError = loadMesh(sourcePath, renderType)
     if not source then return nil, sourceError end
     local info = source:getMorphTransitionInfo()
@@ -769,3 +780,7 @@ function M.destroy(controller)
 end
 
 return M
+)mmt_runtime_lua";
+}
+
+#endif // !MESH_MORPH_TRANSITION_RUNTIME_LUA_H

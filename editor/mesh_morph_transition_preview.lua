@@ -28,10 +28,9 @@ end
 
 local function commonLines(originPath, destinationPath, animateClips)
     return {
-        "package.path = 'modules/?.lua;' .. package.path",
         'local originPath = ' .. luaString(originPath),
         'local destinationPath = ' .. luaString(destinationPath),
-        "local Runtime = require 'mesh_morph_transition_runtime'",
+        "local Runtime = require 'mesh_morph_transition_scheduler'",
         'local transition',
         'local progress = 0',
         'local animateClips = ' .. tostring(animateClips == true),
