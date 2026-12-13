@@ -583,6 +583,21 @@ local tEntries = mbm.listFiles(folderPath, true)  -- [{path,name,isDir}, ...]
 
 Editors save their state as **regeneratable Lua source code** using `tUtil.save()`.
 
+### Locale-Safe Numeric Serialization
+
+Lua source files must use `.` as the decimal separator regardless of the user's system locale.
+Before formatting and writing project numbers, capture the current numeric locale with
+`os.setlocale(nil, 'numeric')`, switch only `LC_NUMERIC` to `'C'`, then restore the captured locale
+on every success and error path. Keep the locale change scoped to the synchronous save operation;
+do not change `LC_ALL` or leave the process locale changed. Use the editor's `dpCall` wrapper (or
+the module's existing protected-call boundary) so cleanup runs before a save error is propagated.
+
+Keep a locale-independent fallback in the number formatter, such as replacing a locale decimal
+comma with `.`. When loading projects that may have been saved with decimal commas, normalize
+`digit,digit` decimal separators to `digit.digit` only outside quoted strings before `load()`;
+otherwise Lua treats the comma as a table-field separator and silently creates numeric keys.
+Verify the full save/load round trip under a locale whose decimal separator is a comma.
+
 ### Saving
 
 ```lua
@@ -933,6 +948,7 @@ Before committing a new editor tool, verify:
 - [ ] `tUtil.showOverlayMessage()` called at end of `onLoop(delta)`
 - [ ] `ImGuiWindowFlags_NoMove` cached in `onInitScene()`, not recomputed per frame
 - [ ] `tWindowsTitle` table used for all ImGui window IDs
+- [ ] Lua project saves scope `LC_NUMERIC='C'`, restore the previous locale on every path, and round-trip decimal values under a comma-decimal locale
 - [ ] Mouse input guards `tImGui.IsAnyWindowHovered()` before world interaction
 - [ ] Added to `default_applications[]` in all relevant `main-lua.cpp` files
 - [ ] Editor tested on Linux debug build (`-DUSE_ALL=1 -DCMAKE_BUILD_TYPE=Debug`)

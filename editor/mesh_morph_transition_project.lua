@@ -229,6 +229,16 @@ local function serialize(value)
     return table.concat(output, '\n')
 end
 
+local function serializeWithNumericCLocale(value)
+    if not os or type(os.setlocale) ~= 'function' then return serialize(value) end
+    local previousLocale = os.setlocale(nil, 'numeric')
+    if not previousLocale or not os.setlocale('C', 'numeric') then return serialize(value) end
+    local ok, result = pcall(serialize, value)
+    os.setlocale(previousLocale, 'numeric')
+    if not ok then error(result) end
+    return result
+end
+
 local function directory(path)
     return path:match('^(.*[/\\])') or './'
 end
@@ -431,10 +441,11 @@ function M.save(path, project)
     if data.destinationTexturePath ~= '' then
         data.destinationTexturePath = relative(data.destinationTexturePath, directory(path))
     end
+    local serialized = serializeWithNumericCLocale(data)
     local stage = path .. '.tmp'
     local file, err = io.open(stage, 'wb')
     assert(file, err)
-    local wrote, writeError = file:write('return ', serialize(data), '\n')
+    local wrote, writeError = file:write('return ', serialized, '\n')
     local closed, closeError = file:close()
     if not wrote or not closed then
         os.remove(stage)
