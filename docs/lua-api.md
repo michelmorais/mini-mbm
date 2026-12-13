@@ -845,9 +845,11 @@ transition; the runtime coordinator loads it and attaches it with `setMorphTextu
 
 `mesh_morph_transition_runtime` loads two runtime-ready MSH copies: the origin with a forward morph
 target and the destination with a reverse morph target. Both retain their own geometry, topology,
-UVs, texture, rig, and animations. The editor leaves the input MSH files unchanged; either input
-continues to work as an ordinary standalone mesh. Section 52 version 2 marks the files as a matched
-pair. Each optional atlas path is resolved relative to the MSH that stores it.
+UVs, texture, rig, and animations. The editor suggests separate output paths based on the input
+names, but an author may explicitly export over the matching input MSH; the editor project
+remembers the selected output paths. Each file remains usable as an ordinary standalone mesh
+because its directional target defaults to weight zero. Section 52 version 2 marks the files as a
+matched pair. Each optional atlas path is resolved relative to the MSH that stores it.
 
 By default, the engine's `mesh_morph_transition_scheduler` plugin advances playing controllers
 after Lua `onLoop` and before rendering, so the game only needs to call `play()`. The controller

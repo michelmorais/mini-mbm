@@ -256,6 +256,82 @@ local function publish(stage, path)
     os.remove(backup)
 end
 
+local function fileExists(path)
+    local file = io.open(path, 'rb')
+    if file then
+        file:close()
+        return true
+    end
+    return os.rename(path, path) == true
+end
+
+local function uniqueSibling(path, tag)
+    local folder, fileName = path:match('^(.*[/\\])([^/\\]+)$')
+    fileName = fileName or path
+    local stem, extension = fileName:match('^(.*)(%.[^.]*)$')
+    stem = stem or fileName
+    extension = extension or ''
+    local token = string.format('%d-%06d', os.time(), math.random(0, 999999))
+    return (folder or '') .. stem .. '.mmtp-' .. tag .. '-' .. token .. extension
+end
+
+function M.stagingPath(path)
+    return uniqueSibling(path, 'stage')
+end
+
+function M.publishPair(firstStage, firstPath, secondStage, secondPath)
+    assert(firstPath ~= secondPath, 'Runtime output paths must be distinct')
+    local firstBackup = uniqueSibling(firstPath, 'backup')
+    local secondBackup = uniqueSibling(secondPath, 'backup')
+    local hadFirst = fileExists(firstPath)
+    local hadSecond = fileExists(secondPath)
+    local backedFirst, backedSecond, installedFirst, installedSecond = false, false, false, false
+
+    local function rollback()
+        if installedSecond then os.remove(secondPath) end
+        if installedFirst then os.remove(firstPath) end
+        if backedSecond then
+            local restored, err = os.rename(secondBackup, secondPath)
+            assert(restored, 'Could not restore second runtime output: ' .. tostring(err))
+        end
+        if backedFirst then
+            local restored, err = os.rename(firstBackup, firstPath)
+            assert(restored, 'Could not restore first runtime output: ' .. tostring(err))
+        end
+    end
+
+    if hadFirst then
+        local moved, err = os.rename(firstPath, firstBackup)
+        if not moved then error(err or 'Could not back up first runtime output') end
+        backedFirst = true
+    end
+    if hadSecond then
+        local moved, err = os.rename(secondPath, secondBackup)
+        if not moved then
+            rollback()
+            error(err or 'Could not back up second runtime output')
+        end
+        backedSecond = true
+    end
+
+    local installed, err = os.rename(firstStage, firstPath)
+    if not installed then
+        rollback()
+        error(err or 'Could not publish first runtime output')
+    end
+    installedFirst = true
+
+    installed, err = os.rename(secondStage, secondPath)
+    if not installed then
+        rollback()
+        error(err or 'Could not publish second runtime output')
+    end
+    installedSecond = true
+
+    if backedFirst then os.remove(firstBackup) end
+    if backedSecond then os.remove(secondBackup) end
+end
+
 function M.suggestedPath(source, destination)
     local folder, sourceName = source:match('^(.*[/\\])([^/\\]+)$')
     sourceName = sourceName or source
@@ -263,6 +339,28 @@ function M.suggestedPath(source, destination)
     local sourceStem = sourceName:match('^(.+)%.[^.]+$') or sourceName
     local destinationStem = destinationName:match('^(.+)%.[^.]+$') or destinationName
     return (folder or '') .. sourceStem .. '_to_' .. destinationStem .. '.mmtp'
+end
+
+local function suggestedMeshOutputPath(path, suffix)
+    local folder, fileName = path:match('^(.*[/\\])([^/\\]+)$')
+    fileName = fileName or path
+    local stem = fileName:match('^(.+)%.%w+$') or fileName
+    return (folder or '') .. stem .. suffix .. '.msh'
+end
+
+function M.suggestedRuntimePaths(source, destination)
+    return suggestedMeshOutputPath(source, '-origin'),
+        suggestedMeshOutputPath(destination, '-destination')
+end
+
+function M.suggestedPreviewPath(originPath, destinationPath)
+    local folder, originName = originPath:match('^(.*[/\\])([^/\\]+)$')
+    originName = originName or originPath
+    local _, destinationName = destinationPath:match('^(.*[/\\])([^/\\]+)$')
+    destinationName = destinationName or destinationPath
+    local originStem = originName:match('^(.+)%.%w+$') or originName
+    local destinationStem = destinationName:match('^(.+)%.%w+$') or destinationName
+    return (folder or '') .. originStem .. '_to_' .. destinationStem .. '_preview.lua'
 end
 
 function M.suggestedAtlasPaths(projectPath)
@@ -306,7 +404,7 @@ function M.save(path, project)
     publish(stage, path)
 end
 
-function M.load(path, fallbackLanguage)
+function M.load(path)
     local file, err = io.open(path, 'rb')
     assert(file, err)
     local source = file:read(MAX_PROJECT_BYTES + 1) or ''
@@ -318,38 +416,8 @@ function M.load(path, fallbackLanguage)
     local ok, project = coroutine.resume(thread)
     debug.sethook(thread)
     assert(ok, project)
-    if project.version == 1 then
-        local defaults = M.defaults()
-        project.version = defaults.version
-        project.language = fallbackLanguage == 'pt_br' and 'pt_br' or 'en'
-        project.workspace = defaults.workspace
-        project.sourceAtlasBaked = defaults.sourceAtlasBaked
-        project.destinationAtlasBaked = defaults.destinationAtlasBaked
-        project.volumePairs = defaults.volumePairs
-        project.activeVolumePair = defaults.activeVolumePair
-        project.transitionProgress = defaults.transitionProgress
-        project.sourceMorphPreviewProgress = defaults.sourceMorphPreviewProgress
-        project.destinationMorphPreviewProgress = defaults.destinationMorphPreviewProgress
-    elseif project.version == 2 then
-        project.version = 4
-        project.volumePairs = project.volumePairs or {}
-        project.activeVolumePair = project.activeVolumePair or 1
-    elseif project.version == 3 then
-        project.version = 4
-    end
-    if project.version == 4 then project.version = 5 end
-    if project.version == 5 then
-        project.version = 6
-    end
-    if project.version == 6 then
-        project.version = 7
-    end
-    project.forwardCarrierPath = project.forwardCarrierPath or ''
-    project.reverseCarrierPath = project.reverseCarrierPath or ''
-    project.runtimeOutputPath = project.runtimeOutputPath or ''
-    project.runtimeDestinationOutputPath = project.runtimeDestinationOutputPath or ''
-    if project.runtimeOutputCurrent == nil then project.runtimeOutputCurrent = false end
-    project.light = project.light or M.defaults().light
+    assert(type(project) == 'table' and project.version == M.defaults().version,
+        'Unsupported mesh morph project version')
     M.validate(project)
     local base = directory(path)
     project.sourcePath = absolute(project.sourcePath, base)

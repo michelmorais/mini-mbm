@@ -34,6 +34,7 @@ local tVolumes = require 'mesh_morph_transition_volumes'
 local tVolumeGizmo = require 'mesh_morph_transition_box_gizmo'
 local tAssetPaths = require 'editor_asset_paths'
 local tProject = require 'mesh_morph_transition_project'
+local tRuntimePreview = require 'mesh_morph_transition_preview'
 
 local function dpCall(fn, ...)
     local result = table.pack(pcall(fn, ...))
@@ -1335,14 +1336,39 @@ local function buildReverseMappedGeometry()
         normalDeltas=normalDeltas}
 end
 
+local function pairedTargetName(meshDebug, field)
+    local ok, info = dpCall(function() return meshDebug:getMorphTransitionInfo() end)
+    if ok and type(info) == 'table' and info.pairedMeshMode == true then
+        return info[field]
+    end
+end
+
+local function clearPairedTarget(candidate, targetName)
+    if type(targetName) == 'string' and targetName ~= '' then
+        local count = candidate:getTotalMorphTargets()
+        for index = 1, count do
+            if candidate:getMorphTargetName(index) == targetName then
+                local removeOk, removed = dpCall(function()
+                    return candidate:removeMorphTarget(index)
+                end)
+                if not removeOk or removed ~= true then return false end
+                break
+            end
+        end
+    end
+    local clearOk = dpCall(function() candidate:clearMorphTransitionInfo() end)
+    return clearOk == true
+end
+
 local function buildReverseCandidate()
     local name=E.reverseTargetName:match('^%s*(.-)%s*$')
     if name=='' then return nil,L('reverse_target_name_required') end
     local original=E.destination and E.destination.debug
     if not original then return nil,L('reverse_mapping_required') end
+    local previousPairTarget=pairedTargetName(original,'reverseTargetName')
     local existingCount=original:getTotalMorphTargets()
     for index=1,existingCount do
-        if original:getMorphTargetName(index)==name then
+        if original:getMorphTargetName(index)==name and name~=previousPairTarget then
             return nil,L('target_name_exists')
         end
     end
@@ -1351,6 +1377,10 @@ local function buildReverseCandidate()
     local candidate=meshDebug:new()
     local loadedOk,loaded=dpCall(function() return candidate:load(E.destination.path) end)
     if not loadedOk or loaded~=true then
+        candidate=nil
+        return nil,L('reverse_carrier_clone_failed')
+    end
+    if not clearPairedTarget(candidate,previousPairTarget) then
         candidate=nil
         return nil,L('reverse_carrier_clone_failed')
     end
@@ -1369,9 +1399,10 @@ local function buildCandidate()
     if name == '' then return nil, L('target_name_required') end
     local original = E.source and E.source.debug
     if not original then return nil,L('mapping_required') end
+    local previousPairTarget=pairedTargetName(original,'forwardTargetName')
     local existingCount = original:getTotalMorphTargets()
     for index = 1, existingCount do
-        if original:getMorphTargetName(index) == name then
+        if original:getMorphTargetName(index) == name and name~=previousPairTarget then
             return nil, L('target_name_exists')
         end
     end
@@ -1383,6 +1414,10 @@ local function buildCandidate()
     if not loadedOk or loaded ~= true then
         candidate = nil
         return nil, L('source_clone_failed')
+    end
+    if not clearPairedTarget(candidate,previousPairTarget) then
+        candidate=nil
+        return nil,L('source_clone_failed')
     end
     local targetOk, targetIndex = dpCall(function()
         return candidate:addMorphTarget(name, 'Manual', 0, data.deltas, data.normalDeltas)
@@ -2366,48 +2401,65 @@ E.exportRuntimeTransition=function()
         E.status=L('runtime_transition_requirements')
         return
     end
-    local originOutputPath=mbm.saveFile('mesh_morph_transition_origin_runtime','msh')
+    local suggestedOriginPath,suggestedDestinationPath=tProject.suggestedRuntimePaths(
+        E.source.path,E.destination.path)
+    local originOutputPath=mbm.saveFile(E.runtimeTransitionOutputPath or suggestedOriginPath,'msh')
     if not originOutputPath or originOutputPath=='' then return end
-    local destinationOutputPath=mbm.saveFile('mesh_morph_transition_destination_runtime','msh')
+    local destinationOutputPath=mbm.saveFile(
+        E.runtimeTransitionDestinationOutputPath or suggestedDestinationPath,'msh')
     if not destinationOutputPath or destinationOutputPath=='' then return end
     local originOutputFull=tAssetPaths.normalize(mbm.getFullPath(originOutputPath) or originOutputPath)
     local destinationOutputFull=tAssetPaths.normalize(
         mbm.getFullPath(destinationOutputPath) or destinationOutputPath)
-    local paths={
-        tAssetPaths.normalize(mbm.getFullPath(E.source.path) or E.source.path),
-        tAssetPaths.normalize(mbm.getFullPath(E.destination.path) or E.destination.path)
-    }
-    if not E.actionDirty.sourceAtlas and E.textureTransferSavedPath and
-            tAssetPaths.exists(E.textureTransferSavedPath) then
-        paths[#paths+1]=tAssetPaths.normalize(mbm.getFullPath(E.textureTransferSavedPath) or
-            E.textureTransferSavedPath)
-    end
-    if not E.actionDirty.destinationAtlas and E.reverseTextureTransferSavedPath and
-            tAssetPaths.exists(E.reverseTextureTransferSavedPath) then
-        paths[#paths+1]=tAssetPaths.normalize(mbm.getFullPath(E.reverseTextureTransferSavedPath) or
-            E.reverseTextureTransferSavedPath)
-    end
+    local sourceFull=tAssetPaths.normalize(mbm.getFullPath(E.source.path) or E.source.path)
+    local destinationFull=tAssetPaths.normalize(
+        mbm.getFullPath(E.destination.path) or E.destination.path)
+    local sourceInputPath=sourceFull
+    local destinationInputPath=destinationFull
     local function samePath(first,second)
         if mbm.is('windows') or mbm.is('macos') then
             return first:lower()==second:lower()
         end
         return first==second
     end
-    local outputPaths={originOutputFull,destinationOutputFull}
-    if samePath(originOutputFull,destinationOutputFull) then
+    if samePath(originOutputFull,destinationOutputFull) or
+            samePath(originOutputFull,destinationInputPath) or
+            samePath(destinationOutputFull,sourceInputPath) then
         E.status=L('runtime_transition_output_input_same')
         return
     end
+    local protectedPaths={}
+    for _,side in ipairs({E.source,E.destination}) do
+        local texturePath=side and side.topology and side.topology.sourceTexture
+        if type(texturePath)=='string' and texturePath~='' and texturePath:sub(1,1)~='#' then
+            protectedPaths[#protectedPaths+1]=tAssetPaths.normalize(
+                tAssetPaths.resolve(texturePath,side.path))
+        end
+    end
+    if not E.actionDirty.sourceAtlas and E.textureTransferSavedPath and
+            tAssetPaths.exists(E.textureTransferSavedPath) then
+        protectedPaths[#protectedPaths+1]=tAssetPaths.normalize(
+            mbm.getFullPath(E.textureTransferSavedPath) or
+            E.textureTransferSavedPath)
+    end
+    if not E.actionDirty.destinationAtlas and E.reverseTextureTransferSavedPath and
+            tAssetPaths.exists(E.reverseTextureTransferSavedPath) then
+        protectedPaths[#protectedPaths+1]=tAssetPaths.normalize(
+            mbm.getFullPath(E.reverseTextureTransferSavedPath) or
+            E.reverseTextureTransferSavedPath)
+    end
     if E.sourceCarrierPath and E.sourceCarrierPath~='' and tAssetPaths.exists(E.sourceCarrierPath) then
-        paths[#paths+1]=tAssetPaths.normalize(mbm.getFullPath(E.sourceCarrierPath) or E.sourceCarrierPath)
+        protectedPaths[#protectedPaths+1]=tAssetPaths.normalize(
+            mbm.getFullPath(E.sourceCarrierPath) or E.sourceCarrierPath)
     end
     if E.destinationCarrierPath and E.destinationCarrierPath~='' and
             tAssetPaths.exists(E.destinationCarrierPath) then
-        paths[#paths+1]=tAssetPaths.normalize(mbm.getFullPath(E.destinationCarrierPath) or
+        protectedPaths[#protectedPaths+1]=tAssetPaths.normalize(
+            mbm.getFullPath(E.destinationCarrierPath) or
             E.destinationCarrierPath)
     end
-    for _,outputFull in ipairs(outputPaths) do
-        for _,path in ipairs(paths) do
+    for _,outputFull in ipairs({originOutputFull,destinationOutputFull}) do
+        for _,path in ipairs(protectedPaths) do
             if samePath(outputFull,path) then
                 E.status=L('runtime_transition_output_input_same')
                 return
@@ -2486,29 +2538,58 @@ E.exportRuntimeTransition=function()
         E.status=L('runtime_transition_metadata_failed')
         return
     end
+    local originStage=tProject.stagingPath(originOutputFull)
+    local destinationStage=tProject.stagingPath(destinationOutputFull)
     local originSaveOk,originSaved=dpCall(function()
-        return originCandidate:save(originOutputPath,false,false,true,false,false,true)
+        return originCandidate:save(originStage,false,false,true,false,false,true)
     end)
-    originCandidate=nil
     if not originSaveOk or originSaved~=true then
+        os.remove(originStage)
+        os.remove(destinationStage)
+        originCandidate=nil
         destinationCandidate=nil
         E.status=L('runtime_transition_export_failed')
         return
     end
     local destinationSaveOk,destinationSaved=dpCall(function()
-        return destinationCandidate:save(destinationOutputPath,false,false,true,false,false,true)
+        return destinationCandidate:save(destinationStage,false,false,true,false,false,true)
     end)
-    destinationCandidate=nil
     if not destinationSaveOk or destinationSaved~=true then
+        os.remove(originStage)
+        os.remove(destinationStage)
+        originCandidate=nil
+        destinationCandidate=nil
         E.status=L('runtime_transition_export_failed')
         return
     end
+    local publishOk,publishError=dpCall(tProject.publishPair,originStage,originOutputFull,
+        destinationStage,destinationOutputFull)
+    if not publishOk then
+        os.remove(originStage)
+        os.remove(destinationStage)
+        originCandidate=nil
+        destinationCandidate=nil
+        E.status=L('runtime_transition_export_failed')..': '..tostring(publishError)
+        return
+    end
+    E.source.debug=originCandidate
+    E.destination.debug=destinationCandidate
     E.runtimeTransitionExported=true
     E.runtimeTransitionDirty=false
     E.runtimeTransitionOutputPath=originOutputFull
     E.runtimeTransitionDestinationOutputPath=destinationOutputFull
     E.status=string.format(L('runtime_transition_export_done_fmt'),originOutputPath,
         destinationOutputPath)
+    if E.projectPath and E.projectActions and E.projectActions.persist then
+        local exportedStatus=E.status
+        if E.projectActions.persist() then
+            E.status=exportedStatus
+        else
+            E.status=exportedStatus..'\n'..L('runtime_transition_project_save_failed')
+        end
+    elseif not E.projectPath then
+        E.status=E.status..'\n'..L('runtime_transition_project_not_saved')
+    end
 end
 
 local function exportCarrierApproximation()
@@ -4012,6 +4093,55 @@ do
         return true
     end
 
+    local function runtimePreviewReady()
+        return E.runtimeTransitionExported and not E.runtimeTransitionDirty and
+            E.runtimeTransitionOutputPath and E.runtimeTransitionDestinationOutputPath and
+            tAssetPaths.exists(E.runtimeTransitionOutputPath) and
+            tAssetPaths.exists(E.runtimeTransitionDestinationOutputPath)
+    end
+
+    local function writeRuntimePreview(path)
+        if not runtimePreviewReady() then
+            E.status=L('runtime_preview_requirements')
+            return false
+        end
+        local writeOk,wrote,writeError=dpCall(tRuntimePreview.write,path,
+            E.runtimeTransitionOutputPath,E.runtimeTransitionDestinationOutputPath,
+            E.timelineAnimateClips)
+        if not writeOk or wrote~=true then
+            E.status=L('runtime_preview_write_failed')..': '..tostring(writeError or wrote)
+            return false
+        end
+        return true
+    end
+
+    local function runRuntimePreview()
+        if not runtimePreviewReady() then
+            E.status=L('runtime_preview_requirements')
+            return
+        end
+        local path=tUtil.getTemporaryFilePath('_mesh_morph_transition_preview.lua')
+        if not writeRuntimePreview(path) then return end
+        local width,height=mbm.getSizeScreen()
+        width,height=math.max(320,math.floor(width or 1280)),
+            math.max(240,math.floor(height or 720))
+        tUtil.newInstance(width,height,width,height,path)
+        E.status=L('runtime_preview_started')
+    end
+
+    local function saveRuntimePreviewAs()
+        if not runtimePreviewReady() then
+            E.status=L('runtime_preview_requirements')
+            return
+        end
+        local suggested=tProject.suggestedPreviewPath(E.runtimeTransitionOutputPath,
+            E.runtimeTransitionDestinationOutputPath)
+        local path=mbm.saveFile(suggested,'lua')
+        if not path or path=='' then return end
+        if not writeRuntimePreview(path) then return end
+        E.status=string.format(L('runtime_preview_saved'),path)
+    end
+
     local function restoreRegion(side,saved)
         tRegionEditor.reset(E.regions,side)
         local region=tRegionEditor.get(E.regions,side)
@@ -4274,9 +4404,11 @@ do
     local function openProject()
         local path=mbm.openFile(E.projectPath or '','mmtp')
         if not path or path=='' then return end
-        local loadOk,data=dpCall(tProject.load,path,tLang.getLanguage())
+        local loadOk,data=dpCall(tProject.load,path)
         if not loadOk or not data then
-            E.status=L('project_open_failed')
+            local message=tostring(data or '')
+            E.status=message:find('Unsupported mesh morph project version',1,true) and
+                L('project_version_unsupported') or L('project_open_failed')
             return
         end
         if not tAssetPaths.exists(data.sourcePath) or
@@ -4353,6 +4485,9 @@ do
     E.projectActions.open=openProject
     E.projectActions.save=function() saveProject(false) end
     E.projectActions.saveAs=function() saveProject(true) end
+    E.projectActions.canRunPreview=runtimePreviewReady
+    E.projectActions.runPreview=runRuntimePreview
+    E.projectActions.savePreviewAs=saveRuntimePreviewAs
 end
 
 local function drawMenuBar()
@@ -4367,6 +4502,19 @@ local function drawMenuBar()
         local pressed,checked=tImGui.MenuItem(L('bake_atlases_on_save'),nil,
             E.bakeAtlasesOnSave)
         if pressed then E.bakeAtlasesOnSave=checked end
+        tImGui.EndMenu()
+    end
+    if tImGui.BeginMenu(tLang.L('menu_run')) then
+        if E.projectActions.canRunPreview and E.projectActions.canRunPreview() then
+            if tImGui.MenuItem(L('runtime_preview_run'),'F5') then
+                dpCall(E.projectActions.runPreview)
+            end
+            if tImGui.MenuItem(L('runtime_preview_save_as')) then
+                dpCall(E.projectActions.savePreviewAs)
+            end
+        else
+            tImGui.TextDisabled(L('runtime_preview_requirements'))
+        end
         tImGui.EndMenu()
     end
     tLang.renderLanguageSubmenu()
@@ -4533,6 +4681,12 @@ function onKeyDown(key)
             if not drag.mappingInvalidated then clearCorrespondence() end
             refreshVolumeOverlay()
             updateVolumeGizmo()
+        end
+        return
+    end
+    if key==mbm.getKeyCode('F5') then
+        if not tImGui.IsAnyItemActive() and E.projectActions and E.projectActions.runPreview then
+            dpCall(E.projectActions.runPreview)
         end
         return
     end
