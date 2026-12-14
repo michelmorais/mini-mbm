@@ -26,8 +26,17 @@ rig and its motion, and uses `F5` to run the interaction through the runtime.
 - Selecting the camera shows camera-specific events and properties. Mesh actor
   events remain available when a mesh actor is selected.
 - Scrubbing and playing the editor timeline update the camera marker and
-  frustum. The editor's navigation camera remains available for orbiting and
-  inspecting the interaction.
+  frustum. The editor's navigation camera remains available for moving around
+  and inspecting the interaction.
+- In view-through mode, mouse and keyboard navigation is temporary. `Add current
+  view as camera event` creates a new smooth camera movement that arrives at the
+  adjusted pose at the current timeline time. The new movement initially uses
+  the first actor for its position and focus origins; its actor fields can then
+  be changed in the event editor.
+- When a camera movement event is selected, `Capture camera transform` writes
+  the adjusted position and focus into that event using its actor anchors and
+  offset space. The button highlights while the temporary pose has uncaptured
+  changes. This mirrors the actor transform capture workflow.
 
 ## Event model
 
@@ -47,9 +56,9 @@ The Lua field names and behavior are defined in
 ### Initial and named snapshots
 
 `runtime.start` captures the initial main-camera state automatically. A `capture`
-event is optional and records a named checkpoint at the time the event executes.
-Snapshot names are unique within the interaction. `restore` selects either the
-automatic `initial` snapshot or a named checkpoint.
+event is optional and records a named checkpoint at the time the event executes;
+it does not move the camera. Snapshot names are unique within the interaction.
+`restore` selects either the automatic `initial` snapshot or a named checkpoint.
 
 An immediate restore applies the destination at the event time. A smooth restore
 interpolates from the camera pose at `transitionStart` to the selected snapshot
@@ -63,7 +72,14 @@ snapshot references.
 
 ### Actor-relative transforms
 
-Camera transforms are authored relative to actor poses. A transform identifies:
+Camera transforms are authored relative to actor poses and represent movement
+to a destination pose. At `transitionStart`, the runtime samples the camera's
+current evaluated pose. By `transitionEnd` it reaches the actor-relative target;
+for smooth events, `time` is the arrival time. The position and focus targets
+continue following their actors after arrival. This is an eased interpolation of
+position, focus and field of view, not an arbitrary camera path.
+
+A transform identifies:
 
 - an actor that anchors the camera position;
 - an actor that supplies the camera focus point;
@@ -122,10 +138,10 @@ event controls authored returns during normal playback.
 
 ## Preview behavior
 
-The editor's existing orbit camera stays an editing tool. Camera events move the
-authored camera marker, focus spot and frustum in the editor viewport. `F5`
-initializes the runtime preview from the rig base pose and runs the camera events
-through the plugin. The camera marker itself is editor-only.
+The editor's existing navigation camera stays an editing tool. Camera events
+move the authored camera marker, focus spot and frustum in the editor viewport.
+`F5` initializes the runtime preview from the rig base pose and runs the camera
+events through the plugin. The camera marker itself is editor-only.
 
 ## Implementation impact
 

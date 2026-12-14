@@ -46,7 +46,8 @@ translucent cube; the cube exists only in the editor.
 
 The 3D viewport provides:
 
-- camera orbit, pan and zoom;
+- camera rotation, pan and zoom;
+- keyboard camera movement with `W`/`S` and `A`/`D` in the editor view;
 - X, Y and Z origin lines;
 - an optional visual plane on the XZ plane, controlled by the camera panel;
 - mesh selection by clicking;
@@ -54,21 +55,44 @@ The 3D viewport provides:
 - an editor-only camera marker with a translucent small cube, a focus spot and frustum lines;
 - deselection by clicking empty space or pressing `ESC`.
 
-The camera marker starts a short distance ahead of the editor orbit camera, looking
+The camera marker starts a short distance ahead of the editor camera, looking
 toward its current focus. Selecting it places the gizmo at the camera. Moving the
 camera translates its position and focus together; rotating it changes the view
 direction and `up` vector.
 
 The selected camera panel has a `View through camera rig` button. It changes the
 viewport to the camera rig's current evaluated pose and field of view, and hides
-the editor-only camera marker while active. Left-drag orbits the rig around its
-focus, right-drag moves its position and focus together, and the mouse wheel
-moves it closer to or farther from its focus. `W`/`S` move forward and backward;
-`A`/`D` strafe. The button stays highlighted while the rig view is active.
-`Return to editor camera` or `ESC` restores the editor orbit view and its controls.
+the editor-only camera marker while active. Left-drag rotates the view from the
+current camera position, right-drag moves its position and focus together, and
+the mouse wheel moves it closer to or farther from its focus. `W`/`S` move
+forward and backward; `A` moves left and `D` moves right. These controls
+temporarily navigate the evaluated preview pose.
+Scrubbing the timeline or editing camera events reapplies that pose. Use
+`Add current view as camera event` to create a new smooth camera movement at the
+current timeline time. The movement initially anchors its position and focus to
+the first actor; change `Position actor` or `Focus actor` in the new event when
+needed.
+
+To edit an existing camera movement, select its camera event before entering
+view-through mode. Move or rotate the camera in the viewport, then press
+`Capture camera transform`. The button highlights when the temporary camera
+pose has changed. Capturing writes the adjusted position and focus into the
+selected event as offsets using that event's position actor, focus actor and
+offset space. During a smooth transition, capture adjusts the destination to
+preserve the current preview pose. The button is available for `Move camera`
+events; other camera operations do not have a transform destination to capture.
+
+`Add current view as camera event` creates a new event. `Capture camera
+transform` updates the selected movement. `View through camera rig` stays
+highlighted while that view is active. `Return to editor camera` or `ESC`
+restores the normal editor view and its controls.
+
+In the normal editor view, left-drag rotates the view while keeping the editor
+camera position fixed. The same keyboard controls translate the editor camera
+and its focus together while preserving the current viewing direction.
 
 The marker follows the camera event preview as the timeline is scrubbed or
-played. The editor's orbit camera remains independent, so it can still be used
+played. The editor's navigation camera remains independent, so it can still be used
 to inspect the scene from any angle.
 
 When an event is selected, its actor receives a yellow translucent cube with an
@@ -262,10 +286,10 @@ event list when the camera rig is selected. A camera event requires the optional
 rig; the rig itself does not need a mesh in the runtime `actors` table.
 
 `operation = "capture"` saves the live camera state under a unique `snapshot`
-name. The runtime also captures the `initial` state automatically when the
-interaction starts, so an explicit capture is only needed for a later
-checkpoint. Manual snapshots are cleared on restart and captured again when
-their event runs.
+name; it does not move the camera. The runtime also captures the `initial` state
+automatically when the interaction starts, so an explicit capture is only
+needed for a later checkpoint. Manual snapshots are cleared on restart and
+captured again when their event runs.
 
 ```lua
 {
@@ -278,18 +302,29 @@ their event runs.
 }
 ```
 
-`operation = "transform"` sets camera position and focus relative to actors.
-`positionActor` anchors the camera position; `lookAtActor` supplies the focus
-point. `positionOffset` and `focusOffset` are optional `{x, y, z}` vectors.
-`offsetSpace` can be `"actor"` (the position actor's rotation), `"anchor"`
-(the interaction `anchorActor` rotation), or `"world"` (world axes); the
-offset origin still follows the selected actor. This keeps the authored camera
-pose relative to the interaction when gameplay places the actors elsewhere.
+The editor labels `operation = "transform"` as `Move camera`. It defines a
+destination for the camera movement, not a pair of camera keyframes.
+`positionActor` supplies the origin for the camera position; `lookAtActor`
+supplies the origin for the focus point. `positionOffset` and `focusOffset` are
+optional `{x, y, z}` vectors added to those origins. `offsetSpace` sets the
+orientation used to rotate both vectors: `"actor"` uses the position actor's
+rotation, `"anchor"` uses the interaction `anchorActor` rotation, and
+`"world"` uses the global axes without rotation. The position offset still
+starts at `positionActor`, and the focus offset still starts at `lookAtActor`,
+regardless of the selected space. At runtime, those origins follow the actors'
+current positions, keeping the authored camera pose relative to the
+interaction when gameplay places the actors elsewhere.
 `fieldOfView` is optional and uses degrees. Position, focus and field of view
 can transition `"instant"` at `time` or `"smooth"` from `transitionStart` to
-`transitionEnd`; for a smooth event, `time` is the transition end. The transition
-uses smoothstep. Up, near plane and far plane remain from the camera state used
-as the transition start.
+`transitionEnd`; for a smooth event, `transitionStart` is when movement begins,
+`transitionEnd` is when the camera arrives, and `time` equals `transitionEnd`.
+The editor's `Set move start` and `Set arrival` buttons copy the current
+timeline time into the corresponding endpoint.
+The starting pose is the evaluated camera pose at `transitionStart`. The target
+position and focus continue to follow their selected actors after arrival. The
+transition uses smoothstep and interpolates position, focus and
+field of view; it is not an arbitrary camera rail. Up, near plane and far plane
+remain from the camera state used as the transition start.
 
 ```lua
 {
@@ -311,7 +346,11 @@ as the transition start.
 ```
 
 `operation = "restore"` returns to `snapshot = "initial"` or a named capture.
-It can be instant or smooth using the same transition fields. The editor and
+The editor labels this `Restore state`. The initial snapshot is the live camera
+state captured when the runtime interaction starts. A second camera movement
+can also define another actor-relative destination. Restore can be instant or
+smooth using the same transition fields; `Set return start` and `Set arrival`
+copy the current timeline time into its smooth transition endpoints. The editor and
 runtime reject a restore to a named snapshot that cannot have been captured on
 the active branch.
 

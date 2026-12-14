@@ -85,6 +85,8 @@ local S = {
     camera = nil,
     cameraRig = nil,
     cameraPerspective = false,
+    cameraPerspectivePose = nil,
+    cameraPerspectiveDirty = false,
     editorCameraFieldOfView = 110,
     cameraMove = {forward = 0, right = 0},
     cameraVisual = {body = nil, focus = nil, frustum = nil},
@@ -830,6 +832,7 @@ local function updateCameraRigPreview()
         if S.cameraVisual.frustum then S.cameraVisual.frustum.visible = false end
         S.cameraPreviewDirty = false
         S.cameraPreviewTime = S.time
+        S.cameraPerspectiveDirty = false
         return
     end
     if not S.cameraPreviewDirty and S.cameraPreviewTime == S.time then return end
@@ -837,7 +840,10 @@ local function updateCameraRigPreview()
     if not pose then return end
     S.cameraRig.preview = pose
     if S.cameraPerspective then
-        applyCameraRigPose(pose)
+        -- Refresh temporary navigation from the timeline's evaluated pose.
+        S.cameraPerspectivePose = pose
+        S.cameraPerspectiveDirty = false
+        applyCameraRigPose(S.cameraPerspectivePose)
         S.cameraPreviewDirty = false
         S.cameraPreviewTime = S.time
         return
@@ -1416,7 +1422,7 @@ local function beginViewportInteraction(key, x, y)
     if tImGui.GetWantCaptureMouse() then return end
     if S.cameraPerspective then
         if key == 0 then
-            S.cameraDrag = {kind = 'rig_orbit', startX = x, startY = y}
+            S.cameraDrag = {kind = 'rig_look', startX = x, startY = y}
         elseif key == 1 then
             S.cameraDrag = {kind = 'rig_pan', startX = x, startY = y}
         end
@@ -1575,7 +1581,7 @@ local function beginViewportInteraction(key, x, y)
         S.selectedCamera = false
         S.bezierOverlay.selectedPoint = -1
         hideGizmo()
-        S.cameraDrag = {kind = 'orbit', startX = x, startY = y}
+        S.cameraDrag = {kind = 'look', startX = x, startY = y}
     elseif key == 1 then
         S.cameraDrag = {kind = 'pan', startX = x, startY = y}
     end
@@ -1702,39 +1708,54 @@ local function updateViewportInteraction(x, y)
     local cameraDrag = S.cameraDrag
     if not cameraDrag or tImGui.GetWantCaptureMouse() then return end
     local dx, dy = x - cameraDrag.startX, y - cameraDrag.startY
-    if cameraDrag.kind == 'rig_orbit' and S.cameraRig then
-        local base = S.cameraRig.base
-        local offset = Camera.subtract(base.position, base.focus)
+    if cameraDrag.kind == 'rig_look' and S.cameraRig then
+        local pose = S.cameraPerspectivePose or S.cameraRig.preview
+        if not pose then return end
+        local offset = Camera.subtract(pose.position, pose.focus)
         local distance = math.sqrt(Camera.dot(offset, offset))
         if distance <= 1e-6 then return end
         local azimuth = math.atan(offset.x, offset.z) + dx * 0.008
         local elevation = math.asin(clamp(offset.y / distance, -1, 1))
         elevation = clamp(elevation + dy * 0.008, -1.45, 1.45)
         local cosine = math.cos(elevation)
-        base.position = {
-            x = base.focus.x + distance * cosine * math.sin(azimuth),
-            y = base.focus.y + distance * math.sin(elevation),
-            z = base.focus.z + distance * cosine * math.cos(azimuth),
+        local rotatedOffset = {
+            x = distance * cosine * math.sin(azimuth),
+            y = distance * math.sin(elevation),
+            z = distance * cosine * math.cos(azimuth),
         }
-        base.up = {x = 0, y = 1, z = 0}
-        S.cameraPreviewDirty = true
-        S.modified = true
+        pose.focus = Camera.subtract(pose.position, rotatedOffset)
+        pose.up = {x = 0, y = 1, z = 0}
+        S.cameraPerspectivePose = pose
+        if math.abs(dx) > 1e-6 or math.abs(dy) > 1e-6 then
+            S.cameraPerspectiveDirty = true
+        end
+        applyCameraRigPose(pose)
     elseif cameraDrag.kind == 'rig_pan' and S.cameraRig then
-        local base = S.cameraRig.base
-        local view = Camera.normalize(Camera.subtract(base.focus, base.position),
+        local pose = S.cameraPerspectivePose or S.cameraRig.preview
+        if not pose then return end
+        local view = Camera.normalize(Camera.subtract(pose.focus, pose.position),
             {x = 0, y = 0, z = 1})
-        local right = Camera.normalize(Camera.cross(view, base.up), {x = 1, y = 0, z = 0})
+        local right = Camera.normalize(Camera.cross(view, pose.up), {x = 1, y = 0, z = 0})
         local up = Camera.normalize(Camera.cross(right, view), {x = 0, y = 1, z = 0})
-        local offset = Camera.subtract(base.focus, base.position)
+        local offset = Camera.subtract(pose.focus, pose.position)
         local scale = math.sqrt(Camera.dot(offset, offset)) * 0.0015
         local movement = Camera.add(Camera.scale(right, -dx * scale), Camera.scale(up, dy * scale))
-        base.position = Camera.add(base.position, movement)
-        base.focus = Camera.add(base.focus, movement)
-        S.cameraPreviewDirty = true
-        S.modified = true
-    elseif cameraDrag.kind == 'orbit' then
-        S.cameraOrbit.azimuth = S.cameraOrbit.azimuth + dx * 0.008
-        S.cameraOrbit.elevation = math.max(-1.45, math.min(1.45, S.cameraOrbit.elevation + dy * 0.008))
+        pose.position = Camera.add(pose.position, movement)
+        pose.focus = Camera.add(pose.focus, movement)
+        S.cameraPerspectivePose = pose
+        if math.abs(dx) > 1e-6 or math.abs(dy) > 1e-6 then
+            S.cameraPerspectiveDirty = true
+        end
+        applyCameraRigPose(pose)
+    elseif cameraDrag.kind == 'look' then
+        local cameraX, cameraY, cameraZ = cameraPosition()
+        local orbit = S.cameraOrbit
+        orbit.azimuth = orbit.azimuth + dx * 0.008
+        orbit.elevation = clamp(orbit.elevation + dy * 0.008, -1.45, 1.45)
+        local cosine = math.cos(orbit.elevation)
+        orbit.fx = cameraX - orbit.distance * cosine * math.sin(orbit.azimuth)
+        orbit.fy = cameraY - orbit.distance * math.sin(orbit.elevation)
+        orbit.fz = cameraZ - orbit.distance * cosine * math.cos(orbit.azimuth)
     else
         local right = S.camera:getNormal('R')
         local scale = S.cameraOrbit.distance * 0.0015
@@ -2487,6 +2508,8 @@ local function clearActorSlots()
     S.selectedActor = nil
     S.selectedCamera = false
     S.cameraRig = nil
+    S.cameraPerspectivePose = nil
+    S.cameraPerspectiveDirty = false
     S.cameraMove.forward, S.cameraMove.right = 0, 0
     if S.cameraPerspective then
         S.cameraPerspective = false
@@ -3383,9 +3406,9 @@ end
 local function eventLabel(event, index)
     local timelineLabel = event.timeline and (' [' .. event.timeline .. ']') or ''
     if event.action == 'camera' then
-        local operation = event.operation == 'capture' and L('camera_capture') or
-            event.operation == 'restore' and L('camera_restore') or
-            event.operation == 'effect' and L('camera_effect') or L('camera_transform')
+        local operation = event.operation == 'capture' and L('camera_save_state') or
+            event.operation == 'restore' and L('camera_restore_state') or
+            event.operation == 'effect' and L('camera_effect') or L('camera_move')
         local detail = event.operation == 'capture' and (event.snapshot or '') or
             event.operation == 'restore' and (event.snapshot or 'initial') or
             event.operation == 'effect' and (event.effect or '') or ''
@@ -3623,7 +3646,7 @@ local function transformCaptureNeedsAttention(event)
     return entry and entry.previewBase ~= nil or false
 end
 
-local function addCameraEventAtTime(time, timeline)
+local function addCameraEventAtTime(time, timeline, cameraPoseOverride)
     if not S.cameraRig then
         setStatus(L('camera_rig_missing'), true)
         return
@@ -3633,7 +3656,7 @@ local function addCameraEventAtTime(time, timeline)
         (S.activeTimelinePath[#S.activeTimelinePath] or 'main'))
     local actorId = actor(S.actorOrder[1]) and S.actorOrder[1] or ''
     local entry = actor(actorId)
-    local cameraPose = evaluateCameraPose(eventTime) or S.cameraRig.base
+    local cameraPose = cameraPoseOverride or evaluateCameraPose(eventTime) or S.cameraRig.base
     local positionOffset = {x = 0, y = 0, z = 0}
     local focusOffset = {x = 0, y = 0, z = 0}
     if entry then
@@ -3933,8 +3956,8 @@ local function cameraUiLabels()
     if CameraUi.labels.language == language then return CameraUi.labels end
     CameraUi.labels = {
         language = language,
-        operations = {L('camera_capture'), L('camera_transform'),
-            L('camera_restore'), L('camera_effect')},
+        operations = {L('camera_save_state'), L('camera_move'),
+            L('camera_restore_state'), L('camera_effect')},
         transitions = {L('instant'), L('smooth')},
         spaces = {L('camera_space_actor'), L('camera_space_anchor'), L('camera_space_world')},
         effects = {L('camera_shake'), L('camera_orbit_360'), L('camera_spin_360')},
@@ -3955,6 +3978,91 @@ local function markCameraEventChanged()
         S.timelineDuration = math.max(S.timelineDuration, maximumEventTime())
     end
     seekAll(S.time, false)
+end
+
+local function cameraEventProgress(event, time)
+    if event.transition ~= 'smooth' then
+        return time >= (tonumber(event.time) or 0) and 1 or 0
+    end
+    local start = tonumber(event.transitionStart) or tonumber(event.time) or 0
+    local finish = tonumber(event.transitionEnd) or tonumber(event.time) or start
+    if time < start then return 0 end
+    if finish <= start then return time >= finish and 1 or 0 end
+    local value = clamp((time - start) / (finish - start), 0, 1)
+    return value * value * (3 - 2 * value)
+end
+
+local function cameraPoseAtEventStart(event)
+    local eventIndex
+    for index, candidate in ipairs(S.events) do
+        if candidate == event then eventIndex = index; break end
+    end
+    if not eventIndex then return nil end
+    local startTime = Camera.eventStartTime(event)
+    local previousCameraEvents = {}
+    for index, candidate in ipairs(S.events) do
+        if candidate.action == 'camera' then
+            local candidateStart = Camera.eventStartTime(candidate)
+            if candidateStart < startTime or
+                (candidateStart == startTime and index < eventIndex) then
+                previousCameraEvents[#previousCameraEvents + 1] = candidate
+            end
+        end
+    end
+    return Camera.evaluate(S.cameraRig.base, previousCameraEvents,
+        startTime, cameraEvaluationContext())
+end
+
+local function captureCameraTransformEvent(event)
+    if not event or event.action ~= 'camera' or event.operation ~= 'transform' then
+        setStatus(L('camera_capture_select_transform'), true)
+        return
+    end
+    local pose = S.cameraPerspectivePose or S.cameraRig.preview
+    if not pose then
+        setStatus(L('camera_rig_missing'), true)
+        return
+    end
+    local context = cameraEvaluationContext()
+    local positionActorPose, positionActorRotation = Camera.actorPoseAt(
+        event.positionActor, S.time, S.events, context)
+    local focusActorPose = Camera.actorPoseAt(
+        event.lookAtActor, S.time, S.events, context)
+    if not positionActorPose or not focusActorPose then
+        setStatus(L('camera_capture_actor_missing'), true)
+        return
+    end
+
+    local startPose = cameraPoseAtEventStart(event)
+    if not startPose then
+        setStatus(L('camera_rig_missing'), true)
+        return
+    end
+    local progress = cameraEventProgress(event, S.time)
+    local targetPosition = cloneTable(pose.position)
+    local targetFocus = cloneTable(pose.focus)
+    if progress > 1e-6 then
+        targetPosition = Camera.add(startPose.position,
+            Camera.scale(Camera.subtract(pose.position, startPose.position), 1 / progress))
+        targetFocus = Camera.add(startPose.focus,
+            Camera.scale(Camera.subtract(pose.focus, startPose.focus), 1 / progress))
+    end
+
+    local basis = identityRotation()
+    if event.offsetSpace == 'actor' then
+        basis = positionActorRotation or basis
+    elseif event.offsetSpace == 'anchor' then
+        local _, anchorRotation = Camera.actorPoseAt(
+            S.anchorActor, S.time, S.events, context)
+        basis = anchorRotation or basis
+    end
+    event.positionOffset = Camera.inverseRotate(basis,
+        Camera.subtract(targetPosition, positionActorPose))
+    event.focusOffset = Camera.inverseRotate(basis,
+        Camera.subtract(targetFocus, focusActorPose))
+    S.cameraPerspectiveDirty = false
+    markCameraEventChanged()
+    setStatus(string.format(L('camera_transform_captured'), event.id or '', S.time))
 end
 
 local function cameraActorChoices()
@@ -3995,12 +4103,18 @@ local function cameraSnapshotChoices()
     return choices.values, choices.labels, choices.indexByValue
 end
 
-local function cameraActorField(event, field, label)
+local function cameraActorField(event, field, label, tooltipKey)
     local ids, names, indexById = cameraActorChoices()
     local current = indexById[event[field]] or 1
     if #ids == 0 then tImGui.Text(L('add_actor_hint')); return end
     tImGui.SetNextItemWidth(230)
     local changed, nextIndex = tImGui.Combo(label, current, names)
+    if tImGui.IsItemHovered(0) then
+        tImGui.SetNextWindowSizeConstraints({x = 280, y = 0}, {x = 440, y = 360})
+        tImGui.BeginTooltip()
+        tImGui.TextWrapped(L(tooltipKey))
+        tImGui.EndTooltip()
+    end
     if changed then event[field] = ids[nextIndex]; markCameraEventChanged() end
 end
 
@@ -4047,6 +4161,42 @@ local function cameraRigPanel()
     end
     tImGui.TextWrapped(L('camera_rig_note'))
     if S.cameraPerspective then
+        if #S.actorOrder > 0 then
+            if tImGui.Button(L('camera_add_current_view_event'), {x = 330, y = 0}) then
+                addCameraEventAtTime(S.time, nil,
+                    S.cameraPerspectivePose or S.cameraRig.preview or S.cameraRig.base)
+            end
+            if tImGui.IsItemHovered(0) then
+                tImGui.SetNextWindowSizeConstraints({x = 280, y = 0}, {x = 440, y = 360})
+                tImGui.BeginTooltip()
+                tImGui.TextWrapped(L('camera_add_current_view_event_help'))
+                tImGui.EndTooltip()
+            end
+            local selectedEvent = S.events[S.selectedEvent]
+            if selectedEvent and selectedEvent.action == 'camera' and
+                selectedEvent.operation == 'transform' then
+                local needsCapture = S.cameraPerspectiveDirty
+                if needsCapture then
+                    tImGui.PushStyleColor('ImGuiCol_Text', {r = 1, g = 1, b = 1, a = 1})
+                    tImGui.PushStyleColor('ImGuiCol_Button', {r = 0.85, g = 0.45, b = 0.05, a = 1})
+                    tImGui.PushStyleColor('ImGuiCol_ButtonHovered', {r = 1, g = 0.60, b = 0.10, a = 1})
+                end
+                if tImGui.Button(L('camera_capture_transform'), {x = 250, y = 0}) then
+                    captureCameraTransformEvent(selectedEvent)
+                end
+                if needsCapture then tImGui.PopStyleColor(3) end
+                if tImGui.IsItemHovered(0) then
+                    tImGui.SetNextWindowSizeConstraints({x = 280, y = 0}, {x = 440, y = 360})
+                    tImGui.BeginTooltip()
+                    tImGui.TextWrapped(L('camera_capture_transform_help'))
+                    tImGui.EndTooltip()
+                end
+            else
+                tImGui.TextWrapped(L('camera_capture_select_transform'))
+            end
+        else
+            tImGui.TextWrapped(L('add_actor_hint'))
+        end
         tImGui.PushStyleColor('ImGuiCol_Text', {r = 1, g = 1, b = 1, a = 1})
         tImGui.PushStyleColor('ImGuiCol_Button', {r = 0.82, g = 0.31, b = 0.04, a = 1})
         tImGui.PushStyleColor('ImGuiCol_ButtonHovered', {r = 0.98, g = 0.42, b = 0.06, a = 1})
@@ -4072,12 +4222,16 @@ local function cameraRigPanel()
         S.cameraDrag = nil
         S.cameraPreviewDirty = true
         if S.cameraPerspective then
+            S.cameraPerspectivePose = cloneTable(S.cameraRig.preview or S.cameraRig.base)
+            S.cameraPerspectiveDirty = false
             hideGizmo()
             if S.cameraVisual.body then S.cameraVisual.body.visible = false end
             if S.cameraVisual.focus then S.cameraVisual.focus.visible = false end
             if S.cameraVisual.frustum then S.cameraVisual.frustum.visible = false end
-            applyCameraRigPose(S.cameraRig.preview)
+            applyCameraRigPose(S.cameraPerspectivePose)
         else
+            S.cameraPerspectivePose = nil
+            S.cameraPerspectiveDirty = false
             applyCamera()
         end
     end
@@ -4177,6 +4331,7 @@ local function showCameraPanel()
             tImGui.TextWrapped(L('camera_perspective_controls'))
         else
             if tUtil.drawOrbitGizmo(S.cameraOrbit, {size = 110}) then applyCamera() end
+            tImGui.TextWrapped(L('camera_keyboard_controls'))
             if tImGui.Button(L('reset_camera')) then resetCamera() end
             local c = S.cameraOrbit
             local changed, value = tImGui.InputFloat(L('camera_distance'), c.distance)
@@ -4272,7 +4427,8 @@ local function showCameraEventEditor(event)
             local finish = tonumber(event.transitionEnd) or event.time or S.time
             tImGui.SetNextItemWidth(250)
             local rangeChanged, range = tImGui.SliderFloat2(
-                L('transition_interval'), {start, finish}, 0, projectDuration())
+                L(event.operation == 'transform' and 'camera_move_interval' or
+                    'camera_restore_interval'), {start, finish}, 0, projectDuration())
             if rangeChanged then
                 start = clamp(range[1], 0, projectDuration())
                 finish = clamp(range[2], start, projectDuration())
@@ -4281,6 +4437,20 @@ local function showCameraEventEditor(event)
                 event.time = finish
                 sortEvents()
                 markCameraEventChanged()
+            end
+            tImGui.SameLine()
+            tImGui.HelpMarker(L(event.operation == 'transform' and
+                'camera_move_interval_help' or 'camera_restore_interval_help'))
+            if event.operation == 'transform' or event.operation == 'restore' then
+                local startLabel = event.operation == 'transform'
+                    and 'camera_set_move_start' or 'camera_set_return_start'
+                if tImGui.Button(L(startLabel), {x = 145, y = 0}) then
+                    setTransitionEndpoint(event, 'start')
+                end
+                tImGui.SameLine()
+                if tImGui.Button(L('camera_set_arrival'), {x = 105, y = 0}) then
+                    setTransitionEndpoint(event, 'end')
+                end
             end
         else
             tImGui.SetNextItemWidth(105)
@@ -4312,6 +4482,7 @@ local function showCameraEventEditor(event)
     end
 
     if event.operation == 'capture' then
+        tImGui.TextWrapped(L('camera_save_state_help'))
         tImGui.SetNextItemWidth(230)
         local changed, value = tImGui.InputText(L('camera_snapshot'), event.snapshot or '')
         if changed then
@@ -4322,6 +4493,7 @@ local function showCameraEventEditor(event)
     end
 
     if event.operation == 'restore' then
+        tImGui.TextWrapped(L('camera_restore_state_help'))
         local values, snapshotLabels, indexByValue = cameraSnapshotChoices()
         local current = indexByValue[event.snapshot or 'initial'] or 1
         tImGui.SetNextItemWidth(230)
@@ -4331,12 +4503,21 @@ local function showCameraEventEditor(event)
     end
 
     if event.operation == 'transform' then
-        cameraActorField(event, 'positionActor', labels.positionActor)
-        cameraActorField(event, 'lookAtActor', labels.focusActor)
+        tImGui.TextWrapped(L('camera_move_help'))
+        cameraActorField(event, 'positionActor', labels.positionActor,
+            'camera_position_actor_tooltip')
+        cameraActorField(event, 'lookAtActor', labels.focusActor,
+            'camera_focus_actor_tooltip')
         local spaceIndex = event.offsetSpace == 'anchor' and 2 or event.offsetSpace == 'world' and 3 or 1
         tImGui.SetNextItemWidth(230)
         local spaceChanged, nextSpace = tImGui.Combo(
             L('camera_offset_space'), spaceIndex, labels.spaces)
+        if tImGui.IsItemHovered(0) then
+            tImGui.SetNextWindowSizeConstraints({x = 280, y = 0}, {x = 440, y = 360})
+            tImGui.BeginTooltip()
+            tImGui.TextWrapped(L('camera_offset_space_tooltip'))
+            tImGui.EndTooltip()
+        end
         if spaceChanged then event.offsetSpace = CameraUi.spaces[nextSpace]; markCameraEventChanged() end
         cameraPointFields(event, 'positionOffset', labels.positionOffset)
         cameraPointFields(event, 'focusOffset', labels.focusOffset)
@@ -4960,25 +5141,46 @@ end
 
 function onLoop(delta)
     updatePlayback(delta)
-    if S.cameraPerspective and S.cameraRig and not S.control and
-        not tImGui.GetWantCaptureKeyboard() and
+    if not S.control and not tImGui.GetWantCaptureKeyboard() and
         (S.cameraMove.forward ~= 0 or S.cameraMove.right ~= 0) then
-        local base = S.cameraRig.base
-        local forward = Camera.normalize(Camera.subtract(base.focus, base.position),
-            {x = 0, y = 0, z = 1})
-        local right = Camera.normalize(Camera.cross(forward, base.up), {x = 1, y = 0, z = 0})
-        local movement = Camera.add(Camera.scale(forward, S.cameraMove.forward),
-            Camera.scale(right, S.cameraMove.right))
-        local movementLength = math.sqrt(Camera.dot(movement, movement))
-        if movementLength > 1e-6 then
-            local viewOffset = Camera.subtract(base.focus, base.position)
-            local distance = math.sqrt(Camera.dot(viewOffset, viewOffset))
-            local speed = math.max(30, distance * 0.5) * math.max(delta or 0, 0)
-            movement = Camera.scale(movement, speed / movementLength)
-            base.position = Camera.add(base.position, movement)
-            base.focus = Camera.add(base.focus, movement)
-            S.cameraPreviewDirty = true
-            S.modified = true
+        local pose, view
+        if S.cameraPerspective then
+            if S.cameraRig then
+                pose = S.cameraPerspectivePose or S.cameraRig.preview
+                if pose then view = Camera.subtract(pose.focus, pose.position) end
+            end
+        else
+            local cameraX, cameraY, cameraZ = cameraPosition()
+            view = Camera.subtract(
+                {x = S.cameraOrbit.fx, y = S.cameraOrbit.fy, z = S.cameraOrbit.fz},
+                {x = cameraX, y = cameraY, z = cameraZ})
+        end
+        if view then
+            local forward = Camera.normalize(view, {x = 0, y = 0, z = 1})
+            local up = pose and pose.up or {x = 0, y = 1, z = 0}
+            -- The engine uses a left-handed view basis: screen-right is cross(up, forward).
+            local right = Camera.normalize(Camera.cross(up, forward),
+                {x = 1, y = 0, z = 0})
+            local movement = Camera.add(Camera.scale(forward, S.cameraMove.forward),
+                Camera.scale(right, S.cameraMove.right))
+            local movementLength = math.sqrt(Camera.dot(movement, movement))
+            if movementLength > 1e-6 then
+                local distance = math.sqrt(Camera.dot(view, view))
+                local speed = math.max(30, distance * 0.5) * math.max(delta or 0, 0)
+                movement = Camera.scale(movement, speed / movementLength)
+                if pose then
+                    pose.position = Camera.add(pose.position, movement)
+                    pose.focus = Camera.add(pose.focus, movement)
+                    S.cameraPerspectivePose = pose
+                    S.cameraPerspectiveDirty = true
+                    applyCameraRigPose(pose)
+                else
+                    S.cameraOrbit.fx = S.cameraOrbit.fx + movement.x
+                    S.cameraOrbit.fy = S.cameraOrbit.fy + movement.y
+                    S.cameraOrbit.fz = S.cameraOrbit.fz + movement.z
+                    applyCamera()
+                end
+            end
         end
     end
     showMainMenu()
@@ -5003,6 +5205,8 @@ function onKeyDown(key)
     if key == mbm.getKeyCode('ESC') then
         if S.cameraPerspective then
             S.cameraPerspective = false
+            S.cameraPerspectivePose = nil
+            S.cameraPerspectiveDirty = false
             applyCamera()
             S.cameraPreviewDirty = true
         end
@@ -5015,7 +5219,7 @@ function onKeyDown(key)
         return
     end
     if key == mbm.getKeyCode('control') then S.control = true; return end
-    if S.cameraPerspective and not S.control and not tImGui.GetWantCaptureKeyboard() then
+    if not S.control and not tImGui.GetWantCaptureKeyboard() then
         if key == mbm.getKeyCode('W') then S.cameraMove.forward = 1; return end
         if key == mbm.getKeyCode('S') then S.cameraMove.forward = -1; return end
         if key == mbm.getKeyCode('A') then S.cameraMove.right = -1; return end
@@ -5039,16 +5243,18 @@ end
 function onTouchZoom(zoom)
     if not tImGui.GetWantCaptureMouse() then
         if S.cameraPerspective and S.cameraRig then
-            local base = S.cameraRig.base
-            local view = Camera.normalize(Camera.subtract(base.focus, base.position),
+            local pose = S.cameraPerspectivePose or S.cameraRig.preview
+            if not pose then return end
+            local view = Camera.normalize(Camera.subtract(pose.focus, pose.position),
                 {x = 0, y = 0, z = 1})
-            local offset = Camera.subtract(base.focus, base.position)
+            local offset = Camera.subtract(pose.focus, pose.position)
             local distance = math.sqrt(Camera.dot(offset, offset))
             local amount = math.max(5, distance * 0.05)
             local nextDistance = math.max(1, distance - zoom * amount)
-            base.position = Camera.subtract(base.focus, Camera.scale(view, nextDistance))
-            S.cameraPreviewDirty = true
-            S.modified = true
+            pose.position = Camera.subtract(pose.focus, Camera.scale(view, nextDistance))
+            S.cameraPerspectivePose = pose
+            if math.abs(zoom) > 1e-6 then S.cameraPerspectiveDirty = true end
+            applyCameraRigPose(pose)
         else
             S.cameraOrbit.distance = math.max(80, S.cameraOrbit.distance - zoom * 40)
             applyCamera()

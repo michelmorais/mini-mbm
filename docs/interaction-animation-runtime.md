@@ -107,16 +107,21 @@ the interaction's return point.
 
 Camera events use `action = "camera"` and an `operation`:
 
-- `capture` saves the live camera state in a uniquely named `snapshot`. The
-  `initial` snapshot is captured automatically. Manual snapshots are cleared
-  when the instance restarts.
-- `transform` uses `positionActor` and `lookAtActor`, with optional
+- `capture` saves the live camera state in a uniquely named `snapshot`; it does
+  not move the camera. The `initial` snapshot is captured automatically.
+  Manual snapshots are cleared when the instance restarts.
+- `transform` (shown as `Move camera` in the editor) uses `positionActor` and
+  `lookAtActor`, with optional
   `positionOffset` and `focusOffset` vectors. `offsetSpace` is `"actor"`
   (position actor rotation), `"anchor"` (interaction anchor rotation), or
   `"world"` (world axes). Offsets follow their selected actor origins, and the
   actor poses are evaluated as the interaction runs. `fieldOfView`, in degrees,
   is optional. `transition` can be `"instant"` or `"smooth"`; a smooth event
-  uses `transitionStart` and `transitionEnd`, with `time` equal to its end.
+  starts from the camera pose evaluated at `transitionStart` and reaches its
+  actor-relative destination at `transitionEnd`, with `time` equal to the
+  arrival time. The destination continues following its actors after arrival.
+  Smooth movement eases the position, focus and field of view between those two
+  states; it does not define an arbitrary camera rail.
 - `restore` selects `snapshot = "initial"` or a named capture, with the same
   transition choices as `transform`. The editor and runtime reject unknown or
   branch-unreachable snapshots.
