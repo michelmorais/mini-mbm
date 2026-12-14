@@ -411,7 +411,8 @@ namespace mbm
     {
         void *shaderSpecific;
         bool useReservedLightDefault;
-        bool morphTextureBlend = false;
+        std::string preLightShaderCode;
+        float preLightShaderParameter = 0.0f;
 #if USE_NORMAL_MAPPING_3D
         bool normalMappingVariant = false;
         bool canSelectNormalMapping = false;
@@ -560,21 +561,19 @@ namespace mbm
                                uint32_t paletteSize, SKELETAL_SHADER_METHOD method,
                                uint32_t morphTargetCount, uint32_t morphTextureWidth,
                                uint32_t morphTextureHeight, uint32_t morphRowsPerTarget,
-                               bool morphHasNormals, bool morphTextureBlend)
+                               bool morphHasNormals)
     {
         resetNormalMappingVariant();
         const bool compiled = compileBackend(pixel, vertex, fvf, paletteSize, method,
                                              morphTargetCount, morphTextureWidth,
                                              morphTextureHeight, morphRowsPerTarget,
-                                             morphHasNormals, morphTextureBlend);
-        if (backendData)
-            backendData->morphTextureBlend = compiled && morphTextureBlend;
+                                             morphHasNormals);
 #if USE_NORMAL_MAPPING_3D
         if (compiled && backendData)
         {
             backendData->fvf = fvf;
             backendData->canSelectNormalMapping = !vertex && paletteSize == 0 &&
-                morphTargetCount == 0 && !morphTextureBlend &&
+                morphTargetCount == 0 && !hasPreLightShaderCode() &&
                 fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR_UV &&
                 (shouldCompileReservedLightDefault() || (pixel && pixel->fileName == "lit textured.ps"));
         }
@@ -584,8 +583,7 @@ namespace mbm
 
     bool SHADER::render(const BUFFER_GL *buffer, const RENDERIZABLE *owner, int32_t subset,
                         const float *palette, uint32_t paletteSize,
-                        const float *morphWeights, uint32_t morphWeightCount,
-                        const float morphTextureBlendWeight) const
+                        const float *morphWeights, uint32_t morphWeightCount) const
     {
 #if USE_NORMAL_MAPPING_3D
         if (backendData && backendData->canSelectNormalMapping && (!owner || owner->is3DObject()) &&
@@ -595,7 +593,7 @@ namespace mbm
             DEVICE::getInstance()->getLightTargetForCurrentRender(target);
             if (target != LIGHT_TARGET_3D)
                 return renderBackend(buffer, owner, subset, palette, paletteSize,
-                                     morphWeights, morphWeightCount, morphTextureBlendWeight);
+                                     morphWeights, morphWeightCount);
             const uint32_t first = subset < 0 ? 0u : static_cast<uint32_t>(subset);
             const uint32_t last = subset < 0 ? buffer->totalSubset : first + 1u;
             if (last > buffer->totalSubset) return false;
@@ -607,33 +605,34 @@ namespace mbm
                 {
                     auto mapped = std::make_unique<SHADER>();
                     mapped->setUseReservedLightDefault(backendData->useReservedLightDefault);
+                    mapped->setPreLightShaderCode(getPreLightShaderCode());
+                    mapped->setPreLightShaderParameter(getPreLightShaderParameter());
                     mapped->backendData->normalMappingVariant = true;
                     if (!mapped->compileBackend(pShader, vShader, backendData->fvf, 0, SKELETAL_SHADER_METHOD::NONE,
-                                                0, 0, 0, 0, false, backendData->morphTextureBlend))
+                                                0, 0, 0, 0, false))
                         return false;
-                    mapped->backendData->morphTextureBlend = backendData->morphTextureBlend;
                     backendData->mapped = std::move(mapped);
                 }
                 const SHADER *mapped = backendData->mapped.get();
                 if (!mapped->hasNormalMappingInterface())
                     return renderBackend(buffer, owner, subset, palette, paletteSize,
-                                         morphWeights, morphWeightCount, morphTextureBlendWeight);
+                                         morphWeights, morphWeightCount);
                 if (!normal_map::ensureUploaded(buffer)) return false;
                 if (mappedCount == last - first)
                     return mapped->renderBackend(buffer, owner, subset, palette, paletteSize,
-                                                 morphWeights, morphWeightCount, morphTextureBlendWeight);
+                                                 morphWeights, morphWeightCount);
                 for (uint32_t i = first; i < last; ++i)
                 {
                     const SHADER *selected = normal_map::isActive(buffer, i) ? mapped : this;
                     if (!selected->renderBackend(buffer, owner, static_cast<int32_t>(i), palette, paletteSize,
-                                                 morphWeights, morphWeightCount, morphTextureBlendWeight)) return false;
+                                                 morphWeights, morphWeightCount)) return false;
                 }
                 return true;
             }
         }
 #endif
         return renderBackend(buffer, owner, subset, palette, paletteSize,
-                             morphWeights, morphWeightCount, morphTextureBlendWeight);
+                             morphWeights, morphWeightCount);
     }
 
     bool SHADER::usesPureDefaultShaderPair() const noexcept
@@ -653,6 +652,44 @@ namespace mbm
             backendData.reset(new BackendData());
         }
         backendData->useReservedLightDefault = enabled;
+    }
+
+    void SHADER::setPreLightShaderCode(const char *code)
+    {
+        const bool codeIsEmpty = !code || !code[0];
+        if (backendData && ((codeIsEmpty && backendData->preLightShaderCode.empty()) ||
+                            (!codeIsEmpty && backendData->preLightShaderCode == code)))
+            return;
+        const std::string candidate = code ? code : "";
+        if (!backendData)
+            backendData.reset(new BackendData());
+        backendData->preLightShaderCode = candidate;
+        BASE_SHADER *pixelShader = pShader;
+        BASE_SHADER *vertexShader = vShader;
+        releaseShader();
+        pShader = pixelShader;
+        vShader = vertexShader;
+    }
+
+    void SHADER::setPreLightShaderParameter(const float value) noexcept
+    {
+        if (backendData)
+            backendData->preLightShaderParameter = value;
+    }
+
+    const char *SHADER::getPreLightShaderCode() const noexcept
+    {
+        return backendData ? backendData->preLightShaderCode.c_str() : "";
+    }
+
+    float SHADER::getPreLightShaderParameter() const noexcept
+    {
+        return backendData ? backendData->preLightShaderParameter : 0.0f;
+    }
+
+    bool SHADER::hasPreLightShaderCode() const noexcept
+    {
+        return backendData && !backendData->preLightShaderCode.empty();
     }
 
     void * SHADER::getBackendShaderSpecific() const noexcept

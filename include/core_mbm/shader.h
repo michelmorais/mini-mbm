@@ -240,6 +240,11 @@ namespace mbm
         API_IMPL void * getBackendShaderSpecific() const noexcept;
         API_IMPL void setBackendShaderSpecific(void *backendShaderSpecific) noexcept;
         API_IMPL void setUseReservedLightDefault(bool enabled) noexcept;
+        // Optional backend-language shader body inserted after diffuse sampling and before
+        // generated lighting. It may update texColor and read TextureMask and
+        // PreLightParameter; it must not declare an entry point or output.
+        API_IMPL void setPreLightShaderCode(const char *code);
+        API_IMPL void setPreLightShaderParameter(float value) noexcept;
         API_IMPL void releaseShader();
         API_IMPL void onRestore();
         API_IMPL bool compileShader(BASE_SHADER *ptrPshader, BASE_SHADER *ptrVshader,
@@ -250,16 +255,14 @@ namespace mbm
                                     uint32_t morphTextureWidth = 0,
                                     uint32_t morphTextureHeight = 0,
                                     uint32_t morphRowsPerTarget = 0,
-                                    bool morphHasNormals = false,
-                                    bool morphTextureBlend = false);
+                                    bool morphHasNormals = false);
         API_IMPL bool isLoad() const noexcept;
         API_IMPL bool render(const BUFFER_GL *pBufferId, const RENDERIZABLE *renderizableOwner = nullptr,
                              const int32_t subsetIndex = -1,
                              const float *skeletalPaletteRows = nullptr,
                              uint32_t skeletalPaletteFloatCount = 0,
                              const float *morphWeights = nullptr,
-                             uint32_t morphWeightCount = 0,
-                             float morphTextureBlendWeight = 0.0f) const;
+                             uint32_t morphWeightCount = 0) const;
         API_IMPL bool renderParticle(const BUFFER_GL* pBufferId, const PARTICLE_CONTROL* particleControl) const;
         API_IMPL bool renderParticle(const BUFFER_GL* pBufferId, const FLUID_GROUP* pGroup) const;
         // 3D fluid tests scene depth without writing transparent quad depth.
@@ -270,9 +273,12 @@ namespace mbm
       private:
         bool compileBackend(BASE_SHADER *, BASE_SHADER *, FVF_PROVIDE_BY_ENGINE,
                             uint32_t, SKELETAL_SHADER_METHOD,
-                            uint32_t, uint32_t, uint32_t, uint32_t, bool, bool);
+                            uint32_t, uint32_t, uint32_t, uint32_t, bool);
         bool renderBackend(const BUFFER_GL *, const RENDERIZABLE *, int32_t,
-                           const float *, uint32_t, const float *, uint32_t, float) const;
+                           const float *, uint32_t, const float *, uint32_t) const;
+        const char *getPreLightShaderCode() const noexcept;
+        float getPreLightShaderParameter() const noexcept;
+        bool hasPreLightShaderCode() const noexcept;
         bool usesNormalMappingVariant() const noexcept;
         bool hasNormalMappingInterface() const noexcept;
         void resetNormalMappingVariant() noexcept;

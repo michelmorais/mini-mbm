@@ -1009,8 +1009,9 @@ namespace mbm
         morphState->textureBlendTargetIndex = targetIndex;
         if (morphState->initialized && morphState->buffer.pBufferGL)
         {
+            const uint32_t maskStage = static_cast<uint32_t>(getTextureRoleBackendSlot(TEXTURE_ROLE_MASK));
             for (uint32_t subset = 0; subset < morphState->buffer.totalSubset; ++subset)
-                morphState->buffer.pBufferGL->setTextureByStage(targetTexture, 6, subset);
+                morphState->buffer.pBufferGL->setTextureByStage(targetTexture, maskStage, subset);
         }
         morphState->morphShaderCompiled = false;
         morphState->morphShaderOwner = nullptr;
@@ -1024,8 +1025,13 @@ namespace mbm
         morphState->textureBlendTargetIndex = UINT32_MAX;
         if (morphState->initialized && morphState->buffer.pBufferGL)
         {
+            const uint32_t maskStage = static_cast<uint32_t>(getTextureRoleBackendSlot(TEXTURE_ROLE_MASK));
+            const BUFFER_MESH *sourceFrame = mesh ? mesh->getBuffer(0) : nullptr;
+            const BUFFER_GL *sourceBuffer = sourceFrame ? sourceFrame->getRenderBuffer() : nullptr;
             for (uint32_t subset = 0; subset < morphState->buffer.totalSubset; ++subset)
-                morphState->buffer.pBufferGL->setTextureByStage(nullptr, 6, subset);
+                morphState->buffer.pBufferGL->setTextureByStage(
+                    sourceBuffer ? sourceBuffer->getTextureByStage(maskStage, subset) : nullptr,
+                    maskStage, subset);
         }
         morphState->morphShaderCompiled = false;
         morphState->morphShaderOwner = nullptr;

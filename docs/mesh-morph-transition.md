@@ -49,7 +49,9 @@ Both files contain matching MSH section 52 version 2 metadata. Each directional 
 default weight of zero, so either exported MSH can also be loaded as a standalone mesh. The paired
 runtime workflow does not require a third carrier MSH. The original textures referenced by both
 meshes and any exported texture atlases must be included with the game assets. Atlases are optional;
-without them, geometry morphs but texture appearance does not blend.
+without them, geometry morphs but texture appearance does not blend. When an atlas is attached, the
+runtime binds it through the `TextureMask` material role and blends it in the generated pre-light
+shader body before the mesh's normal lighting calculation.
 
 For a crossover at progress `c` (the editor default is `0.5`):
 
