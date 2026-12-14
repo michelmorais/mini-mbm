@@ -2,9 +2,10 @@
 
 ## Status
 
-Implemented in interaction definition version 17. The runtime and editor guides
-are the user-facing reference; this file records the decisions and boundaries
-for the feature.
+Camera choreography was introduced in interaction definition version 17.
+Version 18 adds the `restoreOnFinish` option for camera effects. The runtime and
+editor guides are the user-facing reference; this file records the decisions and
+boundaries for the feature.
 
 ## Goal and scope
 
@@ -121,8 +122,13 @@ Effects are deterministic functions of the interaction timeline. `shake` uses
 duration, amplitude and frequency. `orbit360` and `spin360` support `up` and
 `forward` axes. Orbit's `up` is world Y; `forward` is the starting view
 direction. Spin's `up` is the camera up vector; `forward` rolls around the
-viewing direction. Both 360 effects complete one turn and end at their starting
-orientation.
+viewing direction. An orbit completes one turn and returns the camera to its
+starting position around the center while keeping focus on that center. A spin
+completes one turn and returns to its starting orientation. `restoreOnFinish`
+defaults to `true`, which resumes the underlying camera pose at the end of an
+effect. When it is `false`, the terminal pose is held until a later camera
+transform or restore starts; that event starts from the held pose. The flag is
+optional in version 18 definitions and defaults to `true` in older definitions.
 
 Overlapping camera transitions and overlapping effects that include orbit or
 spin are reported by the editor's event diagnostics. The warning explains that
@@ -152,8 +158,9 @@ events through the plugin. The camera marker itself is editor-only.
 
 ## Implementation impact
 
-The interaction definition format is version 17. The runtime and editor continue
-to accept version 16 projects without camera data. Camera implementation spans:
+The interaction definition format is version 18. The runtime and editor continue
+to accept version 16 projects without camera data and version 17 projects with
+camera data. Camera implementation spans:
 
 - the interaction definition format and runtime parser;
 - runtime camera snapshot, ownership, interpolation, and effect evaluation;
@@ -161,5 +168,7 @@ to accept version 16 projects without camera data. Camera implementation spans:
 - the F5 preview driver and runtime/editor documentation.
 
 `MBM_VERSION` is updated with the feature, and version-16 definitions without
-camera data remain supported. The camera rig is editor data; the runtime acquires
-the main scene camera and captures its live initial state.
+camera data remain supported. The `restoreOnFinish` field defaults to `true` for
+version-17 definitions and version-18 events that omit it. The camera rig is
+editor data; the runtime acquires the main scene camera and captures its live
+initial state.

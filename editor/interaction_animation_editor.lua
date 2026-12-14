@@ -2194,6 +2194,7 @@ local function normalizeEventDefaults(event)
             event.snapshot = 'initial'
         elseif event.operation == 'effect' then
             if event.effect == nil then event.effect = 'shake' end
+            if type(event.restoreOnFinish) ~= 'boolean' then event.restoreOnFinish = true end
             if event.duration == nil then
                 event.duration = math.min(0.5, math.max(0.01,
                     projectDuration() - (tonumber(event.time) or 0)))
@@ -2468,7 +2469,7 @@ local function serializeProject()
     local maximumTime = projectDuration()
     for _, event in ipairs(events) do normalizeTransition(event, maximumTime) end
     local project = {
-        version = 17,
+        version = 18,
         language = tLang.getLanguage(),
         cameraRig = serializedCameraRig(),
         baseReference = cloneTable(S.baseReference),
@@ -2536,7 +2537,9 @@ end
 local function applyProject(project)
     if type(project) ~= 'table' then error(L('invalid_project')) end
     local projectVersion = tonumber(project.version)
-    if projectVersion ~= 16 and projectVersion ~= 17 then error(L('invalid_project_version')) end
+    if projectVersion ~= 16 and projectVersion ~= 17 and projectVersion ~= 18 then
+        error(L('invalid_project_version'))
+    end
     if project.cameraRig ~= nil and type(project.cameraRig) ~= 'table' then
         error(L('invalid_project'))
     end
@@ -4551,6 +4554,7 @@ local function showCameraEventEditor(event)
             event.effect = event.effect or 'shake'
             event.duration = event.duration or
                 math.min(0.5, math.max(0.01, projectDuration() - (event.time or S.time)))
+            if type(event.restoreOnFinish) ~= 'boolean' then event.restoreOnFinish = true end
             event.amplitude = event.amplitude or 10
             event.frequency = event.frequency or 8
             event.axis = event.axis or 'up'
@@ -4715,6 +4719,19 @@ local function showCameraEventEditor(event)
             L('camera_effect_duration'), event.duration or 0.5, 0.05)
         if changed then
             event.duration = clamp(value, 0.01, math.max(0.01, projectDuration() - (event.time or 0)))
+            markCameraEventChanged()
+        end
+        local restoreOnFinish = event.restoreOnFinish ~= false
+        local nextRestoreOnFinish = tImGui.Checkbox(
+            L('camera_effect_restore_on_finish'), restoreOnFinish)
+        if tImGui.IsItemHovered(0) then
+            tImGui.SetNextWindowSizeConstraints({x = 280, y = 0}, {x = 440, y = 360})
+            tImGui.BeginTooltip()
+            tImGui.TextWrapped(L('camera_effect_restore_on_finish_tooltip'))
+            tImGui.EndTooltip()
+        end
+        if nextRestoreOnFinish ~= restoreOnFinish then
+            event.restoreOnFinish = nextRestoreOnFinish
             markCameraEventChanged()
         end
         if event.effect == 'shake' then

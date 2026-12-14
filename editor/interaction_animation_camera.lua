@@ -242,12 +242,14 @@ function M.evaluate(base, events, time, context)
     end)
 
     local memo = {}
-    local function evaluate(atTime, limit, depth)
+    local function evaluate(atTime, limit, depth, effectLimit)
         if depth > 64 then return cameraPoseCopy(base) end
-        local key = string.format('%.9g:%d', atTime, limit)
+        effectLimit = effectLimit or limit
+        local key = string.format('%.9g:%d:%d', atTime, limit, effectLimit)
         if memo[key] then return cameraPoseCopy(memo[key]) end
         local result = cameraPoseCopy(base)
         local snapshots = {}
+        local latestCameraStateOrder = 0
         for order = 1, limit do
             local event = ordered[order].event
             if event.operation == 'capture' and (event.time or 0) <= atTime then
@@ -255,6 +257,7 @@ function M.evaluate(base, events, time, context)
             elseif event.operation == 'transform' or event.operation == 'restore' then
                 local startTime = M.eventStartTime(event)
                 if startTime <= atTime then
+                    latestCameraStateOrder = order
                     local startPose = evaluate(startTime, order - 1, depth + 1)
                     local target
                     if event.operation == 'restore' then
@@ -267,13 +270,24 @@ function M.evaluate(base, events, time, context)
                 end
             end
         end
-        for order = 1, limit do
+        for order = 1, effectLimit do
             local event = ordered[order].event
-            local duration = tonumber(event.duration) or 0
-            if event.operation == 'effect' and event.time <= atTime and
-                atTime <= event.time + duration then
-                local startPose = evaluate(event.time, order - 1, depth + 1)
-                result = effectPose(result, event, startPose, atTime)
+            if event.operation == 'effect' then
+                local duration = tonumber(event.duration) or 0
+                local effectEnd = (tonumber(event.time) or 0) + duration
+                local effectActive = event.time <= atTime and atTime < effectEnd
+                if event.restoreOnFinish == false and atTime == effectEnd and
+                    order > latestCameraStateOrder then
+                    effectActive = true
+                end
+                local holdTerminalPose = event.restoreOnFinish == false and
+                    atTime > effectEnd and order > latestCameraStateOrder
+                if effectActive then
+                    local startPose = evaluate(event.time, order - 1, depth + 1)
+                    result = effectPose(result, event, startPose, atTime)
+                elseif holdTerminalPose then
+                    result = evaluate(effectEnd, #ordered, depth + 1, order)
+                end
             end
         end
         memo[key] = cameraPoseCopy(result)

@@ -14,9 +14,10 @@ The runtime is included whenever the Lua build is enabled. On platforms where
 plugins are embedded, the engine resolves the same module through its embedded
 `require` loader.
 
-The runtime accepts interaction definition versions 16 and 17. Version 17 adds
-the optional camera rig and camera events; version 16 remains valid for existing
-interactions without camera data.
+The runtime accepts interaction definition versions 16, 17 and 18. Version 17
+adds the optional camera rig and camera events; version 18 adds the optional
+`restoreOnFinish` field to camera effects. The field defaults to `true` when
+omitted. Version 16 remains valid for existing interactions without camera data.
 
 ## Basic usage
 
@@ -131,8 +132,11 @@ Camera events use `action = "camera"` and an `operation`:
   `centerActor` and keeps focus on that actor. `axis = "up"` means world Y for
   orbit; `axis = "forward"` means the starting view direction. For spin,
   `"up"` turns the viewing direction around the camera up vector and `"forward"`
-  rolls around the view direction. One full turn returns to the starting
-  orientation.
+  rolls around the view direction. An orbit ends at its starting position while
+  still focused on its center actor; a spin returns to its starting orientation.
+  `restoreOnFinish` defaults to `true`, which resumes the
+  underlying camera pose when the effect ends. Set it to `false` to hold the
+  terminal pose until a later camera transform or restore starts.
 
 Position, focus and field of view are the transform fields. Up, near plane and
 far plane are preserved by transforms and are included in snapshots and
@@ -175,7 +179,8 @@ lifecycle or event boundaries, not once per interpolation step.
 
 Camera event callback tables also include `operation`, `snapshot`, actor
 references, offsets, transition values and effect parameters from the definition.
-For `orbit360`, `centerActor` is included as the event's center actor.
+Effect events also include `restoreOnFinish`. For `orbit360`, `centerActor` is
+included as the event's center actor.
 
 At equal global times, conditional events are processed before ordinary events;
 conditionals at the same time preserve authored order. The runtime supports
@@ -185,9 +190,12 @@ format rejects cycles and reconvergence.
 Camera transitions and restores are applied before camera effects. Effects then
 run in scheduled event order; events with the same trigger time preserve their
 order in the project. `shake` adds an offset to the evaluated camera pose, while
-`orbit360` and `spin360` set the camera pose for their active interval. When
-these pose-replacing effects overlap another camera motion or effect, the event
-order can mask that other motion. The editor's `Diagnose events` command reports
+`orbit360` and `spin360` set the camera pose for their active interval. Effects
+restore the underlying camera pose at the end by default. With
+`restoreOnFinish = false`, an effect's terminal pose remains in effect until a
+later camera transform or restore starts; that transition begins from the held
+pose. When pose-replacing effects overlap another camera motion or effect, event
+order can mask that motion. The editor's `Diagnose events` command reports
 overlapping transitions and overlaps involving orbit or spin as warnings.
 
 ## Authoring reference

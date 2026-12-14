@@ -140,6 +140,7 @@ struct EVENT
     double effectFrequency = 1.0;
     bool visible = true;
     bool hasFieldOfView = false;
+    bool restoreOnFinish = true;
 };
 
 struct ACTIVE_CLIP
@@ -164,6 +165,7 @@ struct DEFINITION
     std::unordered_map<std::string, std::size_t> actorIndex;
     std::vector<EVENT> events;
     std::vector<std::size_t> schedule;
+    std::vector<std::size_t> heldCameraEffectSchedulePositions;
     std::string anchorActor;
     bool hasCameraRig = false;
     double duration = 0.0;
@@ -521,6 +523,8 @@ class INTERACTION_INSTANCE
     CAMERA_STATE initialCamera;
     std::vector<CAMERA_STATE> cameraEventStartStates;
     std::vector<bool> cameraEventStartCaptured;
+    std::vector<CAMERA_STATE> cameraEffectTerminalStates;
+    std::vector<bool> cameraEffectTerminalStateCaptured;
     std::unordered_map<std::string, CAMERA_STATE> cameraSnapshots;
     bool cameraOwnershipActive = false;
 
@@ -537,6 +541,7 @@ class INTERACTION_INSTANCE
     void applyTransforms();
     void applyVisibility();
     void applyCamera();
+    void applyCamera(std::size_t effectScheduleLimit, bool captureTerminalStates);
     void restoreInitialCamera();
     void rebaseToAnchor(bool applyPosition, bool applyRotation);
     void processEvents(double previousTime, double currentTime, bool includeInitial);
@@ -817,14 +822,51 @@ void INTERACTION_INSTANCE::applyVisibility()
 
 void INTERACTION_INSTANCE::applyCamera()
 {
+    applyCamera(definition.schedule.size(), true);
+}
+
+void INTERACTION_INSTANCE::applyCamera(const std::size_t effectScheduleLimit,
+                                       const bool captureTerminalStates)
+{
     if (!definition.hasCameraRig || !cameraOwnershipActive) return;
-    CAMERA_STATE result = initialCamera;
-    for (const std::size_t index : definition.schedule)
+    const std::size_t effectLimit = std::min(effectScheduleLimit, definition.schedule.size());
+    if (captureTerminalStates)
     {
+        const double evaluationTime = time;
+        for (const std::size_t schedulePosition : definition.heldCameraEffectSchedulePositions)
+        {
+            if (schedulePosition >= effectLimit) break;
+            const std::size_t index = definition.schedule[schedulePosition];
+            const EVENT &event = definition.events[index];
+            if (!isTimelineActive(event.timeline) || !fired[index] ||
+                cameraEffectTerminalStateCaptured[index])
+                continue;
+            const double effectEnd = event.time + event.effectDuration;
+            if (evaluationTime <= effectEnd) continue;
+
+            time = effectEnd;
+            applyTransforms();
+            applyCamera(schedulePosition + 1, false);
+            cameraEffectTerminalStates[index] = readCameraState();
+            cameraEffectTerminalStateCaptured[index] = true;
+            time = evaluationTime;
+            applyTransforms();
+        }
+    }
+
+    CAMERA_STATE result = initialCamera;
+    std::size_t latestCameraStateSchedulePosition = 0;
+    bool hasStartedCameraStateEvent = false;
+    for (std::size_t schedulePosition = 0;
+         schedulePosition < definition.schedule.size(); ++schedulePosition)
+    {
+        const std::size_t index = definition.schedule[schedulePosition];
         const EVENT &event = definition.events[index];
         if (event.action != ACTION::CAMERA || !isTimelineActive(event.timeline) ||
-            !fired[index]) continue;
+            !fired[index] || eventTriggerTime(event) > time) continue;
         if (event.cameraOperation != "transform" && event.cameraOperation != "restore") continue;
+        latestCameraStateSchedulePosition = schedulePosition;
+        hasStartedCameraStateEvent = true;
 
         const CAMERA_STATE &start = cameraEventStartCaptured[index]
             ? cameraEventStartStates[index] : result;
@@ -867,14 +909,30 @@ void INTERACTION_INSTANCE::applyCamera()
         result = interpolateCameraState(start, target, progress);
     }
 
-    for (const std::size_t index : definition.schedule)
+    for (std::size_t schedulePosition = 0; schedulePosition < effectLimit; ++schedulePosition)
     {
+        const std::size_t index = definition.schedule[schedulePosition];
         const EVENT &event = definition.events[index];
         if (event.action != ACTION::CAMERA || event.cameraOperation != "effect" ||
-            !isTimelineActive(event.timeline) || !fired[index] ||
-            time < event.time || time > event.time + event.effectDuration)
+            !isTimelineActive(event.timeline) || !fired[index] || time < event.time)
             continue;
-        const double parameter = clamp((time - event.time) / event.effectDuration, 0.0, 1.0);
+        const double effectEnd = event.time + event.effectDuration;
+        bool effectActive = time < effectEnd;
+        if (!event.restoreOnFinish && time == effectEnd &&
+            (!hasStartedCameraStateEvent || latestCameraStateSchedulePosition <= schedulePosition))
+            effectActive = true;
+        const bool holdTerminalPose = !event.restoreOnFinish && time > effectEnd &&
+            (!hasStartedCameraStateEvent ||
+             latestCameraStateSchedulePosition <= schedulePosition);
+        if (!effectActive && !holdTerminalPose) continue;
+        if (holdTerminalPose)
+        {
+            if (cameraEffectTerminalStateCaptured[index])
+                result = cameraEffectTerminalStates[index];
+            continue;
+        }
+        const double effectTime = std::min(time, effectEnd);
+        const double parameter = clamp((effectTime - event.time) / event.effectDuration, 0.0, 1.0);
         const CAMERA_STATE &start = cameraEventStartCaptured[index]
             ? cameraEventStartStates[index] : result;
         if (event.effect == "shake")
@@ -887,7 +945,7 @@ void INTERACTION_INSTANCE::applyCamera()
                                                    up.x * forward.y - up.y * forward.x},
                                                   {1.0, 0.0, 0.0});
             const double envelope = std::sin(PI * parameter);
-            const double elapsed = time - event.time;
+            const double elapsed = effectTime - event.time;
             const double horizontal = std::sin(2.0 * PI * event.effectFrequency * elapsed) *
                 event.effectAmplitude * envelope;
             const double vertical = std::sin(2.0 * PI * event.effectFrequency * 1.37 * elapsed + 0.9) *
@@ -1099,6 +1157,10 @@ void INTERACTION_INSTANCE::callCallback(const int reference, const EVENT *event,
         lua_pushstring(lua, event->lookAtActor.c_str()); lua_setfield(lua, -2, "lookAtActor");
         lua_pushstring(lua, event->offsetSpace.c_str()); lua_setfield(lua, -2, "offsetSpace");
         lua_pushstring(lua, event->effect.c_str()); lua_setfield(lua, -2, "effect");
+        if (event->action == ACTION::CAMERA && event->cameraOperation == "effect")
+        {
+            lua_pushboolean(lua, event->restoreOnFinish); lua_setfield(lua, -2, "restoreOnFinish");
+        }
         lua_pushstring(lua, event->effectAxis.c_str()); lua_setfield(lua, -2, "axis");
         pushLuaNumber(lua, event->effectDuration); lua_setfield(lua, -2, "duration");
         pushLuaNumber(lua, event->effectAmplitude); lua_setfield(lua, -2, "amplitude");
@@ -1207,6 +1269,8 @@ void INTERACTION_INSTANCE::resetInstance()
     cameraSnapshots.clear();
     cameraEventStartStates.assign(definition.events.size(), initialCamera);
     cameraEventStartCaptured.assign(definition.events.size(), false);
+    cameraEffectTerminalStates.assign(definition.events.size(), initialCamera);
+    cameraEffectTerminalStateCaptured.assign(definition.events.size(), false);
     if (definition.hasCameraRig && cameraOwnershipActive)
         writeCameraState(initialCamera);
     for (ACTOR_INSTANCE &actor : actors)
@@ -1723,6 +1787,7 @@ void parseEvent(lua_State *lua, const int table, const double duration, EVENT &e
             event.effectAmplitude = numberField(lua, table, "amplitude", 10.0);
             event.effectFrequency = numberField(lua, table, "frequency", 8.0);
             event.effectAxis = stringField(lua, table, "axis", "up");
+            event.restoreOnFinish = booleanField(lua, table, "restoreOnFinish", true);
             event.positionActor = stringField(lua, table, "centerActor");
             if (event.effectDuration <= 0.0 || event.time + event.effectDuration > duration)
                 luaL_error(lua, "Interaction camera effect '%s' has an invalid duration",
@@ -1760,7 +1825,7 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
     const int definitionTable = lua_absindex(lua, table);
     luaL_checktype(lua, definitionTable, LUA_TTABLE);
     const double version = numberField(lua, definitionTable, "version", -1.0);
-    if (version != 16.0 && version != 17.0)
+    if (version != 16.0 && version != 17.0 && version != 18.0)
         luaL_error(lua, "Unsupported interaction definition version: %g", version);
     lua_getfield(lua, definitionTable, "cameraRig");
     if (!lua_isnil(lua, -1))
@@ -2062,6 +2127,14 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
             if (leftConditional != rightConditional) return leftConditional;
             return left < right;
         });
+    for (std::size_t schedulePosition = 0;
+         schedulePosition < definition.schedule.size(); ++schedulePosition)
+    {
+        const EVENT &event = definition.events[definition.schedule[schedulePosition]];
+        if (event.action == ACTION::CAMERA && event.cameraOperation == "effect" &&
+            !event.restoreOnFinish)
+            definition.heldCameraEffectSchedulePositions.push_back(schedulePosition);
+    }
     return definition;
 }
 

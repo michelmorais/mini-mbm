@@ -159,7 +159,7 @@ include:
 
 ```lua
 interactionProject = {
-    version = 17,
+    version = 18,
     language = "pt_br",
     duration = 2.0,
     continueClipsAfterTimeline = false,
@@ -240,7 +240,10 @@ not use this pose to move the game's camera: `runtime.start` captures the main
 3D camera's actual position, focus, up vector, field of view, near plane and far
 plane as the `initial` snapshot. Set the game's camera before `runtime.start`
 when that initial pose should match the authored base pose. The editor can load
-version 16 projects without camera data; saving writes version 17.
+version 16 projects without camera data and version 17 projects with camera
+events; saving writes version 18. Version 18 adds the optional
+`restoreOnFinish` field to camera effects. When the field is missing, it
+defaults to `true`, preserving the earlier temporary-effect behavior.
 
 For skeletal `play` events, `weightProfile` is optional. When omitted, the
 current profile is preserved. When present, it names the profile selected on
@@ -378,8 +381,15 @@ positive `duration` that ends within the project timeline. `shake` also uses
 requires `centerActor`, keeps the camera aimed at that actor and supports
 `axis = "up"` (world Y) or `"forward"` (the starting view direction).
 `spin360` rotates in place: `axis = "up"` turns the view around the camera's up
-vector; `axis = "forward"` rolls the camera around the viewing direction. One
-full turn ends at the starting orientation.
+vector; `axis = "forward"` rolls the camera around the viewing direction. An
+orbit completes one turn around its center and ends at its starting position,
+still focused on the center. A spin completes one turn and returns to its
+starting orientation.
+`restoreOnFinish` defaults to `true`: after the effect ends, the camera resumes
+the pose produced by the other camera events. Set it to `false` to hold the
+effect's final pose until a later camera transform or restore begins. That later
+transition starts from the held pose. The flag does not change how the effect
+behaves while it is active.
 
 Overlapping camera transitions and pose-replacing effects can compete for the
 camera. `Diagnose events` reports overlapping transitions and overlaps involving
@@ -415,7 +425,8 @@ The two 360 presets can be authored independently:
         effect = "orbit360",
         centerActor = "actor1",
         axis = "up",
-        duration = 0.8
+        duration = 0.8,
+        restoreOnFinish = false
     },
     {
         id = "camera_spin",
