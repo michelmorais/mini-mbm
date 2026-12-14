@@ -17,7 +17,7 @@
 |                                                                                                                        |
 |-----------------------------------------------------------------------------------------------------------------------*/
 
-#include "interaction-animation-runtime-lua.h"
+#include "interaction-animation-lua.h"
 
 #include <plugin-helper/plugin-helper.h>
 #include <core_mbm/animation.h>
@@ -43,8 +43,8 @@
 namespace
 {
 
-constexpr const char *INSTANCE_METATABLE = "_mbmInteractionAnimationRuntime";
-constexpr const char *PLUGIN_METATABLE = "_mbmInteractionAnimationRuntimePlugin";
+constexpr const char *INSTANCE_METATABLE = "_mbmInteractionAnimation";
+constexpr const char *PLUGIN_METATABLE = "_mbmInteractionAnimationPlugin";
 constexpr float PI = 3.14159265358979323846f;
 constexpr float DEG_TO_RAD = PI / 180.0f;
 
@@ -183,7 +183,7 @@ struct ACTOR_INSTANCE
     std::vector<ACTIVE_CLIP> activeClips;
 };
 
-class INTERACTION_RUNTIME_PLUGIN;
+class INTERACTION_ANIMATION_PLUGIN;
 
 MATRIX3 identityMatrix()
 {
@@ -491,7 +491,7 @@ void convertAngleToRadians(TRANSFORM &transform)
 class INTERACTION_INSTANCE
 {
   public:
-    explicit INTERACTION_INSTANCE(lua_State *lua, INTERACTION_RUNTIME_PLUGIN *runtime)
+    explicit INTERACTION_INSTANCE(lua_State *lua, INTERACTION_ANIMATION_PLUGIN *runtime)
         : lua(lua), runtime(runtime)
     {
     }
@@ -528,7 +528,7 @@ class INTERACTION_INSTANCE
     std::unordered_map<std::string, CAMERA_STATE> cameraSnapshots;
     bool cameraOwnershipActive = false;
 
-    INTERACTION_RUNTIME_PLUGIN *runtime = nullptr;
+    INTERACTION_ANIMATION_PLUGIN *runtime = nullptr;
     bool destroyedByRuntime = false;
 
     void initializeAxes();
@@ -1235,7 +1235,7 @@ void INTERACTION_INSTANCE::callCallback(const int reference, const EVENT *event,
     }
     if (lua_pcall(lua, arguments, 0, 0) != LUA_OK)
     {
-        mbm::lua_print_line(lua, TYPE_LOG_ERROR, "interaction_animation_runtime callback failed: %s",
+        mbm::lua_print_line(lua, TYPE_LOG_ERROR, "interaction_animation callback failed: %s",
                             lua_tostring(lua, -1));
         lua_pop(lua, 1);
     }
@@ -1250,7 +1250,7 @@ void INTERACTION_INSTANCE::callUpdateCallback(const double delta)
     if (lua_pcall(lua, 2, 0, 0) != LUA_OK)
     {
         mbm::lua_print_line(lua, TYPE_LOG_ERROR,
-                            "interaction_animation_runtime onUpdate callback failed: %s",
+                            "interaction_animation onUpdate callback failed: %s",
                             lua_tostring(lua, -1));
         lua_pop(lua, 1);
     }
@@ -1333,12 +1333,12 @@ void INTERACTION_INSTANCE::update(const double delta)
     }
 }
 
-class INTERACTION_RUNTIME_PLUGIN final : public PLUGIN
+class INTERACTION_ANIMATION_PLUGIN final : public PLUGIN
 {
   public:
-    INTERACTION_RUNTIME_PLUGIN() noexcept = default;
+    INTERACTION_ANIMATION_PLUGIN() noexcept = default;
 
-    ~INTERACTION_RUNTIME_PLUGIN() override
+    ~INTERACTION_ANIMATION_PLUGIN() override
     {
         onDestroy();
     }
@@ -1423,14 +1423,14 @@ class INTERACTION_RUNTIME_PLUGIN final : public PLUGIN
     bool destroying = false;
 };
 
-bool INTERACTION_RUNTIME_PLUGIN::acquireCamera(INTERACTION_INSTANCE *instance) noexcept
+bool INTERACTION_ANIMATION_PLUGIN::acquireCamera(INTERACTION_INSTANCE *instance) noexcept
 {
     if (!active || !instance || (cameraOwner && cameraOwner != instance)) return false;
     cameraOwner = instance;
     return true;
 }
 
-void INTERACTION_RUNTIME_PLUGIN::releaseCamera(INTERACTION_INSTANCE *instance) noexcept
+void INTERACTION_ANIMATION_PLUGIN::releaseCamera(INTERACTION_INSTANCE *instance) noexcept
 {
     if (cameraOwner == instance) cameraOwner = nullptr;
 }
@@ -2220,7 +2220,7 @@ INTERACTION_INSTANCE *getInstance(lua_State *lua)
     auto **instance = static_cast<INTERACTION_INSTANCE **>(raw);
     if (!instance || !*instance) luaL_error(lua, "Invalid interaction animation instance");
     if ((*instance)->destroyedByRuntime)
-        luaL_error(lua, "Interaction animation runtime is no longer active");
+        luaL_error(lua, "Interaction animation plugin is no longer active");
     return *instance;
 }
 
@@ -2307,18 +2307,18 @@ int onInstanceRebaseToAnchorLua(lua_State *lua)
     return 1;
 }
 
-INTERACTION_RUNTIME_PLUGIN *getRuntimePlugin(lua_State *lua)
+INTERACTION_ANIMATION_PLUGIN *getRuntimePlugin(lua_State *lua)
 {
-    auto *plugin = static_cast<INTERACTION_RUNTIME_PLUGIN *>(
+    auto *plugin = static_cast<INTERACTION_ANIMATION_PLUGIN *>(
         lua_touserdata(lua, lua_upvalueindex(1)));
     if (!plugin || !plugin->isActive())
-        luaL_error(lua, "Interaction animation runtime is no longer active");
+        luaL_error(lua, "Interaction animation plugin is no longer active");
     return plugin;
 }
 
 int onStartInteractionLua(lua_State *lua)
 {
-    INTERACTION_RUNTIME_PLUGIN *plugin = getRuntimePlugin(lua);
+    INTERACTION_ANIMATION_PLUGIN *plugin = getRuntimePlugin(lua);
     const int config = lua_absindex(lua, 1);
     luaL_checktype(lua, config, LUA_TTABLE);
     lua_getfield(lua, config, "definition");
@@ -2488,7 +2488,7 @@ void ensureInstanceMetatable(lua_State *lua)
 int onPluginGc(lua_State *lua)
 {
     lua_rawgeti(lua, 1, 1);
-    auto **plugin = static_cast<INTERACTION_RUNTIME_PLUGIN **>(lua_touserdata(lua, -1));
+    auto **plugin = static_cast<INTERACTION_ANIMATION_PLUGIN **>(lua_touserdata(lua, -1));
     lua_pop(lua, 1);
     if (plugin && *plugin)
     {
@@ -2510,16 +2510,16 @@ void ensurePluginMetatable(lua_State *lua)
 
 }
 
-extern "C" INTERACTION_ANIMATION_RUNTIME_API int luaopen_interaction_animation_runtime(lua_State *lua)
+extern "C" INTERACTION_ANIMATION_API int luaopen_interaction_animation(lua_State *lua)
 {
     ensureInstanceMetatable(lua);
     ensurePluginMetatable(lua);
     lua_newtable(lua);
     const int module = lua_absindex(lua, -1);
-    auto **userdata = static_cast<INTERACTION_RUNTIME_PLUGIN **>(
-        lua_newuserdata(lua, sizeof(INTERACTION_RUNTIME_PLUGIN *)));
-    *userdata = new INTERACTION_RUNTIME_PLUGIN();
-    INTERACTION_RUNTIME_PLUGIN *plugin = *userdata;
+    auto **userdata = static_cast<INTERACTION_ANIMATION_PLUGIN **>(
+        lua_newuserdata(lua, sizeof(INTERACTION_ANIMATION_PLUGIN *)));
+    *userdata = new INTERACTION_ANIMATION_PLUGIN();
+    INTERACTION_ANIMATION_PLUGIN *plugin = *userdata;
     mbm::plugin_stamp_userdata(lua, &PLUGIN_IDENTIFIER);
     lua_rawseti(lua, module, 1);
     luaL_getmetatable(lua, PLUGIN_METATABLE);
@@ -2527,11 +2527,11 @@ extern "C" INTERACTION_ANIMATION_RUNTIME_API int luaopen_interaction_animation_r
     lua_pushlightuserdata(lua, plugin);
     lua_pushcclosure(lua, onStartInteractionLua, 1);
     lua_setfield(lua, module, "start");
-    mbm::plugin_doSubscribe(lua, module, "interaction_animation_runtime");
+    mbm::plugin_doSubscribe(lua, module, "interaction_animation");
     return 1;
 }
 
-extern "C" INTERACTION_ANIMATION_RUNTIME_API int luaopen_libinteraction_animation_runtime(lua_State *lua)
+extern "C" INTERACTION_ANIMATION_API int luaopen_libinteraction_animation(lua_State *lua)
 {
-    return luaopen_interaction_animation_runtime(lua);
+    return luaopen_interaction_animation(lua);
 }

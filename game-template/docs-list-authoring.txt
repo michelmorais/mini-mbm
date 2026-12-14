@@ -8,5 +8,5 @@ image-mesh-editor.md
 mesh-simplification.md
 bones-armatures-and-fbx.md
 attachments-constraints.md
-interaction-animation-runtime.md
+interaction-animation.md
 interaction-animation-editor.md

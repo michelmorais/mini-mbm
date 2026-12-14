@@ -14,7 +14,7 @@ guides.
 | Mesh v11 binary format | [Mesh v11 format](mesh-v11-format.md) |
 | Lighting behavior and limits | [Lighting](light.md) |
 | Runtime skeletal animation | [Realtime skeletal animation](realtime-skeletal-animation.md) |
-| Interactive mesh animation | [Interaction animation runtime](interaction-animation-runtime.md) |
+| Interactive mesh animation | [Interaction animation](interaction-animation.md) |
 
 ## Editor and asset workflows
 
@@ -25,6 +25,7 @@ guides.
 - [Bones, armatures, and FBX](bones-armatures-and-fbx.md)
 - [Facial Rig Editor](facial-rig-editor.md)
 - [Image Mesh Editor](image-mesh-editor.md)
+- [Interaction Animation camera behavior](interaction-animation-camera.md)
 - [Mesh audit](mesh-audit.md)
 - [Mesh Debug automatic capture](mesh-debug-auto-capture.md)
 - [Mesh Debug normals](mesh-debug-normals.md)
@@ -63,7 +64,6 @@ coverage but no dedicated guide in this repository.
 - [Issue list](Issue-list.md)
 - [Future features](future-features.md)
 - [Future investigation](future_investigation.md)
-- [Interaction Animation Camera design](interaction-animation-camera-plan.md)
 - [Realtime skeletal animation future work](realtime-skeletal-animation-future-work-plan.md)
 
 These documents describe plans, investigations, or known limitations. They are not API

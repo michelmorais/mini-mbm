@@ -22,7 +22,7 @@
 
    Editor for synchronizing mesh instances and authoring relative interaction
    events. Exported Lua files contain interaction definitions consumed by the
-   C++ interaction animation runtime.
+   C++ interaction animation plugin.
 ]]--
 
 tImGui = require 'ImGui'
@@ -3258,7 +3258,7 @@ local function previewDriverSource(projectPath, conditionsSource)
     return string.format([[
 %s
 local project = dofile(%q)
-local reactionRuntime = require 'interaction_animation_runtime'
+local reactionRuntime = require 'interaction_animation'
 local actors = {}
 
 local function loadActor(id, definition)

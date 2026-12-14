@@ -1,4 +1,4 @@
-# Mini MBM Interaction Animation Runtime
+# Mini MBM Interaction Animation
 
 Interaction animation coordinates a sequence involving two or more actors. It
 is useful for authored reactions such as a character using an object, a hit
@@ -8,10 +8,10 @@ The workflow has two parts:
 
 1. Create and export a definition with the Interaction Animation Editor.
 2. Load that definition in the game and bind its mesh actors to live `mesh`
-   objects with the `interaction_animation_runtime` plugin.
+   objects with the `interaction_animation` plugin.
 
-The runtime is included whenever the Lua build is enabled. On platforms where
-plugins are embedded, the engine resolves the same module through its embedded
+The plugin is included whenever the Lua build is enabled. On platforms where
+plugins are embedded, the engine resolves the module through its embedded
 `require` loader.
 
 The runtime accepts interaction definition versions 16, 17 and 18. Version 17
@@ -23,7 +23,7 @@ omitted. Version 16 remains valid for existing interactions without camera data.
 
 ```lua
 local definition = require "my_interaction"
-local runtime = require "interaction_animation_runtime"
+local runtime = require "interaction_animation"
 
 local interaction = runtime.start {
     definition = definition,
@@ -97,6 +97,9 @@ base locomotion profile and a different profile for a later detached-part
 animation in the same interaction.
 
 ## Camera rig and events
+
+The editor and effect behavior are described in the
+[camera behavior reference](interaction-animation-camera.md).
 
 A version-17 definition can include one optional `cameraRig` table. Camera
 events require that table, but the rig is not an actor and does not need an entry
@@ -203,7 +206,7 @@ overlapping transitions and overlaps involving orbit or spin as warnings.
 The project format, actor slots, global timeline, conditional/
 transform/bezier/play/notify/visibility/camera events and the editor workflow are documented in
 `interaction-animation-editor.md`. The complete Lua API contract is also in
-the Interaction Animation Runtime section of `lua-api.md`.
+the Interaction Animation plugin section of `lua-api.md`.
 
 This feature is independent of Box2D and Bullet. It changes the transforms and
 animation state of bound meshes; collision and gameplay rules remain the

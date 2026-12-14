@@ -170,7 +170,7 @@ if (USE_LUA AND
     (ENGINE_TARGET_PLATFORM STREQUAL "Android" OR
      ENGINE_TARGET_PLATFORM STREQUAL "iOS" OR
      (ENGINE_TARGET_PLATFORM STREQUAL "MacOs" AND MAS_DELIVERY)))
-    add_definitions(-DUSE_INTERACTION_ANIMATION_RUNTIME)
+    add_definitions(-DUSE_INTERACTION_ANIMATION)
     if(USE_ATTACHMENTS)
         add_definitions(-DUSE_ATTACHMENTS)
     endif()
@@ -2009,8 +2009,8 @@ if (${ENGINE_TARGET_PLATFORM} STREQUAL "Android")
         target_link_libraries(mini-mbm ${IMGUI_LIBRARY})
     endif()
 
-    message(STATUS "Interaction animation runtime is enabled — linking statically for Android")
-    target_link_libraries(mini-mbm ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
+    message(STATUS "Interaction animation is enabled — linking statically for Android")
+    target_link_libraries(mini-mbm ${INTERACTION_ANIMATION_LIBRARY})
 
     if(USE_MESH_MORPH_TRANSITION)
         message(STATUS "Mesh morph transition plugin is enabled - linking for Android")
@@ -2048,8 +2048,8 @@ if (${ENGINE_TARGET_PLATFORM} STREQUAL "iOS")
         target_link_libraries(mini-mbm ${IMGUI_LIBRARY})
     endif()
 
-    message(STATUS "Interaction animation runtime is enabled — linking statically for iOS")
-    target_link_libraries(mini-mbm ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
+    message(STATUS "Interaction animation is enabled — linking statically for iOS")
+    target_link_libraries(mini-mbm ${INTERACTION_ANIMATION_LIBRARY})
 
     if(USE_MESH_MORPH_TRANSITION)
         message(STATUS "Mesh morph transition plugin is enabled - linking statically for iOS")
@@ -2087,8 +2087,8 @@ if (${ENGINE_TARGET_PLATFORM} STREQUAL "MacOs" AND MAS_DELIVERY)
         target_link_libraries(mini-mbm ${IMGUI_LIBRARY})
     endif()
 
-    message(STATUS "Interaction animation runtime is enabled — linking statically for macOS MAS")
-    target_link_libraries(mini-mbm ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
+    message(STATUS "Interaction animation is enabled — linking statically for macOS MAS")
+    target_link_libraries(mini-mbm ${INTERACTION_ANIMATION_LIBRARY})
 
     if(USE_MESH_MORPH_TRANSITION)
         message(STATUS "Mesh morph transition plugin is enabled - linking statically for macOS MAS")

@@ -122,7 +122,7 @@ The graph window opens in the central workspace between the actor, event and
 timeline windows and can be resized freely.
 It creates a project and main script temporarily in the system temporary
 directory, loads meshes and base poses, and starts a new engine instance using the C++
-`interaction_animation_runtime` plugin. If the project has a camera rig, its
+`interaction_animation` plugin. If the project has a camera rig, its
 base pose initializes the runtime preview camera before the interaction starts;
 the runtime then captures that camera state as the `initial` snapshot. The
 interaction starts automatically in that instance; `ESC` closes the preview
@@ -657,11 +657,11 @@ callbacks.
 ## Exported Lua module
 
 The exported file contains only the interaction definition. The official runtime
-is implemented in C++ by `interaction_animation_runtime`:
+is implemented in C++ by `interaction_animation`:
 
 ```lua
 local definition = require "my_interaction"
-local runtime = require "interaction_animation_runtime"
+local runtime = require "interaction_animation"
 
 local instance = runtime.start {
     definition = definition,

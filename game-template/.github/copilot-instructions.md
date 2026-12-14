@@ -12,7 +12,7 @@ while `docs/light.md` and `docs/normal-mapping.md` cover 3D materials. These fil
 describe the engine checkout used when creating the project; use a matching engine
 build. When opening `game-template/` directly, the canonical docs are in `../docs/`
 instead. Projects that use synchronized mesh interactions can consult
-`docs/interaction-animation-runtime.md` when that profile document is present.
+`docs/interaction-animation.md` when that profile document is present.
 Projects that use runtime attachments can consult `docs/attachments-constraints.md`.
 
 `CLAUDE.md` links to `AGENTS.md`. Keep this file and the Copilot instructions synchronized

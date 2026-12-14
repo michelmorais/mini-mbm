@@ -575,7 +575,7 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
     set(BOX2D_LUA_LIB              ${PLUGINS}/box2d)
     set(TILED_LIB   		       ${PLUGINS}/tiled)
     set(STEAM_LUA_LIB              ${PLUGINS}/steam)
-    set(INTERACTION_ANIMATION_RUNTIME_LIB ${PLUGINS}/interaction-animation-runtime)
+    set(INTERACTION_ANIMATION_LIB ${PLUGINS}/interaction-animation)
     set(MESH_MORPH_TRANSITION_LIB ${PLUGINS}/mesh-morph-transition)
     set(ATTACHMENTS_LIB              ${PLUGINS}/attachments)
     set(PORT_AUDIO_LIB 		       ${THIRD_PARTY}/portaudio)
@@ -594,7 +594,7 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
     set(TILED_LIBRARY                   tilemap)
     set(PORT_AUDIO_WRAPPER_LIBRARY      pa_wrapper)
     set(PLUGIN_HELPER_LIBRARY           plugin_helper)
-    set(INTERACTION_ANIMATION_RUNTIME_LIBRARY interaction_animation_runtime)
+    set(INTERACTION_ANIMATION_LIBRARY interaction_animation)
     set(MESH_MORPH_TRANSITION_LIBRARY mesh_morph_transition)
     set(ATTACHMENTS_LIBRARY             attachments)
     
@@ -1230,8 +1230,8 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
     if (USE_LUA)
         # we always need plugin-helper when using LUA script
         add_subdirectory(${PLUGIN_LIB}                   ${PLUGIN_LIB})
-        add_subdirectory(${INTERACTION_ANIMATION_RUNTIME_LIB}
-                         ${INTERACTION_ANIMATION_RUNTIME_LIB})
+        add_subdirectory(${INTERACTION_ANIMATION_LIB}
+                         ${INTERACTION_ANIMATION_LIB})
         if(USE_MESH_MORPH_TRANSITION)
             add_subdirectory(${MESH_MORPH_TRANSITION_LIB}
                              ${MESH_MORPH_TRANSITION_LIB})
@@ -1287,12 +1287,12 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
     # the executable build graph so mini-mbm cannot finish without its runtime modules.
     if (ENGINE_TARGET_PLATFORM STREQUAL "Windows"
         AND USE_LUA
-        AND TARGET ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
+        AND TARGET ${INTERACTION_ANIMATION_LIBRARY})
         if (TARGET mini-mbm)
-            add_dependencies(mini-mbm ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
+            add_dependencies(mini-mbm ${INTERACTION_ANIMATION_LIBRARY})
         endif()
         if (TARGET mini-mbm-dev)
-            add_dependencies(mini-mbm-dev ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
+            add_dependencies(mini-mbm-dev ${INTERACTION_ANIMATION_LIBRARY})
         endif()
     endif()
 
