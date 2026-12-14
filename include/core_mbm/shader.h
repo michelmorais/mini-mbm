@@ -258,6 +258,8 @@ namespace mbm
                                     uint32_t morphTextureHeight = 0,
                                     uint32_t morphRowsPerTarget = 0,
                                     bool morphHasNormals = false);
+        // Rebuilds the last successfully compiled variant with its stored FVF, skinning and morph settings.
+        API_IMPL bool recompile();
         API_IMPL bool isLoad() const noexcept;
         API_IMPL bool render(const BUFFER_GL *pBufferId, const RENDERIZABLE *renderizableOwner = nullptr,
                              const int32_t subsetIndex = -1,

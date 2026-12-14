@@ -413,6 +413,15 @@ namespace mbm
         bool useReservedLightDefault;
         std::string preLightShaderCode;
         std::vector<float> preLightShaderParameters;
+        bool hasCompileConfiguration;
+        FVF_PROVIDE_BY_ENGINE compiledFvf;
+        uint32_t compiledSkeletalPaletteSize;
+        SKELETAL_SHADER_METHOD compiledSkeletalMethod;
+        uint32_t compiledMorphTargetCount;
+        uint32_t compiledMorphTextureWidth;
+        uint32_t compiledMorphTextureHeight;
+        uint32_t compiledMorphRowsPerTarget;
+        bool compiledMorphHasNormals;
 #if USE_NORMAL_MAPPING_3D
         bool normalMappingVariant = false;
         bool canSelectNormalMapping = false;
@@ -422,7 +431,16 @@ namespace mbm
 
         BackendData() noexcept :
             shaderSpecific(nullptr),
-            useReservedLightDefault(false)
+            useReservedLightDefault(false),
+            hasCompileConfiguration(false),
+            compiledFvf(FVF_PROVIDE_BY_ENGINE::FVF_NONE),
+            compiledSkeletalPaletteSize(0),
+            compiledSkeletalMethod(SKELETAL_SHADER_METHOD::NONE),
+            compiledMorphTargetCount(0),
+            compiledMorphTextureWidth(0),
+            compiledMorphTextureHeight(0),
+            compiledMorphRowsPerTarget(0),
+            compiledMorphHasNormals(false)
         {
         }
     };
@@ -568,6 +586,20 @@ namespace mbm
                                              morphTargetCount, morphTextureWidth,
                                              morphTextureHeight, morphRowsPerTarget,
                                              morphHasNormals);
+        if (compiled)
+        {
+            if (!backendData)
+                backendData.reset(new BackendData());
+            backendData->hasCompileConfiguration = true;
+            backendData->compiledFvf = fvf;
+            backendData->compiledSkeletalPaletteSize = paletteSize;
+            backendData->compiledSkeletalMethod = method;
+            backendData->compiledMorphTargetCount = morphTargetCount;
+            backendData->compiledMorphTextureWidth = morphTextureWidth;
+            backendData->compiledMorphTextureHeight = morphTextureHeight;
+            backendData->compiledMorphRowsPerTarget = morphRowsPerTarget;
+            backendData->compiledMorphHasNormals = morphHasNormals;
+        }
 #if USE_NORMAL_MAPPING_3D
         if (compiled && backendData)
         {
@@ -579,6 +611,20 @@ namespace mbm
         }
 #endif
         return compiled;
+    }
+
+    bool SHADER::recompile()
+    {
+        if (!backendData || !backendData->hasCompileConfiguration)
+            return false;
+        return compileShader(pShader, vShader, backendData->compiledFvf,
+                             backendData->compiledSkeletalPaletteSize,
+                             backendData->compiledSkeletalMethod,
+                             backendData->compiledMorphTargetCount,
+                             backendData->compiledMorphTextureWidth,
+                             backendData->compiledMorphTextureHeight,
+                             backendData->compiledMorphRowsPerTarget,
+                             backendData->compiledMorphHasNormals);
     }
 
     bool SHADER::render(const BUFFER_GL *buffer, const RENDERIZABLE *owner, int32_t subset,

@@ -662,6 +662,8 @@ shader animation controls and by editor widgets.
 | `shader:setBlendOp` | `(operation)` | — | Set `ADD`, `SUBTRACT`, `REVERSE_SUBTRACT`, `MIN` or `MAX`; numeric values 1-5 are also accepted. |
 | `shader:getBlendOp` | `()` | string | Read the active blend operation. |
 | `shader:getTextureAnimationEffect` / `shader:getTextureStage2` | `()` | string|nil | Read the texture assigned to the shader animation texture stage. |
+| `shader:setPreLightShaderCode` | `(source: string|backendTable|nil, vectorCount?: int)` | bool | Set or clear the generated shader's partial pre-light body and configure its float4 parameter array. |
+| `shader:setPreLightShaderParameters` | `(vectors: float4[])` | bool | Update all configured float4 parameters without recompiling the shader. |
 
 For example, `setPS` changes only the current value, while `setPSall` keeps
 the current value and the editor/animation range in sync:
@@ -675,6 +677,44 @@ shader:setPS('uvScale', 2.0, 1.0) -- changes only the current value
 
 Shader methods raise a Lua error when the requested variable does not exist in
 the active shader; successful setters return `true` unless noted otherwise.
+
+The pre-light extension is inserted into the generated pixel shader after diffuse texture sampling
+and before the engine's generated lighting or output. It requires texture coordinates and can update
+`texColor`, sample the `TextureMask` role, and read `PreLightParameters[index]`. The body must use the
+active backend's shader language and must not declare a shader entry point or output. The generated engine shaders must be active;
+custom PS/VS shaders cannot be combined with this extension. The renderable must already have a
+compiled shader when `setPreLightShaderCode` is called. Replacing or clearing the body recompiles its
+current shader variant, preserving its skeletal and morph configuration; changing parameter values
+does not recompile.
+
+Pass a string to provide code for the current build's backend only. For portable game scripts, pass
+a table with sources keyed by backend: `opengl_es`, `directx9`, `directx11` and `metal`. Include the
+key for the backend used by the current build. Pass `nil` and zero (or omit the count) to clear the
+extension. `vectorCount`
+configures zero to 64 float4 values, subject to the backend's shader resource limits. Each row passed
+to `setPreLightShaderParameters` must contain exactly four numbers. Use RGBA for a color, `x` for a
+scalar, or `xyz` for a three-component value; the array index in shader code starts at zero.
+The controller changes the currently selected animation's FX, in line with the other shader
+controller methods; apply the body again after switching to an animation with a separate FX.
+`setPreLightShaderCode` returns `false` if compilation fails. `setPreLightShaderParameters` returns
+`false` when the number of supplied vectors differs from the configured count; malformed tables raise
+a Lua error.
+
+```lua
+local shader = character:getShader()
+local preLightCode = {
+    opengl_es = "texColor *= PreLightParameters[0];",
+    directx9 = "texColor *= PreLightParameters[0];",
+    directx11 = "texColor *= PreLightParameters[0];",
+    metal = "texColor *= PreLightParameters[0];"
+}
+
+assert(shader:setPreLightShaderCode(preLightCode, 1))
+assert(shader:setPreLightShaderParameters({{0.85, 0.95, 1.0, 1.0}}))
+```
+
+The Mesh Morph Transition plugin also owns this pre-light extension while texture-atlas blending
+is active on its mesh. Do not set a separate Lua pre-light body on that same active transition mesh.
 
 #### Articulated playback (`mesh` and `sprite`)
 

@@ -15012,7 +15012,13 @@ namespace mbm
             state.status = "morph-texture-blend-shader-unavailable";
             return false;
         }
-        if (!shader->setPreLightShaderCode(preLightShaderCode, usesTextureBlend ? 1u : 0u))
+        if (usesTextureBlend && !shader->setPreLightShaderCode(preLightShaderCode, 1u))
+        {
+            state.status = "morph-texture-blend-shader-unavailable";
+            return false;
+        }
+        if (!usesTextureBlend && state.morphShaderPreLight &&
+            !shader->setPreLightShaderCode(nullptr, 0u))
         {
             state.status = "morph-texture-blend-shader-unavailable";
             return false;

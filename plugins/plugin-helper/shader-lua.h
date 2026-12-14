@@ -42,6 +42,8 @@ namespace mbm
     extern "C" PLUGIN_HELPER_API int onGetVertexShaderLua(lua_State *lua);
     extern "C" PLUGIN_HELPER_API int onSetBlendOperationLua(lua_State *lua);
     extern "C" PLUGIN_HELPER_API int onGetBlendOperationLua(lua_State *lua);
+    extern "C" PLUGIN_HELPER_API int onSetPreLightShaderCodeLua(lua_State *lua);
+    extern "C" PLUGIN_HELPER_API int onSetPreLightShaderParametersLua(lua_State *lua);
     extern "C" PLUGIN_HELPER_API void pushVarShader(lua_State *lua, std::vector<VAR_SHADER *> *lsVars);
     extern "C" PLUGIN_HELPER_API int onGetVarsShaderLua(lua_State *lua);
     extern "C" PLUGIN_HELPER_API int onGetCodeShaderLua(lua_State *lua);
