@@ -14884,13 +14884,13 @@ namespace mbm
         const char *morphTransitionPreLightShaderCode() noexcept
         {
 #if defined(USE_OPENGL_ES)
-            return " texColor=mix(texColor,texture2D(TextureMask,vTexCoord),clamp(PreLightParameter,0.0,1.0));";
+            return " texColor=mix(texColor,texture2D(TextureMask,vTexCoord),clamp(PreLightParameters[0].x,0.0,1.0));";
 #elif defined(USE_DIRECTX9)
-            return " texColor=lerp(texColor,tex2D(TextureMask,texCoord),saturate(PreLightParameter));";
+            return " texColor=lerp(texColor,tex2D(TextureMask,texCoord),saturate(PreLightParameters[0].x));";
 #elif defined(USE_DIRECTX11)
-            return " texColor=lerp(texColor,TextureMask.Sample(DiffuseSampler,input.uv),saturate(PreLightParameter));";
+            return " texColor=lerp(texColor,TextureMask.Sample(DiffuseSampler,input.uv),saturate(PreLightParameters[0].x));";
 #elif defined(USE_METAL)
-            return " texColor=mix(texColor,TextureMask.sample(samp,in.uv),clamp(PreLightParameter,0.0f,1.0f));";
+            return " texColor=mix(texColor,TextureMask.sample(samp,in.uv),clamp(PreLightParameters[0].x,0.0f,1.0f));";
 #else
             return nullptr;
 #endif
@@ -15012,7 +15012,11 @@ namespace mbm
             state.status = "morph-texture-blend-shader-unavailable";
             return false;
         }
-        shader->setPreLightShaderCode(preLightShaderCode);
+        if (!shader->setPreLightShaderCode(preLightShaderCode, usesTextureBlend ? 1u : 0u))
+        {
+            state.status = "morph-texture-blend-shader-unavailable";
+            return false;
+        }
         const bool needsSpecializedShader = state.gpuMorph || usesTextureBlend;
         const bool specializedShaderChanged = !state.morphShaderCompiled || !shader->isLoad() ||
             state.morphShaderOwner != shader ||
@@ -15107,8 +15111,6 @@ namespace mbm
             state.uploadDirty = false;
             ++state.uploads;
         }
-        DEVICE *device = DEVICE::getInstance();
-        device->setRenderMaterial(impl->material);
         const float preLightParameter =
 #if defined(USE_MESH_MORPH_TRANSITION)
             usesTextureBlend && state.textureBlendTargetIndex < state.weights.size()
@@ -15116,7 +15118,14 @@ namespace mbm
 #else
             0.0f;
 #endif
-        shader->setPreLightShaderParameter(preLightParameter);
+        const float preLightParameters[4] = { preLightParameter, 0.0f, 0.0f, 0.0f };
+        if (usesTextureBlend && !shader->setPreLightShaderParameters(preLightParameters, 1u))
+        {
+            state.status = "morph-texture-blend-shader-unavailable";
+            return false;
+        }
+        DEVICE *device = DEVICE::getInstance();
+        device->setRenderMaterial(impl->material);
         const bool result = shader->render(state.buffer.pBufferGL, owner, -1,
                                            state.gpuSkinning && !state.palette.empty() ? state.palette.data() : nullptr,
                                            state.gpuSkinning ? static_cast<uint32_t>(state.palette.size()) : 0u,

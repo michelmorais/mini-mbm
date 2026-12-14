@@ -240,11 +240,13 @@ namespace mbm
         API_IMPL void * getBackendShaderSpecific() const noexcept;
         API_IMPL void setBackendShaderSpecific(void *backendShaderSpecific) noexcept;
         API_IMPL void setUseReservedLightDefault(bool enabled) noexcept;
+        static constexpr uint32_t MAX_PRE_LIGHT_SHADER_PARAMETER_VECTORS = 64u;
         // Optional backend-language shader body inserted after diffuse sampling and before
         // generated lighting. It may update texColor and read TextureMask and
-        // PreLightParameter; it must not declare an entry point or output.
-        API_IMPL void setPreLightShaderCode(const char *code);
-        API_IMPL void setPreLightShaderParameter(float value) noexcept;
+        // PreLightParameters[]; each parameter is one float4 vector.
+        API_IMPL bool setPreLightShaderCode(const char *code, uint32_t parameterVectorCount);
+        API_IMPL bool setPreLightShaderParameters(const float *float4Values,
+                                                   uint32_t parameterVectorCount) noexcept;
         API_IMPL void releaseShader();
         API_IMPL void onRestore();
         API_IMPL bool compileShader(BASE_SHADER *ptrPshader, BASE_SHADER *ptrVshader,
@@ -277,7 +279,8 @@ namespace mbm
         bool renderBackend(const BUFFER_GL *, const RENDERIZABLE *, int32_t,
                            const float *, uint32_t, const float *, uint32_t) const;
         const char *getPreLightShaderCode() const noexcept;
-        float getPreLightShaderParameter() const noexcept;
+        const float *getPreLightShaderParameters() const noexcept;
+        uint32_t getPreLightShaderParameterVectorCount() const noexcept;
         bool hasPreLightShaderCode() const noexcept;
         bool usesNormalMappingVariant() const noexcept;
         bool hasNormalMappingInterface() const noexcept;

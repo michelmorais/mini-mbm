@@ -412,7 +412,7 @@ namespace mbm
         void *shaderSpecific;
         bool useReservedLightDefault;
         std::string preLightShaderCode;
-        float preLightShaderParameter = 0.0f;
+        std::vector<float> preLightShaderParameters;
 #if USE_NORMAL_MAPPING_3D
         bool normalMappingVariant = false;
         bool canSelectNormalMapping = false;
@@ -605,8 +605,9 @@ namespace mbm
                 {
                     auto mapped = std::make_unique<SHADER>();
                     mapped->setUseReservedLightDefault(backendData->useReservedLightDefault);
-                    mapped->setPreLightShaderCode(getPreLightShaderCode());
-                    mapped->setPreLightShaderParameter(getPreLightShaderParameter());
+                    const uint32_t parameterVectorCount = getPreLightShaderParameterVectorCount();
+                    mapped->setPreLightShaderCode(getPreLightShaderCode(), parameterVectorCount);
+                    mapped->setPreLightShaderParameters(getPreLightShaderParameters(), parameterVectorCount);
                     mapped->backendData->normalMappingVariant = true;
                     if (!mapped->compileBackend(pShader, vShader, backendData->fvf, 0, SKELETAL_SHADER_METHOD::NONE,
                                                 0, 0, 0, 0, false))
@@ -654,27 +655,41 @@ namespace mbm
         backendData->useReservedLightDefault = enabled;
     }
 
-    void SHADER::setPreLightShaderCode(const char *code)
+    bool SHADER::setPreLightShaderCode(const char *code, const uint32_t parameterVectorCount)
     {
         const bool codeIsEmpty = !code || !code[0];
-        if (backendData && ((codeIsEmpty && backendData->preLightShaderCode.empty()) ||
-                            (!codeIsEmpty && backendData->preLightShaderCode == code)))
-            return;
+        const uint32_t configuredVectorCount = codeIsEmpty ? 0u : parameterVectorCount;
+        if (configuredVectorCount > SHADER::MAX_PRE_LIGHT_SHADER_PARAMETER_VECTORS)
+            return false;
+        if (backendData && backendData->preLightShaderCode == (codeIsEmpty ? "" : code) &&
+            backendData->preLightShaderParameters.size() == static_cast<size_t>(configuredVectorCount) * 4u)
+            return true;
         const std::string candidate = code ? code : "";
         if (!backendData)
             backendData.reset(new BackendData());
+        const bool parameterCountChanged = backendData->preLightShaderParameters.size() !=
+            static_cast<size_t>(configuredVectorCount) * 4u;
         backendData->preLightShaderCode = candidate;
+        if (parameterCountChanged)
+            backendData->preLightShaderParameters.assign(static_cast<size_t>(configuredVectorCount) * 4u, 0.0f);
         BASE_SHADER *pixelShader = pShader;
         BASE_SHADER *vertexShader = vShader;
         releaseShader();
         pShader = pixelShader;
         vShader = vertexShader;
+        return true;
     }
 
-    void SHADER::setPreLightShaderParameter(const float value) noexcept
+    bool SHADER::setPreLightShaderParameters(const float *float4Values,
+                                             const uint32_t parameterVectorCount) noexcept
     {
-        if (backendData)
-            backendData->preLightShaderParameter = value;
+        if (!backendData || getPreLightShaderParameterVectorCount() != parameterVectorCount ||
+            (parameterVectorCount > 0 && !float4Values))
+            return false;
+        if (parameterVectorCount > 0)
+            memcpy(backendData->preLightShaderParameters.data(), float4Values,
+                   static_cast<size_t>(parameterVectorCount) * 4u * sizeof(float));
+        return true;
     }
 
     const char *SHADER::getPreLightShaderCode() const noexcept
@@ -682,9 +697,15 @@ namespace mbm
         return backendData ? backendData->preLightShaderCode.c_str() : "";
     }
 
-    float SHADER::getPreLightShaderParameter() const noexcept
+    const float *SHADER::getPreLightShaderParameters() const noexcept
     {
-        return backendData ? backendData->preLightShaderParameter : 0.0f;
+        return backendData && !backendData->preLightShaderParameters.empty()
+            ? backendData->preLightShaderParameters.data() : nullptr;
+    }
+
+    uint32_t SHADER::getPreLightShaderParameterVectorCount() const noexcept
+    {
+        return backendData ? static_cast<uint32_t>(backendData->preLightShaderParameters.size() / 4u) : 0u;
     }
 
     bool SHADER::hasPreLightShaderCode() const noexcept

@@ -504,13 +504,28 @@ diffuse texture and before running the generated lighting calculation. The body 
 entry point or output declaration. It receives the sampled `texColor` value and may change it;
 that color then continues through lighting, or is returned directly by the generated unlit path.
 
-The extension can read the `TextureMask` texture role and the scalar `PreLightParameter`. The
-caller supplies the parameter on the `SHADER`; the extension source is written in the active
-backend's shader language (GLSL for OpenGL ES, HLSL for DirectX 9/11, and MSL for Metal). The
-body must use the generated shader's backend-specific UV and texture-sampling syntax. Set the body
-before compilation; changing it releases the compiled backend shader so the caller can compile it
-again. It requires UVs and the engine-generated vertex and pixel shaders; custom vertex or pixel
-shader files cannot be combined with this insertion point.
+The extension can read the `TextureMask` texture role and `PreLightParameters[]`. Each entry is a
+`float4`; a scalar uses `.x`, a `vec2` uses `.xy`, a `vec3` uses `.xyz`, and a `vec4` uses all four
+components. A color uses RGBA component order, matching the engine's `COLOR` fields. The caller
+declares the vector count when configuring the extension and supplies that many packed vectors on
+the `SHADER` (maximum 64 vectors; a backend may impose a lower shader-resource limit). The source
+is written in the active backend's shader language (GLSL for OpenGL ES,
+HLSL for DirectX 9/11, and MSL for Metal), using that backend's generated UV and texture-sampling
+syntax. Set the body before compilation; changing the body or vector count releases the compiled
+backend shader so the caller can compile it again. Changing parameter values does not require
+recompilation. The extension requires UVs and the engine-generated vertex and pixel shaders; custom
+vertex or pixel shader files cannot be combined with this insertion point.
+
+The C++ configuration and update methods take a packed sequence of four floats per vector:
+
+```cpp
+shader.setPreLightShaderCode(source, 2); // declares PreLightParameters[0..1]
+const float parameters[] = {
+    threshold, 0.0f, 0.0f, 0.0f,
+    color.r, color.g, color.b, color.a
+};
+shader.setPreLightShaderParameters(parameters, 2);
+```
 
 This is an engine/plugin integration hook, not a `.ps` file format or Lua shader stage. It lets an
 engine feature add a focused operation before lighting while retaining the generated lighting

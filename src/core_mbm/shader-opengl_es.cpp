@@ -1185,7 +1185,7 @@ namespace mbm
           samplerHandle3(-1),
           samplerHandle4(-1),
           samplerHandle5(-1),
-          preLightShaderParameterHandle(-1),
+          preLightShaderParametersHandle(-1),
           morphVertexIdHandle(-1),
           morphTextureHandle(-1),
           morphTextureWidthHandle(-1),
@@ -1226,7 +1226,7 @@ namespace mbm
         samplerHandle3  = -1;
         samplerHandle4  = -1;
         samplerHandle5  = -1;
-        preLightShaderParameterHandle = -1;
+        preLightShaderParametersHandle = -1;
         morphVertexIdHandle = -1;
         morphTextureHandle = -1;
         morphTextureWidthHandle = -1;
@@ -1314,6 +1314,7 @@ namespace mbm
         const bool hasNormal = (fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR || fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR_UV);
         const bool hasUV = (fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_UV || fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR_UV);
         const bool preLightShader = this->hasPreLightShaderCode();
+        const uint32_t preLightParameterVectorCount = this->getPreLightShaderParameterVectorCount();
         if (preLightShader && (!hasUV || ptrPshader || ptrVshader))
             return false;
         const bool useReservedLightScaffolding = this->shouldCompileReservedLightDefault() ||
@@ -1387,7 +1388,15 @@ namespace mbm
             defaultCodePs += textureDiffuseName;
             defaultCodePs += ";";
             if (preLightShader)
-                defaultCodePs += "uniform sampler2D TextureMask;uniform float PreLightParameter;";
+            {
+                defaultCodePs += "uniform sampler2D TextureMask;";
+                if (preLightParameterVectorCount > 0)
+                {
+                    defaultCodePs += "uniform vec4 PreLightParameters[";
+                    defaultCodePs += std::to_string(preLightParameterVectorCount);
+                    defaultCodePs += "];";
+                }
+            }
             if (useReservedLightScaffolding == false)
             {
                 defaultCodePs += "void main() { vec4 texColor = texture2D(";
@@ -1811,11 +1820,11 @@ namespace mbm
                 gles_shaderSpecific->morphTextureHandle >= 0 &&
                 gles_shaderSpecific->morphWeightsHandle >= 0;
         }
-        if (preLightShader)
+        if (preLightShader && preLightParameterVectorCount > 0)
         {
-            gles_shaderSpecific->preLightShaderParameterHandle =
-                GLGetUniformLocation(gles_shaderSpecific->programObject, "PreLightParameter");
-            if (gles_shaderSpecific->preLightShaderParameterHandle < 0)
+            gles_shaderSpecific->preLightShaderParametersHandle =
+                GLGetUniformLocation(gles_shaderSpecific->programObject, "PreLightParameters[0]");
+            if (gles_shaderSpecific->preLightShaderParametersHandle < 0)
                 return false;
         }
         if (shaderCodeDeclaresTextureRole(bothShaderCode.c_str(), TEXTURE_ROLE_DIFFUSE, textureNaming))
@@ -2011,11 +2020,12 @@ namespace mbm
             if (!backendBuffer->vboVertNorTexIB[0])
                 return false;
             GLUseProgram(gles_shaderSpecific->programObject);
-            if (gles_shaderSpecific->preLightShaderActive)
+            if (gles_shaderSpecific->preLightShaderActive && this->getPreLightShaderParameterVectorCount() > 0)
             {
-                if (gles_shaderSpecific->preLightShaderParameterHandle < 0) return false;
-                GLUniform1f(gles_shaderSpecific->preLightShaderParameterHandle,
-                            this->getPreLightShaderParameter());
+                if (gles_shaderSpecific->preLightShaderParametersHandle < 0) return false;
+                glUniform4fv(gles_shaderSpecific->preLightShaderParametersHandle,
+                             static_cast<GLsizei>(this->getPreLightShaderParameterVectorCount()),
+                             this->getPreLightShaderParameters());
             }
             //-----------------------------------------------------------------------------------------------------------
             GLBindBuffer(GL_ARRAY_BUFFER, backendBuffer->vboVertNorTexIB[0]);
@@ -2102,11 +2112,12 @@ namespace mbm
             if (!backendBuffer->vboVertexSubsetVB)
                 return false;
             GLUseProgram(gles_shaderSpecific->programObject);
-            if (gles_shaderSpecific->preLightShaderActive)
+            if (gles_shaderSpecific->preLightShaderActive && this->getPreLightShaderParameterVectorCount() > 0)
             {
-                if (gles_shaderSpecific->preLightShaderParameterHandle < 0) return false;
-                GLUniform1f(gles_shaderSpecific->preLightShaderParameterHandle,
-                            this->getPreLightShaderParameter());
+                if (gles_shaderSpecific->preLightShaderParametersHandle < 0) return false;
+                glUniform4fv(gles_shaderSpecific->preLightShaderParametersHandle,
+                             static_cast<GLsizei>(this->getPreLightShaderParameterVectorCount()),
+                             this->getPreLightShaderParameters());
             }
             if (!bindMorph(gles_shaderSpecific, backendBuffer,
                                  morphWeights, morphWeightCount))

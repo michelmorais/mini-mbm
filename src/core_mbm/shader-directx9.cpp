@@ -1115,7 +1115,7 @@ namespace mbm
         mvMatrixHandle(nullptr),
         bonePaletteHandle(nullptr),
         morphWeightsHandle(nullptr),
-        preLightShaderParameterHandle(nullptr),
+        preLightShaderParametersHandle(nullptr),
         morphTargetCount(0),
         morphActive(false),
         preLightShaderActive(false),
@@ -1166,7 +1166,7 @@ namespace mbm
         mvMatrixHandle  = nullptr;
         bonePaletteHandle = nullptr;
         morphWeightsHandle = nullptr;
-        preLightShaderParameterHandle = nullptr;
+        preLightShaderParametersHandle = nullptr;
         morphTargetCount = 0;
         morphActive = false;
         preLightShaderActive = false;
@@ -1281,6 +1281,7 @@ namespace mbm
             return false;
         }
         const bool preLightShader = this->hasPreLightShaderCode();
+        const uint32_t preLightParameterVectorCount = this->getPreLightShaderParameterVectorCount();
         if (preLightShader && (!hasUV || ptrPshader || ptrVshader))
             return false;
         const bool useReservedLightScaffolding = this->shouldCompileReservedLightDefault() ||
@@ -1361,7 +1362,15 @@ namespace mbm
             defaultCodePs += textureDiffuseName;
             defaultCodePs += " : register(s0);";
             if (preLightShader)
-                defaultCodePs += "sampler2D TextureMask : register(s5);float PreLightParameter;";
+            {
+                defaultCodePs += "sampler2D TextureMask : register(s5);";
+                if (preLightParameterVectorCount > 0)
+                {
+                    defaultCodePs += "float4 PreLightParameters[";
+                    defaultCodePs += std::to_string(preLightParameterVectorCount);
+                    defaultCodePs += "];";
+                }
+            }
             defaultCodePs += "float4 main(float2 texCoord : TEXCOORD0";
             if (useReservedLightScaffolding)
             {
@@ -1395,7 +1404,15 @@ namespace mbm
                 defaultCodePs += textureNormalName;
                 defaultCodePs += " : register(s2);";
                 if (preLightShader)
-                    defaultCodePs += "sampler2D TextureMask : register(s5);float PreLightParameter;";
+                {
+                    defaultCodePs += "sampler2D TextureMask : register(s5);";
+                    if (preLightParameterVectorCount > 0)
+                    {
+                        defaultCodePs += "float4 PreLightParameters[";
+                        defaultCodePs += std::to_string(preLightParameterVectorCount);
+                        defaultCodePs += "];";
+                    }
+                }
                 defaultCodePs += "float4 main(";
                 if (hasNormal)
                 {
@@ -1761,9 +1778,9 @@ namespace mbm
                 d3dPsVs->samplerHandle2 = d3dPsVs->constantTablePS->GetConstantByName(
                     nullptr, getTextureRoleShaderName(TEXTURE_ROLE_NORMAL, textureNaming));
             }
-            if (preLightShader)
-                d3dPsVs->preLightShaderParameterHandle =
-                    d3dPsVs->constantTablePS->GetConstantByName(nullptr, "PreLightParameter");
+            if (preLightShader && preLightParameterVectorCount > 0)
+                d3dPsVs->preLightShaderParametersHandle =
+                    d3dPsVs->constantTablePS->GetConstantByName(nullptr, "PreLightParameters");
 
             //D3DXCONSTANT_DESC desc;
             //UINT count = 1;
@@ -1984,11 +2001,13 @@ namespace mbm
         }
         uploadReservedLightConstantsD3D(pd3dDevice, d3dPsVs->constantTablePS, pBufferId, 0);
         uploadReservedLightConstantsD3D(pd3dDevice, d3dPsVs->constantTableVS, pBufferId, 0);
-        if (preLightShader && (!d3dPsVs->constantTablePS ||
-            !d3dPsVs->preLightShaderParameterHandle ||
-            FAILED(d3dPsVs->constantTablePS->SetFloat(pd3dDevice,
-                d3dPsVs->preLightShaderParameterHandle,
-                this->getPreLightShaderParameter()))))
+        const uint32_t preLightParameterVectorCount = this->getPreLightShaderParameterVectorCount();
+        if (preLightShader && preLightParameterVectorCount > 0 &&
+            (!d3dPsVs->constantTablePS || !d3dPsVs->preLightShaderParametersHandle ||
+             FAILED(d3dPsVs->constantTablePS->SetFloatArray(pd3dDevice,
+                d3dPsVs->preLightShaderParametersHandle,
+                this->getPreLightShaderParameters(),
+                preLightParameterVectorCount * 4u))))
             return false;
         #if defined DEBUG_SHADER_D3D_MINIMIZE_ERROR
         // You might have problem with shader, untill now the flow works fine, but in case suspicios if the constants are lost..

@@ -42,7 +42,7 @@ namespace mbm
         D3DXHANDLE mvMatrixHandle;
         D3DXHANDLE bonePaletteHandle;
         D3DXHANDLE morphWeightsHandle;
-        D3DXHANDLE preLightShaderParameterHandle;
+        D3DXHANDLE preLightShaderParametersHandle;
         uint32_t morphTargetCount;
         bool morphActive;
         bool preLightShaderActive;

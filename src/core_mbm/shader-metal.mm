@@ -433,6 +433,7 @@ static id<MTLDepthStencilState> getOrCreateFluidDepthReadState(mbm::SPECIFIC_AUX
 @property (nonatomic, assign) uint32_t skeletalPaletteSize;
 @property (nonatomic, assign) uint32_t morphTargetCount;
 @property (nonatomic, assign) bool preLightShader;
+@property (nonatomic, assign) uint32_t preLightShaderParameterVectorCount;
 @property (nonatomic, assign) mbm::SKELETAL_SHADER_METHOD skeletalMethod;
 @end
 @implementation MBMPSOPair
@@ -545,6 +546,7 @@ static NSString* defaultMSLSource(mbm::FVF_PROVIDE_BY_ENGINE fvf, const bool use
                                   const mbm::SKELETAL_SHADER_METHOD skeletalMethod, const bool normalMapping,
                                   const uint32_t morphTargets = 0, const uint32_t morphWidth = 0,
                                   const uint32_t morphRows = 0, const bool morphNormals = false,
+                                  const uint32_t preLightParameterVectorCount = 0,
                                   NSString *preLightCode = nil)
 {
     using F = mbm::FVF_PROVIDE_BY_ENGINE;
@@ -667,8 +669,11 @@ static NSString* defaultMSLSource(mbm::FVF_PROVIDE_BY_ENGINE fvf, const bool use
              " constant Uniforms& u [[buffer(1)]]"];
         [src appendFormat:@", texture2d<float> %s [[texture(0)]]", textureDiffuseName];
         if (preLightShader)
-            [src appendString:@", texture2d<float> TextureMask [[texture(5)]],"
-                              " constant float& PreLightParameter [[buffer(24)]]"];
+        {
+            [src appendString:@", texture2d<float> TextureMask [[texture(5)]]"];
+            if (preLightParameterVectorCount > 0)
+                [src appendString:@", constant float4* PreLightParameters [[buffer(24)]]"];
+        }
         if (useReservedLightScaffolding == false)
         {
             [src appendFormat:@") {\n  float4 texColor=%s.sample(samp,in.uv)*u.color;\n",
@@ -1458,7 +1463,7 @@ namespace mbm
                     // canonical skinning when requested, and replace only its fragment stage.
                     NSString *generated = defaultMSLSource(
                         fvf, reservedLighting, skeletalPaletteSize,
-                        skeletalMethod, normalMapping, morphTargets, morphWidth, morphRows, morphNormals, nil);
+                        skeletalMethod, normalMapping, morphTargets, morphWidth, morphRows, morphNormals, 0, nil);
                     NSRange fragRange = [generated rangeOfString:@"\nfragment "
                                                          options:NSBackwardsSearch];
                     if (fragRange.location != NSNotFound)
@@ -1470,6 +1475,7 @@ namespace mbm
                     mslSrc = defaultMSLSource(fvf, this->shouldCompileReservedLightDefault(),
                                               skeletalPaletteSize, skeletalMethod, normalMapping, morphTargets,
                                               morphWidth, morphRows, morphNormals,
+                                              this->getPreLightShaderParameterVectorCount(),
                                               preLightShader ? [NSString stringWithUTF8String:this->getPreLightShaderCode()] : nil);
             }
 #if USE_NORMAL_MAPPING_3D
@@ -1503,6 +1509,7 @@ namespace mbm
             pair.skeletalPaletteSize = skeletalPaletteSize;
             pair.morphTargetCount = morphTargets;
             pair.preLightShader = preLightShader;
+            pair.preLightShaderParameterVectorCount = this->getPreLightShaderParameterVectorCount();
             pair.skeletalMethod = skeletalPaletteSize > 0 ? skeletalMethod : SKELETAL_SHADER_METHOD::NONE;
             pair.standardPSO = compileSinglePSO(ctx->mtlDevice, vertFn, fragFn,
                                                 vtxDesc, colorFmt, /*additive=*/false);
@@ -1603,8 +1610,9 @@ namespace mbm
             [enc setFragmentSamplerState:getOrCreateSampler(ctx) atIndex:0];
             if (pair.preLightShader)
             {
-                const float parameter = this->getPreLightShaderParameter();
-                [enc setFragmentBytes:&parameter length:sizeof(parameter) atIndex:24];
+                const size_t parameterBytes = static_cast<size_t>(pair.preLightShaderParameterVectorCount) * 4u * sizeof(float);
+                if (parameterBytes > 0)
+                    [enc setFragmentBytes:this->getPreLightShaderParameters() length:parameterBytes atIndex:24];
             }
             uploadReservedLightBuffersMetal(enc, pBufferId, 0);
 

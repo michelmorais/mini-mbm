@@ -51,7 +51,8 @@ runtime workflow does not require a third carrier MSH. The original textures ref
 meshes and any exported texture atlases must be included with the game assets. Atlases are optional;
 without them, geometry morphs but texture appearance does not blend. When an atlas is attached, the
 runtime binds it through the `TextureMask` material role and blends it in the generated pre-light
-shader body before the mesh's normal lighting calculation.
+shader body before the mesh's normal lighting calculation. Its blend weight is the `.x` component
+of `PreLightParameters[0]`.
 
 For a crossover at progress `c` (the editor default is `0.5`):
 

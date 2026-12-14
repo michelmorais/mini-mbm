@@ -156,7 +156,7 @@ namespace mbm
             ID3D11Buffer *matrixBuffer = nullptr;
             ID3D11Buffer *skeletalPaletteBuffer = nullptr;
             ID3D11Buffer *morphWeightsBuffer = nullptr;
-            ID3D11Buffer *preLightShaderParameterBuffer = nullptr;
+            ID3D11Buffer *preLightShaderParametersBuffer = nullptr;
             ID3D11Buffer *colorBuffer = nullptr;
             ID3D11Buffer *lightBuffer = nullptr;
 #if USE_NORMAL_MAPPING_3D
@@ -190,7 +190,7 @@ namespace mbm
                 if (matrixBuffer) matrixBuffer->Release();
                 if (skeletalPaletteBuffer) skeletalPaletteBuffer->Release();
                 if (morphWeightsBuffer) morphWeightsBuffer->Release();
-                if (preLightShaderParameterBuffer) preLightShaderParameterBuffer->Release();
+                if (preLightShaderParametersBuffer) preLightShaderParametersBuffer->Release();
                 if (inputLayout) inputLayout->Release();
                 if (pixelShader) pixelShader->Release();
                 if (vertexShader) vertexShader->Release();
@@ -207,7 +207,7 @@ namespace mbm
                 matrixBuffer = nullptr;
                 skeletalPaletteBuffer = nullptr;
                 morphWeightsBuffer = nullptr;
-                preLightShaderParameterBuffer = nullptr;
+                preLightShaderParametersBuffer = nullptr;
                 inputLayout = nullptr;
                 pixelShader = nullptr;
                 vertexShader = nullptr;
@@ -1068,6 +1068,7 @@ namespace mbm
         const bool usesMorph = morphTargetCount > 0 && morphTextureWidth > 0 &&
             morphTextureHeight > 0 && morphRowsPerTarget > 0;
         const bool preLightShader = this->hasPreLightShaderCode();
+        const uint32_t preLightParameterVectorCount = this->getPreLightShaderParameterVectorCount();
         if (preLightShader && (!hasUv || ptrPshader || ptrVshader))
             return false;
         const bool usesMorphNormals = usesMorph && morphHasNormals && hasNormal;
@@ -1162,8 +1163,15 @@ namespace mbm
             "Texture2D DiffuseTexture:register(t0);Texture2D TextureNormal:register(t2);"
             "SamplerState DiffuseSampler:register(s0);";
         if (preLightShader)
-            defaultShaderSource += "Texture2D TextureMask:register(t5);"
-                "cbuffer PreLightShader:register(b4){float PreLightParameter;float3 PreLightShaderPadding;}";
+        {
+            defaultShaderSource += "Texture2D TextureMask:register(t5);";
+            if (preLightParameterVectorCount > 0)
+            {
+                defaultShaderSource += "cbuffer PreLightShader:register(b4){float4 PreLightParameters[";
+                defaultShaderSource += std::to_string(preLightParameterVectorCount);
+                defaultShaderSource += "]; }";
+            }
+        }
         if (usesNormalMapping) defaultShaderSource += normal_map::fragmentHlsl();
         if (usesGeneratedReservedLight)
         {
@@ -1334,9 +1342,10 @@ namespace mbm
         const bool createdMorphBuffer = !usesMorph ||
             createBuffer(d3dDevice, nullptr, morphWeightBytes, D3D11_BIND_CONSTANT_BUFFER, true,
                          &shaderData->morphWeightsBuffer);
-        const bool createdPreLightShaderParameterBuffer = !preLightShader ||
-            createBuffer(d3dDevice, nullptr, 16u, D3D11_BIND_CONSTANT_BUFFER, true,
-                         &shaderData->preLightShaderParameterBuffer);
+        const bool createdPreLightShaderParametersBuffer = preLightParameterVectorCount == 0 ||
+            createBuffer(d3dDevice, nullptr, preLightParameterVectorCount * 4u * sizeof(float),
+                         D3D11_BIND_CONSTANT_BUFFER, true,
+                         &shaderData->preLightShaderParametersBuffer);
         const bool needsColorBuffer = usesLineColor || usesParticle || steeredParticleHasColor;
         const bool needsSampler = !usesLineColor;
         const bool createdColorBuffer = !needsColorBuffer ||
@@ -1363,7 +1372,7 @@ namespace mbm
         constexpr bool createdNormalMapBuffers = true;
 #endif
         if (FAILED(result) || !createdMatrixBuffer || !createdLightBuffer || !createdPaletteBuffer ||
-            !createdMorphBuffer || !createdPreLightShaderParameterBuffer || !createdPixelResource ||
+            !createdMorphBuffer || !createdPreLightShaderParametersBuffer || !createdPixelResource ||
             !createdNormalMapBuffers)
         {
             shaderData->release();
@@ -1447,17 +1456,18 @@ namespace mbm
             context->immediateContext->VSSetConstantBuffers(3, 1, &shaderData->morphWeightsBuffer);
             context->immediateContext->VSSetShaderResources(6, 1, &buffer->morphTextureView);
         }
-        if (usesPreLightShader)
+        const uint32_t preLightParameterVectorCount = this->getPreLightShaderParameterVectorCount();
+        if (usesPreLightShader && preLightParameterVectorCount > 0)
         {
-            if (!shaderData->preLightShaderParameterBuffer)
+            if (!shaderData->preLightShaderParametersBuffer)
                 return false;
-            if (FAILED(context->immediateContext->Map(shaderData->preLightShaderParameterBuffer, 0,
+            if (FAILED(context->immediateContext->Map(shaderData->preLightShaderParametersBuffer, 0,
                                                       D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
                 return false;
-            const float parameter[4] = { this->getPreLightShaderParameter(), 0.0f, 0.0f, 0.0f };
-            memcpy(mapped.pData, parameter, sizeof(parameter));
-            context->immediateContext->Unmap(shaderData->preLightShaderParameterBuffer, 0);
-            context->immediateContext->PSSetConstantBuffers(4, 1, &shaderData->preLightShaderParameterBuffer);
+            const size_t parameterBytes = static_cast<size_t>(preLightParameterVectorCount) * 4u * sizeof(float);
+            memcpy(mapped.pData, this->getPreLightShaderParameters(), parameterBytes);
+            context->immediateContext->Unmap(shaderData->preLightShaderParametersBuffer, 0);
+            context->immediateContext->PSSetConstantBuffers(4, 1, &shaderData->preLightShaderParametersBuffer);
         }
         if (usesSkeletal)
         {

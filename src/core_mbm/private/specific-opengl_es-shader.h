@@ -46,7 +46,7 @@ namespace mbm
         GLint samplerHandle3;
         GLint samplerHandle4;
         GLint samplerHandle5;
-        GLint preLightShaderParameterHandle;
+        GLint preLightShaderParametersHandle;
         GLint morphVertexIdHandle;
         GLint morphTextureHandle;
         GLint morphTextureWidthHandle;
