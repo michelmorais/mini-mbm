@@ -2935,6 +2935,26 @@ local function validateProject(forExport)
     return true
 end
 
+local function selectEventContext(event)
+    if event and event.action == 'camera' then
+        S.selectedCamera = true
+        S.selectedActor = nil
+        S.gizmo.drag = nil
+        hideGizmo()
+        return
+    end
+
+    S.selectedCamera = false
+    if not S.cameraPerspective then return end
+    S.cameraPerspective = false
+    S.cameraPerspectivePose = nil
+    S.cameraPerspectiveDirty = false
+    S.cameraMove.forward, S.cameraMove.right = 0, 0
+    S.cameraDrag = nil
+    S.cameraPreviewDirty = true
+    applyCamera()
+end
+
 local function diagnoseEventFlows()
     S.eventDiagnosticPending = false
     local detail = Branches.diagnose(S.events, projectDuration())
@@ -2956,6 +2976,7 @@ local function diagnoseEventFlows()
     if eventIndex and S.events[eventIndex] then
         event = S.events[eventIndex]
         S.selectedEvent = eventIndex
+        selectEventContext(event)
         S.selectedEventTimeline = detail.timeline or event.timeline or 'main'
         S.playing = false
         S.bezierOverlay.selectedPoint = -1
@@ -3737,16 +3758,19 @@ local function addEventContextMenu(event, index, pending)
             pending.time = start
             pending.target = target
             pending.timeline = event.timeline
+            pending.camera = event.action == 'camera'
         end
         if tImGui.MenuItem(string.format(L('create_event_transition_end'), finish)) then
             pending.time = finish
             pending.target = target
             pending.timeline = event.timeline
+            pending.camera = event.action == 'camera'
         end
     elseif tImGui.MenuItem(L('create_event_same_time')) then
         pending.time = event.time or 0
         pending.target = target
         pending.timeline = event.timeline
+        pending.camera = event.action == 'camera'
     end
     tImGui.EndPopup()
 end
@@ -3758,6 +3782,7 @@ local function removeSelectedEvent()
     end
     table.remove(S.events, S.selectedEvent)
     S.selectedEvent = math.min(S.selectedEvent, #S.events)
+    if S.events[S.selectedEvent] then selectEventContext(S.events[S.selectedEvent]) end
     S.modified = true
     seekAll(S.time, false)
     showEventHighlight(S.events[S.selectedEvent])
@@ -4621,11 +4646,10 @@ local function showEvents()
         if tImGui.Button(L('remove_event')) then removeSelectedEvent() end
         local pendingEvent = {}
         for index, event in ipairs(S.events) do
-            if eventBelongsToSelectedTimeline(event) and
-                ((S.selectedCamera and event.action == 'camera') or
-                    (not S.selectedCamera and event.action ~= 'camera')) then
+            if eventBelongsToSelectedTimeline(event) then
                 if tImGui.Selectable(eventLabel(event, index), index == S.selectedEvent) then
                     S.selectedEvent = index
+                    selectEventContext(event)
                     if S.selectedEventTimeline == '*' then
                         S.selectedEventTimeline = event.timeline or 'main'
                     end
@@ -4644,6 +4668,7 @@ local function showEvents()
             end
         end
         if pendingEvent.time ~= nil then
+            selectEventContext({action = pendingEvent.camera and 'camera' or 'transform'})
             addEventAtTime(pendingEvent.time, pendingEvent.target, pendingEvent.timeline)
         end
         local event = S.events[S.selectedEvent]

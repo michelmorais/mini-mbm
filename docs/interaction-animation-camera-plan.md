@@ -23,8 +23,10 @@ rig and its motion, and uses `F5` to run the interaction through the runtime.
   special camera rig with its own data and requires no runtime mesh binding.
 - The viewport draws an editor-only camera marker: a small cube, a spot, and
   frustum lines pointing from the camera position toward its focus.
-- Selecting the camera shows camera-specific events and properties. Mesh actor
-  events remain available when a mesh actor is selected.
+- Selecting the camera shows camera-specific properties. Camera and mesh actor
+  events stay together in the same event list, ordered on the shared timeline;
+  selecting a row opens the editor for that event's action and selects the
+  matching camera or actor context.
 - Scrubbing and playing the editor timeline update the camera marker and
   frustum. The editor's navigation camera remains available for moving around
   and inspecting the interaction.

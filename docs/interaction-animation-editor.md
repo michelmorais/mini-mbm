@@ -36,8 +36,10 @@ The `Interaction actors` window allows the user to:
 The same window can add one optional camera rig. It appears as a selectable
 actor-like entry, but it is not a mesh actor and does not need a runtime binding.
 Selecting it shows the camera's base position, focus, up vector and field of
-view, and filters the event list to camera events. Selecting a mesh actor shows
-the mesh interaction events again. A project cannot contain a second camera rig.
+view. The event list contains camera and mesh actor events together, ordered on
+the shared timeline. Selecting a camera event opens its camera properties and
+selects the camera context; selecting a mesh event returns to the actor context.
+A project cannot contain a second camera rig.
 
 Meshes are displayed by file name while the complete path is saved in the
 project. Choosing a mesh with `Browse` loads the resource immediately. A
@@ -142,12 +144,13 @@ The language selected in the `Options` menu is saved in the project.
 The editor layout keeps actors and camera controls in the left column. The
 camera orbit panel is below the actors panel. The interaction events panel uses
 the taller right column and is wider than the actor panels. Its `Flow` selector
-can show all events or filter the list to one named timeline. The active runtime
+can show all event types or filter them to one named timeline. The active runtime
 path is shown above the list, while editing an event's timeline automatically
 selects that flow. Selecting a specific flow also makes that flow active in the
 editor preview, overriding simulated condition values only for preview. New
 events and context-menu duplicates are created in the selected flow when one is
-active.
+active. Selecting a camera event also selects the camera editing context;
+selecting an actor event returns to actor editing.
 
 ## `.iae.lua` project
 
@@ -281,9 +284,10 @@ conditional branch. The actions are `conditional`, `transform`, `play`, `stop`,
 
 ### `camera`
 
-Camera events share the global timeline and branch flow. They are shown in the
-event list when the camera rig is selected. A camera event requires the optional
-rig; the rig itself does not need a mesh in the runtime `actors` table.
+Camera events share the global timeline and branch flow with actor events. The
+event list shows both kinds together in event-time order; selecting a camera row
+opens its camera-specific properties. A camera event requires the optional rig;
+the rig itself does not need a mesh in the runtime `actors` table.
 
 `operation = "capture"` saves the live camera state under a unique `snapshot`
 name; it does not move the camera. The runtime also captures the `initial` state
