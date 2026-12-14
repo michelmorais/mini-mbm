@@ -33,6 +33,9 @@ local COLORS={
 local function makeRegion(name)
     local region=tRegions.new(name,'polygon')
     region.closed=false
+    region.completeTriangleCounts=nil
+    region.previewVertexCount=nil
+    region.previewCompleteTriangleCounts=nil
     return region
 end
 
@@ -79,6 +82,43 @@ local function updateMarkers(markers,points,extent,color)
     return markers
 end
 
+local function countCompleteTriangles(weights,topology)
+    local selected={}
+    for _,item in ipairs(weights or {}) do
+        selected[item.index]=true
+    end
+    local counts={[1]=0}
+    for _,triangle in ipairs(topology.triangles or {}) do
+        local ia,ib,ic=triangle[1],triangle[2],triangle[3]
+        if selected[ia] and selected[ib] and selected[ic] then
+            local a,b,c=topology.vertices[ia],topology.vertices[ib],topology.vertices[ic]
+            if a and b and c then
+                local abx,aby,abz=b.x-a.x,b.y-a.y,b.z-a.z
+                local acx,acy,acz=c.x-a.x,c.y-a.y,c.z-a.z
+                local nx,ny,nz=aby*acz-abz*acy,abz*acx-abx*acz,abx*acy-aby*acx
+                if nx*nx+ny*ny+nz*nz>1e-20 then
+                    counts[1]=counts[1]+1
+                    local ref=topology.refs and topology.refs[ia]
+                    local subsetIndex=ref and tonumber(ref.subset)
+                    if subsetIndex then
+                        local selection=subsetIndex+1
+                        counts[selection]=(counts[selection] or 0)+1
+                    end
+                end
+            end
+        end
+    end
+    return counts
+end
+
+local function previewMask(region,topology)
+    if not region or not topology or not region.closed then return nil end
+    local points=tPolygon.resolvePoints(region,topology)
+    if #points<3 then return nil end
+    local weights=tPolygon.deriveVertexWeights(topology,points,true)
+    return #weights,countCompleteTriangles(weights,topology)
+end
+
 function M.new()
     return {
         source=makeRegion('source_region'),
@@ -116,6 +156,9 @@ function M.addPoint(region,topology,origin,direction)
     region.points[#region.points+1]={index=vertex.index}
     region.closed=false
     region.derivedVertexWeights={}
+    region.completeTriangleCounts=nil
+    region.previewVertexCount=nil
+    region.previewCompleteTriangleCounts=nil
     region.topologySignature=topology.signature or ''
     region.geometryFingerprint=''
     return true
@@ -126,15 +169,20 @@ function M.removeLastPoint(region)
     region.points[#region.points]=nil
     region.closed=false
     region.derivedVertexWeights={}
+    region.completeTriangleCounts=nil
+    region.previewVertexCount=nil
+    region.previewCompleteTriangleCounts=nil
     region.geometryFingerprint=''
     return true
 end
 
-function M.close(region)
+function M.close(region,topology)
     if not region or #region.points<3 then return false,'too_few_points' end
     region.closed=true
     region.derivedVertexWeights={}
+    region.completeTriangleCounts=nil
     region.geometryFingerprint=''
+    region.previewVertexCount,region.previewCompleteTriangleCounts=previewMask(region,topology)
     return true
 end
 
@@ -143,15 +191,40 @@ function M.clear(pair,side)
 end
 
 function M.rebuild(region,topology)
-    return tRegions.rebuild(region,topology)
+    local ok=tRegions.rebuild(region,topology)
+    if not ok then return ok end
+    region.completeTriangleCounts=countCompleteTriangles(region.derivedVertexWeights,topology)
+    region.previewVertexCount=nil
+    region.previewCompleteTriangleCounts=nil
+    return true
 end
 
-function M.status(region,topology)
-    return tRegions.status(region,topology)
+function M.completeTriangleCount(region,topology,selectedSubset)
+    if not region or not topology then return 0 end
+    local counts=region.completeTriangleCounts or region.previewCompleteTriangleCounts
+    if not counts then return 0 end
+    local index=math.max(1,math.floor(tonumber(selectedSubset) or 1))
+    return counts[index] or 0
 end
 
-function M.copyWeights(region,topology)
+function M.affectedVertexCount(region)
+    if not region then return 0 end
+    if region.completeTriangleCounts then return #(region.derivedVertexWeights or {}) end
+    return tonumber(region.previewVertexCount) or #(region.derivedVertexWeights or {})
+end
+
+function M.status(region,topology,selectedSubset)
     local status=tRegions.status(region,topology)
+    if (status=='ready' or status=='stale') and
+            (region.completeTriangleCounts or region.previewCompleteTriangleCounts) and
+            M.completeTriangleCount(region,topology,selectedSubset)==0 then
+        return 'no_complete_triangles'
+    end
+    return status
+end
+
+function M.copyWeights(region,topology,selectedSubset)
+    local status=M.status(region,topology,selectedSubset)
     if status~='ready' then return nil,status end
     local result={}
     for _,item in ipairs(region.derivedVertexWeights) do

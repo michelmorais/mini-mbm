@@ -240,6 +240,13 @@ namespace mbm
         API_IMPL void * getBackendShaderSpecific() const noexcept;
         API_IMPL void setBackendShaderSpecific(void *backendShaderSpecific) noexcept;
         API_IMPL void setUseReservedLightDefault(bool enabled) noexcept;
+        static constexpr uint32_t MAX_PRE_LIGHT_SHADER_PARAMETER_VECTORS = 64u;
+        // Optional backend-language shader body inserted after diffuse sampling and before
+        // generated lighting. It may update texColor and read TextureMask and
+        // PreLightParameters[]; each parameter is one float4 vector.
+        API_IMPL bool setPreLightShaderCode(const char *code, uint32_t parameterVectorCount);
+        API_IMPL bool setPreLightShaderParameters(const float *float4Values,
+                                                   uint32_t parameterVectorCount) noexcept;
         API_IMPL void releaseShader();
         API_IMPL void onRestore();
         API_IMPL bool compileShader(BASE_SHADER *ptrPshader, BASE_SHADER *ptrVshader,
@@ -251,6 +258,8 @@ namespace mbm
                                     uint32_t morphTextureHeight = 0,
                                     uint32_t morphRowsPerTarget = 0,
                                     bool morphHasNormals = false);
+        // Rebuilds the last successfully compiled variant with its stored FVF, skinning and morph settings.
+        API_IMPL bool recompile();
         API_IMPL bool isLoad() const noexcept;
         API_IMPL bool render(const BUFFER_GL *pBufferId, const RENDERIZABLE *renderizableOwner = nullptr,
                              const int32_t subsetIndex = -1,
@@ -271,6 +280,10 @@ namespace mbm
                             uint32_t, uint32_t, uint32_t, uint32_t, bool);
         bool renderBackend(const BUFFER_GL *, const RENDERIZABLE *, int32_t,
                            const float *, uint32_t, const float *, uint32_t) const;
+        const char *getPreLightShaderCode() const noexcept;
+        const float *getPreLightShaderParameters() const noexcept;
+        uint32_t getPreLightShaderParameterVectorCount() const noexcept;
+        bool hasPreLightShaderCode() const noexcept;
         bool usesNormalMappingVariant() const noexcept;
         bool hasNormalMappingInterface() const noexcept;
         void resetNormalMappingVariant() noexcept;

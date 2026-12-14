@@ -29,7 +29,7 @@ guides.
 - [Mesh Debug automatic capture](mesh-debug-auto-capture.md)
 - [Mesh Debug normals](mesh-debug-normals.md)
 - [Mesh simplification](mesh-simplification.md)
-- [Mesh Morph Transition](mesh-morph-transition-plan.md)
+- [Mesh Morph Transition](mesh-morph-transition.md)
 - [Mesh Texture Paint Editor](mesh-texture-paint-editor.md)
 - [Mesh-to-Sprite Editor](mesh-to-sprite-editor.md)
 - [Morph Editor](morph-editor.md)
@@ -64,7 +64,6 @@ coverage but no dedicated guide in this repository.
 - [Future features](future-features.md)
 - [Future investigation](future_investigation.md)
 - [Interaction Animation Camera design](interaction-animation-camera-plan.md)
-- [Mesh Morph Transition plan](mesh-morph-transition-plan.md)
 - [Realtime skeletal animation future work](realtime-skeletal-animation-future-work-plan.md)
 
 These documents describe plans, investigations, or known limitations. They are not API

@@ -26,6 +26,7 @@
 #include <core_mbm/animation.h>
 #include <core_mbm/texture-manager.h>
 #include <platform/mismatch-platform.h>
+#include <cmath>
 
 extern "C" 
 {
@@ -39,6 +40,109 @@ namespace mbm
     static FVF_PROVIDE_BY_ENGINE getFvfForRenderizable(RENDERIZABLE* renderizable)
     {
         return renderizable->getFvfFromBuffer();
+    }
+
+    static const char *getPreLightShaderBackendName() noexcept
+    {
+#if defined(USE_OPENGL_ES)
+        return "opengl_es";
+#elif defined(USE_DIRECTX9)
+        return "directx9";
+#elif defined(USE_DIRECTX11)
+        return "directx11";
+#elif defined(USE_METAL)
+        return "metal";
+#else
+        return nullptr;
+#endif
+    }
+
+    int onSetPreLightShaderCodeLua(lua_State *lua)
+    {
+        const int top = lua_gettop(lua);
+        if (top < 2)
+            return lua_error_debug(lua, "expected:([backend source table or source string], parameter vector count)");
+        FX *fx = getFxFromRawTable(lua, 1, 1);
+        const char *backendName = getPreLightShaderBackendName();
+        const char *code = nullptr;
+        const int codeType = lua_type(lua, 2);
+        if (codeType == LUA_TSTRING)
+            code = lua_tostring(lua, 2);
+        else if (codeType == LUA_TTABLE)
+        {
+            if (!backendName)
+                return lua_error_debug(lua, "pre-light shader extensions are not supported by this backend");
+            lua_getfield(lua, 2, backendName);
+            if (lua_type(lua, -1) != LUA_TSTRING)
+            {
+                lua_pop(lua, 1);
+                return lua_error_debug(lua, "pre-light source table is missing backend key [%s]", backendName);
+            }
+            code = lua_tostring(lua, -1);
+            lua_pop(lua, 1);
+        }
+        else if (codeType != LUA_TNIL)
+            return lua_error_debug(lua, "expected a source string, backend source table, or nil");
+        if (code && code[0] && !backendName)
+            return lua_error_debug(lua, "pre-light shader extensions are not supported by this backend");
+
+        lua_Integer requestedVectorCount = top >= 3 ? luaL_checkinteger(lua, 3) : 0;
+        if (requestedVectorCount < 0 ||
+            requestedVectorCount > static_cast<lua_Integer>(SHADER::MAX_PRE_LIGHT_SHADER_PARAMETER_VECTORS))
+            return lua_error_debug(lua, "parameter vector count must be between 0 and %u",
+                                   SHADER::MAX_PRE_LIGHT_SHADER_PARAMETER_VECTORS);
+        if ((!code || !code[0]) && requestedVectorCount != 0)
+            return lua_error_debug(lua, "a cleared pre-light shader must use zero parameter vectors");
+        if (code && code[0] &&
+            ((fx->fxPS && fx->fxPS->getCurrentShader()) || (fx->fxVS && fx->fxVS->getCurrentShader())))
+            return lua_error_debug(lua, "pre-light extensions require the generated engine shaders; clear custom PS/VS first");
+
+        if (!fx->shader.setPreLightShaderCode(code, static_cast<uint32_t>(requestedVectorCount)))
+        {
+            lua_pushboolean(lua, 0);
+            return 1;
+        }
+        if (fx->shader.isLoad())
+        {
+            lua_pushboolean(lua, 1);
+            return 1;
+        }
+        lua_pushboolean(lua, fx->shader.recompile() ? 1 : 0);
+        return 1;
+    }
+
+    int onSetPreLightShaderParametersLua(lua_State *lua)
+    {
+        FX *fx = getFxFromRawTable(lua, 1, 1);
+        if (lua_gettop(lua) < 2 || lua_type(lua, 2) != LUA_TTABLE)
+            return lua_error_debug(lua, "expected a table of float4 parameter vectors");
+        const size_t vectorCount = lua_rawlen(lua, 2);
+        if (vectorCount > SHADER::MAX_PRE_LIGHT_SHADER_PARAMETER_VECTORS)
+            return lua_error_debug(lua, "parameter vector count exceeds the maximum of %u",
+                                   SHADER::MAX_PRE_LIGHT_SHADER_PARAMETER_VECTORS);
+        float values[SHADER::MAX_PRE_LIGHT_SHADER_PARAMETER_VECTORS * 4u] = {};
+        for (size_t vectorIndex = 0; vectorIndex < vectorCount; ++vectorIndex)
+        {
+            lua_rawgeti(lua, 2, static_cast<lua_Integer>(vectorIndex + 1u));
+            if (lua_type(lua, -1) != LUA_TTABLE || lua_rawlen(lua, -1) != 4u)
+                return lua_error_debug(lua, "each pre-light parameter vector must contain exactly four numbers");
+            for (size_t component = 0; component < 4u; ++component)
+            {
+                lua_rawgeti(lua, -1, static_cast<lua_Integer>(component + 1u));
+                if (lua_type(lua, -1) != LUA_TNUMBER)
+                    return lua_error_debug(lua, "pre-light parameter components must be numbers");
+                const lua_Number value = lua_tonumber(lua, -1);
+                const float converted = static_cast<float>(value);
+                if (!std::isfinite(value) || !std::isfinite(converted))
+                    return lua_error_debug(lua, "pre-light parameter components must be finite float values");
+                values[vectorIndex * 4u + component] = converted;
+                lua_pop(lua, 1);
+            }
+            lua_pop(lua, 1);
+        }
+        lua_pushboolean(lua, fx->shader.setPreLightShaderParameters(values,
+            static_cast<uint32_t>(vectorCount)) ? 1 : 0);
+        return 1;
     }
 
 	int onLoadNewShaderLua(lua_State *lua)
@@ -873,6 +977,8 @@ namespace mbm
                                        {"setVStime", onSetVertexShaderTimeLua},
                                        {"setBlendOp", onSetBlendOperationLua},
                                        {"getBlendOp", onGetBlendOperationLua},
+                                       {"setPreLightShaderCode", onSetPreLightShaderCodeLua},
+                                       {"setPreLightShaderParameters", onSetPreLightShaderParametersLua},
                                        {"getVars", onGetVarsShaderLua},
                                        {"getCode", onGetCodeShaderLua},
                                        {"getNames", onGetNamesShaderLua},

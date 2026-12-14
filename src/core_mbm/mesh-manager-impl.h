@@ -23,6 +23,27 @@
 
 namespace mbm
 {
+#if defined(USE_MESH_MORPH_TRANSITION)
+    struct MORPH_TRANSITION_INFO_V11
+    {
+        bool pairedMeshMode = false;
+        std::string name;
+        std::string forwardCarrierPath;
+        std::string reverseCarrierPath;
+        std::string destinationPath;
+        std::string forwardTargetName;
+        std::string reverseTargetName;
+        std::string forwardTextureAtlasPath;
+        std::string reverseTextureAtlasPath;
+        std::string sourceAnimationName;
+        std::string destinationAnimationName;
+        float crossoverProgress = 0.5f;
+        float defaultDuration = 2.0f;
+        float sourceHandoffTime = 0.0f;
+        float destinationStartTime = 0.0f;
+    };
+#endif
+
     struct ARTICULATED_TRACK_DATA
     {
         util::ARTICULATED_TRACK_V11 header;
@@ -131,6 +152,10 @@ namespace mbm
         skeletal::CANONICAL_ANIMATIONS canonicalAnimations;
         skeletal::CANONICAL_SOCKETS canonicalSockets;
         morph::ASSET morphAsset;
+#if defined(USE_MESH_MORPH_TRANSITION)
+        MORPH_TRANSITION_INFO_V11 morphTransitionInfo;
+        bool hasMorphTransitionInfo = false;
+#endif
         // Immutable runtime preparation; pending uploads share its lifetime.
         std::shared_ptr<const normal_map::ASSET_FRAMES> normalMapFrames;
         normal_map::MATERIAL_SETTINGS_MAP normalMapMaterials;
@@ -184,6 +209,10 @@ namespace mbm
         skeletal::CANONICAL_ANIMATIONS canonicalAnimations;
         skeletal::CANONICAL_SOCKETS canonicalSockets;
         morph::ASSET morphAsset;
+#if defined(USE_MESH_MORPH_TRANSITION)
+        MORPH_TRANSITION_INFO_V11 morphTransitionInfo;
+        bool hasMorphTransitionInfo = false;
+#endif
         normal_map::ASSET_FRAMES normalMapFrames;
         normal_map::MATERIAL_SETTINGS_MAP normalMapMaterials;
         skeletal::SKELETAL_POSE authoringPose;

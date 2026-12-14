@@ -3,5 +3,7 @@
   <PropertyGroup>
     <!-- Per-developer override for MbmBackend -->
 	  <!--  <MbmBackend>DirectX9</MbmBackend> -->
+    <!-- Shared optional feature switch; set false here to disable it for this MSVS tree. -->
+    <USE_MESH_MORPH_TRANSITION Condition="'$(USE_MESH_MORPH_TRANSITION)' == ''">true</USE_MESH_MORPH_TRANSITION>
   </PropertyGroup>
 </Project>

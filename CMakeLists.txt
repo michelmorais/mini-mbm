@@ -180,6 +180,11 @@ function(SHOW_OTHERS_OPTIONS_ENGINE)
     message("-DUSE_BOX2D=${USE_BOX2D}             : Unified Box2D 2.4.1 Lua plugin")
     message("-DUSE_BOX2D_PARTICLES=${USE_BOX2D_PARTICLES} : Optional LiquidFun particles in the unified plugin")
     message("-DUSE_ATTACHMENTS=${USE_ATTACHMENTS}       : Attachments and constraints Lua plugin")
+    if(USE_MESH_MORPH_TRANSITION)
+        message("-DUSE_MESH_MORPH_TRANSITION=1 : Optional mesh morph transition plugin and render integration")
+    else()
+        message("-DUSE_MESH_MORPH_TRANSITION=0 : Optional mesh morph transition plugin and render integration")
+    endif()
     if(USE_BOX2D)
         message("box2dLiquidFun                         : Compatibility entry points use unified Box2D; fluids require particles ON")
     else()
@@ -571,6 +576,7 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
     set(TILED_LIB   		       ${PLUGINS}/tiled)
     set(STEAM_LUA_LIB              ${PLUGINS}/steam)
     set(INTERACTION_ANIMATION_RUNTIME_LIB ${PLUGINS}/interaction-animation-runtime)
+    set(MESH_MORPH_TRANSITION_LIB ${PLUGINS}/mesh-morph-transition)
     set(ATTACHMENTS_LIB              ${PLUGINS}/attachments)
     set(PORT_AUDIO_LIB 		       ${THIRD_PARTY}/portaudio)
     set(BOX2D_LIB                  ${THIRD_PARTY}/box2d-${BOX2DLIB_VERSION})
@@ -589,6 +595,7 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
     set(PORT_AUDIO_WRAPPER_LIBRARY      pa_wrapper)
     set(PLUGIN_HELPER_LIBRARY           plugin_helper)
     set(INTERACTION_ANIMATION_RUNTIME_LIBRARY interaction_animation_runtime)
+    set(MESH_MORPH_TRANSITION_LIBRARY mesh_morph_transition)
     set(ATTACHMENTS_LIBRARY             attachments)
     
     
@@ -616,6 +623,8 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
     if(NOT DEFINED USE_LUA)
         set(USE_LUA 0)
     endif()
+    option(USE_MESH_MORPH_TRANSITION
+        "Build mesh morph transition runtime and its engine integration" ${USE_ALL})
     # Default all plugin flags to 0 so they must be explicitly opted in
     if(NOT DEFINED USE_IMGUI)
         set(USE_IMGUI 0)
@@ -661,6 +670,10 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
         set(USE_ATTACHMENTS          1)
         # USE_STEAM is intentionally NOT set by USE_ALL — it requires
         # STEAMWORKS_SDK_PATH which must be supplied by each developer.
+    endif()
+
+    if(USE_MESH_MORPH_TRANSITION AND NOT USE_LUA)
+        message(FATAL_ERROR "USE_MESH_MORPH_TRANSITION requires USE_LUA=1")
     endif()
 
     if(USE_BOX2D_PARTICLES AND (NOT USE_BOX2D OR NOT USE_LUA))
@@ -871,6 +884,11 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
         endif()
         if(USE_ALL)
             string(APPEND _GRADLE_CMAKE_ARGS ", \"-DUSE_ALL=1\"")
+        endif()
+        if(USE_MESH_MORPH_TRANSITION)
+            string(APPEND _GRADLE_CMAKE_ARGS ", \"-DUSE_MESH_MORPH_TRANSITION=1\"")
+        else()
+            string(APPEND _GRADLE_CMAKE_ARGS ", \"-DUSE_MESH_MORPH_TRANSITION=0\"")
         endif()
         if(USE_BOX2D)
             string(APPEND _GRADLE_CMAKE_ARGS ", \"-DUSE_BOX2D=1\"")
@@ -1187,6 +1205,16 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
     endif()
     # ─────────────────────────────────────────────────────────────────────────
 
+    if(USE_MESH_MORPH_TRANSITION)
+        add_compile_definitions(USE_MESH_MORPH_TRANSITION)
+        if(USE_LUA AND
+            (ENGINE_TARGET_PLATFORM STREQUAL "Android" OR
+             ENGINE_TARGET_PLATFORM STREQUAL "iOS" OR
+             (ENGINE_TARGET_PLATFORM STREQUAL "MacOs" AND MAS_DELIVERY)))
+            add_compile_definitions(USE_MESH_MORPH_TRANSITION_EMBEDDED)
+        endif()
+    endif()
+
     add_subdirectory(${CORE_MBM_LIB} 		        ${CORE_MBM_LIB})
     add_subdirectory(${MINI_MBM}                    ${MINI_MBM})
 
@@ -1204,6 +1232,10 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
         add_subdirectory(${PLUGIN_LIB}                   ${PLUGIN_LIB})
         add_subdirectory(${INTERACTION_ANIMATION_RUNTIME_LIB}
                          ${INTERACTION_ANIMATION_RUNTIME_LIB})
+        if(USE_MESH_MORPH_TRANSITION)
+            add_subdirectory(${MESH_MORPH_TRANSITION_LIB}
+                             ${MESH_MORPH_TRANSITION_LIB})
+        endif()
         if(USE_ATTACHMENTS)
             add_subdirectory(${ATTACHMENTS_LIB} ${ATTACHMENTS_LIB})
         endif()
@@ -1251,9 +1283,8 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
         endif()
     endif()
 
-    # The Windows Lua runtime plugin is a DLL loaded by require().  Keep it in
-    # the build graph of the executable targets so a MinGW build cannot finish
-    # with mini-mbm present but interaction_animation_runtime.dll missing.
+    # Windows Lua runtime plugins are DLLs loaded by require(). Keep them in
+    # the executable build graph so mini-mbm cannot finish without its runtime modules.
     if (ENGINE_TARGET_PLATFORM STREQUAL "Windows"
         AND USE_LUA
         AND TARGET ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
@@ -1262,6 +1293,15 @@ if(CMAKE_SUCCESS_SET_PLAT EQUAL 1)
         endif()
         if (TARGET mini-mbm-dev)
             add_dependencies(mini-mbm-dev ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
+        endif()
+    endif()
+
+    if (USE_LUA AND USE_MESH_MORPH_TRANSITION AND TARGET ${MESH_MORPH_TRANSITION_LIBRARY})
+        if (TARGET mini-mbm)
+            add_dependencies(mini-mbm ${MESH_MORPH_TRANSITION_LIBRARY})
+        endif()
+        if (TARGET mini-mbm-dev)
+            add_dependencies(mini-mbm-dev ${MESH_MORPH_TRANSITION_LIBRARY})
         endif()
     endif()
 

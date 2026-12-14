@@ -662,6 +662,8 @@ shader animation controls and by editor widgets.
 | `shader:setBlendOp` | `(operation)` | — | Set `ADD`, `SUBTRACT`, `REVERSE_SUBTRACT`, `MIN` or `MAX`; numeric values 1-5 are also accepted. |
 | `shader:getBlendOp` | `()` | string | Read the active blend operation. |
 | `shader:getTextureAnimationEffect` / `shader:getTextureStage2` | `()` | string|nil | Read the texture assigned to the shader animation texture stage. |
+| `shader:setPreLightShaderCode` | `(source: string|backendTable|nil, vectorCount?: int)` | bool | Set or clear the generated shader's partial pre-light body and configure its float4 parameter array. |
+| `shader:setPreLightShaderParameters` | `(vectors: float4[])` | bool | Update all configured float4 parameters without recompiling the shader. |
 
 For example, `setPS` changes only the current value, while `setPSall` keeps
 the current value and the editor/animation range in sync:
@@ -675,6 +677,44 @@ shader:setPS('uvScale', 2.0, 1.0) -- changes only the current value
 
 Shader methods raise a Lua error when the requested variable does not exist in
 the active shader; successful setters return `true` unless noted otherwise.
+
+The pre-light extension is inserted into the generated pixel shader after diffuse texture sampling
+and before the engine's generated lighting or output. It requires texture coordinates and can update
+`texColor`, sample the `TextureMask` role, and read `PreLightParameters[index]`. The body must use the
+active backend's shader language and must not declare a shader entry point or output. The generated engine shaders must be active;
+custom PS/VS shaders cannot be combined with this extension. The renderable must already have a
+compiled shader when `setPreLightShaderCode` is called. Replacing or clearing the body recompiles its
+current shader variant, preserving its skeletal and morph configuration; changing parameter values
+does not recompile.
+
+Pass a string to provide code for the current build's backend only. For portable game scripts, pass
+a table with sources keyed by backend: `opengl_es`, `directx9`, `directx11` and `metal`. Include the
+key for the backend used by the current build. Pass `nil` and zero (or omit the count) to clear the
+extension. `vectorCount`
+configures zero to 64 float4 values, subject to the backend's shader resource limits. Each row passed
+to `setPreLightShaderParameters` must contain exactly four numbers. Use RGBA for a color, `x` for a
+scalar, or `xyz` for a three-component value; the array index in shader code starts at zero.
+The controller changes the currently selected animation's FX, in line with the other shader
+controller methods; apply the body again after switching to an animation with a separate FX.
+`setPreLightShaderCode` returns `false` if compilation fails. `setPreLightShaderParameters` returns
+`false` when the number of supplied vectors differs from the configured count; malformed tables raise
+a Lua error.
+
+```lua
+local shader = character:getShader()
+local preLightCode = {
+    opengl_es = "texColor *= PreLightParameters[0];",
+    directx9 = "texColor *= PreLightParameters[0];",
+    directx11 = "texColor *= PreLightParameters[0];",
+    metal = "texColor *= PreLightParameters[0];"
+}
+
+assert(shader:setPreLightShaderCode(preLightCode, 1))
+assert(shader:setPreLightShaderParameters({{0.85, 0.95, 1.0, 1.0}}))
+```
+
+The Mesh Morph Transition plugin also owns this pre-light extension while texture-atlas blending
+is active on its mesh. Do not set a separate Lua pre-light body on that same active transition mesh.
 
 #### Articulated playback (`mesh` and `sprite`)
 
@@ -804,10 +844,16 @@ otherwise it reports the LBS fallback and the compatibility reason.
 | `obj:getTotalMorphTargets` | `()` | int | Number of morph targets; available on runtime mesh and MeshDebug authoring objects |
 | `obj:getMorphTargetName` | `(index: int)` | string or nil | Name of the 1-based target |
 | `obj:getMorphTargetInfo` | `(index: int)` | table or nil | `{id, name, convention, defaultWeight}`; `id` is a hexadecimal string |
+| `obj:getMorphTransitionInfo` | `()` | table or nil | Runtime mesh: read optional section-52 transition metadata; available with `USE_MESH_MORPH_TRANSITION=1` |
+| `meshD:getMorphTransitionInfo` | `()` | table or nil | MeshDebug: read section-52 transition metadata; available with `USE_MESH_MORPH_TRANSITION=1` |
+| `meshD:setMorphTransitionInfo` | `(info: table)` | bool | MeshDebug: validate and stage section-52 transition metadata; paired mode allows empty carrier/destination paths; available with `USE_MESH_MORPH_TRANSITION=1` |
+| `meshD:clearMorphTransitionInfo` | `()` | none | MeshDebug: remove transition metadata from the next save; available with `USE_MESH_MORPH_TRANSITION=1` |
 | `meshD:addMorphTarget` | `(name, convention, defaultWeight, positionDeltas, normalDeltas?)` | int | MeshDebug only: append a validated dense target from frame-0 `{x,y,z}` delta arrays and return its 1-based index; normal deltas are optional and become zero deltas when the base mesh has normals; existing morph clip keys gain a zero weight for the new target |
 | `meshD:updateMorphTarget` | `(index, name, convention, defaultWeight, positionDeltas, normalDeltas?)` | bool | MeshDebug only: replace one target transactionally after frame-0 topology, finite-value, identity, and normal-delta validation |
 | `meshD:removeMorphTarget` | `(index)` | bool | MeshDebug only: remove a target transactionally and remove the corresponding target-order weight from every morph clip; removing the last target is allowed only when no clips remain |
 | `obj:setMorphWeight` | `(target: int\|string, weight)` | bool | Set a per-instance manual override, clamped to `[0,1]` |
+| `obj:setMorphTextureBlend` | `(targetName: string, targetTexturePath: string)` | bool | Attach a transferred diffuse atlas and blend it using the named target's evaluated weight; available with `USE_MESH_MORPH_TRANSITION=1` |
+| `obj:clearMorphTextureBlend` | `()` | bool | Remove the per-instance target atlas; available with `USE_MESH_MORPH_TRANSITION=1` |
 | `obj:getMorphWeight` | `(target: int\|string)` | number or nil | Current evaluated target weight |
 | `obj:clearMorphWeight` | `(target: int\|string)` | bool | Clear one manual override and restore clip/default contribution |
 | `obj:resetMorphWeights` | `()` | bool | Clear all manual overrides; returns `true` when no overrides are already active |
@@ -825,6 +871,88 @@ otherwise it reports the LBS fallback and the compatibility reason.
 | `obj:setMorphAnimationPlaybackSpeed` | `(speed)` | bool | Set a finite non-negative per-instance playback multiplier |
 | `obj:getMorphAnimationPlaybackSpeed` | `()` | number | Current multiplier; defaults to `1` |
 | `obj:getMorphAnimationReport` | `()` | table | Target/clip counts, readiness, active clip state, evaluation/upload counters, skin execution path (`cpu` or `gpu-skeletal-composite`), morph execution path (`gpu-indexed-deltas` when the measured GLES2, DirectX 11, DirectX 9, or macOS Metal path is available, otherwise `cpu-reference`), morph capability status, and status. CPU morph with GPU skeletal DQS is a valid fallback combination. |
+
+`setMorphTextureBlend` and `clearMorphTextureBlend` are compiled into the engine only with
+`USE_MESH_MORPH_TRANSITION=1`. The setter expects an atlas already transferred into this mesh's UV
+space; it does not project or remap UVs at runtime. The target texture is sampled with the mesh UVs
+across its subsets, and its blend amount follows that target's current evaluated morph weight. This transient path
+requires UVs and the engine's default morph shader. Keep any explicitly loaded `TEXTURE_INFO`
+handle alive while the atlas is attached, and call `clearMorphTextureBlend` before releasing that
+handle. Meshes without a target atlas retain their existing morph shader path without the extra
+diffuse sample. The association is per instance. Section 52 can store the atlas path for a mesh
+transition; the runtime coordinator loads it and attaches it with `setMorphTextureBlend`.
+
+#### Runtime mesh morph transitions
+
+The `mesh_morph_transition` API is available only when the build enables both `USE_LUA=1` and
+`USE_MESH_MORPH_TRANSITION=1`. It loads two runtime-ready MSH copies: the origin with a forward morph
+target and the destination with a reverse morph target. Both retain their own geometry, topology,
+UVs, texture, rig, and animations. The editor suggests separate output paths based on the input
+names, but an author may explicitly export over the matching input MSH; the editor project
+remembers the selected output paths. Each file remains usable as an ordinary standalone mesh
+because its directional target defaults to weight zero. Section 52 version 2 marks the files as a
+matched pair. Each optional atlas path is resolved relative to the MSH that stores it.
+
+The `mesh_morph_transition` plugin contains the transition coordinator and advances
+playing controllers after Lua `onLoop` and before rendering, so the game only needs to call
+`play()`. The controller owns the two loaded renderables. Its stable `current` Lua table forwards mesh methods and
+properties to the active endpoint and carries the active renderable reference for APIs that accept
+mesh objects.
+
+```lua
+local mesh_morph = require 'mesh_morph_transition'
+local transition, err = mesh_morph.new(
+    'assets/rat-transform-origin.msh',
+    'assets/rat-transform-destination.msh',
+    '3d')
+assert(transition, err)
+
+local characterMesh = transition.current -- same stable proxy as getCurrentMesh()
+characterMesh:setPos(0, 0, 0) -- transform is kept on both endpoints
+transition:setOnComplete(function(destinationMesh, currentProxy, controller)
+    -- Transfer the exact destination table if it will outlive the transition controller.
+    characterMesh = assert(controller:takeDestination())
+    controller:destroy()
+    characterMesh:playSkeletalAnimation('idle')
+end)
+transition:play() -- starts at 0 and uses the MSH pair's defaultDuration
+```
+
+`current` resolves to the origin at progress 0, to the directional endpoint during playback, and to
+the exact destination at progress 1. Method calls such as `current:playSkeletalAnimation(...)` are
+forwarded to whichever mesh is active when the call happens. Transform setters and transform
+properties (`x/y/z`, `sx/sy/sz`, `ax/ay/az`) are applied to both endpoints so the switch preserves
+placement. `getActiveMesh()` returns the actual active mesh table and its role (`source`, `forward`,
+`reverse`, or `destination`) for code that needs the concrete endpoint table. `getCurrentMesh()` and
+the `current` field return the stable proxy. Calling `current:destroy()` destroys the transition
+controller and both endpoints instead of destroying only the active endpoint.
+
+`play(duration?, animateClips?)` starts or restarts at 0; omitting `duration` uses `defaultDuration`.
+`pause()` freezes playback, and `resume()` continues from the current progress. `setOnComplete(fn)`
+registers an optional callback called as `fn(destinationMesh, currentProxy, controller)` when playback
+reaches 1. `getCompletionError()` reports a callback error without interrupting the game loop.
+`pause()` and `resume()` register or remove the controller from the scheduler as needed.
+
+When both clip names are present, paired clip playback is enabled unless `animateClips` is false.
+The origin clip reaches `sourceHandoffTime` at the crossover; the destination clip starts at
+`destinationStartTime` there and reaches its end at progress 1. The two times are independent, and
+both meshes must contain the clips described in section 52 with their respective durations. The
+authored handoff/start times cannot exceed those clip durations; otherwise `new()` returns
+`nil, errorCode`.
+
+`update(delta)` is available for a controller created with `{autoUpdate = false}`; otherwise it
+returns `false, 'transition_uses_engine_auto_update'`. Pass options as the fourth argument:
+`mesh_morph.new(originPath, destinationPath, '3d', {autoUpdate = false})`; manual mode calls
+`update(delta)` from `onLoop`. `setProgress(progress)` scrubs geometry and pauses skeletal clips
+without seeking them; use `seek(progress, animateClips?)` to scrub the corresponding clip pose too.
+`getLastError()` returns a scheduler update error, if one occurred. Call `takeDestination()` after
+completion to transfer the exact destination out of controller ownership; it remains usable for its
+native animations. `destroy()` releases the remaining mesh. If the destination is not taken,
+`destroy()` releases both endpoints.
+
+The plugin also accepts a version-1 section-52 descriptor path with
+`new(descriptorPath, '3d', options?)`. That descriptor references the source, two carrier meshes,
+and destination. The editor exports the two-MSH paired form described above.
 
 ```lua
 local face = mesh:new("3d")
@@ -2446,6 +2574,15 @@ uses `meshDebug:setPhysicsColliders(shapeTable)`, which writes `SECTION_PHYSICS_
 An empty table clears the collider values and writes an empty section 51, so that choice remains
 authoritative if the loaded mesh also contains section 20. Section-20 shapes are converted during
 mesh loading and are available through the collider list.
+
+`meshDebug:getMorphTransitionInfo()` reads an existing section-52 descriptor or returns `nil`.
+`meshDebug:setMorphTransitionInfo(info)` validates and stages a descriptor for the next save;
+`meshDebug:clearMorphTransitionInfo()` removes it. The setter accepts the fields returned by the
+runtime mesh getter. Required names and target names must be nonempty; in legacy mode the carrier
+and destination paths are required, while `pairedMeshMode = true` requires those three paths to be
+empty. Atlas paths and both animation names may be empty, but animation names must be empty or
+present as a pair. Paths are stored as supplied, so use paths relative to the MSH that stores them
+for portable assets.
 
 ```lua
 local asset = meshDebug:new() -- or an asset already loaded for editing

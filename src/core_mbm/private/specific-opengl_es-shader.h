@@ -46,6 +46,7 @@ namespace mbm
         GLint samplerHandle3;
         GLint samplerHandle4;
         GLint samplerHandle5;
+        GLint preLightShaderParametersHandle;
         GLint morphVertexIdHandle;
         GLint morphTextureHandle;
         GLint morphTextureWidthHandle;
@@ -54,6 +55,7 @@ namespace mbm
         GLint morphWeightsHandle;
         uint32_t morphTargetCount;
         bool morphActive;
+        bool preLightShaderActive;
 
         GLuint programObject;
 

@@ -27,6 +27,9 @@
 #include <core_mbm/shader-fx.h>
 #include <core_mbm/renderizable.h>
 #include <core_mbm/animation.h>
+#if defined(USE_MESH_MORPH_TRANSITION)
+#include <core_mbm/mesh-transition-info.h>
+#endif
 #include <core_mbm/physics.h>
 #include <functional>
 #include <memory>
@@ -67,12 +70,20 @@ class MESH : public RENDERIZABLE, public ANIMATION_MANAGER
     // Phase-1 reference controls. Indices are zero-based; finite weights clamp to [0,1].
     API_IMPL bool setMorphWeight(uint32_t target, float weight);
     API_IMPL bool setMorphWeightByName(const char *name, float weight);
+#if defined(USE_MESH_MORPH_TRANSITION)
+    // Temporary per-instance diffuse texture blend, driven by the named morph target's weight.
+    API_IMPL bool setMorphTextureBlend(const char *targetName, const char *targetTexturePath);
+    API_IMPL bool clearMorphTextureBlend() noexcept;
+#endif
     API_IMPL bool getMorphWeight(uint32_t target, float *weight) const noexcept;
     API_IMPL bool getMorphWeightByName(const char *name, float *weight) const noexcept;
     API_IMPL bool clearMorphWeight(uint32_t target);
     API_IMPL bool clearMorphWeightByName(const char *name);
     API_IMPL bool resetMorphWeights();
     API_IMPL uint32_t getTotalMorphTargets() const noexcept;
+#if defined(USE_MESH_MORPH_TRANSITION)
+    API_IMPL bool getMorphTransitionInfo(MESH_MORPH_TRANSITION_INFO &out) const noexcept;
+#endif
     API_IMPL const char *getMorphTargetName(uint32_t index) const noexcept;
     API_IMPL uint64_t getMorphTargetId(uint32_t index) const noexcept;
     API_IMPL const char *getMorphTargetConvention(uint32_t index) const noexcept;
