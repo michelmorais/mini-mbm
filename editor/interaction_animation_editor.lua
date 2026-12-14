@@ -84,6 +84,9 @@ local S = {
     lastAppliedTime = -1,
     camera = nil,
     cameraRig = nil,
+    cameraPerspective = false,
+    editorCameraFieldOfView = 110,
+    cameraMove = {forward = 0, right = 0},
     cameraVisual = {body = nil, focus = nil, frustum = nil},
     cameraPreviewDirty = true,
     cameraPreviewTime = -1,
@@ -129,6 +132,7 @@ local projectDuration
 local transitionRange
 local seekAll
 local transformProgress
+local clamp
 
 local Bezier = {}
 
@@ -387,6 +391,7 @@ local function addCameraRig()
         S.selectedCamera = true
         S.selectedActor = nil
         S.selectedEvent = 0
+        S.bezierOverlay.selectedPoint = -1
         hideGizmo()
         return
     end
@@ -395,6 +400,7 @@ local function addCameraRig()
     S.selectedCamera = true
     S.selectedActor = nil
     S.gizmo.drag = nil
+    S.bezierOverlay.selectedPoint = -1
     S.modified = true
     hideGizmo()
 end
@@ -439,12 +445,18 @@ end
 
 newCameraRig = function()
     local x, y, z = cameraPosition()
+    local focus = {x = S.cameraOrbit.fx, y = S.cameraOrbit.fy, z = S.cameraOrbit.fz}
+    local direction = Camera.normalize(Camera.subtract(focus, {x = x, y = y, z = z}),
+        {x = 0, y = 0, z = 1})
+    local forwardOffset = math.max(20, math.min(80, S.cameraOrbit.distance * 0.05))
+    x, y, z = x + direction.x * forwardOffset, y + direction.y * forwardOffset,
+        z + direction.z * forwardOffset
     return {
         base = {
             position = {x = x, y = y, z = z},
-            focus = {x = S.cameraOrbit.fx, y = S.cameraOrbit.fy, z = S.cameraOrbit.fz},
+            focus = focus,
             up = {x = 0, y = 1, z = 0},
-            fieldOfView = 45,
+            fieldOfView = 110,
         },
     }
 end
@@ -477,9 +489,21 @@ local function serializedCameraRig()
 end
 
 local function applyCamera()
+    if S.cameraPerspective then return end
     local x, y, z = cameraPosition()
     S.camera:setPos(x, y, z)
     S.camera:setFocus(S.cameraOrbit.fx, S.cameraOrbit.fy, S.cameraOrbit.fz)
+    S.camera:setUp(0, 1, 0)
+    S.camera:setAngleOfView(S.editorCameraFieldOfView)
+end
+
+local function applyCameraRigPose(pose)
+    if not pose then return end
+    S.camera:setPos(pose.position.x, pose.position.y, pose.position.z)
+    S.camera:setFocus(pose.focus.x, pose.focus.y, pose.focus.z)
+    S.camera:setUp(pose.up.x, pose.up.y, pose.up.z)
+    S.camera:setAngleOfView(pose.fieldOfView or
+        (S.cameraRig and S.cameraRig.base.fieldOfView) or S.editorCameraFieldOfView)
 end
 
 local function resetCamera()
@@ -812,6 +836,12 @@ local function updateCameraRigPreview()
     local pose = evaluateCameraPose(S.time)
     if not pose then return end
     S.cameraRig.preview = pose
+    if S.cameraPerspective then
+        applyCameraRigPose(pose)
+        S.cameraPreviewDirty = false
+        S.cameraPreviewTime = S.time
+        return
+    end
     local body = S.cameraVisual.body
     if not body then
         body = shape:new('3d', 0, 0, 0)
@@ -819,7 +849,7 @@ local function updateCameraRigPreview()
             body:destroy()
             body = nil
         else
-            body:setColor(0.2, 0.85, 1, 1)
+            body:setColor(0.2, 0.85, 1, 0.38)
             body.alwaysOnTop = true
             body.alwaysOnTopPriority = 12
             body.alwaysRender = true
@@ -851,12 +881,12 @@ local function updateCameraRigPreview()
     if body then
         body:setPos(pose.position.x, pose.position.y, pose.position.z)
         body:setScale(12, 12, 12)
-        body.visible = true
+        body.visible = not S.cameraPerspective
     end
     if focusMarker then
         focusMarker:setPos(pose.focus.x, pose.focus.y, pose.focus.z)
         focusMarker:setScale(5, 5, 5)
-        focusMarker.visible = true
+        focusMarker.visible = not S.cameraPerspective
     end
     local view = Camera.subtract(pose.focus, pose.position)
     local forward = Camera.normalize(view, {x = 0, y = 0, z = 1})
@@ -865,7 +895,8 @@ local function updateCameraRigPreview()
     local viewLength = math.max(30, math.min(180, math.sqrt(Camera.dot(view, view)) * 0.28))
     local center = Camera.add(pose.position, Camera.scale(forward, viewLength))
     local halfHeight = math.max(8, math.min(viewLength * 1.2,
-        viewLength * math.tan(math.rad(clamp(pose.fieldOfView or 45, 1, 178) * 0.5))))
+        viewLength * math.tan(math.rad(clamp(pose.fieldOfView or
+            S.cameraRig.base.fieldOfView or S.editorCameraFieldOfView, 1, 178) * 0.5))))
     local halfWidth = halfHeight * 0.72
     local corners = {
         Camera.add(Camera.add(center, Camera.scale(right, -halfWidth)), Camera.scale(up, -halfHeight)),
@@ -892,7 +923,7 @@ local function updateCameraRigPreview()
     else
         frustum:set(points, 1)
     end
-    frustum.visible = true
+    frustum.visible = not S.cameraPerspective
     S.cameraPreviewDirty = false
     S.cameraPreviewTime = S.time
 end
@@ -1193,24 +1224,42 @@ local function rayPlaneHit(sx, sy, point, normal)
 end
 
 local function updateGizmo()
-    local overlay = S.bezierOverlay
-    local bezierEntry = overlay.actor and actor(overlay.actor) or nil
-    local bezierPoint = bezierEntry and overlay.points[overlay.selectedPoint] or nil
-    local isBezierTarget = bezierEntry and bezierPoint and overlay.selectedPoint >= 0 and
-        overlay.selectedPoint <= 3
-    local entry = isBezierTarget and bezierEntry or (S.selectedActor and actor(S.selectedActor) or nil)
-    if not entry or not actorVisual(entry) then
+    if S.cameraPerspective then
         hideGizmo()
         return
     end
-    local origin = isBezierTarget and bezierPoint or actorPosition(entry)
-    local length = math.max(actorMeshExtent(entry) * 0.8, 32)
+    local overlay = S.bezierOverlay
+    local bezierEntry = overlay.actor and actor(overlay.actor) or nil
+    local bezierPoint = bezierEntry and overlay.points[overlay.selectedPoint] or nil
+    local isBezierTarget = not S.selectedCamera and bezierEntry and bezierPoint and overlay.selectedPoint >= 0 and
+        overlay.selectedPoint <= 3
+    local isCameraTarget = S.selectedCamera and S.cameraRig and S.cameraRig.preview
+    local entry = not isCameraTarget and
+        (isBezierTarget and bezierEntry or (S.selectedActor and actor(S.selectedActor) or nil)) or nil
+    if not isCameraTarget and (not entry or not actorVisual(entry)) then
+        hideGizmo()
+        return
+    end
+    local origin, length, axesWorld
+    if isCameraTarget then
+        local pose = S.cameraRig.preview
+        origin = pose.position
+        local forward = Camera.normalize(Camera.subtract(pose.focus, pose.position),
+            {x = 0, y = 0, z = 1})
+        local right = Camera.normalize(Camera.cross(forward, pose.up), {x = 1, y = 0, z = 0})
+        local up = Camera.normalize(Camera.cross(right, forward), {x = 0, y = 1, z = 0})
+        axesWorld = {x = right, y = up, z = forward}
+        length = 48
+    else
+        origin = isBezierTarget and bezierPoint or actorPosition(entry)
+        length = math.max(actorMeshExtent(entry) * 0.8, 32)
+        axesWorld = interactionAxes()
+    end
     local previousOrigin, previousLength = S.gizmo.origin, S.gizmo.length
     local previousAxes = S.gizmo.axesWorld
     local originChanged = not previousOrigin or previousOrigin.x ~= origin.x or
         previousOrigin.y ~= origin.y or previousOrigin.z ~= origin.z
     local lengthChanged = not previousLength or math.abs(previousLength - length) > 1e-6
-    local axesWorld = interactionAxes()
     local axesChanged = not previousAxes
     if previousAxes then
         for _, name in ipairs({'x', 'y', 'z'}) do
@@ -1245,7 +1294,7 @@ local function updateGizmo()
         object:setColor(table.unpack(definition.color))
         object.visible = isBezierTarget or S.transformMode == 'move'
     end
-    local radius = math.max(actorMeshExtent(entry) * 0.55, 20)
+    local radius = isCameraTarget and 32 or math.max(actorMeshExtent(entry) * 0.55, 20)
     local previousRadius = S.gizmo.radius
     local radiusChanged = not previousRadius or math.abs(previousRadius - radius) > 1e-6 or axesChanged
     local ringDefinitions = {
@@ -1283,9 +1332,13 @@ local function updateGizmo()
     S.gizmo.length = length
     S.gizmo.radius = radius
     S.gizmo.axesWorld = axesWorld
-    S.gizmo.target = isBezierTarget
-        and {kind = 'bezier', actor = overlay.actor, point = overlay.selectedPoint}
-        or {kind = 'actor', actor = S.selectedActor}
+    if isCameraTarget then
+        S.gizmo.target = {kind = 'camera'}
+    elseif isBezierTarget then
+        S.gizmo.target = {kind = 'bezier', actor = overlay.actor, point = overlay.selectedPoint}
+    else
+        S.gizmo.target = {kind = 'actor', actor = S.selectedActor}
+    end
 end
 
 local function pickActor(sx, sy)
@@ -1361,6 +1414,14 @@ end
 
 local function beginViewportInteraction(key, x, y)
     if tImGui.GetWantCaptureMouse() then return end
+    if S.cameraPerspective then
+        if key == 0 then
+            S.cameraDrag = {kind = 'rig_orbit', startX = x, startY = y}
+        elseif key == 1 then
+            S.cameraDrag = {kind = 'rig_pan', startX = x, startY = y}
+        end
+        return
+    end
     if key == 0 then
         local bezierPoint = pickBezierPoint(x, y)
         if bezierPoint ~= nil then
@@ -1371,17 +1432,17 @@ local function beginViewportInteraction(key, x, y)
             return
         end
         local cameraDistance = pickCameraRig(x, y)
-        if cameraDistance then
+        if cameraDistance and not S.selectedCamera then
             S.selectedCamera = true
             S.selectedActor = nil
             S.selectedEvent = 0
             S.bezierOverlay.selectedPoint = -1
             S.gizmo.drag = nil
-            hideGizmo()
+            updateGizmo()
             return
         end
         local picked = pickActor(x, y)
-        if picked and picked ~= S.selectedActor then
+        if picked and picked ~= S.selectedActor and not S.selectedCamera then
             S.selectedActor = picked
             S.selectedCamera = false
             S.selectedEvent = 0
@@ -1391,36 +1452,56 @@ local function beginViewportInteraction(key, x, y)
             return
         end
         local gizmoTarget = S.gizmo.target
-        local entry = gizmoTarget and gizmoTarget.kind == 'bezier' and actor(gizmoTarget.actor) or
-            (S.selectedActor and actor(S.selectedActor) or nil)
-        local ring = S.selectedActor and pickRotationRing(x, y) or nil
-        if ring and entry and S.gizmo.origin then
+        local isCameraTarget = gizmoTarget and gizmoTarget.kind == 'camera' and S.cameraRig
+        local entry = not isCameraTarget and
+            (gizmoTarget and gizmoTarget.kind == 'bezier' and actor(gizmoTarget.actor) or
+                (S.selectedActor and actor(S.selectedActor) or nil)) or nil
+        local ring = (S.selectedActor or isCameraTarget) and pickRotationRing(x, y) or nil
+        if ring and S.gizmo.origin then
             if S.playing then S.playing = false end
-            S.gizmo.drag = {
-                mode = 'rotate',
-                actor = S.selectedActor,
-                axisName = ring.name,
-                axis = cloneTable(ring.axis),
-                startDirection = cloneTable(ring.direction),
-                origin = cloneTable(S.gizmo.origin),
-                base = cloneTable(displayBase(entry)),
-                lastAngle = 0,
-                accumulatedAngle = 0,
-                lastEuler = {
-                    rx = displayBase(entry).rx,
-                    ry = displayBase(entry).ry,
-                    rz = displayBase(entry).rz,
-                },
-                rotationIntentBase = cloneTable(entry.rotationIntent and
-                    entry.rotationIntent.angles or {x = 0, y = 0, z = 0}),
-                startX = x,
-                startY = y,
-                moved = false,
-            }
-            return
+            if isCameraTarget then
+                S.gizmo.drag = {
+                    mode = 'rotate',
+                    targetKind = 'camera',
+                    axisName = ring.name,
+                    axis = cloneTable(ring.axis),
+                    startDirection = cloneTable(ring.direction),
+                    origin = cloneTable(S.gizmo.origin),
+                    basePose = cloneTable(S.cameraRig.base),
+                    lastAngle = 0,
+                    accumulatedAngle = 0,
+                    startX = x,
+                    startY = y,
+                    moved = false,
+                }
+                return
+            elseif entry then
+                S.gizmo.drag = {
+                    mode = 'rotate',
+                    actor = S.selectedActor,
+                    axisName = ring.name,
+                    axis = cloneTable(ring.axis),
+                    startDirection = cloneTable(ring.direction),
+                    origin = cloneTable(S.gizmo.origin),
+                    base = cloneTable(displayBase(entry)),
+                    lastAngle = 0,
+                    accumulatedAngle = 0,
+                    lastEuler = {
+                        rx = displayBase(entry).rx,
+                        ry = displayBase(entry).ry,
+                        rz = displayBase(entry).rz,
+                    },
+                    rotationIntentBase = cloneTable(entry.rotationIntent and
+                        entry.rotationIntent.angles or {x = 0, y = 0, z = 0}),
+                    startX = x,
+                    startY = y,
+                    moved = false,
+                }
+                return
+            end
         end
         local axisName = S.gizmo.target and pickGizmoAxis(x, y) or nil
-        if axisName and entry and S.gizmo.origin then
+        if axisName and S.gizmo.origin then
             local axis = S.gizmo.axesWorld[axisName]
             local parameter = rayAxisParameter(x, y, S.gizmo.origin, axis)
             if parameter then
@@ -1447,24 +1528,40 @@ local function beginViewportInteraction(key, x, y)
                     }
                     return
                 end
-                if S.playing then
-                    S.playing = false
+                if target and target.kind == 'camera' and S.cameraRig then
+                    if S.playing then S.playing = false end
+                    S.gizmo.drag = {
+                        mode = 'move',
+                        targetKind = 'camera',
+                        axisName = axisName,
+                        axis = cloneTable(axis),
+                        startParameter = parameter,
+                        origin = cloneTable(S.gizmo.origin),
+                        basePose = cloneTable(S.cameraRig.base),
+                        startX = x,
+                        startY = y,
+                        moved = false,
+                    }
+                    return
+                elseif entry then
+                    if S.playing then S.playing = false end
+                    S.gizmo.drag = {
+                        mode = 'move',
+                        actor = S.selectedActor,
+                        axisName = axisName,
+                        axis = cloneTable(axis),
+                        startParameter = parameter,
+                        origin = cloneTable(S.gizmo.origin),
+                        base = cloneTable(displayBase(entry)),
+                        startX = x,
+                        startY = y,
+                        moved = false,
+                    }
+                    return
                 end
-                S.gizmo.drag = {
-                    mode = 'move',
-                    actor = S.selectedActor,
-                    axisName = axisName,
-                    axis = cloneTable(axis),
-                    startParameter = parameter,
-                    origin = cloneTable(S.gizmo.origin),
-                    base = cloneTable(displayBase(entry)),
-                    startX = x,
-                    startY = y,
-                    moved = false,
-                }
-                return
             end
         end
+        if cameraDistance and S.selectedCamera then return end
         if picked then
             S.selectedActor = picked
             S.selectedCamera = false
@@ -1473,6 +1570,7 @@ local function beginViewportInteraction(key, x, y)
             updateGizmo()
             return
         end
+        if cameraDistance then return end
         S.selectedActor = nil
         S.selectedCamera = false
         S.bezierOverlay.selectedPoint = -1
@@ -1487,7 +1585,8 @@ local function updateViewportInteraction(x, y)
     local drag = S.gizmo.drag
     if drag then
         local entry = actor(drag.actor)
-        if not entry then return end
+        if drag.targetKind == 'camera' and not S.cameraRig then return end
+        if drag.targetKind ~= 'camera' and not entry then return end
         if drag.mode == 'move' then
             local parameter = rayAxisParameter(x, y, drag.origin, drag.axis)
             if parameter then
@@ -1511,6 +1610,21 @@ local function updateViewportInteraction(x, y)
                         S.modified = true
                         seekAll(S.time, false)
                     end
+                elseif drag.targetKind == 'camera' and S.cameraRig then
+                    local base = S.cameraRig.base
+                    base.position = {
+                        x = drag.basePose.position.x + drag.axis.x * amount,
+                        y = drag.basePose.position.y + drag.axis.y * amount,
+                        z = drag.basePose.position.z + drag.axis.z * amount,
+                    }
+                    base.focus = {
+                        x = drag.basePose.focus.x + drag.axis.x * amount,
+                        y = drag.basePose.focus.y + drag.axis.y * amount,
+                        z = drag.basePose.focus.z + drag.axis.z * amount,
+                    }
+                    S.cameraPreviewDirty = true
+                    drag.moved = true
+                    S.modified = true
                 else
                     local base = editableBase(entry)
                     base.x = drag.base.x + drag.axis.x * amount
@@ -1542,21 +1656,41 @@ local function updateViewportInteraction(x, y)
                     end
                     drag.accumulatedAngle = drag.accumulatedAngle + deltaAngle
                     drag.lastAngle = angle
-                    local baseRotation = eulerRotation(math.rad(drag.base.rx), math.rad(drag.base.ry),
-                        math.rad(drag.base.rz))
-                    local rotated = multiplyRotation(baseRotation,
-                        axisRotation(drag.axis, drag.accumulatedAngle))
-                    local base = editableBase(entry)
-                    local rx, ry, rz = matrixToEulerDegrees(rotated)
-                    base.rx, base.ry, base.rz = unwrapEulerDegrees(rx, ry, rz, drag.lastEuler)
-                    drag.lastEuler = {rx = base.rx, ry = base.ry, rz = base.rz}
-                    local rotationIntent = entry.rotationIntent or {angles = {x = 0, y = 0, z = 0}}
-                    rotationIntent.angles = rotationIntent.angles or {x = 0, y = 0, z = 0}
-                    rotationIntent.angles[drag.axisName] =
-                        (drag.rotationIntentBase[drag.axisName] or 0) +
-                        math.deg(drag.accumulatedAngle)
-                    entry.rotationIntent = rotationIntent
-                    applyTransform(entry)
+                    if drag.targetKind == 'camera' and S.cameraRig then
+                        local view = Camera.subtract(drag.basePose.focus, drag.basePose.position)
+                        local viewLength = math.sqrt(Camera.dot(view, view))
+                        if viewLength <= 1e-8 then
+                            view = {x = 0, y = 0, z = 1}
+                        end
+                        local rotatedView = Camera.rotate(drag.axis, drag.accumulatedAngle,
+                            view, axisRotation)
+                        local forward = Camera.normalize(rotatedView, {x = 0, y = 0, z = 1})
+                        local rotatedUp = Camera.rotate(drag.axis, drag.accumulatedAngle,
+                            drag.basePose.up, axisRotation)
+                        rotatedUp = Camera.subtract(rotatedUp,
+                            Camera.scale(forward, Camera.dot(rotatedUp, forward)))
+                        local base = S.cameraRig.base
+                        base.position = cloneTable(drag.basePose.position)
+                        base.focus = Camera.add(base.position, rotatedView)
+                        base.up = Camera.normalize(rotatedUp, {x = 0, y = 1, z = 0})
+                        S.cameraPreviewDirty = true
+                    else
+                        local baseRotation = eulerRotation(math.rad(drag.base.rx), math.rad(drag.base.ry),
+                            math.rad(drag.base.rz))
+                        local rotated = multiplyRotation(baseRotation,
+                            axisRotation(drag.axis, drag.accumulatedAngle))
+                        local base = editableBase(entry)
+                        local rx, ry, rz = matrixToEulerDegrees(rotated)
+                        base.rx, base.ry, base.rz = unwrapEulerDegrees(rx, ry, rz, drag.lastEuler)
+                        drag.lastEuler = {rx = base.rx, ry = base.ry, rz = base.rz}
+                        local rotationIntent = entry.rotationIntent or {angles = {x = 0, y = 0, z = 0}}
+                        rotationIntent.angles = rotationIntent.angles or {x = 0, y = 0, z = 0}
+                        rotationIntent.angles[drag.axisName] =
+                            (drag.rotationIntentBase[drag.axisName] or 0) +
+                            math.deg(drag.accumulatedAngle)
+                        entry.rotationIntent = rotationIntent
+                        applyTransform(entry)
+                    end
                     drag.moved = true
                     S.modified = true
                 end
@@ -1568,7 +1702,37 @@ local function updateViewportInteraction(x, y)
     local cameraDrag = S.cameraDrag
     if not cameraDrag or tImGui.GetWantCaptureMouse() then return end
     local dx, dy = x - cameraDrag.startX, y - cameraDrag.startY
-    if cameraDrag.kind == 'orbit' then
+    if cameraDrag.kind == 'rig_orbit' and S.cameraRig then
+        local base = S.cameraRig.base
+        local offset = Camera.subtract(base.position, base.focus)
+        local distance = math.sqrt(Camera.dot(offset, offset))
+        if distance <= 1e-6 then return end
+        local azimuth = math.atan(offset.x, offset.z) + dx * 0.008
+        local elevation = math.asin(clamp(offset.y / distance, -1, 1))
+        elevation = clamp(elevation + dy * 0.008, -1.45, 1.45)
+        local cosine = math.cos(elevation)
+        base.position = {
+            x = base.focus.x + distance * cosine * math.sin(azimuth),
+            y = base.focus.y + distance * math.sin(elevation),
+            z = base.focus.z + distance * cosine * math.cos(azimuth),
+        }
+        base.up = {x = 0, y = 1, z = 0}
+        S.cameraPreviewDirty = true
+        S.modified = true
+    elseif cameraDrag.kind == 'rig_pan' and S.cameraRig then
+        local base = S.cameraRig.base
+        local view = Camera.normalize(Camera.subtract(base.focus, base.position),
+            {x = 0, y = 0, z = 1})
+        local right = Camera.normalize(Camera.cross(view, base.up), {x = 1, y = 0, z = 0})
+        local up = Camera.normalize(Camera.cross(right, view), {x = 0, y = 1, z = 0})
+        local offset = Camera.subtract(base.focus, base.position)
+        local scale = math.sqrt(Camera.dot(offset, offset)) * 0.0015
+        local movement = Camera.add(Camera.scale(right, -dx * scale), Camera.scale(up, dy * scale))
+        base.position = Camera.add(base.position, movement)
+        base.focus = Camera.add(base.focus, movement)
+        S.cameraPreviewDirty = true
+        S.modified = true
+    elseif cameraDrag.kind == 'orbit' then
         S.cameraOrbit.azimuth = S.cameraOrbit.azimuth + dx * 0.008
         S.cameraOrbit.elevation = math.max(-1.45, math.min(1.45, S.cameraOrbit.elevation + dy * 0.008))
     else
@@ -1579,7 +1743,7 @@ local function updateViewportInteraction(x, y)
         S.cameraOrbit.fz = S.cameraOrbit.fz - right.z * dx * scale
     end
     cameraDrag.startX, cameraDrag.startY = x, y
-    applyCamera()
+    if not S.cameraPerspective then applyCamera() end
 end
 
 local function endViewportInteraction(key)
@@ -1943,7 +2107,7 @@ local function transitionBounds(event, maximumTime)
     return 0, maximumTime or projectDuration()
 end
 
-local function clamp(value, minimum, maximum)
+clamp = function(value, minimum, maximum)
     return math.max(minimum, math.min(maximum, value))
 end
 
@@ -2323,6 +2487,11 @@ local function clearActorSlots()
     S.selectedActor = nil
     S.selectedCamera = false
     S.cameraRig = nil
+    S.cameraMove.forward, S.cameraMove.right = 0, 0
+    if S.cameraPerspective then
+        S.cameraPerspective = false
+        if S.camera then applyCamera() end
+    end
     S.cameraPreviewDirty = true
     S.baseReference = nil
     S.cameraSnapshotChoices.dirty = true
@@ -3877,6 +4046,41 @@ local function cameraRigPanel()
         S.modified = true
     end
     tImGui.TextWrapped(L('camera_rig_note'))
+    if S.cameraPerspective then
+        tImGui.PushStyleColor('ImGuiCol_Text', {r = 1, g = 1, b = 1, a = 1})
+        tImGui.PushStyleColor('ImGuiCol_Button', {r = 0.82, g = 0.31, b = 0.04, a = 1})
+        tImGui.PushStyleColor('ImGuiCol_ButtonHovered', {r = 0.98, g = 0.42, b = 0.06, a = 1})
+        tImGui.PushStyleColor('ImGuiCol_ButtonActive', {r = 0.66, g = 0.20, b = 0.02, a = 1})
+    end
+    local viewLabelKey = S.cameraPerspective and 'iae_camera_return_view' or 'iae_camera_view_rig'
+    local viewLabel = tLang.L(viewLabelKey)
+    if viewLabel == viewLabelKey then
+        -- A debug launcher can resolve a language module from an older checkout.
+        local portuguese = tLang.getLanguage() == 'pt_br'
+        if S.cameraPerspective then
+            viewLabel = portuguese and 'Voltar para a camera do editor' or 'Return to editor camera'
+        else
+            viewLabel = portuguese and 'Ver pela perspectiva da camera' or 'View through camera rig'
+        end
+    end
+    local togglePerspective = tImGui.Button(viewLabel .. '##iae_camera_perspective')
+    if S.cameraPerspective then tImGui.PopStyleColor(4) end
+    if togglePerspective then
+        S.cameraPerspective = not S.cameraPerspective
+        S.cameraMove.forward, S.cameraMove.right = 0, 0
+        S.gizmo.drag = nil
+        S.cameraDrag = nil
+        S.cameraPreviewDirty = true
+        if S.cameraPerspective then
+            hideGizmo()
+            if S.cameraVisual.body then S.cameraVisual.body.visible = false end
+            if S.cameraVisual.focus then S.cameraVisual.focus.visible = false end
+            if S.cameraVisual.frustum then S.cameraVisual.frustum.visible = false end
+            applyCameraRigPose(S.cameraRig.preview)
+        else
+            applyCamera()
+        end
+    end
 end
 
 local function showActors()
@@ -3897,6 +4101,7 @@ local function showActors()
                 S.selectedCamera = true
                 S.selectedActor = nil
                 S.selectedEvent = 0
+                S.bezierOverlay.selectedPoint = -1
                 S.gizmo.drag = nil
                 hideGizmo()
             end
@@ -3909,12 +4114,14 @@ local function showActors()
             tImGui.TextWrapped(L('base_reference_auto'))
         end
         tImGui.TextWrapped(L('anchor_space_note'))
-        local modeIndex = tImGui.RadioButton(L('move'), S.transformMode == 'move' and 1 or 2, 1)
-        tImGui.SameLine()
-        modeIndex = tImGui.RadioButton(L('rotate'), modeIndex, 2)
-        if S.transformMode ~= (modeIndex == 2 and 'rotate' or 'move') then
-            S.transformMode = modeIndex == 2 and 'rotate' or 'move'
-            S.gizmo.drag = nil
+        if not S.cameraPerspective then
+            local modeIndex = tImGui.RadioButton(L('move'), S.transformMode == 'move' and 1 or 2, 1)
+            tImGui.SameLine()
+            modeIndex = tImGui.RadioButton(L('rotate'), modeIndex, 2)
+            if S.transformMode ~= (modeIndex == 2 and 'rotate' or 'move') then
+                S.transformMode = modeIndex == 2 and 'rotate' or 'move'
+                S.gizmo.drag = nil
+            end
         end
         if S.selectedCamera and S.cameraRig then
             cameraRigPanel()
@@ -3966,17 +4173,21 @@ local function showCameraPanel()
     local opened = tImGui.Begin(S.windows.camera, true, 0)
     if opened then
         tImGui.Text(L('camera'))
-        if tUtil.drawOrbitGizmo(S.cameraOrbit, {size = 110}) then applyCamera() end
-        if tImGui.Button(L('reset_camera')) then resetCamera() end
-        local c = S.cameraOrbit
-        local changed, value = tImGui.InputFloat(L('camera_distance'), c.distance)
-        if changed then c.distance = math.max(80, value); applyCamera() end
-        changed, value = tImGui.InputFloat('Focus X', c.fx)
-        if changed then c.fx = value; applyCamera() end
-        changed, value = tImGui.InputFloat('Focus Y', c.fy)
-        if changed then c.fy = value; applyCamera() end
-        changed, value = tImGui.InputFloat('Focus Z', c.fz)
-        if changed then c.fz = value; applyCamera() end
+        if S.cameraPerspective then
+            tImGui.TextWrapped(L('camera_perspective_controls'))
+        else
+            if tUtil.drawOrbitGizmo(S.cameraOrbit, {size = 110}) then applyCamera() end
+            if tImGui.Button(L('reset_camera')) then resetCamera() end
+            local c = S.cameraOrbit
+            local changed, value = tImGui.InputFloat(L('camera_distance'), c.distance)
+            if changed then c.distance = math.max(80, value); applyCamera() end
+            changed, value = tImGui.InputFloat('Focus X', c.fx)
+            if changed then c.fx = value; applyCamera() end
+            changed, value = tImGui.InputFloat('Focus Y', c.fy)
+            if changed then c.fy = value; applyCamera() end
+            changed, value = tImGui.InputFloat('Focus Z', c.fz)
+            if changed then c.fz = value; applyCamera() end
+        end
         local showOrigins = tImGui.Checkbox(L('show_origins'), S.showOrigins)
         if showOrigins ~= S.showOrigins then setOriginsVisible(showOrigins) end
         local showXZPlane = tImGui.Checkbox(L('show_xz_plane'), S.showXZPlane)
@@ -4138,7 +4349,8 @@ local function showCameraEventEditor(event)
         end
         if event.hasFieldOfView ~= false then
             tImGui.SetNextItemWidth(150)
-            local changed, value = tImGui.InputFloat(L('camera_fov'), event.fieldOfView or 45)
+            local changed, value = tImGui.InputFloat(
+                L('camera_fov'), event.fieldOfView or S.cameraRig.base.fieldOfView)
             if changed then
                 event.fieldOfView = clamp(value, 1, 178)
                 markCameraEventChanged()
@@ -4748,6 +4960,27 @@ end
 
 function onLoop(delta)
     updatePlayback(delta)
+    if S.cameraPerspective and S.cameraRig and not S.control and
+        not tImGui.GetWantCaptureKeyboard() and
+        (S.cameraMove.forward ~= 0 or S.cameraMove.right ~= 0) then
+        local base = S.cameraRig.base
+        local forward = Camera.normalize(Camera.subtract(base.focus, base.position),
+            {x = 0, y = 0, z = 1})
+        local right = Camera.normalize(Camera.cross(forward, base.up), {x = 1, y = 0, z = 0})
+        local movement = Camera.add(Camera.scale(forward, S.cameraMove.forward),
+            Camera.scale(right, S.cameraMove.right))
+        local movementLength = math.sqrt(Camera.dot(movement, movement))
+        if movementLength > 1e-6 then
+            local viewOffset = Camera.subtract(base.focus, base.position)
+            local distance = math.sqrt(Camera.dot(viewOffset, viewOffset))
+            local speed = math.max(30, distance * 0.5) * math.max(delta or 0, 0)
+            movement = Camera.scale(movement, speed / movementLength)
+            base.position = Camera.add(base.position, movement)
+            base.focus = Camera.add(base.focus, movement)
+            S.cameraPreviewDirty = true
+            S.modified = true
+        end
+    end
     showMainMenu()
     showActors()
     showCameraPanel()
@@ -4768,6 +5001,12 @@ function onKeyDown(key)
         return
     end
     if key == mbm.getKeyCode('ESC') then
+        if S.cameraPerspective then
+            S.cameraPerspective = false
+            applyCamera()
+            S.cameraPreviewDirty = true
+        end
+        S.cameraMove.forward, S.cameraMove.right = 0, 0
         S.selectedActor = nil
         S.selectedCamera = false
         S.gizmo.drag = nil
@@ -4776,6 +5015,12 @@ function onKeyDown(key)
         return
     end
     if key == mbm.getKeyCode('control') then S.control = true; return end
+    if S.cameraPerspective and not S.control and not tImGui.GetWantCaptureKeyboard() then
+        if key == mbm.getKeyCode('W') then S.cameraMove.forward = 1; return end
+        if key == mbm.getKeyCode('S') then S.cameraMove.forward = -1; return end
+        if key == mbm.getKeyCode('A') then S.cameraMove.right = -1; return end
+        if key == mbm.getKeyCode('D') then S.cameraMove.right = 1; return end
+    end
     if not S.control then return end
     if key == mbm.getKeyCode('S') then saveProject()
     elseif key == mbm.getKeyCode('O') then loadProject()
@@ -4784,12 +5029,30 @@ end
 
 function onKeyUp(key)
     if key == mbm.getKeyCode('control') then S.control = false end
+    if key == mbm.getKeyCode('W') or key == mbm.getKeyCode('S') then
+        S.cameraMove.forward = 0
+    elseif key == mbm.getKeyCode('A') or key == mbm.getKeyCode('D') then
+        S.cameraMove.right = 0
+    end
 end
 
 function onTouchZoom(zoom)
     if not tImGui.GetWantCaptureMouse() then
-        S.cameraOrbit.distance = math.max(80, S.cameraOrbit.distance - zoom * 40)
-        applyCamera()
+        if S.cameraPerspective and S.cameraRig then
+            local base = S.cameraRig.base
+            local view = Camera.normalize(Camera.subtract(base.focus, base.position),
+                {x = 0, y = 0, z = 1})
+            local offset = Camera.subtract(base.focus, base.position)
+            local distance = math.sqrt(Camera.dot(offset, offset))
+            local amount = math.max(5, distance * 0.05)
+            local nextDistance = math.max(1, distance - zoom * amount)
+            base.position = Camera.subtract(base.focus, Camera.scale(view, nextDistance))
+            S.cameraPreviewDirty = true
+            S.modified = true
+        else
+            S.cameraOrbit.distance = math.max(80, S.cameraOrbit.distance - zoom * 40)
+            applyCamera()
+        end
     end
 end
 

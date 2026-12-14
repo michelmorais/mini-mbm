@@ -80,7 +80,7 @@ struct CAMERA_STATE
     VEC3D position;
     VEC3D focus;
     VEC3D up{0.0, 1.0, 0.0};
-    double fieldOfView = 45.0;
+    double fieldOfView = 110.0;
     double nearPlane = 1.0;
     double farPlane = 1000.0;
 };
@@ -134,7 +134,7 @@ struct EVENT
     VEC3D bezierP2;
     VEC3D positionOffset;
     VEC3D focusOffset;
-    double fieldOfView = 45.0;
+    double fieldOfView = 110.0;
     double effectDuration = 0.0;
     double effectAmplitude = 0.0;
     double effectFrequency = 1.0;
@@ -1701,7 +1701,7 @@ void parseEvent(lua_State *lua, const int table, const double duration, EVENT &e
                 lua_pop(lua, 1);
                 if (event.hasFieldOfView)
                 {
-                    event.fieldOfView = numberField(lua, table, "fieldOfView", 45.0);
+                    event.fieldOfView = numberField(lua, table, "fieldOfView", 110.0);
                     if (event.fieldOfView <= 0.0 || event.fieldOfView >= 179.0)
                         luaL_error(lua, "Interaction camera event '%s' has an invalid field of view",
                                    event.id.c_str());

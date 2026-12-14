@@ -50,9 +50,22 @@ The 3D viewport provides:
 - X, Y and Z origin lines;
 - an optional visual plane on the XZ plane, controlled by the camera panel;
 - mesh selection by clicking;
-- translation and rotation gizmos with `alwaysOnTop`;
-- an editor-only camera marker with a small cube, a focus spot and frustum lines;
+- translation and rotation gizmos with `alwaysOnTop` for meshes and the selected camera;
+- an editor-only camera marker with a translucent small cube, a focus spot and frustum lines;
 - deselection by clicking empty space or pressing `ESC`.
+
+The camera marker starts a short distance ahead of the editor orbit camera, looking
+toward its current focus. Selecting it places the gizmo at the camera. Moving the
+camera translates its position and focus together; rotating it changes the view
+direction and `up` vector.
+
+The selected camera panel has a `View through camera rig` button. It changes the
+viewport to the camera rig's current evaluated pose and field of view, and hides
+the editor-only camera marker while active. Left-drag orbits the rig around its
+focus, right-drag moves its position and focus together, and the mouse wheel
+moves it closer to or farther from its focus. `W`/`S` move forward and backward;
+`A`/`D` strafe. The button stays highlighted while the rig view is active.
+`Return to editor camera` or `ESC` restores the editor orbit view and its controls.
 
 The marker follows the camera event preview as the timeline is scrubbed or
 played. The editor's orbit camera remains independent, so it can still be used
@@ -131,7 +144,7 @@ interactionProject = {
             position = {x = 0, y = 280, z = -900},
             focus = {x = 0, y = 280, z = 0},
             up = {x = 0, y = 1, z = 0},
-            fieldOfView = 45
+            fieldOfView = 110
         }
     },
 
