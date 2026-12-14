@@ -46,8 +46,8 @@ extern "C"
 #endif
 #endif
 
-#if defined USE_INTERACTION_ANIMATION_RUNTIME
-    #include <interaction-animation-runtime/interaction-animation-runtime-lua.h>
+#if defined USE_INTERACTION_ANIMATION
+    #include <interaction-animation/interaction-animation-lua.h>
 #ifndef REQUIRE_EMBEDDED
     #define REQUIRE_EMBEDDED
 #endif
@@ -101,11 +101,11 @@ extern "C"
                 return luaopen_ImGui(lua);
         #endif
 
-        #if defined USE_INTERACTION_ANIMATION_RUNTIME
-            #pragma message("Using interaction animation runtime embedded for this platform")
-            if((strcmp(name,"interaction_animation_runtime") == 0 ||
-                strcmp(name,"libinteraction_animation_runtime") == 0))
-                return luaopen_interaction_animation_runtime(lua);
+        #if defined USE_INTERACTION_ANIMATION
+            #pragma message("Using interaction animation embedded for this platform")
+            if((strcmp(name,"interaction_animation") == 0 ||
+                strcmp(name,"libinteraction_animation") == 0))
+                return luaopen_interaction_animation(lua);
         #endif
 
         #if defined USE_MESH_MORPH_TRANSITION_EMBEDDED

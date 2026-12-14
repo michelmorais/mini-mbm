@@ -88,7 +88,7 @@ namespace mbm
 
         lua_Integer requestedVectorCount = top >= 3 ? luaL_checkinteger(lua, 3) : 0;
         if (requestedVectorCount < 0 ||
-            requestedVectorCount > SHADER::MAX_PRE_LIGHT_SHADER_PARAMETER_VECTORS)
+            requestedVectorCount > static_cast<lua_Integer>(SHADER::MAX_PRE_LIGHT_SHADER_PARAMETER_VECTORS))
             return lua_error_debug(lua, "parameter vector count must be between 0 and %u",
                                    SHADER::MAX_PRE_LIGHT_SHADER_PARAMETER_VECTORS);
         if ((!code || !code[0]) && requestedVectorCount != 0)

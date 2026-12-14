@@ -5,11 +5,11 @@
     <Filter Include="Header Files"><UniqueIdentifier>{93995380-89BD-4b04-88EB-625FBE52EBFB}</UniqueIdentifier><Extensions>h;hh;hpp;hxx;h++;hm;inl;inc;ipp;xsd</Extensions></Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="..\..\plugins\interaction-animation-runtime\interaction-animation-runtime-lua.cpp"><Filter>Source Files</Filter></ClCompile>
-    <ClCompile Include="interaction-animation-runtime-dllmain.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="..\..\plugins\interaction-animation\interaction-animation-lua.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="interaction-animation-dllmain.cpp"><Filter>Source Files</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="..\..\plugins\interaction-animation-runtime\interaction-animation-runtime-lua.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="..\..\plugins\interaction-animation\interaction-animation-lua.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="..\..\plugins\plugin-helper\plugin-helper.h"><Filter>Header Files</Filter></ClInclude>
   </ItemGroup>
 </Project>

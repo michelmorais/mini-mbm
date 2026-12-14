@@ -27,7 +27,7 @@ Engine version: see `mbm.get("mbm")` at runtime.
 13b. [Plugin: bullet3d](#13b-plugin-bullet3d)
 13c. [Plugin: tilemap](#13c-plugin-tilemap-tiled-editor)
 13d. [Plugin: steam](#13d-plugin-steam)
-13e. [Plugin: interaction_animation_runtime](#13e-plugin-interaction_animation_runtime)
+13e. [Plugin: interaction_animation](#13e-plugin-interaction_animation)
 13f. [Plugin: attachments](#13f-plugin-attachments)
 14. [print() extensions](#14-print-extensions)
 
@@ -2324,18 +2324,36 @@ Leaderboard callbacks are processed by the plugin's engine lifecycle; no manual 
 
 ---
 
-## 13e. Plugin: interaction_animation_runtime
+## 13e. Plugin: interaction_animation
 
-The interaction animation runtime is a C++ Lua plugin built whenever `USE_LUA=1`.
+The `interaction_animation` plugin is built whenever `USE_LUA=1`.
 On Android, iOS and macOS App Store builds it is linked into the executable and
 resolved by the engine's embedded `require` loader.
 It consumes the definition exported by the [Interaction Animation Editor](interaction-animation-editor.md)
 and operates on bound `mesh` objects. It does not load mesh files; the game owns the
 mesh instances and supplies them in `actors`.
 
+The runtime accepts definition versions 16, 17 and 18. Version 17 adds an
+optional `cameraRig` and `action = "camera"` events; version 18 adds the
+optional `restoreOnFinish` field to camera effect events. The field defaults to
+`true` for older definitions and when omitted. Version 16 remains supported for
+definitions without camera data. The camera rig is not a mesh actor and does not
+need an `actors` binding. At `runtime.start`, the plugin captures the live main
+3D camera as the automatic `initial` snapshot. Camera transforms support
+actor-relative position and focus offsets, optional field of view, `capture`,
+`restore`, and the `shake`, `orbit360` and `spin360` effects. A camera-enabled
+interaction exclusively owns the main camera until it stops or its timeline
+finishes. A second interaction that requests ownership raises a Lua error.
+`stop()` and `restart()` restore the captured initial state while the instance
+owns the camera; natural timeline completion releases ownership and retains the
+last pose. Camera effects restore their underlying pose when they finish by
+default; set `restoreOnFinish = false` to hold the effect's terminal pose until
+a later camera transform or restore starts. See the [camera event
+reference](interaction-animation-editor.md#camera) for event fields and examples.
+
 ```lua
 local definition = require "chomp_eat-interaction"
-local runtime = require "interaction_animation_runtime"
+local runtime = require "interaction_animation"
 
 local instance = runtime.start {
     definition = definition,
@@ -2401,7 +2419,7 @@ transforms.
 
 Enable with `-DUSE_ATTACHMENTS=1` (also enabled by `USE_ALL=1`) and load with
 `local attachments = require "attachments"`. This plugin is independent from
-`interaction_animation_runtime`.
+`interaction_animation`.
 
 `attachments.attach(spec)` supports root transforms, evaluated skeletal-bone sources, named
 skeletal sockets, named articulated-part sources, and static frame animation sources. The specification requires `source` and `target` renderizable objects and accepts

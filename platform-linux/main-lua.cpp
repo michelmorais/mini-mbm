@@ -29,6 +29,7 @@
 
 #include <mini-mbm-lib.h>
 #include <core_mbm/strings-pt-br.h>
+#include <filesystem>
 
 std::string title_app = "Mini-MBM-Dev";
 std::string temporary_folder_path;

@@ -17,17 +17,17 @@
 |                                                                                                                        |
 |-----------------------------------------------------------------------------------------------------------------------*/
 
-#ifndef INTERACTION_ANIMATION_RUNTIME_LUA_H
-#define INTERACTION_ANIMATION_RUNTIME_LUA_H
+#ifndef INTERACTION_ANIMATION_LUA_H
+#define INTERACTION_ANIMATION_LUA_H
 
 #if defined (_WIN32) || defined (WIN32)
-    #ifdef INTERACTION_ANIMATION_RUNTIME_BUILD_DLL
-        #define INTERACTION_ANIMATION_RUNTIME_API __declspec(dllexport)
+    #ifdef INTERACTION_ANIMATION_BUILD_DLL
+        #define INTERACTION_ANIMATION_API __declspec(dllexport)
     #else
-        #define INTERACTION_ANIMATION_RUNTIME_API __declspec(dllimport)
+        #define INTERACTION_ANIMATION_API __declspec(dllimport)
     #endif
 #elif defined (__GNUC__)
-    #define INTERACTION_ANIMATION_RUNTIME_API __attribute__ ((__visibility__("default")))
+    #define INTERACTION_ANIMATION_API __attribute__ ((__visibility__("default")))
 #endif
 
 extern "C"
@@ -37,7 +37,7 @@ extern "C"
     #include <lualib.h>
 }
 
-extern "C" INTERACTION_ANIMATION_RUNTIME_API int luaopen_interaction_animation_runtime(lua_State *lua);
-extern "C" INTERACTION_ANIMATION_RUNTIME_API int luaopen_libinteraction_animation_runtime(lua_State *lua);
+extern "C" INTERACTION_ANIMATION_API int luaopen_interaction_animation(lua_State *lua);
+extern "C" INTERACTION_ANIMATION_API int luaopen_libinteraction_animation(lua_State *lua);
 
 #endif

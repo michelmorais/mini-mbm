@@ -142,7 +142,7 @@ areas include:
   ordering path contains nested scans and `std::find` calls, making it a
   candidate for measurement when many attachments are active. This is not a
   confirmed problem and may be irrelevant to Tower Defense.
-- `plugins/interaction-animation-runtime/interaction-animation-runtime-lua.cpp`:
+- `plugins/interaction-animation/interaction-animation-lua.cpp`:
   active interaction instances update every frame. Measure instance and actor
   counts before considering changes.
 - `plugins/box2d` and `plugins/bullet3d`: physics callbacks and wrapper updates
@@ -252,6 +252,6 @@ behavior changes.
 
 - [Async loading and threading](async-loading-and-threading.md)
 - [Attachments constraints](attachments-constraints.md)
-- [Interaction animation runtime](interaction-animation-runtime.md)
+- [Interaction animation](interaction-animation.md)
 - [Lua API reference](lua-api.md)
 - [Core PIMPL status](core-pimpl-status.md)

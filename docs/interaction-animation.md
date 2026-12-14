@@ -1,0 +1,213 @@
+# Mini MBM Interaction Animation
+
+Interaction animation coordinates a sequence involving two or more actors. It
+is useful for authored reactions such as a character using an object, a hit
+reaction, or a synchronized exchange between meshes.
+
+The workflow has two parts:
+
+1. Create and export a definition with the Interaction Animation Editor.
+2. Load that definition in the game and bind its mesh actors to live `mesh`
+   objects with the `interaction_animation` plugin.
+
+The plugin is included whenever the Lua build is enabled. On platforms where
+plugins are embedded, the engine resolves the module through its embedded
+`require` loader.
+
+The runtime accepts interaction definition versions 16, 17 and 18. Version 17
+adds the optional camera rig and camera events; version 18 adds the optional
+`restoreOnFinish` field to camera effects. The field defaults to `true` when
+omitted. Version 16 remains valid for existing interactions without camera data.
+
+## Basic usage
+
+```lua
+local definition = require "my_interaction"
+local runtime = require "interaction_animation"
+
+local interaction = runtime.start {
+    definition = definition,
+    conditions = {
+        defended = false,
+    },
+    actors = {
+        actor1 = machineMesh,
+        actor2 = characterMesh,
+    },
+    callbacks = {
+        onStart = function(instance) end,
+        onEvent = function(instance, event, index) end,
+        onFinish = function(instance) end,
+        onUpdate = function(instance, delta)
+            -- Optional synchronization of objects outside the actor list.
+        end,
+    },
+}
+```
+
+`runtime.start(config)` creates and starts an interaction instance. The engine
+advances it automatically through the plugin loop; the game must not call an
+`update` method every frame.
+
+Every mesh actor required by the definition must be supplied in `actors`. The
+keys may use the exported slot name, such as `actor1`, or its underscore alias,
+such as `actor_1`. Placeholders used by the editor are virtual and do not need a
+runtime mesh object.
+
+When an actor has a non-default skeletal weight profile, the exported definition
+stores its stable profile name in `actor.weightProfile`. `runtime.start` resolves
+that name on the bound mesh and selects it before starting the base clip. A mesh
+without skeletal profiles keeps the `default` behavior. The selection is still
+per mesh instance, so a second actor using the same asset can select another
+profile independently.
+
+The runtime retains Lua references to all bound actor tables while the instance
+is active. This is intentional: an active interaction keeps its actor meshes
+alive for the lifetime of the instance. Stop and discard the interaction before
+destroying one of its actors:
+
+```lua
+interaction:stop()
+interaction = nil
+collectgarbage("collect") -- only when immediate release is required
+mesh:destroy()
+```
+
+The runtime validates that each bound mesh is still alive before using it. If an
+actor is destroyed unexpectedly while the interaction is running, the instance
+stops safely and no longer accesses that actor, but the game remains responsible
+for releasing the interaction instance. Do not call `interaction:stop()` after
+destroying an actor, because `stop()` restores the captured transforms.
+
+Conditions are instance-local booleans. Gameplay can set them before the
+interaction reaches a conditional event:
+
+```lua
+interaction:setCondition("defended", true)
+local defended = interaction:getCondition("defended")
+```
+
+If a condition is absent, its value is `false`. The runtime samples a condition
+once at its event and does not revisit that decision until `restart()`.
+
+A skeletal `play` event may also contain `weightProfile`. When present, the
+runtime selects that named profile on the target mesh immediately before
+starting the clip. When absent, the current profile is preserved. This allows a
+base locomotion profile and a different profile for a later detached-part
+animation in the same interaction.
+
+## Camera rig and events
+
+The editor and effect behavior are described in the
+[camera behavior reference](interaction-animation-camera.md).
+
+A version-17 definition can include one optional `cameraRig` table. Camera
+events require that table, but the rig is not an actor and does not need an entry
+in `actors`. The editor's `cameraRig.base` pose is for authoring and the `F5`
+preview. In a game, `runtime.start` captures the main 3D camera's live position,
+focus, up vector, field of view, near plane and far plane as the `initial`
+snapshot. Set the scene camera before `runtime.start` when that pose should be
+the interaction's return point.
+
+Camera events use `action = "camera"` and an `operation`:
+
+- `capture` saves the live camera state in a uniquely named `snapshot`; it does
+  not move the camera. The `initial` snapshot is captured automatically.
+  Manual snapshots are cleared when the instance restarts.
+- `transform` (shown as `Move camera` in the editor) uses `positionActor` and
+  `lookAtActor`, with optional
+  `positionOffset` and `focusOffset` vectors. `offsetSpace` is `"actor"`
+  (position actor rotation), `"anchor"` (interaction anchor rotation), or
+  `"world"` (world axes). Offsets follow their selected actor origins, and the
+  actor poses are evaluated as the interaction runs. `fieldOfView`, in degrees,
+  is optional. `transition` can be `"instant"` or `"smooth"`; a smooth event
+  starts from the camera pose evaluated at `transitionStart` and reaches its
+  actor-relative destination at `transitionEnd`, with `time` equal to the
+  arrival time. The destination continues following its actors after arrival.
+  Smooth movement eases the position, focus and field of view between those two
+  states; it does not define an arbitrary camera rail.
+- `restore` selects `snapshot = "initial"` or a named capture, with the same
+  transition choices as `transform`. The editor and runtime reject unknown or
+  branch-unreachable snapshots.
+- `effect` supports `shake`, `orbit360` and `spin360`, each with a positive
+  `duration` that must finish within the interaction timeline. Shake uses
+  `amplitude` in world units and `frequency` in cycles per second. Orbit requires
+  `centerActor` and keeps focus on that actor. `axis = "up"` means world Y for
+  orbit; `axis = "forward"` means the starting view direction. For spin,
+  `"up"` turns the viewing direction around the camera up vector and `"forward"`
+  rolls around the view direction. An orbit ends at its starting position while
+  still focused on its center actor; a spin returns to its starting orientation.
+  `restoreOnFinish` defaults to `true`, which resumes the
+  underlying camera pose when the effect ends. Set it to `false` to hold the
+  terminal pose until a later camera transform or restore starts.
+
+Position, focus and field of view are the transform fields. Up, near plane and
+far plane are preserved by transforms and are included in snapshots and
+restores. At a camera event's trigger instant, the runtime samples the current
+camera and actor poses at that exact timeline time, even if a frame advances
+past it.
+
+An interaction with a camera rig exclusively owns the scene's main 3D camera
+from `runtime.start` until it stops or reaches the end of its timeline. Starting
+or restarting another camera-enabled interaction during that period raises a
+Lua error. Calling `stop()` while the instance owns the camera restores the
+captured initial state. `restart()` also resets to that state and reacquires
+ownership when available. Natural completion releases ownership and leaves the
+last camera pose in place, so the game's camera code can take over again.
+
+## Playback direction
+
+The runtime plays interactions forward from time zero. The interaction
+definition does not expose a playback direction field or API, and reverse
+playback is not supported.
+
+## Instance control
+
+```lua
+interaction:restart()       -- restore the captured base state and replay
+interaction:stop()          -- stop, restore the base state and finish
+interaction:setCondition("defended", true)
+local defended = interaction:getCondition("defended")
+local done = interaction:isFinished()
+local pose = interaction:getActorPose("actor1")
+interaction:rebaseToAnchor() -- optional transform rebasing
+```
+
+The `onEvent` callback receives the instance, the exported event table and its
+one-based event index. Every event table includes `timeline` and `branchPath`.
+`branchPath` is an array beginning with `"main"` and containing the selected
+nested branch timelines. A `conditional` event additionally includes
+`condition`, `conditionValue` and `selectedTimeline`. Events are dispatched at
+lifecycle or event boundaries, not once per interpolation step.
+
+Camera event callback tables also include `operation`, `snapshot`, actor
+references, offsets, transition values and effect parameters from the definition.
+Effect events also include `restoreOnFinish`. For `orbit360`, `centerActor` is
+included as the event's center actor.
+
+At equal global times, conditional events are processed before ordinary events;
+conditionals at the same time preserve authored order. The runtime supports
+nested branches without an artificial branch-count limit, but the current
+format rejects cycles and reconvergence.
+
+Camera transitions and restores are applied before camera effects. Effects then
+run in scheduled event order; events with the same trigger time preserve their
+order in the project. `shake` adds an offset to the evaluated camera pose, while
+`orbit360` and `spin360` set the camera pose for their active interval. Effects
+restore the underlying camera pose at the end by default. With
+`restoreOnFinish = false`, an effect's terminal pose remains in effect until a
+later camera transform or restore starts; that transition begins from the held
+pose. When pose-replacing effects overlap another camera motion or effect, event
+order can mask that motion. The editor's `Diagnose events` command reports
+overlapping transitions and overlaps involving orbit or spin as warnings.
+
+## Authoring reference
+
+The project format, actor slots, global timeline, conditional/
+transform/bezier/play/notify/visibility/camera events and the editor workflow are documented in
+`interaction-animation-editor.md`. The complete Lua API contract is also in
+the Interaction Animation plugin section of `lua-api.md`.
+
+This feature is independent of Box2D and Bullet. It changes the transforms and
+animation state of bound meshes; collision and gameplay rules remain the
+responsibility of the game.

@@ -1,7 +1,7 @@
 # Interaction Animation Editor
 
-This document describes the editor for interactions between meshes, placeholders
-and the Lua module it exports.
+This document describes the editor for interactions between meshes, placeholders,
+an optional 3D camera rig and the Lua module it exports.
 
 The editor can be started directly with:
 
@@ -29,10 +29,17 @@ The `Interaction actors` window allows the user to:
 - select the base animation;
 - mark one actor as the anchor;
 - choose whether an actor can be selected by clicking in the viewport;
-- choose the actor and animation used by the master clock;
 - select an alternate skeletal weight profile for each loaded mesh actor;
 - edit base-pose position, rotation and scale;
 - switch between `Move` and `Rotate` modes.
+
+The same window can add one optional camera rig. It appears as a selectable
+actor-like entry, but it is not a mesh actor and does not need a runtime binding.
+Selecting it shows the camera's base position, focus, up vector and field of
+view. The event list contains camera and mesh actor events together, ordered on
+the shared timeline. Selecting a camera event opens its camera properties and
+selects the camera context; selecting a mesh event returns to the actor context.
+A project cannot contain a second camera rig.
 
 Meshes are displayed by file name while the complete path is saved in the
 project. Choosing a mesh with `Browse` loads the resource immediately. A
@@ -41,12 +48,54 @@ translucent cube; the cube exists only in the editor.
 
 The 3D viewport provides:
 
-- camera orbit, pan and zoom;
+- camera rotation, pan and zoom;
+- keyboard camera movement with `W`/`S` and `A`/`D` in the editor view;
 - X, Y and Z origin lines;
 - an optional visual plane on the XZ plane, controlled by the camera panel;
 - mesh selection by clicking;
-- translation and rotation gizmos with `alwaysOnTop`;
+- translation and rotation gizmos with `alwaysOnTop` for meshes and the selected camera;
+- an editor-only camera marker with a translucent small cube, a focus spot and frustum lines;
 - deselection by clicking empty space or pressing `ESC`.
+
+The camera marker starts a short distance ahead of the editor camera, looking
+toward its current focus. Selecting it places the gizmo at the camera. Moving the
+camera translates its position and focus together; rotating it changes the view
+direction and `up` vector.
+
+The selected camera panel has a `View through camera rig` button. It changes the
+viewport to the camera rig's current evaluated pose and field of view, and hides
+the editor-only camera marker while active. Left-drag rotates the view from the
+current camera position, right-drag moves its position and focus together, and
+the mouse wheel moves it closer to or farther from its focus. `W`/`S` move
+forward and backward; `A` moves left and `D` moves right. These controls
+temporarily navigate the evaluated preview pose.
+Scrubbing the timeline or editing camera events reapplies that pose. Use
+`Add current view as camera event` to create a new smooth camera movement at the
+current timeline time. The movement initially anchors its position and focus to
+the first actor; change `Position actor` or `Focus actor` in the new event when
+needed.
+
+To edit an existing camera movement, select its camera event before entering
+view-through mode. Move or rotate the camera in the viewport, then press
+`Capture camera transform`. The button highlights when the temporary camera
+pose has changed. Capturing writes the adjusted position and focus into the
+selected event as offsets using that event's position actor, focus actor and
+offset space. During a smooth transition, capture adjusts the destination to
+preserve the current preview pose. The button is available for `Move camera`
+events; other camera operations do not have a transform destination to capture.
+
+`Add current view as camera event` creates a new event. `Capture camera
+transform` updates the selected movement. `View through camera rig` stays
+highlighted while that view is active. `Return to editor camera` or `ESC`
+restores the normal editor view and its controls.
+
+In the normal editor view, left-drag rotates the view while keeping the editor
+camera position fixed. The same keyboard controls translate the editor camera
+and its focus together while preserving the current viewing direction.
+
+The marker follows the camera event preview as the timeline is scrubbed or
+played. The editor's navigation camera remains independent, so it can still be used
+to inspect the scene from any angle.
 
 When an event is selected, its actor receives a yellow translucent cube with an
 outline for approximately three seconds. The cube uses the same visual
@@ -73,10 +122,13 @@ The graph window opens in the central workspace between the actor, event and
 timeline windows and can be resized freely.
 It creates a project and main script temporarily in the system temporary
 directory, loads meshes and base poses, and starts a new engine instance using the C++
-`interaction_animation_runtime` plugin. The interaction starts automatically in
-that instance; `ESC` closes the preview window. Meshes are loaded in that
-instance, while placeholders remain virtual runtime state. Current editor
-changes are used even when the project has not been saved.
+`interaction_animation` plugin. If the project has a camera rig, its
+base pose initializes the runtime preview camera before the interaction starts;
+the runtime then captures that camera state as the `initial` snapshot. The
+interaction starts automatically in that instance; `ESC` closes the preview
+window. Meshes are loaded in that instance, while placeholders remain virtual
+runtime state. Current editor changes are used even when the project has not
+been saved.
 
 The generated preview script includes a commented `onUpdate` callback showing
 how to read poses. It iterates over `actorOrder` and demonstrates applying the
@@ -92,12 +144,13 @@ The language selected in the `Options` menu is saved in the project.
 The editor layout keeps actors and camera controls in the left column. The
 camera orbit panel is below the actors panel. The interaction events panel uses
 the taller right column and is wider than the actor panels. Its `Flow` selector
-can show all events or filter the list to one named timeline. The active runtime
+can show all event types or filter them to one named timeline. The active runtime
 path is shown above the list, while editing an event's timeline automatically
 selects that flow. Selecting a specific flow also makes that flow active in the
 editor preview, overriding simulated condition values only for preview. New
 events and context-menu duplicates are created in the selected flow when one is
-active.
+active. Selecting a camera event also selects the camera editing context;
+selecting an actor event returns to actor editing.
 
 ## `.iae.lua` project
 
@@ -106,14 +159,21 @@ include:
 
 ```lua
 interactionProject = {
-    version = 16,
+    version = 18,
     language = "pt_br",
     duration = 2.0,
     continueClipsAfterTimeline = false,
     anchorActor = "actor1",
-    clockActor = "actor1",
-    clockKey = "articulated:bite",
     actorOrder = {"actor1", "actor2"},
+
+    cameraRig = {
+        base = {
+            position = {x = 0, y = 280, z = -900},
+            focus = {x = 0, y = 280, z = 0},
+            up = {x = 0, y = 1, z = 0},
+            fieldOfView = 110
+        }
+    },
 
     actors = {
         actor1 = {
@@ -174,6 +234,17 @@ rendered by the runtime.
 `previewSize` is used only by the editor to size the placeholder cube; it does
 not participate in runtime interaction.
 
+`cameraRig` is optional and supports at most one camera. Its `base` pose drives
+the editor marker and the starting view in the `F5` preview. The runtime does
+not use this pose to move the game's camera: `runtime.start` captures the main
+3D camera's actual position, focus, up vector, field of view, near plane and far
+plane as the `initial` snapshot. Set the game's camera before `runtime.start`
+when that initial pose should match the authored base pose. The editor can load
+version 16 projects without camera data and version 17 projects with camera
+events; saving writes version 18. Version 18 adds the optional
+`restoreOnFinish` field to camera effects. When the field is missing, it
+defaults to `true`, preserving the earlier temporary-effect behavior.
+
 For skeletal `play` events, `weightProfile` is optional. When omitted, the
 current profile is preserved. When present, it names the profile selected on
 the target mesh before the clip starts.
@@ -182,17 +253,21 @@ The editor may also write `baseReference` to preserve pose references at time
 zero. Runtime objects are not saved; the project stores paths, clips, transforms
 and events.
 
-## Actors, anchor and clock
+## Actors and anchor
 
 Actor slots are dynamic and must appear in `actorOrder`. `anchorActor` identifies
 the actor that supplies the interaction axes. Relative translations and
 rotations are interpreted in that space.
 
-`clockActor` and `clockKey` identify the clip used by the editor preview as the
-master clock. The interaction timeline always has one explicit positive
-`duration` chosen by the user. It is independent of clip durations, and the end
-of an individual clip does not change it. A project without an explicit global
-duration cannot be saved or exported.
+The interaction timeline has a global positive `duration`, independent of actor
+animations. A new project starts at 1 second. Each actor may have its own base
+animation or none; its clip length and presence do not define the timeline or
+gate playback and export. The duration is edited in the timeline window, and
+changing or loading an actor animation does not change it.
+
+Older project files may contain `clockActor` and `clockKey`. The editor and
+runtime ignore those legacy fields; each actor's `clipKey` selects its own base
+animation.
 
 At time `0`, selected position, rotation, scale, visibility and animation form
 the base pose. At runtime, actual object transforms are captured when `start`
@@ -207,7 +282,172 @@ base pose and defined events.
 
 All events are scheduled using the one global timeline. The `time` field is
 always an absolute time in that timeline, including events belonging to a
-conditional branch. The current actions are:
+conditional branch. The actions are `conditional`, `transform`, `play`, `stop`,
+`stop_all`, `notify`, `visibility` and `camera`.
+
+### `camera`
+
+Camera events share the global timeline and branch flow with actor events. The
+event list shows both kinds together in event-time order; selecting a camera row
+opens its camera-specific properties. A camera event requires the optional rig;
+the rig itself does not need a mesh in the runtime `actors` table.
+
+`operation = "capture"` saves the live camera state under a unique `snapshot`
+name; it does not move the camera. The runtime also captures the `initial` state
+automatically when the interaction starts, so an explicit capture is only
+needed for a later checkpoint. Manual snapshots are cleared on restart and
+captured again when their event runs.
+
+```lua
+{
+    id = "capture_closeup_origin",
+    timeline = "main",
+    time = 0.4,
+    action = "camera",
+    operation = "capture",
+    snapshot = "before_closeup"
+}
+```
+
+The editor labels `operation = "transform"` as `Move camera`. It defines a
+destination for the camera movement, not a pair of camera keyframes.
+`positionActor` supplies the origin for the camera position; `lookAtActor`
+supplies the origin for the focus point. `positionOffset` and `focusOffset` are
+optional `{x, y, z}` vectors added to those origins. `offsetSpace` sets the
+orientation used to rotate both vectors: `"actor"` uses the position actor's
+rotation, `"anchor"` uses the interaction `anchorActor` rotation, and
+`"world"` uses the global axes without rotation. The position offset still
+starts at `positionActor`, and the focus offset still starts at `lookAtActor`,
+regardless of the selected space. At runtime, those origins follow the actors'
+current positions, keeping the authored camera pose relative to the
+interaction when gameplay places the actors elsewhere.
+`fieldOfView` is optional and uses degrees. Position, focus and field of view
+can transition `"instant"` at `time` or `"smooth"` from `transitionStart` to
+`transitionEnd`; for a smooth event, `transitionStart` is when movement begins,
+`transitionEnd` is when the camera arrives, and `time` equals `transitionEnd`.
+The editor's `Set move start` and `Set arrival` buttons copy the current
+timeline time into the corresponding endpoint.
+The starting pose is the evaluated camera pose at `transitionStart`. The target
+position and focus continue to follow their selected actors after arrival. The
+transition uses smoothstep and interpolates position, focus and
+field of view; it is not an arbitrary camera rail. Up, near plane and far plane
+remain from the camera state used as the transition start.
+
+```lua
+{
+    id = "camera_closeup",
+    timeline = "main",
+    time = 1.2,
+    action = "camera",
+    operation = "transform",
+    positionActor = "actor1",
+    lookAtActor = "actor2",
+    offsetSpace = "actor",
+    positionOffset = {x = 0, y = 90, z = -180},
+    focusOffset = {x = 0, y = 80, z = 0},
+    fieldOfView = 32,
+    transition = "smooth",
+    transitionStart = 0.5,
+    transitionEnd = 1.2
+}
+```
+
+`operation = "restore"` returns to `snapshot = "initial"` or a named capture.
+The editor labels this `Restore state`. The initial snapshot is the live camera
+state captured when the runtime interaction starts. A second camera movement
+can also define another actor-relative destination. Restore can be instant or
+smooth using the same transition fields; `Set return start` and `Set arrival`
+copy the current timeline time into its smooth transition endpoints. The editor and
+runtime reject a restore to a named snapshot that cannot have been captured on
+the active branch.
+
+```lua
+{
+    id = "camera_return",
+    timeline = "main",
+    time = 2.0,
+    action = "camera",
+    operation = "restore",
+    snapshot = "initial",
+    transition = "smooth",
+    transitionStart = 1.4,
+    transitionEnd = 2.0
+}
+```
+
+`operation = "effect"` provides three timed presets. Every effect needs a
+positive `duration` that ends within the project timeline. `shake` also uses
+`amplitude` in world units and `frequency` in cycles per second. `orbit360`
+requires `centerActor`, keeps the camera aimed at that actor and supports
+`axis = "up"` (world Y) or `"forward"` (the starting view direction).
+`spin360` rotates in place: `axis = "up"` turns the view around the camera's up
+vector; `axis = "forward"` rolls the camera around the viewing direction. An
+orbit completes one turn around its center and ends at its starting position,
+still focused on the center. A spin completes one turn and returns to its
+starting orientation.
+`restoreOnFinish` defaults to `true`: after the effect ends, the camera resumes
+the pose produced by the other camera events. Set it to `false` to hold the
+effect's final pose until a later camera transform or restore begins. That later
+transition starts from the held pose. The flag does not change how the effect
+behaves while it is active.
+
+Overlapping camera transitions and pose-replacing effects can compete for the
+camera. `Diagnose events` reports overlapping transitions and overlaps involving
+`orbit360` or `spin360`; it selects the affected event and shows the overlap
+interval. These are warnings and do not block preview or export. A `shake` can
+layer over a camera movement, while an overlapping orbit or spin can replace
+the pose produced by another event.
+
+```lua
+{
+    id = "camera_shake",
+    timeline = "main",
+    time = 1.2,
+    action = "camera",
+    operation = "effect",
+    effect = "shake",
+    duration = 0.35,
+    amplitude = 8,
+    frequency = 12
+}
+```
+
+The two 360 presets can be authored independently:
+
+```lua
+{
+    {
+        id = "camera_orbit",
+        timeline = "main",
+        time = 0.4,
+        action = "camera",
+        operation = "effect",
+        effect = "orbit360",
+        centerActor = "actor1",
+        axis = "up",
+        duration = 0.8,
+        restoreOnFinish = false
+    },
+    {
+        id = "camera_spin",
+        timeline = "main",
+        time = 1.2,
+        action = "camera",
+        operation = "effect",
+        effect = "spin360",
+        axis = "forward",
+        duration = 0.5
+    }
+}
+```
+
+The runtime owns the main 3D camera for the lifetime of an interaction that has
+a camera rig. A second camera-enabled interaction is rejected with a Lua error
+while that camera is owned. `stop()` and `restart()` restore the automatically
+captured initial camera state when the instance controls the camera. Natural
+timeline completion releases ownership and leaves the last camera pose in
+place, allowing the game to resume camera control. An explicit `restore` event
+is how an authored sequence returns during normal playback.
 
 ### `conditional`
 
@@ -417,11 +657,11 @@ callbacks.
 ## Exported Lua module
 
 The exported file contains only the interaction definition. The official runtime
-is implemented in C++ by `interaction_animation_runtime`:
+is implemented in C++ by `interaction_animation`:
 
 ```lua
 local definition = require "my_interaction"
-local runtime = require "interaction_animation_runtime"
+local runtime = require "interaction_animation"
 
 local instance = runtime.start {
     definition = definition,
@@ -551,7 +791,7 @@ At startup, the runtime:
 2. requires a binding for each mesh actor and creates virtual placeholder state;
 3. captures mesh position, rotation, scale and visibility, using `base` for
    placeholders;
-4. starts base clips, using `clockKey` for the clock actor;
+4. starts each actor's selected base clip independently, if one is set;
 5. applies time-zero events;
 6. calls `onStart`.
 
@@ -602,8 +842,6 @@ When exporting, it also validates:
 - every mesh actor has a mesh path;
 - placeholders do not have clips;
 - selected base clips are valid for mesh actors;
-- a valid clock actor;
-- a valid clock animation unless timeline duration was explicitly set;
 - valid clips in `play` and `stop` events;
 - valid targets for `stop_all` events.
 

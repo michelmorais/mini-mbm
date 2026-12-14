@@ -70,7 +70,7 @@ workflow uses the `bin/` and `libs/` directories described below.
 | **tilemap** | `tilemap/` | Tiled tile-map plugin |
 | **tiny_obj_loader** | `tiny-obj-loader/` | Tiny OBJ mesh loader library |
 | **plugin-helper** | `plugin-helper/` | Shared utilities for plugin development (Lua shader bindings, class identification) |
-| **interaction-animation-runtime** | `interaction-animation-runtime/` | Lua runtime DLL for `require "interaction_animation_runtime"` |
+| **interaction-animation** | `interaction-animation/` | Lua plugin DLL for `require "interaction_animation"` |
 | **mesh-morph-transition** | `mesh-morph-transition/` | Optional runtime coordinator DLL for `require "mesh_morph_transition"`; enable with `/p:USE_MESH_MORPH_TRANSITION=true` |
 | **attachments** | `attachments/` | Attachments and constraints runtime DLL for `require "attachments"` |
 | **distribution** | `distribution/` | Asset packaging DLL — AES-128-CBC encrypted SQLite archive library |
@@ -380,10 +380,10 @@ name consistent across the CMake target, DLL filename, Lua entry points, and
 the Lua call:
 
 ```text
-target:  interaction_animation_runtime
-DLL:     interaction_animation_runtime.dll
-Lua:     require "interaction_animation_runtime"
-entry:   luaopen_interaction_animation_runtime
+target:  interaction_animation
+DLL:     interaction_animation.dll
+Lua:     require "interaction_animation"
+entry:   luaopen_interaction_animation
 ```
 
 When `USE_MESH_MORPH_TRANSITION=true`, the mesh morph transition plugin is built as

@@ -30,6 +30,11 @@ local function eventStartTime(event)
         (event.transition == 'smooth' or event.transition == 'bezier') then
         return tonumber(event.transitionStart) or tonumber(event.time) or 0
     end
+    if type(event) == 'table' and event.action == 'camera' and
+        (event.operation == 'transform' or event.operation == 'restore') and
+        event.transition == 'smooth' then
+        return tonumber(event.transitionStart) or tonumber(event.time) or 0
+    end
     return tonumber(event and event.time) or 0
 end
 

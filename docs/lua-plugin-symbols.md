@@ -30,7 +30,7 @@ may depend on plugin/build configuration. See the source preprocessor guards.
 - [Bullet3D](#bullet3d)
 - [Tilemap editor](#tilemap-editor)
 - [Steam](#steam)
-- [Interaction animation runtime](#interaction-animation-runtime)
+- [Interaction animation](#interaction-animation)
 - [Attachments](#attachments)
 
 ## Box2D world and factory
@@ -803,15 +803,15 @@ Source: [plugins/steam/steam-class-lua.cpp](../plugins/steam/steam-class-lua.cpp
 | `showStore` | [`onSteamShowStoreLua`](../plugins/steam/steam-class-lua.cpp#L393) |
 | `isDlcInstalled` | [`onSteamIsDlcInstalledLua`](../plugins/steam/steam-class-lua.cpp#L406) |
 
-## Interaction animation runtime
+## Interaction animation
 
-Source: [plugins/interaction-animation-runtime/interaction-animation-runtime-lua.cpp](../plugins/interaction-animation-runtime/interaction-animation-runtime-lua.cpp).
+Source: [plugins/interaction-animation/interaction-animation-lua.cpp](../plugins/interaction-animation/interaction-animation-lua.cpp).
 
 ### Module functions
 
 | Lua name | Binding |
 |---|---|
-| `start` | [`onStartInteractionLua`](../plugins/interaction-animation-runtime/interaction-animation-runtime-lua.cpp) |
+| `start` | [`onStartInteractionLua`](../plugins/interaction-animation/interaction-animation-lua.cpp) |
 
 The returned interaction instance exposes `restart`, `stop` and `isFinished`
 methods. The instance is updated automatically by the C++ plugin callback loop;

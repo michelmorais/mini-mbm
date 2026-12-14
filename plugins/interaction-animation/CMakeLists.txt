@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION ${CMAKE_VERSION_MAJOR} FATAL_ERROR)
 cmake_policy(SET CMP0054 NEW)
-project(${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
+project(${INTERACTION_ANIMATION_LIBRARY})
 
 set(CORE_MBM_INCLUDES ${CMAKE_SOURCE_DIR}/include)
 set(PLUGIN_HELPER_INC ${CMAKE_SOURCE_DIR}/plugins)
@@ -10,25 +10,25 @@ set(LUA_INCLUDE ${THIRD_PARTY}/lua-${LUA_LIB_VERSION})
 set(CMAKE_SHARED_LIBRARY_PREFIX "")
 
 if (${ENGINE_TARGET_PLATFORM} STREQUAL "iOS" OR MAS_DELIVERY)
-    add_library(${INTERACTION_ANIMATION_RUNTIME_LIBRARY} STATIC
-        interaction-animation-runtime-lua.cpp)
+    add_library(${INTERACTION_ANIMATION_LIBRARY} STATIC
+        interaction-animation-lua.cpp)
 else()
-    add_library(${INTERACTION_ANIMATION_RUNTIME_LIBRARY} SHARED
-        interaction-animation-runtime-lua.cpp)
+    add_library(${INTERACTION_ANIMATION_LIBRARY} SHARED
+        interaction-animation-lua.cpp)
 endif()
 
-target_include_directories(${INTERACTION_ANIMATION_RUNTIME_LIBRARY} PRIVATE
+target_include_directories(${INTERACTION_ANIMATION_LIBRARY} PRIVATE
     ${CORE_MBM_INCLUDES}
     ${PLUGIN_HELPER_INC}
     ${LUA_INCLUDE})
 
 if (${ENGINE_TARGET_PLATFORM} STREQUAL "Windows")
-    target_compile_definitions(${INTERACTION_ANIMATION_RUNTIME_LIBRARY} PRIVATE
-        INTERACTION_ANIMATION_RUNTIME_BUILD_DLL)
+    target_compile_definitions(${INTERACTION_ANIMATION_LIBRARY} PRIVATE
+        INTERACTION_ANIMATION_BUILD_DLL)
 endif()
 
 if (NOT (${ENGINE_TARGET_PLATFORM} STREQUAL "iOS" OR MAS_DELIVERY))
-    target_link_libraries(${INTERACTION_ANIMATION_RUNTIME_LIBRARY} PRIVATE
+    target_link_libraries(${INTERACTION_ANIMATION_LIBRARY} PRIVATE
         ${LUA_LIBRARY}
         ${CORE_MBM_LIBRARY}
         ${PLUGIN_HELPER_LIBRARY})
