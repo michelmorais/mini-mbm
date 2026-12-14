@@ -12,27 +12,27 @@
 | OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
 |-----------------------------------------------------------------------------------------------------------------------*/
 
-#ifndef FACIAL_METAL_SHADER_SOURCE_H
-#define FACIAL_METAL_SHADER_SOURCE_H
+#ifndef MORPH_METAL_SHADER_SOURCE_H
+#define MORPH_METAL_SHADER_SOURCE_H
 #include <cstdint>
 #include <string>
 
-namespace mbm::facial
+namespace mbm::morph
 {
-    inline void appendMetalFacialDeformation(std::string &source, const uint32_t targets,
+    inline void appendMetalMorphDeformation(std::string &source, const uint32_t targets,
                                              const uint32_t width, const uint32_t rows,
                                              const bool normals)
     {
-        source += "uint facialId=facialVertexId+facialVertexOffset;uint2 facialCoord=uint2(facialId%" +
-            std::to_string(width) + ",facialId/" + std::to_string(width) + ");bool facialActive=false;\n";
+        source += "uint morphId=morphVertexId+morphVertexOffset;uint2 morphCoord=uint2(morphId%" +
+            std::to_string(width) + ",morphId/" + std::to_string(width) + ");bool morphActive=false;\n";
         source += "for(uint t=0;t<" + std::to_string(targets) +
-            ";++t){float w=facialWeights[t];if(w==0.0f)continue;facialActive=true;uint2 c=facialCoord+uint2(0,t*" +
-            std::to_string(rows) + ");in.pos+=facialDeltas.read(c).xyz*w;\n";
+            ";++t){float w=morphWeights[t];if(w==0.0f)continue;morphActive=true;uint2 c=morphCoord+uint2(0,t*" +
+            std::to_string(rows) + ");in.pos+=morphDeltas.read(c).xyz*w;\n";
         if (normals)
-            source += "in.nor+=facialDeltas.read(c+uint2(0," + std::to_string(rows / 2u) + ")).xyz*w;\n";
+            source += "in.nor+=morphDeltas.read(c+uint2(0," + std::to_string(rows / 2u) + ")).xyz*w;\n";
         source += "}\n";
         if (normals)
-            source += "if(facialActive && dot(in.nor,in.nor)>=1e-12f)in.nor=normalize(in.nor);\n";
+            source += "if(morphActive && dot(in.nor,in.nor)>=1e-12f)in.nor=normalize(in.nor);\n";
     }
 }
 #endif

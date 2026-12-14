@@ -128,14 +128,14 @@ class BlenderMeshExportTests(unittest.TestCase):
             self.assertEqual(chunk["extraTextures"], subset["extraTextures"])
             self.assertIsNot(chunk["extraTextures"], subset["extraTextures"])
 
-    def test_facial_export_excludes_normal_mapping_role(self) -> None:
-        static_args = Namespace(exclude_texture_role=[], include_facial=False)
-        facial_args = Namespace(exclude_texture_role=[], include_facial=True)
-        explicit_args = Namespace(exclude_texture_role=["normal"], include_facial=True)
-        static_fallback_args = Namespace(exclude_texture_role=[], include_facial=True)
+    def test_morph_export_excludes_normal_mapping_role(self) -> None:
+        static_args = Namespace(exclude_texture_role=[], include_morph=False)
+        morph_args = Namespace(exclude_texture_role=[], include_morph=True)
+        explicit_args = Namespace(exclude_texture_role=["normal"], include_morph=True)
+        static_fallback_args = Namespace(exclude_texture_role=[], include_morph=True)
 
         self.assertNotIn("normal", EXPORTER.effective_excluded_texture_roles(static_args))
-        self.assertIn("normal", EXPORTER.effective_excluded_texture_roles(facial_args))
+        self.assertIn("normal", EXPORTER.effective_excluded_texture_roles(morph_args))
         self.assertIn("normal", EXPORTER.effective_excluded_texture_roles(explicit_args))
         self.assertNotIn("normal", EXPORTER.effective_excluded_texture_roles(static_fallback_args, False))
 
@@ -196,13 +196,13 @@ class BlenderMeshExportTests(unittest.TestCase):
         self.assertEqual(armature.data.pose_position, "POSE")
         self.assertEqual(armature.matrix_world.value, "bind")
 
-    def test_facial_vertices_align_by_source_association_after_reordering(self) -> None:
+    def test_morph_vertices_align_by_source_association_after_reordering(self) -> None:
         base = [
             {"sourceObject": "Body", "sourceVertex": 1, "sourceLoop": 11, "x": 1.0},
             {"sourceObject": "Body", "sourceVertex": 2, "sourceLoop": 12, "x": 2.0},
         ]
         evaluated = [dict(base[1], x=20.0), dict(base[0], x=10.0)]
-        aligned = EXPORTER.align_facial_vertices(base, evaluated, "Body", "jawOpen")
+        aligned = EXPORTER.align_morph_vertices(base, evaluated, "Body", "jawOpen")
         self.assertEqual([v["x"] for v in aligned], [10.0, 20.0])
 
     def test_canonical_scale_normalizes_meshy_near_unit_noise(self) -> None:
@@ -400,7 +400,7 @@ class BlenderMeshExportTests(unittest.TestCase):
             with self.subTest(ratio=invalid), self.assertRaisesRegex(RuntimeError, "Decimate ratio"):
                 EXPORTER.get_decimation_ratio(self._args(invalid))
 
-    def test_facial_geometry_signature_canonicalizes_signed_zero(self) -> None:
+    def test_morph_geometry_signature_canonicalizes_signed_zero(self) -> None:
         base = {
             "vertices": [
                 {"x": 0.0, "y": 1.0, "z": 2.0, "nx": 0.0, "ny": 1.0, "nz": 0.0},
@@ -411,10 +411,10 @@ class BlenderMeshExportTests(unittest.TestCase):
         }
         signed_zero = {**base, "vertices": [dict(vertex) for vertex in base["vertices"]]}
         signed_zero["vertices"][0]["x"] = struct.unpack("<f", b"\x00\x00\x00\x80")[0]
-        self.assertEqual(EXPORTER.facial_geometry_signature([base])[0],
-                         EXPORTER.facial_geometry_signature([signed_zero])[0])
+        self.assertEqual(EXPORTER.morph_geometry_signature([base])[0],
+                         EXPORTER.morph_geometry_signature([signed_zero])[0])
 
-    def test_facial_payloads_write_target_and_clip_headers(self) -> None:
+    def test_morph_payloads_write_target_and_clip_headers(self) -> None:
         asset = {
             "meshId": 11, "geometrySignature": 22, "vertexCount": 1,
             "targets": [{"id": 33, "name": "jawOpen", "convention": "ARKit",
@@ -425,30 +425,30 @@ class BlenderMeshExportTests(unittest.TestCase):
                            {"time": 1.0, "weights": [1.0]},
                        ]}],
         }
-        targets = EXPORTER.build_facial_targets_payload_v11(asset)
-        clips = EXPORTER.build_facial_clips_payload_v11(asset)
+        targets = EXPORTER.build_morph_targets_payload_v11(asset)
+        clips = EXPORTER.build_morph_clips_payload_v11(asset)
         self.assertEqual(struct.unpack_from("<QQII", targets, 0), (11, 22, 1, 1))
         self.assertEqual(struct.unpack_from("<QI", clips, 0), (11, 1))
 
-    def test_facial_reverse_metadata_ids_accept_hex_and_fallback(self) -> None:
-        self.assertEqual(EXPORTER.facial_metadata_id("0011223344556677", 0), 0x0011223344556677)
-        self.assertEqual(EXPORTER.facial_metadata_id(301, 0), 301)
-        self.assertEqual(EXPORTER.facial_metadata_id("not-an-id", 99), 99)
-        self.assertEqual(EXPORTER.facial_metadata_id(None, 101), 101)
+    def test_morph_reverse_metadata_ids_accept_hex_and_fallback(self) -> None:
+        self.assertEqual(EXPORTER.morph_metadata_id("0011223344556677", 0), 0x0011223344556677)
+        self.assertEqual(EXPORTER.morph_metadata_id(301, 0), 301)
+        self.assertEqual(EXPORTER.morph_metadata_id("not-an-id", 99), 99)
+        self.assertEqual(EXPORTER.morph_metadata_id(None, 101), 101)
 
-    def test_facial_reverse_delta_uses_canonical_reflection_and_rotation(self) -> None:
-        self.assertEqual(SKELETON_EXPORTER._facial_delta_to_blender(
+    def test_morph_reverse_delta_uses_canonical_reflection_and_rotation(self) -> None:
+        self.assertEqual(SKELETON_EXPORTER._morph_delta_to_blender(
             [1.0, 2.0, 3.0], None, True), (-1.0, 2.0, 3.0))
-        rotated = SKELETON_EXPORTER._facial_delta_to_blender(
+        rotated = SKELETON_EXPORTER._morph_delta_to_blender(
             {"x": 1.0, "y": 0.0, "z": 0.0}, (0.0, 0.0, 90.0), False)
         self.assertAlmostEqual(rotated[0], 0.0, places=6)
         self.assertAlmostEqual(rotated[1], 1.0, places=6)
 
-    def test_facial_clip_interpolation_preserves_explicit_step_mode(self) -> None:
-        self.assertEqual(SKELETON_EXPORTER.facial_clip_interpolation({"interpolation": 0}), 0)
-        self.assertEqual(SKELETON_EXPORTER.facial_clip_interpolation({"interpolation": "0"}), 0)
-        self.assertEqual(SKELETON_EXPORTER.facial_clip_interpolation({"interpolation": 1}), 1)
-        self.assertEqual(SKELETON_EXPORTER.facial_clip_interpolation({}), 1)
+    def test_morph_clip_interpolation_preserves_explicit_step_mode(self) -> None:
+        self.assertEqual(SKELETON_EXPORTER.morph_clip_interpolation({"interpolation": 0}), 0)
+        self.assertEqual(SKELETON_EXPORTER.morph_clip_interpolation({"interpolation": "0"}), 0)
+        self.assertEqual(SKELETON_EXPORTER.morph_clip_interpolation({"interpolation": 1}), 1)
+        self.assertEqual(SKELETON_EXPORTER.morph_clip_interpolation({}), 1)
 
 
 if __name__ == "__main__":

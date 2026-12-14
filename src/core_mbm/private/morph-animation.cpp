@@ -17,14 +17,14 @@
 |                                                                                                                        |
 |-----------------------------------------------------------------------------------------------------------------------*/
 
-#include "facial-animation.h"
+#include "morph-animation.h"
 #include "../mesh-v11-io.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <unordered_set>
 
-namespace mbm::facial
+namespace mbm::morph
 {
     namespace
     {
@@ -108,7 +108,7 @@ namespace mbm::facial
     {
         if (!a.meshId || !a.geometrySignature || !a.vertexCount || a.vertexCount > MAX_VERTICES ||
             a.targets.empty() || a.targets.size() > MAX_TARGETS || a.clips.size() > MAX_CLIPS)
-            return fail(error,"facial-invalid-header-or-count");
+            return fail(error,"morph-invalid-header-or-count");
         std::unordered_set<uint64_t> ids;
         std::unordered_set<std::string> names;
         uint64_t bytes = 24;
@@ -116,13 +116,13 @@ namespace mbm::facial
         {
             if (!t.id || !ids.insert(t.id).second || !name(t.name) || !names.insert(t.name).second ||
                 !name(t.convention,true) || !weight(t.defaultWeight))
-                return fail(error,"facial-invalid-target-identity-name-or-default");
+                return fail(error,"morph-invalid-target-identity-name-or-default");
             if (t.positions.size()!=a.vertexCount || (!t.normals.empty() && t.normals.size()!=a.vertexCount))
-                return fail(error,"facial-target-vertex-count-mismatch");
+                return fail(error,"morph-target-vertex-count-mismatch");
             bytes += 20 + t.name.size() + t.convention.size() + 12ull*(t.positions.size()+t.normals.size());
-            if (bytes > MAX_SECTION_BYTES) return fail(error,"facial-target-byte-budget");
-            for (const VEC3 &v : t.positions) if (!finite(v)) return fail(error,"facial-non-finite-delta");
-            for (const VEC3 &v : t.normals) if (!finite(v)) return fail(error,"facial-non-finite-normal-delta");
+            if (bytes > MAX_SECTION_BYTES) return fail(error,"morph-target-byte-budget");
+            for (const VEC3 &v : t.positions) if (!finite(v)) return fail(error,"morph-non-finite-delta");
+            for (const VEC3 &v : t.normals) if (!finite(v)) return fail(error,"morph-non-finite-normal-delta");
         }
         ids.clear(); names.clear(); bytes=12;
         uint64_t values=0;
@@ -130,20 +130,20 @@ namespace mbm::facial
         {
             if (!clip.id || !ids.insert(clip.id).second || !name(clip.name) || !names.insert(clip.name).second ||
                 !std::isfinite(clip.duration) || clip.duration<0 || clip.interpolation>1 || clip.keys.empty())
-                return fail(error,"facial-invalid-clip-header");
+                return fail(error,"morph-invalid-clip-header");
             values += static_cast<uint64_t>(clip.keys.size())*a.targets.size();
             bytes += 26 + clip.name.size() + clip.keys.size()*(4ull + a.targets.size()*4ull);
-            if (values>MAX_WEIGHT_VALUES || bytes>MAX_SECTION_BYTES) return fail(error,"facial-clip-budget");
+            if (values>MAX_WEIGHT_VALUES || bytes>MAX_SECTION_BYTES) return fail(error,"morph-clip-budget");
             float previous=-1;
             for (const KEY &key : clip.keys)
             {
                 if (!std::isfinite(key.time) || key.time<0 || key.time>clip.duration || key.time<=previous ||
-                    key.weights.size()!=a.targets.size()) return fail(error,"facial-invalid-key-time-or-target-count");
+                    key.weights.size()!=a.targets.size()) return fail(error,"morph-invalid-key-time-or-target-count");
                 previous=key.time;
-                for (float v : key.weights) if (!weight(v)) return fail(error,"facial-invalid-key-weight");
+                for (float v : key.weights) if (!weight(v)) return fail(error,"morph-invalid-key-weight");
             }
             if (clip.keys.front().time!=0 || clip.keys.back().time!=clip.duration)
-                return fail(error,"facial-clip-endpoints-required");
+                return fail(error,"morph-clip-endpoints-required");
         }
         error.clear(); return true;
     }
@@ -152,13 +152,13 @@ namespace mbm::facial
                            const uint16_t *indices, uint32_t indexCount, std::string &error)
     {
         if (!validate(a,error)) return false;
-        if (!p || count!=a.vertexCount || (indexCount && !indices)) return fail(error,"facial-base-count-mismatch");
+        if (!p || count!=a.vertexCount || (indexCount && !indices)) return fail(error,"morph-base-count-mismatch");
         for (uint32_t i=0;i<count;++i)
-            if (!finite(p[i]) || (n && !finite(n[i]))) return fail(error,"facial-non-finite-base");
+            if (!finite(p[i]) || (n && !finite(n[i]))) return fail(error,"morph-non-finite-base");
         for (uint32_t i=0;i<indexCount;++i)
-            if (indices[i]>=count) return fail(error,"facial-base-index-out-of-range");
+            if (indices[i]>=count) return fail(error,"morph-base-index-out-of-range");
         if (geometrySignature(p,n,count,indices,indexCount)!=a.geometrySignature)
-            return fail(error,"facial-base-signature-mismatch");
+            return fail(error,"morph-base-signature-mismatch");
         return true;
     }
 
@@ -169,22 +169,22 @@ namespace mbm::facial
         if (version!=1 || c.size>MAX_SECTION_BYTES || !readU64LE(c,a.meshId) ||
             !readU64LE(c,a.geometrySignature) || !readU32LE(c,a.vertexCount) || !readU32LE(c,count) ||
             !count || count>MAX_TARGETS || !a.vertexCount || a.vertexCount>MAX_VERTICES)
-            return fail(error,"facial-invalid-target-section-header");
+            return fail(error,"morph-invalid-target-section-header");
         for (uint32_t i=0;i<count;++i)
         {
             TARGET t; uint32_t flags=0;
             if (!readU64LE(c,t.id) || !util::readStringV11(c,t.name) || !util::readStringV11(c,t.convention) ||
                 !readF32LE(c,t.defaultWeight) || !readU32LE(c,flags) || flags>1 ||
                 c.pos > c.size || 12ull*a.vertexCount*(1+flags)>c.size-c.pos)
-                return fail(error,"facial-truncated-target-or-invalid-flags");
+                return fail(error,"morph-truncated-target-or-invalid-flags");
             t.positions.resize(a.vertexCount);
             if (flags) t.normals.resize(a.vertexCount);
-            for (VEC3 &v : t.positions) if (!readVector(c,v)) return fail(error,"facial-truncated-delta");
-            for (VEC3 &v : t.normals) if (!readVector(c,v)) return fail(error,"facial-truncated-normal");
+            for (VEC3 &v : t.positions) if (!readVector(c,v)) return fail(error,"morph-truncated-delta");
+            for (VEC3 &v : t.normals) if (!readVector(c,v)) return fail(error,"morph-truncated-normal");
             buildSparseIndex(t);
             a.targets.push_back(std::move(t));
         }
-        if (c.pos!=c.size) return fail(error,"facial-trailing-target-bytes");
+        if (c.pos!=c.size) return fail(error,"morph-trailing-target-bytes");
         if (!validate(a,error)) return false;
         out=std::move(a); return true;
     }
@@ -195,30 +195,30 @@ namespace mbm::facial
         uint64_t id=0; uint32_t count=0;
         if (version!=1 || c.size>MAX_SECTION_BYTES || !readU64LE(c,id) || id!=out.meshId ||
             out.targets.empty() || !readU32LE(c,count) || !count || count>MAX_CLIPS)
-            return fail(error,"facial-invalid-clip-section-header-or-mesh-id");
+            return fail(error,"morph-invalid-clip-section-header-or-mesh-id");
         std::vector<CLIP> clips; uint64_t values=0;
         for (uint32_t i=0;i<count;++i)
         {
             CLIP clip; uint32_t loop=0, keys=0;
             if (!readU64LE(c,clip.id) || !util::readStringV11(c,clip.name) || !readF32LE(c,clip.duration) ||
                 !readU32LE(c,loop) || loop>1 || !readU32LE(c,clip.interpolation) || !readU32LE(c,keys))
-                return fail(error,"facial-truncated-clip");
+                return fail(error,"morph-truncated-clip");
             values+=static_cast<uint64_t>(keys)*out.targets.size();
             if (!keys || values>MAX_WEIGHT_VALUES || c.pos > c.size ||
                 static_cast<uint64_t>(keys)*(4+4*out.targets.size())>c.size-c.pos)
-                return fail(error,"facial-invalid-key-count-or-budget");
+                return fail(error,"morph-invalid-key-count-or-budget");
             clip.loop=loop!=0;
             for (uint32_t k=0;k<keys;++k)
             {
                 KEY key;
-                if (!readF32LE(c,key.time)) return fail(error,"facial-truncated-key");
+                if (!readF32LE(c,key.time)) return fail(error,"morph-truncated-key");
                 key.weights.resize(out.targets.size());
-                for (float &w : key.weights) if (!readF32LE(c,w)) return fail(error,"facial-truncated-weights");
+                for (float &w : key.weights) if (!readF32LE(c,w)) return fail(error,"morph-truncated-weights");
                 clip.keys.push_back(std::move(key));
             }
             clips.push_back(std::move(clip));
         }
-        if (c.pos!=c.size) return fail(error,"facial-trailing-clip-bytes");
+        if (c.pos!=c.size) return fail(error,"morph-trailing-clip-bytes");
         // Validate without copying dense target arrays; restore original clips on failure.
         clips.swap(out.clips);
         if (validate(out,error)) return true;
@@ -264,9 +264,9 @@ namespace mbm::facial
                     std::vector<float> &weights, std::string &error)
     {
         if (clipIndex >= a.clips.size() || !std::isfinite(time) || time < 0.0f)
-            return fail(error, "facial-clip-index-or-time-invalid");
+            return fail(error, "morph-clip-index-or-time-invalid");
         const CLIP &clip = a.clips[clipIndex];
-        if (clip.keys.empty()) return fail(error, "facial-clip-has-no-keys");
+        if (clip.keys.empty()) return fail(error, "morph-clip-has-no-keys");
         const float clamped = std::min(time, clip.duration);
         const KEY *left = &clip.keys.front();
         const KEY *right = left;
@@ -298,15 +298,15 @@ namespace mbm::facial
                  const std::vector<float> &weights, std::vector<VEC3> &p, std::vector<VEC3> &n, std::string &error)
     {
         if (basePositions.size()!=a.vertexCount || weights.size()!=a.targets.size() ||
-            (!baseNormals.empty() && baseNormals.size()!=a.vertexCount)) return fail(error,"facial-deform-count-mismatch");
+            (!baseNormals.empty() && baseNormals.size()!=a.vertexCount)) return fail(error,"morph-deform-count-mismatch");
         p=basePositions; n=baseNormals;
         bool active=false;
         for (size_t target=0;target<weights.size();++target)
         {
-            if (!weight(weights[target])) return fail(error,"facial-invalid-weight");
+            if (!weight(weights[target])) return fail(error,"morph-invalid-weight");
             const TARGET &t=a.targets[target];
             if (t.positions.size()!=p.size() || (!n.empty() && t.normals.size()!=n.size()))
-                return fail(error,"facial-normal-deltas-required");
+                return fail(error,"morph-normal-deltas-required");
             const float w=weights[target];
             if (w==0) continue;
             active=true;
@@ -329,10 +329,10 @@ namespace mbm::facial
         }
         for (size_t i=0;i<p.size();++i)
         {
-            if (!finite(p[i])) return fail(error,"facial-deformed-position-overflow");
+            if (!finite(p[i])) return fail(error,"morph-deformed-position-overflow");
             if (n.empty()) continue;
             const float length=n[i].x*n[i].x+n[i].y*n[i].y+n[i].z*n[i].z;
-            if (!std::isfinite(length) || length<1e-12f) return fail(error,"facial-degenerate-normal");
+            if (!std::isfinite(length) || length<1e-12f) return fail(error,"morph-degenerate-normal");
             if (active) n[i] = n[i] * (1.0f/std::sqrt(length));
         }
         error.clear(); return true;

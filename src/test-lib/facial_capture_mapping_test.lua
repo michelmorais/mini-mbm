@@ -35,12 +35,12 @@ assert(Mapping.resolveSourceName(index, 'EyeBlink_L') == 'eyeBlinkLeft')
 assert(Mapping.resolveSourceName(index, 'eyeBlinkRight') == nil)
 
 local mesh = {weights = {}, calls = 0}
-function mesh:setFacialWeight(name, value)
+function mesh:setMorphWeight(name, value)
     self.weights[name] = value
     self.calls = self.calls + 1
     return true
 end
-function mesh:resetFacialWeights()
+function mesh:resetMorphWeights()
     self.weights = {}
     return true
 end
@@ -68,8 +68,8 @@ assert(result.changed == 3 and mesh.weights.jawOpen == .2 and mesh.weights.eyeBl
 assert(Mapping.reset(mesh, index) and next(index.lastWeights) == nil)
 
 local sourceMesh = {names = {'jawOpen', 'eyeBlinkLeft'}}
-function sourceMesh:getTotalFacialTargets() return #self.names end
-function sourceMesh:getFacialTargetName(position) return self.names[position] end
+function sourceMesh:getTotalMorphTargets() return #self.names end
+function sourceMesh:getMorphTargetName(position) return self.names[position] end
 local built = Mapping.build(sourceMesh)
 assert(#built.targets == 2 and Mapping.resolveSourceName(built, 'blink_l') == 'eyeBlinkLeft')
 local faceitNamed = Mapping.buildTargetIndex({'eyeBlink_L'})

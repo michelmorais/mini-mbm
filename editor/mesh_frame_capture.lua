@@ -315,9 +315,9 @@ local function setTextures(asset, frame, subset, data)
 end
 
 function M.validateTopologySupport(asset, dpCall)
-    local okFacial, facialTargets = dpCall(function() return asset:getTotalFacialTargets() end)
-    if not okFacial then return false, 'mfe_capture_facial_unsupported' end
-    if (tonumber(facialTargets) or 0) > 0 then return false, 'mfe_capture_facial_unsupported' end
+    local okMorph, morphTargets = dpCall(function() return asset:getTotalMorphTargets() end)
+    if not okMorph then return false, 'mfe_capture_morph_unsupported' end
+    if (tonumber(morphTargets) or 0) > 0 then return false, 'mfe_capture_morph_unsupported' end
     local okArticulated, articulatedParts = dpCall(function() return asset:getTotalArticulatedParts() end)
     if not okArticulated then return false, 'mfe_capture_articulated_unsupported' end
     if (tonumber(articulatedParts) or 0) > 0 then return false, 'mfe_capture_articulated_unsupported' end

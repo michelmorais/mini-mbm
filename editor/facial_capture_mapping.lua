@@ -134,11 +134,11 @@ function M.buildTargetIndex(targetNames, options)
 end
 
 function M.build(mesh, options)
-    assert(mesh and type(mesh.getTotalFacialTargets) == 'function', 'mesh facial target API is required')
+    assert(mesh and type(mesh.getTotalMorphTargets) == 'function', 'mesh facial target API is required')
     local names = {}
-    local total = mesh:getTotalFacialTargets() or 0
+    local total = mesh:getTotalMorphTargets() or 0
     for index = 1, total do
-        local name = mesh:getFacialTargetName(index)
+        local name = mesh:getMorphTargetName(index)
         if name then names[#names + 1] = name end
     end
     return M.buildTargetIndex(names, options)
@@ -151,7 +151,7 @@ function M.resolveSourceName(index, sourceName)
 end
 
 function M.apply(mesh, index, weights, options)
-    assert(mesh and type(mesh.setFacialWeight) == 'function', 'mesh facial weight API is required')
+    assert(mesh and type(mesh.setMorphWeight) == 'function', 'mesh morph weight API is required')
     assert(type(index) == 'table' and type(index.targetsByKey) == 'table', 'invalid facial target index')
     assert(type(weights) == 'table', 'facial weights must be a name-to-number table')
     options = options or {}
@@ -190,7 +190,7 @@ function M.apply(mesh, index, weights, options)
         result.mapped = result.mapped + 1
         local previous = index.lastWeights[target]
         if options.force or previous == nil or math.abs(previous - candidate.value) > epsilon then
-            if mesh:setFacialWeight(target, candidate.value) then
+            if mesh:setMorphWeight(target, candidate.value) then
                 index.lastWeights[target] = candidate.value
                 result.changed = result.changed + 1
             else
@@ -203,7 +203,7 @@ function M.apply(mesh, index, weights, options)
     if options.clearMissing then
         for _, target in ipairs(index.targets) do
             if candidates[target] == nil and index.lastWeights[target] ~= nil then
-                if mesh:setFacialWeight(target, 0) then
+                if mesh:setMorphWeight(target, 0) then
                     index.lastWeights[target] = 0
                     result.changed = result.changed + 1
                 else
@@ -216,8 +216,8 @@ function M.apply(mesh, index, weights, options)
 end
 
 function M.reset(mesh, index)
-    assert(mesh and type(mesh.resetFacialWeights) == 'function', 'mesh facial reset API is required')
-    local ok = mesh:resetFacialWeights()
+    assert(mesh and type(mesh.resetMorphWeights) == 'function', 'mesh morph reset API is required')
+    local ok = mesh:resetMorphWeights()
     if index then index.lastWeights = {} end
     return ok
 end

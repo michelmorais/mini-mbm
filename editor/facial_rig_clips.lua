@@ -18,7 +18,7 @@
 
    Clips store named target-weight keys. They are intentionally independent from Blender and from
    the MSH writer; a later exporter can sample this same representation into Shape Key Actions or
-   native facial clip sections.
+   native morph clip sections.
 ]]--
 
 local M={}

@@ -115,7 +115,7 @@ creates and uploads an instance-owned GPU buffer; later frames only reuse that b
 animated palette. Switching back to an already prepared profile does not upload it again. Profiles
 that do not fit the measured GPU capability use the existing per-instance CPU LBS/DQS reference path.
 The skeletal Runtime Preview worktree exposes the available profiles and applies the selection to
-the primary preview and any active comparison preview. Facial morph meshes keep the default profile;
+the primary preview and any active comparison preview. Meshes with morph targets keep the default profile;
 profile-aware morph composition is a later extension.
 The Paint Weights worktree can create and remove named alternate profiles and routes painting and
 weight cleanup operations to the selected profile. Subset-to-bone assignment uses the same selected
@@ -128,8 +128,8 @@ skeletal `play` event can additionally select a named profile at the event bound
 currently active profile, so locomotion can use `default` while a later `Head_fall` event switches
 only that instance. The Mesh -> Sprite Editor also exposes the profile while capturing skeletal
 poses, so a detached-part
-capture does not silently revert to the canonical weights. Facial editors keep `default` while
-facial morph composition is active because the runtime rejects alternate profiles in that mode.
+capture does not silently revert to the canonical weights. Morph editors keep `default` while
+morph composition is active because the runtime rejects alternate profiles in that mode.
 
 The requested execution path is also selected before loading:
 
@@ -182,23 +182,23 @@ The base plus optional layer is composed in local TRS, after which the hierarchy
 LBS/DQS palette are rebuilt. Layer state and layer masks are per-instance runtime state and are not
 serialized into the mesh.
 
-### Facial composition on the same mesh
+### Morph composition on the same mesh
 
-A mesh may carry both canonical skeletal data and facial targets/clips. Facial morph deltas are
-applied to bind geometry before the skeletal stage, so the evaluated face follows the body pose.
-Facial targets support LBS and rigid DQS on the CPU reference and the native Metal, DirectX 9/11,
+A mesh may carry both canonical skeletal data and morph targets/clips. Morph deltas are
+applied to bind geometry before the skeletal stage, so the morphed geometry follows the skeletal pose.
+Morph targets support LBS and rigid DQS on the CPU reference and the native Metal, DirectX 9/11,
 and OpenGL ES GPU paths. The indexed GPU morph path is selected only after backend capability,
 layout, upload, and shader checks; otherwise the per-instance CPU morph reference is used. CPU
-morphing can still feed GPU skeletal LBS or rigid DQS, so a report may legitimately show CPU facial
-morphing together with GPU DQS. Facial weights and clip time remain instance state, while target
+morphing can still feed GPU skeletal LBS or rigid DQS, so a report may legitimately show CPU morph
+morphing together with GPU DQS. Morph weights and clip time remain instance state, while target
 deltas and clips remain immutable mesh-asset data.
 
-MSH V11 may also preserve facial sections together with articulated rigid-subset sections. This is
-storage compatibility. At runtime, an effective facial pose takes precedence: a selected facial
-clip (including a paused or finished clip), a manual facial weight, or a non-neutral default weight
-uses the facial render path. If facial data is present but neutral and no canonical skeletal
+MSH V11 may also preserve morph sections together with articulated rigid-subset sections. This is
+storage compatibility. At runtime, an effective morph pose takes precedence: a selected morph
+clip (including a paused or finished clip), a manual morph weight, or a non-neutral default weight
+uses the morph render path. If morph data is present but neutral and no canonical skeletal
 animation is active, an active articulated rigid-subset clip is allowed to render. The two
-deformation systems are still not composed in one draw; stopping/resetting the facial pose is the
+deformation systems are still not composed in one draw; stopping/resetting the morph pose is the
 explicit hand-off to the articulated path (a selected clip must be stopped, and manual weights
 must be cleared or reset).
 
@@ -296,8 +296,8 @@ The complete user workflow is documented in the
 | Windows/OpenGL ES/ANGLE | The same 88-bone reference reports LBS and DQS `88/1024`; GPU and CPU execution were visually accepted. Native RGBA8 readback passes all four shared synthetic/Lorekeeper LBS/DQS parity cases on OpenGL ES 3.0 through ANGLE's Direct3D 11 backend |
 | macOS/Metal | Apple M4 production-path LBS/DQS validation passed with the committed Lorekeeper; an 88-bone, 13,111-vertex real mesh also ran Auto-resolved GPU LBS at `88/1024` with a 4,224-byte palette; native RGBA8 readback passes all four shared synthetic/Lorekeeper LBS/DQS parity cases with Metal API validation enabled |
 
-Facial runtime state is also part of the accepted engine capability. With rigid skeletal content,
-MeshDebug resolves DQS on GPU on DirectX 9, DirectX 11, and OpenGL ES; indexed GPU facial morphing
+Morph runtime state is also part of the accepted engine capability. With rigid skeletal content,
+MeshDebug resolves DQS on GPU on DirectX 9, DirectX 11, and OpenGL ES; indexed GPU morphing
 is used on DirectX 11 and OpenGL ES, while DirectX 9 may use the CPU morph fallback and still feed
 GPU DQS. Metal uses the same morph-then-skin contract with its measured indexed-resource path.
 

@@ -212,14 +212,14 @@ function M.apply(meshDebug,patch,topologySignature)
     -- target while keys still exist. Temporary names avoid name collisions.
     for _,edit in ipairs(edits) do
         if edit.isNew then
-            local index=meshDebug:addFacialTarget(temporaryName(),edit.record.convention,
+            local index=meshDebug:addMorphTarget(temporaryName(),edit.record.convention,
                 edit.record.defaultWeight,edit.positions,edit.normals)
             if not index then return false,'could not restore new morph target' end
             addedRecords[#addedRecords+1]={oldId=edit.record.id,index=index}
         end
     end
     if #addedRecords>0 then
-        local restored=meshDebug:getFacialExportData()
+        local restored=meshDebug:getMorphExportData()
         for _,entry in ipairs(addedRecords) do
             local target=restored and restored.targets and restored.targets[entry.index]
             if not target or not target.id then return false,'could not identify restored morph target' end
@@ -227,7 +227,7 @@ function M.apply(meshDebug,patch,topologySignature)
         end
     end
     for index=#base,1,-1 do
-        if removed[base[index].id] and not meshDebug:removeFacialTarget(index) then
+        if removed[base[index].id] and not meshDebug:removeMorphTarget(index) then
             return false,'could not remove project morph target'
         end
     end
@@ -239,7 +239,7 @@ function M.apply(meshDebug,patch,topologySignature)
         local targetIndex=currentById[idMap[edit.record.id] or edit.record.id]
         if not edit.isNew and targetIndex and remaining[targetIndex].name~=edit.record.name then
             local target=remaining[targetIndex]
-            if not meshDebug:updateFacialTarget(targetIndex,temporaryName(),target.convention,
+            if not meshDebug:updateMorphTarget(targetIndex,temporaryName(),target.convention,
                     target.defaultWeight,target.positionDeltas,
                     #target.normalDeltas>0 and target.normalDeltas or nil) then
                 return false,'could not prepare morph target rename'
@@ -249,7 +249,7 @@ function M.apply(meshDebug,patch,topologySignature)
     for _,edit in ipairs(edits) do
         local record=edit.record
         local targetIndex=currentById[idMap[record.id] or record.id]
-        if not targetIndex or not meshDebug:updateFacialTarget(targetIndex,record.name,
+        if not targetIndex or not meshDebug:updateMorphTarget(targetIndex,record.name,
                 record.convention,record.defaultWeight,edit.positions,edit.normals) then
             return false,'could not restore morph target edit'
         end

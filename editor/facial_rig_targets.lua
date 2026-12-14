@@ -63,7 +63,7 @@ end
 function M.catalogFromDebug(meshDebug)
     local result={}
     if not meshDebug then return result,0,false end
-    local exportData=meshDebug:getFacialExportData()
+    local exportData=meshDebug:getMorphExportData()
     if type(exportData)~='table' then return result,0,false end
     local hasNormals=exportData.hasNormals==true
     for index,target in ipairs(exportData.targets or {}) do

@@ -39,8 +39,9 @@ enum value, checked once.
 
 ## 3. Section envelope (TLV)
 
-Every section, known or not, has the same fixed-size envelope so an unknown `type` can always be
-skipped by seeking `compressedLength` bytes forward — no need to even understand or decompress it.
+Every section, known or not, has the same fixed-size envelope. This makes an unknown payload
+mechanically skippable by seeking `compressedLength` bytes forward; each reader still decides
+whether it is safe to ignore that section or must reject the file.
 
 ```cpp
 struct SECTION_HEADER_V11
@@ -91,13 +92,14 @@ enum SECTION_TYPE : uint16_t
     SECTION_SKELETAL_WEIGHTS   = 42,
     SECTION_SKELETAL_ANIMATION = 43,
     SECTION_AUTOPLAY_ANIMATION = 44,
-    SECTION_FACIAL_TARGETS     = 45, // dense frame-0 morph targets
-    SECTION_FACIAL_CLIPS       = 46, // sampled target weights
+    SECTION_MORPH_TARGETS     = 45, // dense frame-0 morph targets
+    SECTION_MORPH_CLIPS       = 46, // sampled target weights
     SECTION_SKELETAL_SOCKETS   = 47, // optional named skeletal attachment points
     SECTION_SKELETAL_WEIGHT_PROFILES = 48, // optional alternate per-instance weight profiles
     SECTION_RENDER_BOUNDS      = 49, // precomputed local-space render bounds
     SECTION_PHYSICS_RIG        = 50, // colliders bound to bones, parts or sockets
     SECTION_PHYSICS_COLLIDERS  = 51, // unbound local-space collider definitions
+    SECTION_MORPH_TRANSITION   = 52, // optional external-asset runtime handoff descriptor
 };
 ```
 
@@ -138,7 +140,7 @@ Numeric section types 11 and 40 are unsupported and rejected. Runtime skeletal
 animation uses canonical sections 41–43; type 42 is the supported skeletal-weight
 representation.
 
-### Canonical skeletal-runtime and render-bound section types
+### Canonical skeletal-runtime, render-bound, and transition section types
 
 The following values are present in `SECTION_TYPE`; all listed values have explicit read/validate support
 in both real loaders and are emitted by `MESH_MBM_DEBUG::saveV11` where authoring data is present. The FBX importer produces the
@@ -154,14 +156,76 @@ SECTION_SKELETAL_WEIGHT_PROFILES = 48,
 SECTION_RENDER_BOUNDS            = 49,
 SECTION_PHYSICS_RIG              = 50,
 SECTION_PHYSICS_COLLIDERS        = 51,
+SECTION_MORPH_TRANSITION         = 52,
 ```
 
 The skeleton section currently writes version 3 (versions 1 and 2 remain explicitly readable);
 weights, animation, sockets, and weight profiles remain version 1. Sockets are an optional section
 consumed by attachment queries. Weight profiles are optional alternate frame-zero weight sets;
 profile zero is always the canonical type-42 data and profiles are selected per runtime instance.
-Older meshes without type 47 or 48 remain unchanged; a runtime that does not know one of those
-sections rejects a file carrying it.
+Older meshes without types 47, 48, or 52 remain unchanged. A loader that does not implement an
+optional section skips it after validating its section boundary and payload checksum.
+
+### `SECTION_MORPH_TRANSITION = 52`, versions 1 and 2
+
+The engine reads and writes this section only when built with
+`USE_MESH_MORPH_TRANSITION=1`. Without that feature, section 52 is skipped as an unknown optional
+section and a MeshDebug save omits it. This optional descriptor is stored on an MSH copy prepared
+for runtime transition playback. Version
+1 is the descriptor mode that references external forward/reverse carrier MSH files, the exact
+destination MSH, and optional baked texture atlases. Version 2 adds a paired-endpoint mode so two
+runtime-ready endpoint MSHs can carry their own directional morph target and identify each other
+without a third carrier MSH. In feature-enabled builds, the runtime mesh loader exposes this
+metadata but does not load the referenced assets or switch renderables by itself; the
+`mesh_morph_transition` plugin coordinates that behavior and embeds its Lua runtime implementation.
+
+Both versions begin with ten length-prefixed strings (`uint16` byte length followed by that many
+bytes), in order:
+
+```text
+name
+forwardCarrierPath
+reverseCarrierPath
+destinationPath
+forwardTargetName
+reverseTargetName
+forwardTextureAtlasPath
+reverseTextureAtlasPath
+sourceAnimationName
+destinationAnimationName
+```
+
+They are followed by four little-endian `float32` values:
+
+```text
+crossoverProgress
+defaultDuration
+sourceHandoffTime
+destinationStartTime
+```
+
+Version 2 appends a `uint8 pairedMeshMode` (0 or 1). When set to 1, the carrier and destination
+path strings must be empty. Store the section on both endpoint MSHs: the origin MSH contains the
+forward morph target and the destination MSH contains the reverse morph target. The two metadata
+records must describe the same transition and resolve each atlas path to the same asset relative to
+the MSH that stores it. A target weight of zero preserves each endpoint as an ordinary standalone
+mesh. When paired mode is 0, the three MSH paths are required, as in version 1.
+
+The name, target names, and (in descriptor mode) asset paths are required. Atlas paths may be empty, as
+may both animation names; only one animation name cannot be empty. Paths are limited to 4096 bytes,
+the transition name to 128 bytes, target names to 31 bytes, and animation names to 255 bytes. The
+crossover must be strictly between 0 and 1, default duration must be positive, and clip times must
+be finite and non-negative. The section may appear at most once. A writer omits it when the MSH has
+no transition descriptor. The writer uses section version 2 only for paired mode; descriptor mode
+uses version 1.
+
+For a paired transition, progress 0 shows the origin MSH, progress `(0, crossoverProgress)` applies
+the forward target at weight `progress`, progress `[crossoverProgress, 1)` applies the reverse target
+at weight `1 - progress`, and progress 1 shows the exact destination MSH with its reverse target at
+weight zero. The default editor crossover is 0.5, so both directional endpoints meet at weight 0.5
+before the active mesh changes. The animation names identify the endpoint clips independently; the
+selected handoff and start times need not be equal. These playback rules are implemented by the Lua
+coordinator, not encoded as engine-level behavior in this section.
 
 ### `SECTION_RENDER_BOUNDS = 49`, version 1
 
@@ -835,18 +899,18 @@ articulated, or skeletal clip. `SPRITE` starts frame and articulated selections.
 remains per instance. The editor stores the selected animation kind and name here without changing
 the existing animation payloads. An unset selection is represented by omitting the section.
 
-### Facial sections 45-46, version 1
+### Morph sections 45-46, version 1
 
-Facial data is optional and is associated with the frame-0 vertex order. It may coexist with the
+Morph data is optional and is associated with the frame-0 vertex order. It may coexist with the
 optional rigid/articulated sections 12-13; those sections remain storage-compatible even though
-the current runtime render dispatch does not compose rigid subset transforms with facial morphing.
+the current runtime render dispatch does not compose rigid subset transforms with morphing.
 At most one target section and one clip section may occur. The two sections carry the same nonzero `meshId`, and the target
 section's `geometrySignature` must match the loaded frame-0 positions, normals, and indices. The
 signature is a 64-bit FNV-1a hash over the vertex/index counts, normal-presence flag, little-endian
 float bit patterns (signed zero canonicalized), and 16-bit index values. It detects changes to the
-bind topology and vertex order before facial data is exposed to a mesh instance.
+bind topology and vertex order before morph data is exposed to a mesh instance.
 
-`SECTION_FACIAL_TARGETS = 45` stores dense deltas:
+`SECTION_MORPH_TARGETS = 45` stores dense deltas:
 
 ```text
 uint64 meshId
@@ -863,10 +927,10 @@ repeat targetCount times:
     float32 normalDelta[vertexCount][3] // present when flags bit 0 is set
 ```
 
-`SECTION_FACIAL_CLIPS = 46` stores sampled weights and references the target section:
+`SECTION_MORPH_CLIPS = 46` stores sampled weights and references the target section:
 
 ```text
-uint64 meshId                   // must match SECTION_FACIAL_TARGETS
+uint64 meshId                   // must match SECTION_MORPH_TARGETS
 uint32 clipCount                // 1..256
 repeat clipCount times:
     uint64 clipId               // nonzero and unique within this mesh
@@ -885,10 +949,10 @@ payloads are validated as UTF-8. Section payloads are capped at 64 MiB, target c
 vertex count at 1,000,000, clip count at 256, and total sampled weights at 1,000,000. Unsupported
 versions, duplicate/orphan sections, invalid identities, non-finite values, topology mismatches,
 and truncated payloads are fatal load errors. The presence of articulated sections is not itself a
-facial-load error. Facial edits that would reorder, resize, or otherwise
+morph-load error. Morph edits that would reorder, resize, or otherwise
 change frame-0 geometry are rejected until a remapping implementation exists; ordinary load/save
 preserves the sections byte-for-byte semantically.
-Adding a facial target to a MeshDebug candidate appends a zero weight to every existing facial
+Adding a morph target to a MeshDebug candidate appends a zero weight to every existing morph
 clip key, keeping each key's weight count aligned with the expanded target catalog. Removing a
 target removes its weight from every clip key.
 
@@ -904,11 +968,11 @@ remain owned by the shared cached mesh asset.
 
 Loaders require explicit support for each section type and version; unsupported
 sections are rejected rather than silently ignored. This applies to articulated sections 12-13,
-canonical skeletal sections 41–43, and autoplay section 44. Facial sections 45-46 may be loaded
+canonical skeletal sections 41–43, and autoplay section 44. Morph sections 45-46 may be loaded
 alongside articulated sections and are retained on save. When a runtime `MESH` contains both
-payload families, an effective facial pose takes precedence; if facial state is neutral and no
+payload families, an effective morph pose takes precedence; if morph state is neutral and no
 canonical skeletal animation is active, an active rigid-articulated clip may render. Mixed
-facial/rigid-articulated deformation in one draw remains unsupported.
+morph/rigid-articulated deformation in one draw remains unsupported.
 
 There is deliberately no legacy skeletal writer mode. Readers, writers, structs, enum members,
 storage, and public Mesh Debug APIs for retired numeric types 11 and 40 have been removed. A file

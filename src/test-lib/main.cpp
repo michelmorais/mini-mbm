@@ -26,7 +26,7 @@
 
 #include "my-scene-test.h"
 #include "skeletal-foundation-tests.h"
-#include "facial-animation-tests.h"
+#include "morph-animation-tests.h"
 #include "normal-map-preparation-tests.h"
 #include "normal-map-native-resource-tests.h"
 #include "gles-skeletal-parity-tests.h"
@@ -399,7 +399,7 @@ namespace
 //        testLib --launcher-args-test (Windows UTF-8 argument lifetime regression)
 //        testLib --normal-map-preparation-tests
 //        testLib --skeletal-foundation-tests
-//        testLib --facial-performance-benchmark
+//        testLib --morph-performance-benchmark
 //        testLib --animation-zero-interval-test
 //        testLib --gles-dqs-shader-test
 //        testLib --gles-skeletal-parity-test
@@ -516,15 +516,15 @@ static int runTestLib(int argc, char **argv
         return passed ? 0 : 1;
     }
 #endif
-    if (argc == 2 && std::strcmp(argv[1], "--facial-foundation-tests") == 0)
-        return runFacialFoundationTests();
-    if (argc == 2 && std::strcmp(argv[1], "--facial-performance-benchmark") == 0)
-        return runFacialPerformanceBenchmark();
+    if (argc == 2 && std::strcmp(argv[1], "--morph-foundation-tests") == 0)
+        return runMorphFoundationTests();
+    if (argc == 2 && std::strcmp(argv[1], "--morph-performance-benchmark") == 0)
+        return runMorphPerformanceBenchmark();
     GAME game;
-    if (argc >= 2 && std::strcmp(argv[1], "--facial-runtime-test") == 0)
+    if (argc >= 2 && std::strcmp(argv[1], "--morph-runtime-test") == 0)
     {
-        game.myScene.testFacialAnimation = true;
-        game.myScene.testFacialDqs = argc >= 3 && std::strcmp(argv[2], "dqs") == 0;
+        game.myScene.testMorphAnimation = true;
+        game.myScene.testMorphDqs = argc >= 3 && std::strcmp(argv[2], "dqs") == 0;
         game.myScene.testTimeoutSeconds = 8.0f;
     }
     game.myScene.testCoreManager = &game;

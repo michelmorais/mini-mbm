@@ -15,7 +15,7 @@
 |-----------------------------------------------------------------------------------------------------------------------*/
 
 #if defined(USE_METAL)
-#include "private/facial-render-capability.h"
+#include "private/morph-render-capability.h"
 #if !defined(ANDROID)
 #if defined(__APPLE__) && !TARGET_OS_IOS
 
@@ -233,7 +233,7 @@ namespace mbm
         morphProbeDescriptor.usage = MTLTextureUsageShaderRead;
         morphProbeDescriptor.storageMode = MTLStorageModeShared;
         id<MTLTexture> morphProbe = [ctx->mtlDevice newTextureWithDescriptor:morphProbeDescriptor];
-        facial::setMeasuredGpuMorphCapability(16u, 4096u, morphProbe != nil);
+        morph::setMeasuredGpuMorphCapability(16u, 4096u, morphProbe != nil);
         ctx->commandQueue = [ctx->mtlDevice newCommandQueue];
         if (!ctx->commandQueue)
         {

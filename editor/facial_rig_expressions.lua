@@ -83,12 +83,12 @@ end
 function M.catalogFromMesh(mesh)
     local result={}
     if not mesh then return result end
-    local count=mesh:getTotalFacialTargets()
+    local count=mesh:getTotalMorphTargets()
     if not count then return result end
     for index=1,tonumber(count) or 0 do
-        local name=mesh:getFacialTargetName(index)
+        local name=mesh:getMorphTargetName(index)
         if type(name)=='string' and name~='' then
-            local info=mesh:getFacialTargetInfo(index) or {}
+            local info=mesh:getMorphTargetInfo(index) or {}
             result[#result+1]={name=name,convention=info.convention or '',
                 defaultWeight=clamp(info.defaultWeight,0,1),enabled=true}
         end

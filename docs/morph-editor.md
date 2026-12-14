@@ -1,8 +1,9 @@
 # Morph Editor
 
 The Morph Editor is a generic tool for authoring surface shapes on any MSH mesh. It does not
-require a face origin, facial landmarks, facial roles, or FACS data. The launcher entry is
-`Morph Editor` and its main implementation is `editor/morph_region_editor.lua`.
+depend on a rig-specific project, pre-authored landmarks, semantic roles, or an action-unit catalog.
+Its launcher entry is `Morph Editor` and its main implementation is
+`editor/morph_region_editor.lua`.
 Its topology, shape geometry, and region data come from `morph_surface_topology.lua`,
 `morph_surface_polygon.lua`, `morph_surface_shapes.lua`, and `morph_surface_regions.lua`.
 Linux and macOS builds with Lua also create the `morph_editor` shell alias in `shortcuts.sh`.
@@ -13,9 +14,9 @@ project, **Ctrl+O** opens a project, and **Ctrl+S** saves the current project. *
 **Ctrl+Y** undo and redo completed paint strokes.
 
 The Morph Editor presents five sequential worktree nodes: **Surface shapes**,
-**Morph targets**, **Expressions**, **Clips**, and **Preview**. The first worktree follows the interaction model of the
-FACS mask editor while keeping the data generic: the user chooses a shape, places it on the mesh,
-and adapts its handles to the object. Its operation modes are **Add shape**, **Edit shape**,
+**Morph targets**, **Expressions**, **Clips**, and **Preview**. The first worktree uses a guided
+surface-authoring flow: the user chooses a shape, places it on the mesh, and adapts its handles to
+the object. Its operation modes are **Add shape**, **Edit shape**,
 **Mirror shape**, and **Remove shape**; each mode exposes only the controls needed for that
 operation. Mirror shape previews a reflected copy across the origin plane of the selected X/Y/Z
 axis, keeps the source unchanged, and creates the new shape only after explicit confirmation.
@@ -30,8 +31,8 @@ when changing worktrees.
 **Expressions** is enabled after at least one ready Morph Target exists. It stores named generic
 poses as normalized weights referencing targets by stable target ID. It has Add, Edit, and Remove
 modes. Add mode edits a temporary weight draft and creates the expression explicitly. Edit mode
-changes the selected expression name and weights; Remove mode deletes only the expression. FACS
-Action Units, profiles, anatomy, and muscle relationships are not evaluated in this worktree.
+changes the selected expression name and weights; Remove mode deletes only the expression. Semantic
+action profiles, anatomy, and muscle relationships are outside this worktree.
 The viewport composes the referenced target deltas in memory and applies the existing preview-weight
 slider from neutral at `0` to the complete expression at `1`. The source MSH and target records are
 not changed by preview. Surface-shape contours and handles are hidden while this worktree is active.
@@ -42,9 +43,9 @@ Missing or stale target references remain visible in the expression status.
 of stable Morph Target IDs and normalized weights. Add mode creates a clip with neutral keys at
 time zero and at the end of its initial duration. Edit mode inserts Expression or neutral keys,
 changes duration, frame rate, looping, and interpolation, and previews the sampled pose in memory.
-Remove mode deletes only the selected clip. The clip worktree does not evaluate FACS Action Units,
-does not change Expressions or Morph Targets, and hides surface-shape contours and handles. Its
-timeline is shown in a separate window, matching the Facial Rig Editor workflow.
+Remove mode deletes only the selected clip. The clip worktree does not evaluate semantic action
+profiles, change Expressions or Morph Targets, or show surface-shape contours and handles. Its
+timeline is shown in a separate window so the viewport remains available while editing.
 
 ## Shape modes
 
@@ -78,7 +79,7 @@ shows the handles over the selected surface contour.
   mesh is hit there; drag its center or resize handles afterward.
 - Enable Free to drag individual anchors, insert points on a closed contour, and remove points.
 - Orbit with the left or right mouse button, pan with the middle button, and zoom with the wheel.
-  Horizontal orbit follows the same direction as the Facial Rig Editor.
+  Horizontal orbit follows the camera gizmo's direction convention.
 - Use the Morph viewport window to frame the mesh or selected region, toggle mesh visibility,
   orbit with the camera gizmo, and inspect the camera distance and navigation help.
 - Rebuild the shape's derived vertex selection and inspect the list of covered vertices.
@@ -110,7 +111,7 @@ shows the handles over the selected surface contour.
   selected Expression or a neutral pose at the current time, edit duration, frame rate, looping,
   and Step/Linear interpolation, then use Play, Stop, and the time slider to inspect the sampled
   composition. Clip preview uses the same in-memory target overlay and does not rewrite the source
-  MSH. Clips remain persisted in the project and can optionally be embedded as native facial clips
+  MSH. Clips remain persisted in the project and can optionally be embedded as native morph clips
   when exporting an MSH.
 
 The project stores the mesh path, a topology signature, shape type and mode, canonical surface
@@ -185,9 +186,9 @@ Changing them marks the project as modified.
    other narrow folds. Adjust **Max surface angle** for the mesh or disable the protection when
    smoothing across a crease is intentional. The operation follows triangle adjacency and remains
    inside the target selection. The stroke is accumulated while the right button is held, and the
-   selected target preview is updated when the stroke is released, matching the facial editor
-   workflow. Release the button to commit one stroke, or leave it unchanged when the stroke
-   produces no delta. **Undo brush stroke** and **Redo brush stroke** restore completed strokes for
+   selected target preview is updated when the stroke is released. Release the button to commit one
+   stroke, or leave it unchanged when the stroke produces no delta. **Undo brush stroke** and
+   **Redo brush stroke** restore completed strokes for
    the selected target. Left-drag still orbits and the middle button pans.
 7. Switch to **Mirror target**. The new target name is initially suggested as
    `<source_name>_mirror`. Choose the mirror axis in this mode, immediately before **Analyze mirror**.
@@ -211,9 +212,9 @@ Changing them marks the project as modified.
    expression**, delete only the selected expression. Missing or stale target references are reported
    in the table and are not silently removed.
 
-Expressions are generic Morph data. They do not evaluate FACS profiles and are not stored as a
-separate runtime object in MSH. The Clips worktree consumes the saved expressions as keyframe
-sources; exporting a clip serializes the resulting target weights as native facial clip keys.
+Expressions are generic Morph data. They do not evaluate semantic action profiles and are not stored
+as a separate runtime object in MSH. The Clips worktree consumes the saved expressions as keyframe
+sources; exporting a clip serializes the resulting target weights as native morph clip keys.
 
 ## Clips
 
@@ -232,8 +233,8 @@ sources; exporting a clip serializes the resulting target weights as native faci
    missing. **Remove clip** deletes only the selected clip.
 
 Clips retain stable Morph Target IDs and report missing or stale target references. They do not
-introduce FACS metadata or modify saved Expressions or Morph Targets. The MSH export dialog can
-optionally convert valid project clips to native facial clips; existing embedded clips with the
+introduce editor-profile metadata or modify saved Expressions or Morph Targets. The MSH export dialog
+can optionally convert valid project clips to native morph clips; existing embedded clips with the
 same name are replaced in the derived MSH.
 
 ## Preview
@@ -248,9 +249,9 @@ same name are replaced in the derived MSH.
    displaced mesh. This toggle applies to the static overlay path; runtime comparison and skeletal
    playback use the textured runtime MSH directly. Surface shapes and their selectors remain hidden
    in this worktree.
-5. Use **Runtime comparison** to inspect the loaded skeletal mesh with **facial CPU vs GPU** or
-   **facial LBS vs DQS**. The editor creates a runtime copy with the project Morph Targets loaded
-   as native facial targets, places the two resolved paths side by side, and reports the execution
+5. Use **Runtime comparison** to inspect the loaded skeletal mesh with **morph CPU vs GPU** or
+   **morph LBS vs DQS**. The editor creates a runtime copy with the project Morph Targets loaded
+   as native morph targets, places the two resolved paths side by side, and reports the execution
    path and skinning method for each copy. The selected Expression/Clip pose and preview weight are
    applied to both copies. LBS/DQS is available only on backends that support DQS and only when the
    mesh resolves a skeletal method.
@@ -274,14 +275,14 @@ Editor project remain unchanged. The
 export copies the source mesh, replaces existing targets with the same names, materializes the
 generic sparse deltas as dense position deltas, and appends new targets as `Manual` targets. All
 targets must be ready before export. The derived file removes optional normal-map data because the
-facial runtime uses the geometric normal path for meshes with morph targets. When such a facial MSH
+morph runtime uses the geometric normal path for meshes with morph targets. When such a morph MSH
 is loaded, the runtime also ignores optional tangent batches, normal-map material settings, and
 normal texture slots in its in-memory render copy; the source MSH is not rewritten.
 Existing articulated rigid-subset sections are preserved in the derived MSH. They are storage-
-compatible with the facial sections. At runtime, facial rendering takes precedence only while an
-effective facial pose exists; with neutral facial weights and no active canonical skeletal clip,
-an active articulated subset animation can render. Stopping/resetting the facial pose hands control
-back to the articulated path; a selected facial clip must be stopped, and manual weights must be
+compatible with the morph sections. At runtime, morph rendering takes precedence only while an
+effective morph pose exists; with neutral morph weights and no active canonical skeletal clip,
+an active articulated subset animation can render. Stopping/resetting the morph pose hands control
+back to the articulated path; a selected morph clip must be stopped, and manual weights must be
 cleared or reset.
 Texture files are not copied; their source references are preserved in the derived MSH. **Preserve
 existing** keeps normal deltas already stored in source targets and writes zero normal deltas for
@@ -290,7 +291,7 @@ for every exported target.
 
 When **Include project Morph clips in MSH** is enabled, the exporter validates every project clip,
 maps its stable target IDs to the final target order in the derived MSH, and writes its keys through
-the native facial clip format. Existing source clips are preserved unless a project clip has the
+the native morph clip format. Existing source clips are preserved unless a project clip has the
 same name, in which case the project clip replaces it. Expressions themselves remain in the
 `.morph.lua` project and are not embedded separately.
 
@@ -316,8 +317,8 @@ changes the authored point offsets; it does not regenerate the covered-vertex li
 
 Contours can be concave. The region uses the polygon selection algorithm from the shared surface
 modules; triangulation is not exposed as the meaning of the influence field. Morph targets and
-native facial clips can be loaded by MeshDebug and runtime mesh instances, including simultaneous
-facial and skeletal playback.
+native morph clips can be loaded by MeshDebug and runtime mesh instances, including simultaneous
+morph and skeletal playback.
 
 ## Future notes
 

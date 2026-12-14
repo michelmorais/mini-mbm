@@ -40,6 +40,7 @@
 #include <texture-manager.h>
 #include <particle-control.h>
 #include <shader-resource.h>
+#include <algorithm>
 #include <unordered_set>
 
 namespace mbm
@@ -461,13 +462,13 @@ namespace mbm
         pVertexBuffer(nullptr),
         pSkinVertexBuffer(nullptr),
         pIndexBuffer(nullptr),
-        facialMorphTexture(nullptr),
-        facialMorphVertexIdBufferIB(nullptr),
-        facialMorphTextureWidth(0),
-        facialMorphTextureHeight(0),
-        facialMorphRowsPerTarget(0),
-        facialMorphTargetCount(0),
-        facialMorphHasNormals(false)
+        morphTexture(nullptr),
+        morphVertexIdBufferIB(nullptr),
+        morphTextureWidth(0),
+        morphTextureHeight(0),
+        morphRowsPerTarget(0),
+        morphTargetCount(0),
+        morphHasNormals(false)
     {
 
     }
@@ -477,20 +478,20 @@ namespace mbm
         this->release();
     }
 
-    void BUFFER_SPECIFIC::releaseFacialMorph() noexcept
+    void BUFFER_SPECIFIC::releaseMorph() noexcept
     {
-        if (facialMorphTexture) facialMorphTexture->Release();
-        if (facialMorphVertexIdBufferIB) facialMorphVertexIdBufferIB->Release();
-        for (IDirect3DVertexBuffer9 *buffer : facialMorphVertexIdBufferVB)
+        if (morphTexture) morphTexture->Release();
+        if (morphVertexIdBufferIB) morphVertexIdBufferIB->Release();
+        for (IDirect3DVertexBuffer9 *buffer : morphVertexIdBufferVB)
             if (buffer) buffer->Release();
-        facialMorphVertexIdBufferVB.clear();
-        facialMorphTexture = nullptr;
-        facialMorphVertexIdBufferIB = nullptr;
-        facialMorphTextureWidth = 0;
-        facialMorphTextureHeight = 0;
-        facialMorphRowsPerTarget = 0;
-        facialMorphTargetCount = 0;
-        facialMorphHasNormals = false;
+        morphVertexIdBufferVB.clear();
+        morphTexture = nullptr;
+        morphVertexIdBufferIB = nullptr;
+        morphTextureWidth = 0;
+        morphTextureHeight = 0;
+        morphRowsPerTarget = 0;
+        morphTargetCount = 0;
+        morphHasNormals = false;
     }
 
 #if USE_NORMAL_MAPPING_3D
@@ -511,7 +512,7 @@ namespace mbm
 #if USE_NORMAL_MAPPING_3D
         releaseNormalMap();
 #endif
-        releaseFacialMorph();
+        releaseMorph();
         if (pVertexBuffer)
             pVertexBuffer->Release();
         pVertexBuffer = nullptr;
@@ -1113,9 +1114,11 @@ namespace mbm
         mvpMatrixHandle(nullptr),
         mvMatrixHandle(nullptr),
         bonePaletteHandle(nullptr),
-        facialMorphWeightsHandle(nullptr),
-        facialMorphTargetCount(0),
-        facialMorphActive(false),
+        morphWeightsHandle(nullptr),
+        preLightShaderParametersHandle(nullptr),
+        morphTargetCount(0),
+        morphActive(false),
+        preLightShaderActive(false),
         skeletalPaletteSize(0),
         skeletalMethod(SKELETAL_SHADER_METHOD::NONE),
         samplerHandle0(nullptr),
@@ -1162,9 +1165,11 @@ namespace mbm
         mvpMatrixHandle = nullptr;
         mvMatrixHandle  = nullptr;
         bonePaletteHandle = nullptr;
-        facialMorphWeightsHandle = nullptr;
-        facialMorphTargetCount = 0;
-        facialMorphActive = false;
+        morphWeightsHandle = nullptr;
+        preLightShaderParametersHandle = nullptr;
+        morphTargetCount = 0;
+        morphActive = false;
+        preLightShaderActive = false;
         skeletalPaletteSize = 0;
         skeletalMethod = SKELETAL_SHADER_METHOD::NONE;
         samplerHandle0  = nullptr;
@@ -1252,9 +1257,9 @@ namespace mbm
     bool SHADER::compileBackend(mbm::BASE_SHADER *ptrPshader, mbm::BASE_SHADER *ptrVshader,
                                mbm::FVF_PROVIDE_BY_ENGINE fvf, const uint32_t skeletalPaletteSize,
                                const SKELETAL_SHADER_METHOD skeletalMethod,
-                               const uint32_t facialMorphTargetCount, const uint32_t facialMorphTextureWidth,
-                               const uint32_t facialMorphTextureHeight, const uint32_t facialMorphRowsPerTarget,
-                               const bool facialMorphHasNormals)
+                               const uint32_t morphTargetCount, const uint32_t morphTextureWidth,
+                               const uint32_t morphTextureHeight, const uint32_t morphRowsPerTarget,
+                               const bool morphHasNormals)
     {
         if (fvf == FVF_PROVIDE_BY_ENGINE::FVF_NONE)
             return false;
@@ -1267,14 +1272,18 @@ namespace mbm
         }
         const bool hasNormal = (fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR || fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR_UV);
         const bool hasUV = (fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_UV || fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR_UV);
-        const bool usesFacialMorph = facialMorphTargetCount > 0 && facialMorphTextureWidth > 0 &&
-            facialMorphTextureHeight > 0 && facialMorphRowsPerTarget > 0;
-        const bool usesFacialMorphNormals = usesFacialMorph && facialMorphHasNormals && hasNormal;
-        if (usesFacialMorph && ptrVshader != nullptr)
+        const bool usesMorph = morphTargetCount > 0 && morphTextureWidth > 0 &&
+            morphTextureHeight > 0 && morphRowsPerTarget > 0;
+        const bool usesMorphNormals = usesMorph && morphHasNormals && hasNormal;
+        if (usesMorph && ptrVshader != nullptr)
         {
-            ERROR_AT(__LINE__, __FILE__, "canonical DirectX9 facial morph does not support a custom vertex shader");
+            ERROR_AT(__LINE__, __FILE__, "canonical DirectX9 morph does not support a custom vertex shader");
             return false;
         }
+        const bool preLightShader = this->hasPreLightShaderCode();
+        const uint32_t preLightParameterVectorCount = this->getPreLightShaderParameterVectorCount();
+        if (preLightShader && (!hasUV || ptrPshader || ptrVshader))
+            return false;
         const bool useReservedLightScaffolding = this->shouldCompileReservedLightDefault() ||
             (ptrPshader && ptrPshader->fileName == "lit textured.ps");
         auto *context = DEVICE::getInstance()->getSpecificContextDevice();
@@ -1306,7 +1315,7 @@ namespace mbm
         // useReservedLightScaffolding) combination -- every placement of the same mesh type after
         // the first hits this branch, skipping HLSL source generation and the real
         // D3DXCompileShader/CreatePixelShader/CreateVertexShader calls entirely.
-        if (!usesFacialMorph && this->usesPureDefaultShaderPair())
+        if (!usesMorph && !preLightShader && this->usesPureDefaultShaderPair())
         {
             const uint64_t key = makeDefaultProgramCacheKeyD3D9(
                 fvf, useReservedLightScaffolding, skeletalPaletteSize, d3dPsVs->skeletalMethod, usesNormalMapping);
@@ -1343,6 +1352,7 @@ namespace mbm
             getTextureRoleShaderName(TEXTURE_ROLE_DIFFUSE, SHADER_TEXTURE_NAMING_SEMANTIC_ROLE);
         const char *textureNormalName =
             getTextureRoleShaderName(TEXTURE_ROLE_NORMAL, SHADER_TEXTURE_NAMING_SEMANTIC_ROLE);
+        const char *preLightCode = this->getPreLightShaderCode();
 
         std::string defaultCodePs;
         const std::string supportedMaxLights = std::to_string(DEFAULT_SUPPORTED_MAX_LIGHTS);
@@ -1350,8 +1360,18 @@ namespace mbm
         {
             defaultCodePs = "sampler2D ";
             defaultCodePs += textureDiffuseName;
-            defaultCodePs += " : register(s0);"
-                "float4 main(float2 texCoord : TEXCOORD0";
+            defaultCodePs += " : register(s0);";
+            if (preLightShader)
+            {
+                defaultCodePs += "sampler2D TextureMask : register(s5);";
+                if (preLightParameterVectorCount > 0)
+                {
+                    defaultCodePs += "float4 PreLightParameters[";
+                    defaultCodePs += std::to_string(preLightParameterVectorCount);
+                    defaultCodePs += "];";
+                }
+            }
+            defaultCodePs += "float4 main(float2 texCoord : TEXCOORD0";
             if (useReservedLightScaffolding)
             {
                 defaultCodePs = "";
@@ -1382,8 +1402,18 @@ namespace mbm
                 defaultCodePs += " : register(s0);"
                     "sampler2D ";
                 defaultCodePs += textureNormalName;
-                defaultCodePs += " : register(s2);"
-                    "float4 main(";
+                defaultCodePs += " : register(s2);";
+                if (preLightShader)
+                {
+                    defaultCodePs += "sampler2D TextureMask : register(s5);";
+                    if (preLightParameterVectorCount > 0)
+                    {
+                        defaultCodePs += "float4 PreLightParameters[";
+                        defaultCodePs += std::to_string(preLightParameterVectorCount);
+                        defaultCodePs += "];";
+                    }
+                }
+                defaultCodePs += "float4 main(";
                 if (hasNormal)
                 {
                     defaultCodePs += "float2 texCoord : TEXCOORD0, float3 normalViewIn : TEXCOORD1, float3 positionViewIn : TEXCOORD2";
@@ -1396,6 +1426,8 @@ namespace mbm
                     "{ float4 texColor = tex2D(";
                 defaultCodePs += textureDiffuseName;
                 defaultCodePs += ", texCoord);";
+                if (preLightShader)
+                    defaultCodePs += preLightCode;
                 defaultCodePs += " if (LightEnabled == 0 || LightMode == 0) return texColor;"
                     " float3 base = texColor.rgb * MaterialDiffuse.rgb;"
                     " float3 light = AmbientColor.rgb * MaterialAmbient.rgb;"
@@ -1475,10 +1507,20 @@ namespace mbm
             }
             else
             {
-                defaultCodePs += ") : COLOR"
-                    "{ return tex2D(";
-                defaultCodePs += textureDiffuseName;
-                defaultCodePs += ", texCoord); }";
+                if (preLightShader)
+                {
+                    defaultCodePs += ") : COLOR{float4 texColor=tex2D(";
+                    defaultCodePs += textureDiffuseName;
+                    defaultCodePs += ",texCoord);";
+                    defaultCodePs += preLightCode;
+                    defaultCodePs += "return texColor;}";
+                }
+                else
+                {
+                    defaultCodePs += ") : COLOR{ return tex2D(";
+                    defaultCodePs += textureDiffuseName;
+                    defaultCodePs += ", texCoord); }";
+                }
             }
         }
         else
@@ -1563,15 +1605,15 @@ namespace mbm
         if ((hasNormal && useReservedLightScaffolding) || (hasUV && useReservedLightScaffolding)) defaultCodeVs += "float4x4 mvMatrix;";
         if (skeletalPaletteSize > 0)
             skeletal::appendDirectX9SkeletalFunctions(defaultCodeVs, skeletalPaletteSize, skeletalMethod);
-        if (usesFacialMorph)
-            skeletal::appendDirectXFacialMorphFunctions(defaultCodeVs, facialMorphTargetCount,
-                                                         facialMorphTextureWidth, facialMorphTextureHeight,
-                                                         facialMorphRowsPerTarget, usesFacialMorphNormals);
+        if (usesMorph)
+            skeletal::appendDirectXMorphFunctions(defaultCodeVs, morphTargetCount,
+                                                         morphTextureWidth, morphTextureHeight,
+                                                         morphRowsPerTarget, usesMorphNormals);
         defaultCodeVs +=
             "struct VS_INPUT { float4 position : POSITION;";
         if (hasNormal) defaultCodeVs += " float3 normal : NORMAL;";
         if (hasUV) defaultCodeVs += " float2 texCoord : TEXCOORD0;";
-        if (usesFacialMorph) defaultCodeVs += " float facialVertexId : TEXCOORD1;";
+        if (usesMorph) defaultCodeVs += " float morphVertexId : TEXCOORD1;";
         if (usesNormalMapping) defaultCodeVs += " float4 tangent : TANGENT0;";
         if (skeletalPaletteSize > 0)
             defaultCodeVs += " float4 boneIndices : BLENDINDICES0; float4 boneWeights : BLENDWEIGHT0;";
@@ -1585,30 +1627,30 @@ namespace mbm
         defaultCodeVs += " };"
             "VS_OUTPUT main(VS_INPUT input)"
             "{ VS_OUTPUT output;";
-        if (usesFacialMorph)
+        if (usesMorph)
         {
-            defaultCodeVs += "float4 facialPosition=input.position;";
+            defaultCodeVs += "float4 morphPosition=input.position;";
             if (hasNormal)
-                defaultCodeVs += "float3 facialNormal=input.normal;";
-            defaultCodeVs += "applyFacialMorph(facialPosition";
-            if (usesFacialMorphNormals)
-                defaultCodeVs += ",facialNormal";
-            defaultCodeVs += ",input.facialVertexId);";
+                defaultCodeVs += "float3 morphNormal=input.normal;";
+            defaultCodeVs += "applyMorph(morphPosition";
+            if (usesMorphNormals)
+                defaultCodeVs += ",morphNormal";
+            defaultCodeVs += ",input.morphVertexId);";
         }
         if (skeletalPaletteSize > 0)
             skeletal::appendDirectX9SkeletalDeformation(defaultCodeVs, skeletalMethod,
                                                          hasNormal && useReservedLightScaffolding,
-                                                         usesFacialMorph ? "facialPosition" : "input.position",
-                                                         usesFacialMorph ? "facialNormal" : "input.normal");
+                                                         usesMorph ? "morphPosition" : "input.position",
+                                                         usesMorph ? "morphNormal" : "input.normal");
         else
-            defaultCodeVs += usesFacialMorph ? " float4 skinnedPosition=facialPosition;" :
+            defaultCodeVs += usesMorph ? " float4 skinnedPosition=morphPosition;" :
                 " float4 skinnedPosition=input.position;";
         defaultCodeVs += " output.position = mul(skinnedPosition, mvpMatrix);";
         if (hasUV) defaultCodeVs += " output.texCoord = input.texCoord;";
         if (hasNormal && useReservedLightScaffolding)
             defaultCodeVs += skeletalPaletteSize > 0
                 ? " output.normalView = mul(float4(skinnedNormal,0),mvMatrix).xyz;"
-                : (usesFacialMorph ? " output.normalView = mul(float4(facialNormal,0),mvMatrix).xyz;" :
+                : (usesMorph ? " output.normalView = mul(float4(morphNormal,0),mvMatrix).xyz;" :
                    " output.normalView = mul(float4(input.normal,0),mvMatrix).xyz;");
         if (hasUV && useReservedLightScaffolding) defaultCodeVs += " output.positionView = mul(skinnedPosition, mvMatrix).xyz;";
         if (usesNormalMapping)
@@ -1736,6 +1778,9 @@ namespace mbm
                 d3dPsVs->samplerHandle2 = d3dPsVs->constantTablePS->GetConstantByName(
                     nullptr, getTextureRoleShaderName(TEXTURE_ROLE_NORMAL, textureNaming));
             }
+            if (preLightShader && preLightParameterVectorCount > 0)
+                d3dPsVs->preLightShaderParametersHandle =
+                    d3dPsVs->constantTablePS->GetConstantByName(nullptr, "PreLightParameters");
 
             //D3DXCONSTANT_DESC desc;
             //UINT count = 1;
@@ -1754,8 +1799,8 @@ namespace mbm
             d3dPsVs->mvpMatrixHandle = d3dPsVs->constantTableVS->GetConstantByName(nullptr, "mvpMatrix");
             d3dPsVs->mvMatrixHandle  = d3dPsVs->constantTableVS->GetConstantByName(nullptr, "mvMatrix");
             d3dPsVs->bonePaletteHandle = d3dPsVs->constantTableVS->GetConstantByName(nullptr, "bonePalette");
-            d3dPsVs->facialMorphWeightsHandle = d3dPsVs->constantTableVS->GetConstantByName(
-                nullptr, "facialMorphWeights");
+            d3dPsVs->morphWeightsHandle = d3dPsVs->constantTableVS->GetConstantByName(
+                nullptr, "morphWeights");
 
             //D3DXCONSTANT_DESC desc;
             //UINT count = 1;
@@ -1773,10 +1818,11 @@ namespace mbm
             //}
         }
 
-        d3dPsVs->facialMorphTargetCount = usesFacialMorph ? facialMorphTargetCount : 0u;
-        d3dPsVs->facialMorphActive = usesFacialMorph && d3dPsVs->facialMorphWeightsHandle != nullptr;
+        d3dPsVs->morphTargetCount = usesMorph ? morphTargetCount : 0u;
+        d3dPsVs->morphActive = usesMorph && d3dPsVs->morphWeightsHandle != nullptr;
+        d3dPsVs->preLightShaderActive = preLightShader;
 
-        if (!usesFacialMorph && this->usesPureDefaultShaderPair())
+        if (!usesMorph && !preLightShader && this->usesPureDefaultShaderPair())
         {
             DefaultProgramCacheEntryD3D9 entry;
             entry.pd3dPixelShader  = d3dPsVs->pd3dPixelShader;
@@ -1867,7 +1913,7 @@ namespace mbm
     bool SHADER::renderBackend(const BUFFER_GL *pBufferId, const RENDERIZABLE *renderizableOwner,
                         const int32_t subsetIndex, const float *skeletalPaletteRows,
                         const uint32_t skeletalPaletteFloatCount,
-                        const float *facialMorphWeights, const uint32_t facialMorphWeightCount) const
+                        const float *morphWeights, const uint32_t morphWeightCount) const
     {
         const ScopedRenderizableContextD3D scopedRenderizableContext(renderizableOwner);
         BUFFER_SPECIFIC *backendBuffer = pBufferId ? pBufferId->getBackendBuffer() : nullptr;
@@ -1889,9 +1935,10 @@ namespace mbm
 
         void *backendShaderSpecific = getBackendShaderSpecific();
         D3D_PS_VS* d3dPsVs = static_cast<D3D_PS_VS*>(backendShaderSpecific);
-        const bool facialMorph = d3dPsVs->facialMorphActive;
-        if (facialMorph && (!backendBuffer->facialMorphTexture || !facialMorphWeights ||
-                            facialMorphWeightCount != d3dPsVs->facialMorphTargetCount))
+        const bool morph = d3dPsVs->morphActive;
+        const bool preLightShader = d3dPsVs->preLightShaderActive;
+        if (morph && (!backendBuffer->morphTexture || !morphWeights ||
+                            morphWeightCount != d3dPsVs->morphTargetCount))
             return false;
 #if USE_NORMAL_MAPPING_3D
         bool usingNormalMapBuffers = false;
@@ -1938,10 +1985,10 @@ namespace mbm
                         palette, d3dPsVs->skeletalPaletteSize * floatsPerBone)))
                     return false;
             }
-            if (facialMorph && (!d3dPsVs->facialMorphWeightsHandle ||
+            if (morph && (!d3dPsVs->morphWeightsHandle ||
                                 FAILED(d3dPsVs->constantTableVS->SetFloatArray(pd3dDevice,
-                                    d3dPsVs->facialMorphWeightsHandle, facialMorphWeights,
-                                    facialMorphWeightCount))))
+                                    d3dPsVs->morphWeightsHandle, morphWeights,
+                                    morphWeightCount))))
                 return false;
         }
         else
@@ -1954,6 +2001,14 @@ namespace mbm
         }
         uploadReservedLightConstantsD3D(pd3dDevice, d3dPsVs->constantTablePS, pBufferId, 0);
         uploadReservedLightConstantsD3D(pd3dDevice, d3dPsVs->constantTableVS, pBufferId, 0);
+        const uint32_t preLightParameterVectorCount = this->getPreLightShaderParameterVectorCount();
+        if (preLightShader && preLightParameterVectorCount > 0 &&
+            (!d3dPsVs->constantTablePS || !d3dPsVs->preLightShaderParametersHandle ||
+             FAILED(d3dPsVs->constantTablePS->SetFloatArray(pd3dDevice,
+                d3dPsVs->preLightShaderParametersHandle,
+                this->getPreLightShaderParameters(),
+                preLightParameterVectorCount * 4u))))
+            return false;
         #if defined DEBUG_SHADER_D3D_MINIMIZE_ERROR
         // You might have problem with shader, untill now the flow works fine, but in case suspicios if the constants are lost..
         // Re-apply PS/VS constants after shaders are bound (D3D9 can lose constants otherwise, e.g. pie.ps)
@@ -2003,7 +2058,7 @@ namespace mbm
             declaration = d3dPsVs->normalMapDeclaration;
 #endif
             if (!declaration)
-                declaration = device->getSpecificContextDevice()->getFVF(backendBuffer->FVF, skeletal, facialMorph);
+                declaration = device->getSpecificContextDevice()->getFVF(backendBuffer->FVF, skeletal, morph);
             if (FAILED(pd3dDevice->SetVertexDeclaration(declaration)))
             {
                 ERROR_AT(__LINE__, __FILE__, "SetVertexDeclaration failed");
@@ -2014,17 +2069,17 @@ namespace mbm
                                                    sizeof(skeletal::GPU_LBS_VERTEX)))))
                 return false;
 
-            if (facialMorph)
+            if (morph)
             {
-                pd3dDevice->SetTexture(6, backendBuffer->facialMorphTexture);
+                pd3dDevice->SetTexture(6, backendBuffer->morphTexture);
                 pd3dDevice->SetSamplerState(6, D3DSAMP_MINFILTER, D3DTEXF_POINT);
                 pd3dDevice->SetSamplerState(6, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
                 pd3dDevice->SetSamplerState(6, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
             }
-            if (facialMorph)
+            if (morph)
             {
-                if (!backendBuffer->facialMorphVertexIdBufferIB ||
-                    FAILED(pd3dDevice->SetStreamSource(2, backendBuffer->facialMorphVertexIdBufferIB, 0,
+                if (!backendBuffer->morphVertexIdBufferIB ||
+                    FAILED(pd3dDevice->SetStreamSource(2, backendBuffer->morphVertexIdBufferIB, 0,
                                                         sizeof(float))))
                     return false;
             }
@@ -2043,9 +2098,9 @@ namespace mbm
                 ERROR_AT(__LINE__, __FILE__, "Failed to set index vertex");
                 return false;
             }
-            if (facialMorph)
+            if (morph)
             {
-                pd3dDevice->SetTexture(6, backendBuffer->facialMorphTexture);
+                pd3dDevice->SetTexture(6, backendBuffer->morphTexture);
                 pd3dDevice->SetSamplerState(6, D3DSAMP_MINFILTER, D3DTEXF_POINT);
                 pd3dDevice->SetSamplerState(6, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
                 pd3dDevice->SetSamplerState(6, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
@@ -2154,7 +2209,7 @@ namespace mbm
 #if USE_NORMAL_MAPPING_3D
                 d3dPsVs->normalMapDeclaration ? d3dPsVs->normalMapDeclaration :
 #endif
-                device->getSpecificContextDevice()->getFVF(backendBuffer->FVF, skeletal, facialMorph));
+                device->getSpecificContextDevice()->getFVF(backendBuffer->FVF, skeletal, morph));
             if (FAILED(pd3dDevice->SetStreamSource(0,//Stream Se houver Multiplos Streams
                 backendBuffer->pVertexBuffer,//Ponteiro De Nosso Objeto Criado
                 0,		//Posicao Em Bytes Do inicio  Do Stream Atual
@@ -2164,9 +2219,9 @@ namespace mbm
                 FAILED(pd3dDevice->SetStreamSource(1, backendBuffer->pSkinVertexBuffer, 0,
                                                    sizeof(skeletal::GPU_LBS_VERTEX)))))
                 return false;
-            if (facialMorph)
+            if (morph)
             {
-                pd3dDevice->SetTexture(6, backendBuffer->facialMorphTexture);
+                pd3dDevice->SetTexture(6, backendBuffer->morphTexture);
                 pd3dDevice->SetSamplerState(6, D3DSAMP_MINFILTER, D3DTEXF_POINT);
                 pd3dDevice->SetSamplerState(6, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
                 pd3dDevice->SetSamplerState(6, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
@@ -2183,11 +2238,11 @@ namespace mbm
                 return false;
             for (uint32_t i = firstSubset; i < lastSubset; ++i)
             {
-                if (facialMorph)
+                if (morph)
                 {
-                    if (i >= backendBuffer->facialMorphVertexIdBufferVB.size() ||
-                        !backendBuffer->facialMorphVertexIdBufferVB[i] ||
-                        FAILED(pd3dDevice->SetStreamSource(2, backendBuffer->facialMorphVertexIdBufferVB[i], 0,
+                    if (i >= backendBuffer->morphVertexIdBufferVB.size() ||
+                        !backendBuffer->morphVertexIdBufferVB[i] ||
+                        FAILED(pd3dDevice->SetStreamSource(2, backendBuffer->morphVertexIdBufferVB[i], 0,
                                                            sizeof(float))))
                         return false;
                 }

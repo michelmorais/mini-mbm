@@ -349,7 +349,7 @@ not automatically stop other active articulated clips on the same actor.
 Simultaneous composition is supported for articulated clips; frame mode uses a
 single player, while skeletal mode uses a base clip and may have a temporary
 second clip as `absolute` or `additive`. `clipKey` uses
-`frame:name`, `skeletal:name`, `facial:name` or `articulated:name`, according to
+`frame:name`, `skeletal:name`, `morph:name` or `articulated:name`, according to
 the animation type discovered in the asset. `frame:name` selects a traditional
 static animation made from a mesh frame range.
 
@@ -362,9 +362,9 @@ choosing a named profile switches that mesh instance before the clip starts.
 This makes it possible to keep a character on `default` for locomotion and
 switch to a profile such as `Head_fall` only for a detached-part event.
 
-`facial` clips use an independent facial player and can play together with
-skeletal or articulated clips. A mesh has one active facial clip; a new facial
-`play` event replaces the previous facial clip.
+`morph` clips use an independent morph player and can play together with
+skeletal or articulated clips. A mesh has one active morph clip; a new morph
+`play` event replaces the previous morph clip.
 
 Static animations preserve the playback mode configured in the mesh, such as
 growing, decreasing, looping or recursive. During editing, the frame is
@@ -376,13 +376,13 @@ again when `continueClipsAfterTimeline` is enabled.
 Explicitly stops the indicated clip on the actor. For articulated clips, only
 the named clip is removed from the composition; other articulated clips remain
 active. For skeletal clips, `playAs` identifies whether the event stops the base
-clip or temporary layer. For facial clips, the event stops the active facial
+clip or temporary layer. For morph clips, the event stops the active morph
 clip. `clipKey` uses the same format as `play`.
 
 ### `stop_all`
 
 Explicitly stops all active actor clips: frame, skeletal base, skeletal layer,
-facial and articulated. This event does not use `clipKey`.
+morph and articulated. This event does not use `clipKey`.
 
 ### `notify`
 

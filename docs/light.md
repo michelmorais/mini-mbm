@@ -299,7 +299,8 @@ Current intentional exclusions or limitations:
 - `2ds` lighting is not implemented
 - shadow maps are not implemented
 - material texture roles `TextureSpecular`, `TextureEmissive`, and `TextureMask` can be
-  bound, but the built-in lighting shaders do not yet sample them
+  bound; the built-in lighting calculation does not interpret them directly. The generated
+  pixel-shader path exposes `TextureMask` to its pre-light shader extension
 - custom shaders receive engine lighting only when they explicitly declare the reserved inputs
 - runtime material upload currently comes from the active mesh/subset material path; broader
   per-renderable material ownership is still limited by existing render-path wiring
@@ -495,6 +496,40 @@ constant float4 &DirectionalColor  [[buffer(18)]]
 
 Custom shader CFG variables cannot use these reserved names; they are owned by the engine.
 Current runtime upload sources material from the active mesh/subset material path.
+
+## Pre-light Shader Extension
+
+The engine can append a partial shader body to its generated pixel shader after sampling the
+diffuse texture and before running the generated lighting calculation. The body has no shader
+entry point or output declaration. It receives the sampled `texColor` value and may change it;
+that color then continues through lighting, or is returned directly by the generated unlit path.
+
+The extension can read the `TextureMask` texture role and `PreLightParameters[]`. Each entry is a
+`float4`; a scalar uses `.x`, a `vec2` uses `.xy`, a `vec3` uses `.xyz`, and a `vec4` uses all four
+components. A color uses RGBA component order, matching the engine's `COLOR` fields. The caller
+declares the vector count when configuring the extension and supplies that many packed vectors on
+the `SHADER` (maximum 64 vectors; a backend may impose a lower shader-resource limit). The source
+is written in the active backend's shader language (GLSL for OpenGL ES,
+HLSL for DirectX 9/11, and MSL for Metal), using that backend's generated UV and texture-sampling
+syntax. Set the body before compilation; changing the body or vector count releases the compiled
+backend shader so the caller can compile it again. Changing parameter values does not require
+recompilation. The extension requires UVs and the engine-generated vertex and pixel shaders; custom
+vertex or pixel shader files cannot be combined with this insertion point.
+
+The C++ configuration and update methods take a packed sequence of four floats per vector:
+
+```cpp
+shader.setPreLightShaderCode(source, 2); // declares PreLightParameters[0..1]
+const float parameters[] = {
+    threshold, 0.0f, 0.0f, 0.0f,
+    color.r, color.g, color.b, color.a
+};
+shader.setPreLightShaderParameters(parameters, 2);
+```
+
+This is an engine/plugin integration hook, not a `.ps` file format or Lua shader stage. It lets an
+engine feature add a focused operation before lighting while retaining the generated lighting
+path. The reserved `TextureMask` slot remains inert unless an extension reads it.
 
 ## Default Lit Shader Behavior
 
@@ -705,6 +740,7 @@ Current runtime binding behavior:
 - `TextureDiffuse` stays on slot/register/index `0`
 - `TextureAnimationEffect` stays on slot/register/index `1`
 - `TextureNormal` uses slot/register/index `2`
+- `TextureMask` uses slot/register/index `5`; the generated pre-light shader extension may read it
 
 Normal-map source convention (`+Y`/`-Y`) and non-negative strength are optional
 per-frame/subset material properties, exposed by `getNormalMapSettings` and

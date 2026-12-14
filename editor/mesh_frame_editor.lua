@@ -1848,7 +1848,7 @@ BinaryImport.applyCaptures = function(asset, sourcePath, syncInstances)
                 asset, selected, dpCall)
             if not okApply or not result then
                 local message = applyError == 'capture_weights_failed' and L('capture_weights_failed') or
-                    applyError == 'mfe_capture_facial_unsupported' and L('mfe_capture_facial_unsupported') or
+                    applyError == 'mfe_capture_morph_unsupported' and L('mfe_capture_morph_unsupported') or
                     applyError == 'mfe_capture_articulated_unsupported' and L('mfe_capture_articulated_unsupported') or
                     applyError or result or L('mfe_capture_apply_failed')
                 return false, tostring(message)

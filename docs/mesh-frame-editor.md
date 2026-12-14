@@ -149,7 +149,7 @@ mesh.
 
 The specific preview contains the geometry, indices, UVs, normals, texture and
 material required to draw the subset, but does not load skeletal, articulated or
-facial animations. Those data remain in the authoritative asset used when the
+morph animations. Those data remain in the authoritative asset used when the
 MSH is updated.
 
 Normal instance transforms use the renderable object's position, rotation and
@@ -407,7 +407,7 @@ restored in batches.
 
 The following captures are blocked with a message in the GUI and terminal:
 
-- facial meshes, because facial targets depend on the original topology;
+- morph meshes, because morph targets depend on the original topology;
 - articulated meshes, because parts and animation tracks require specialized
   remapping;
 - imported subsets and primitives, because they do not yet have a compatible
@@ -455,7 +455,7 @@ the project has no mesh source.
 ## Current limitations
 
 - There is no backward compatibility with projects before schema 7.
-- Capture does not remap facial targets or articulated parts.
+- Capture does not remap morph targets or articulated parts.
 - Capture does not operate on primitives or imported subsets.
 - Direct point editing is available for preview planes; there is no generic
   vertex, edge or face editing for meshes.

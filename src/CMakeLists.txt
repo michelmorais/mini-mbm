@@ -2012,6 +2012,11 @@ if (${ENGINE_TARGET_PLATFORM} STREQUAL "Android")
     message(STATUS "Interaction animation runtime is enabled — linking statically for Android")
     target_link_libraries(mini-mbm ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
 
+    if(USE_MESH_MORPH_TRANSITION)
+        message(STATUS "Mesh morph transition plugin is enabled - linking for Android")
+        target_link_libraries(mini-mbm ${MESH_MORPH_TRANSITION_LIBRARY})
+    endif()
+
     if(USE_ATTACHMENTS)
         message(STATUS "USE_ATTACHMENTS is enabled, ${ATTACHMENTS_LIBRARY} for ANDROID will be linked as workaround")
         target_link_libraries(mini-mbm ${ATTACHMENTS_LIBRARY})
@@ -2046,6 +2051,11 @@ if (${ENGINE_TARGET_PLATFORM} STREQUAL "iOS")
     message(STATUS "Interaction animation runtime is enabled — linking statically for iOS")
     target_link_libraries(mini-mbm ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
 
+    if(USE_MESH_MORPH_TRANSITION)
+        message(STATUS "Mesh morph transition plugin is enabled - linking statically for iOS")
+        target_link_libraries(mini-mbm ${MESH_MORPH_TRANSITION_LIBRARY})
+    endif()
+
     if(USE_ATTACHMENTS)
         message(STATUS "USE_ATTACHMENTS is enabled - linking statically for iOS")
         target_link_libraries(mini-mbm ${ATTACHMENTS_LIBRARY})
@@ -2079,6 +2089,11 @@ if (${ENGINE_TARGET_PLATFORM} STREQUAL "MacOs" AND MAS_DELIVERY)
 
     message(STATUS "Interaction animation runtime is enabled — linking statically for macOS MAS")
     target_link_libraries(mini-mbm ${INTERACTION_ANIMATION_RUNTIME_LIBRARY})
+
+    if(USE_MESH_MORPH_TRANSITION)
+        message(STATUS "Mesh morph transition plugin is enabled - linking statically for macOS MAS")
+        target_link_libraries(mini-mbm ${MESH_MORPH_TRANSITION_LIBRARY})
+    endif()
 
     if(USE_ATTACHMENTS)
         message(STATUS "USE_ATTACHMENTS is enabled - linking statically for macOS MAS")
@@ -2282,4 +2297,13 @@ elseif (${ENGINE_TARGET_PLATFORM} STREQUAL "MacOs")
         COMMAND cmake -E echo ""
         COMMAND cmake -E echo "---------------------------------------------")
     endif()
+endif()
+
+if (USE_LUA AND USE_MESH_MORPH_TRANSITION AND
+    (ENGINE_TARGET_PLATFORM STREQUAL "Linux" OR ENGINE_TARGET_PLATFORM STREQUAL "MacOs"))
+    add_custom_target(mesh_morph_transition_editor_shortcut ALL
+        DEPENDS shortcuts ${MESH_MORPH_TRANSITION_LIBRARY}
+        COMMAND cmake -E echo "alias for mesh_morph_transition"
+        COMMAND cmake -E echo "alias mesh_morph_transition='${PATH_BIN}/mini-mbm --scene ${PATH_LUA_EDITOR}/mesh_morph_transition_editor.lua --nosplash --name mesh_morph_transition'" >> ${PATH_BIN}/shortcuts.sh
+        VERBATIM)
 endif()

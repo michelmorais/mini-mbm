@@ -20,10 +20,8 @@
    Rotation and pivot gizmo for generic Morph Editor targets.
 ]]--
 
--- The facial editor already owns the engine-independent ray/ring math. Keep the
--- generic viewport representation here so Morph Editor does not depend on a
--- facial project or on facial target records.
-local tGizmoMath=require 'facial_rig_target_gizmo'
+-- Keep viewport interaction generic; the caller supplies pivot and target state.
+local tGizmoMath=require 'morph_target_gizmo_math'
 local M={}
 for key,value in pairs(tGizmoMath) do M[key]=value end
 

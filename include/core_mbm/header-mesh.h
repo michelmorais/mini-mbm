@@ -577,13 +577,14 @@ namespace util
         SECTION_SKELETAL_WEIGHTS   = 42, // canonical runtime weights, docs Sec. 6h
         SECTION_SKELETAL_ANIMATION = 43, // canonical skeletal clips, docs Sec. 6h
         SECTION_AUTOPLAY_ANIMATION = 44, // optional animation selected for new runtime instances
-        SECTION_FACIAL_TARGETS     = 45, // dense frame-0 morph targets, section version 1
-        SECTION_FACIAL_CLIPS       = 46, // dense sampled facial weights, section version 1
+        SECTION_MORPH_TARGETS     = 45, // dense frame-0 morph targets, section version 1
+        SECTION_MORPH_CLIPS       = 46, // dense sampled morph weights, section version 1
         SECTION_SKELETAL_SOCKETS   = 47, // optional named skeletal attachment points
         SECTION_SKELETAL_WEIGHT_PROFILES = 48, // optional alternate per-vertex weight profiles
         SECTION_RENDER_BOUNDS      = 49, // precomputed local-space render bounds
         SECTION_PHYSICS_RIG        = 50, // colliders bound to bones, articulated parts or sockets
         SECTION_PHYSICS_COLLIDERS  = 51, // unbound local-space collider definitions
+        SECTION_MORPH_TRANSITION   = 52, // optional references for a runtime topology handoff
     };
 
     enum PHYSICS_RIG_TARGET_KIND_V11 : uint8_t

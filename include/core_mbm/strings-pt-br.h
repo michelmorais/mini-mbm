@@ -32,6 +32,7 @@
 #define STR_PT_BR_ATTACHMENTS_EDITOR           "Editor de Attachments"
 #define STR_PT_BR_FACIAL_RIG_EDITOR         "Editor de Rig Facial"
 #define STR_PT_BR_MORPH_EDITOR              "Editor de Morph"
+#define STR_PT_BR_MESH_MORPH_TRANSITION      "Transicao Morph entre Meshes"
 #define STR_PT_BR_PARTICLE_EDITOR           "Editor de Part" "\xED" "culas"
 #define STR_PT_BR_PHYSICS_EDITOR            "Editor de F" "\xED" "sica"
 #define STR_PT_BR_GUI_EDITOR                "Editor de GUI"

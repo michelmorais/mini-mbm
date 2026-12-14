@@ -45,7 +45,7 @@ function M.load(path,method)
     mbm.addPath(P.dirname(path))
     local d=meshDebug:new(); assert(d:load(path),'Cannot read mesh')
     local obj=M.newObject(path,method)
-    local a={object=obj,debug=d,path=path,skinning=method or 'auto',static={},skeletal={},facial={},articulated={}}
+    local a={object=obj,debug=d,path=path,skinning=method or 'auto',static={},skeletal={},morph={},articulated={}}
     a.weightProfiles=WeightProfiles.getRuntimeNames(obj)
     a.weightProfile=a.weightProfiles[1]
     for i=1,obj:getTotalAnim() do
@@ -65,9 +65,9 @@ function M.load(path,method)
         local name,duration,speed,priority,loop=d:getArticulatedAnimation(i)
         a.articulated[i]={name=name,duration=duration,speed=speed,priority=priority,loop=loop}
     end
-    local facialData=d:getFacialExportData() or {}
-    for _,clip in ipairs(facialData.clips or {}) do
-        a.facial[#a.facial+1]={name=clip.name,duration=clip.duration,loop=clip.loop==true}
+    local morphData=d:getMorphExportData() or {}
+    for _,clip in ipairs(morphData.clips or {}) do
+        a.morph[#a.morph+1]={name=clip.name,duration=clip.duration,loop=clip.loop==true}
     end
     M.stop(a)
     return a
@@ -83,7 +83,7 @@ end
 function M.stop(a)
     a.object:stopSkeletalAnimationAbsoluteLayer()
     a.object:stopSkeletalAnimation()
-    a.object:stopFacialAnimation()
+    a.object:stopMorphAnimation()
     for _,c in ipairs(a.articulated) do a.object:disableArticulatedAnimation(c.name) end
     a.object:setTypeAnim(mbm.PAUSED)
 end

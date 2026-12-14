@@ -4,15 +4,11 @@
     Shared backend selection for the whole solution.
     Import this .props from every project that must agree on the active graphics backend.
 
-    You can override the defaults in mbm-backend.user.props:
+    You can override the defaults in mbm-backend.user.props (loaded solution-wide by Directory.Build.props):
       - MbmBackend=DirectX9
       - MbmBackend=DirectX11
       - MbmBackend=OpenGLES
   -->
-
-  <!-- Load the optional per-developer selection before applying the solution defaults. -->
-  <Import Project="$(MSBuildThisFileDirectory)mbm-backend.user.props"
-          Condition="Exists('$(MSBuildThisFileDirectory)mbm-backend.user.props')" />
 
   <PropertyGroup Label="MbmBackendDefaults">
     <!-- Use OpenGL ES while developing and DirectX 11 for production Windows builds. -->

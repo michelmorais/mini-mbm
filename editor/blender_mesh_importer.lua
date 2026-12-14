@@ -188,9 +188,9 @@ function M.start(config)
     local importOptions = {
         directMshOutput = true,
         includeBones = options.includeBones ~= false,
-        includeFacial = options.includeFacial == true,
-        facialConvention = options.facialConvention,
-        facialNormalDeltas = options.facialNormalDeltas == true,
+        includeMorph = options.includeMorph == true,
+        morphConvention = options.morphConvention,
+        morphNormalDeltas = options.morphNormalDeltas == true,
         unweightedMeshMode = options.unweightedMeshMode,
         uniformScale = options.uniformScale,
         uniformScaleIfSmall = options.uniformScaleIfSmall == true,
