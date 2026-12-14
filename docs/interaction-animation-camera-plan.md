@@ -124,6 +124,11 @@ direction. Spin's `up` is the camera up vector; `forward` rolls around the
 viewing direction. Both 360 effects complete one turn and end at their starting
 orientation.
 
+Overlapping camera transitions and overlapping effects that include orbit or
+spin are reported by the editor's event diagnostics. The warning explains that
+the runtime applies transitions before effects and that orbit or spin may mask
+another camera motion. Warnings do not prevent playback or export.
+
 ## Runtime ownership
 
 The engine camera is global to the scene, and the runtime plugin permits more

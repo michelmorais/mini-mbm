@@ -80,6 +80,7 @@ local S = {
     status = '',
     eventDiagnostic = nil,
     eventDiagnosticPending = false,
+    eventDiagnosticWarning = false,
     modified = false,
     lastAppliedTime = -1,
     camera = nil,
@@ -2529,6 +2530,7 @@ local function clearActorSlots()
     S.selectedEventTimeline = '*'
     S.eventDiagnostic = nil
     S.eventDiagnosticPending = false
+    S.eventDiagnosticWarning = false
 end
 
 local function applyProject(project)
@@ -2955,10 +2957,145 @@ local function selectEventContext(event)
     applyCamera()
 end
 
+local function cameraEventInterval(event)
+    if not event or event.action ~= 'camera' then return nil end
+    if event.operation == 'transform' or event.operation == 'restore' then
+        local startTime = Camera.eventStartTime(event)
+        return startTime, tonumber(event.time) or startTime, 'transition'
+    end
+    if event.operation == 'effect' then
+        local startTime = tonumber(event.time)
+        if not startTime then return nil end
+        local duration = math.max(0, tonumber(event.duration) or 0)
+        return startTime, startTime + duration, 'effect'
+    end
+    return nil
+end
+
+local function cameraEffectReplacesPose(event)
+    return event and event.operation == 'effect' and
+        (event.effect == 'orbit360' or event.effect == 'spin360')
+end
+
+local function cameraConflictKind(first, firstKind, second, secondKind)
+    if firstKind == 'transition' and secondKind == 'transition' then
+        return 'transition'
+    end
+    if cameraEffectReplacesPose(first) or cameraEffectReplacesPose(second) then
+        return 'effect'
+    end
+    return nil
+end
+
+local function cameraEventScheduleOrder(first, firstIndex, second, secondIndex)
+    local firstStart = Camera.eventStartTime(first)
+    local secondStart = Camera.eventStartTime(second)
+    if firstStart ~= secondStart then return firstStart < secondStart end
+    return firstIndex < secondIndex
+end
+
+local function cameraEventName(event, index)
+    local identifier = event.id
+    if not identifier or identifier == '' then identifier = 'event_' .. tostring(index) end
+    local detail
+    if event.operation == 'effect' then
+        if event.effect == 'orbit360' then
+            detail = L('camera_orbit_360')
+        elseif event.effect == 'spin360' then
+            detail = L('camera_spin_360')
+        else
+            detail = L('camera_shake')
+        end
+    else
+        if event.operation == 'restore' then
+            detail = L('camera_restore_state')
+        else
+            detail = L('camera_move')
+        end
+    end
+    return string.format('%s (%s)', identifier, detail)
+end
+
+local function findCameraOverlapConflict()
+    local firstConflict
+    for firstIndex = 1, #S.events - 1 do
+        local first = S.events[firstIndex]
+        local firstStart, firstEnd, firstKind = cameraEventInterval(first)
+        if firstStart and firstEnd and firstEnd > firstStart then
+            for secondIndex = firstIndex + 1, #S.events do
+                local second = S.events[secondIndex]
+                if second.action == 'camera' and
+                    (second.timeline or 'main') == (first.timeline or 'main') then
+                    local secondStart, secondEnd, secondKind = cameraEventInterval(second)
+                    local conflictKind = cameraConflictKind(first, firstKind, second, secondKind)
+                    if conflictKind and secondStart and secondEnd then
+                        local overlapStart = math.max(firstStart, secondStart)
+                        local overlapEnd = math.min(firstEnd, secondEnd)
+                        if overlapEnd > overlapStart + 1e-6 and
+                            (not firstConflict or overlapStart < firstConflict.startTime) then
+                            local selectedIndex
+                            if conflictKind == 'effect' and
+                                cameraEffectReplacesPose(first) ~= cameraEffectReplacesPose(second) then
+                                if cameraEffectReplacesPose(first) then
+                                    selectedIndex = firstIndex
+                                else
+                                    selectedIndex = secondIndex
+                                end
+                            else
+                                if cameraEventScheduleOrder(first, firstIndex, second, secondIndex) then
+                                    selectedIndex = secondIndex
+                                else
+                                    selectedIndex = firstIndex
+                                end
+                            end
+                            firstConflict = {
+                                first = first, firstIndex = firstIndex,
+                                second = second, secondIndex = secondIndex,
+                                selectedIndex = selectedIndex,
+                                startTime = overlapStart, endTime = overlapEnd,
+                                kind = conflictKind,
+                            }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return firstConflict
+end
+
 local function diagnoseEventFlows()
     S.eventDiagnosticPending = false
+    S.eventDiagnosticWarning = false
     local detail = Branches.diagnose(S.events, projectDuration())
     if not detail then
+        local conflict = findCameraOverlapConflict()
+        if conflict then
+            local firstName = cameraEventName(conflict.first, conflict.firstIndex)
+            local secondName = cameraEventName(conflict.second, conflict.secondIndex)
+            local flow = conflict.first.timeline or 'main'
+            local key = 'camera_effect_overlap'
+            if conflict.kind == 'transition' then
+                key = 'camera_transition_overlap'
+            end
+            S.eventDiagnostic = string.format(L(key), firstName, secondName, flow,
+                conflict.startTime, conflict.endTime)
+            S.eventDiagnosticWarning = true
+            local event = S.events[conflict.selectedIndex]
+            S.selectedEvent = conflict.selectedIndex
+            selectEventContext(event)
+            S.selectedEventTimeline = event.timeline or 'main'
+            S.playing = false
+            S.bezierOverlay.selectedPoint = -1
+            S.bezierOverlay.signature = nil
+            local eventTime = event.time or 0
+            if Camera.isTimed(event) then
+                eventTime = tonumber(event.transitionEnd) or eventTime
+            end
+            seekAll(eventTime, false)
+            showEventHighlight(event)
+            return
+        end
         S.eventDiagnostic = L('diagnose_no_issues')
         return
     end
@@ -4574,7 +4711,8 @@ local function showCameraEventEditor(event)
             L('camera_effect_type'), effectIndex, labels.effects)
         if effectChanged then event.effect = CameraUi.effects[nextEffect]; markCameraEventChanged() end
         tImGui.SetNextItemWidth(150)
-        local changed, value = tImGui.InputFloat(L('camera_effect_duration'), event.duration or 0.5)
+        local changed, value = tImGui.InputFloat(
+            L('camera_effect_duration'), event.duration or 0.5, 0.05)
         if changed then
             event.duration = clamp(value, 0.01, math.max(0.01, projectDuration() - (event.time or 0)))
             markCameraEventChanged()
@@ -5078,7 +5216,11 @@ local function showEvents()
         end
         if diagnosePressed then diagnoseEventFlows() end
         if S.eventDiagnostic then
+            if S.eventDiagnosticWarning then
+                tImGui.PushStyleColor('ImGuiCol_Text', {r = 1, g = 0.68, b = 0.16, a = 1})
+            end
             tImGui.TextWrapped(S.eventDiagnostic)
+            if S.eventDiagnosticWarning then tImGui.PopStyleColor(1) end
         end
     end
     tImGui.End()

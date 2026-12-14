@@ -182,6 +182,14 @@ conditionals at the same time preserve authored order. The runtime supports
 nested branches without an artificial branch-count limit, but the current
 format rejects cycles and reconvergence.
 
+Camera transitions and restores are applied before camera effects. Effects then
+run in scheduled event order; events with the same trigger time preserve their
+order in the project. `shake` adds an offset to the evaluated camera pose, while
+`orbit360` and `spin360` set the camera pose for their active interval. When
+these pose-replacing effects overlap another camera motion or effect, the event
+order can mask that other motion. The editor's `Diagnose events` command reports
+overlapping transitions and overlaps involving orbit or spin as warnings.
+
 ## Authoring reference
 
 The project format, actor slots, global timeline, conditional/

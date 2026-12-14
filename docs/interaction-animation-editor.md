@@ -381,6 +381,13 @@ requires `centerActor`, keeps the camera aimed at that actor and supports
 vector; `axis = "forward"` rolls the camera around the viewing direction. One
 full turn ends at the starting orientation.
 
+Overlapping camera transitions and pose-replacing effects can compete for the
+camera. `Diagnose events` reports overlapping transitions and overlaps involving
+`orbit360` or `spin360`; it selects the affected event and shows the overlap
+interval. These are warnings and do not block preview or export. A `shake` can
+layer over a camera movement, while an overlapping orbit or spin can replace
+the pose produced by another event.
+
 ```lua
 {
     id = "camera_shake",
