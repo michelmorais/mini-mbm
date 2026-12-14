@@ -9,6 +9,9 @@ All editors require the Lua and ImGui features. On Linux and macOS, the CMake bu
 shell aliases for the names in the table. On other platforms, launch the script with the
 engine's normal `--scene` option.
 
+The Mesh Morph Transition editor also requires `USE_MESH_MORPH_TRANSITION=1`, which builds its
+runtime plugin and enables the editor APIs. CMake emits its shell alias only when that feature is on.
+
 ## Launchers
 
 | Editor | Script | Shortcut | Documentation | Coverage |
@@ -22,7 +25,7 @@ engine's normal `--scene` option.
 | Interaction Animation Editor | `interaction_animation_editor.lua` | `interaction_animation_editor` | [Interaction Animation Editor](interaction-animation-editor.md) | Guide |
 | Mesh Debug | `mesh_debug.lua` | `mesh_debug` | [Mesh Simplification](mesh-simplification.md), [Mesh Audit](mesh-audit.md), [Mesh Debug capture](mesh-debug-auto-capture.md) | Related guides |
 | Mesh Frame Editor | `mesh_frame_editor.lua` | `mesh_frame_editor` | [Mesh Frame Editor](mesh-frame-editor.md) | Current-state reference |
-| Mesh Morph Transition | `mesh_morph_transition.lua` | `mesh_morph_transition` | [Mesh morph transition plan](mesh-morph-transition-plan.md) | In progress |
+| Mesh Morph Transition | `mesh_morph_transition_editor.lua` | `mesh_morph_transition` | [Mesh Morph Transition](mesh-morph-transition.md) | Guide |
 | Articulated Mesh Editor | `mesh_maker_articulated.lua` | `mesh_articulated` | [Articulated Mesh Editor](articulated-mesh-editor.md) | Guide |
 | Mesh Texture Paint Editor | `mesh_texture_paint_editor.lua` | `mesh_texture_paint_editor` | [Mesh Texture Paint Editor](mesh-texture-paint-editor.md) | Guide |
 | Mesh-to-Sprite Editor | `mesh_to_sprite_editor.lua` | `mesh_to_sprite_editor` | [Mesh-to-Sprite Editor](mesh-to-sprite-editor.md) | Guide |

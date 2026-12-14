@@ -34,6 +34,7 @@
 #include <skeletal-gles-shader-source.h>
 #include <header-mesh.h>
 #include <particle-control.h>
+#include <algorithm>
 #include "private/normal-map-gles.h"
 #include "private/normal-map-upload.h"
 #include "private/normal-map-preparation.h"
@@ -1184,6 +1185,7 @@ namespace mbm
           samplerHandle3(-1),
           samplerHandle4(-1),
           samplerHandle5(-1),
+          preLightShaderParametersHandle(-1),
           morphVertexIdHandle(-1),
           morphTextureHandle(-1),
           morphTextureWidthHandle(-1),
@@ -1192,6 +1194,7 @@ namespace mbm
           morphWeightsHandle(-1),
           morphTargetCount(0),
           morphActive(false),
+          preLightShaderActive(false),
           programObject(0),
           isSharedProgram(false)
     {
@@ -1223,6 +1226,7 @@ namespace mbm
         samplerHandle3  = -1;
         samplerHandle4  = -1;
         samplerHandle5  = -1;
+        preLightShaderParametersHandle = -1;
         morphVertexIdHandle = -1;
         morphTextureHandle = -1;
         morphTextureWidthHandle = -1;
@@ -1231,6 +1235,7 @@ namespace mbm
         morphWeightsHandle = -1;
         morphTargetCount = 0;
         morphActive = false;
+        preLightShaderActive = false;
         // A shared program is owned by SHADER's process-lifetime default-program cache (see
         // getDefaultProgramCache()), not by this instance -- deleting it here would leave every
         // other instance (and the cache itself) holding a dangling program id.
@@ -1308,6 +1313,10 @@ namespace mbm
         }
         const bool hasNormal = (fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR || fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR_UV);
         const bool hasUV = (fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_UV || fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR_UV);
+        const bool preLightShader = this->hasPreLightShaderCode();
+        const uint32_t preLightParameterVectorCount = this->getPreLightShaderParameterVectorCount();
+        if (preLightShader && (!hasUV || ptrPshader || ptrVshader))
+            return false;
         const bool useReservedLightScaffolding = this->shouldCompileReservedLightDefault() ||
             (ptrVshader == nullptr && ptrPshader && ptrPshader->fileName == "lit textured.ps");
         const bool useMorphNormals = useMorph && morphHasNormals && hasNormal &&
@@ -1321,13 +1330,14 @@ namespace mbm
             ? skeletalMethod : SKELETAL_SHADER_METHOD::NONE;
         gles_shaderSpecific->morphTargetCount = useMorph ? morphTargetCount : 0;
         gles_shaderSpecific->morphActive = useMorph;
+        gles_shaderSpecific->preLightShaderActive = preLightShader;
 
         // Fast path: an earlier instance already compiled+linked this exact (fvf,
         // useReservedLightScaffolding, canUsePointLight2D) combination -- every placement of the
         // same mesh type after the first hits this branch, skipping GLSL source generation and the
         // real glCompileShader/glCreateProgram/glLinkProgram calls entirely (see comment on
         // getDefaultProgramCache() for why this matters on Windows specifically).
-        if (this->usesPureDefaultShaderPair() && !useMorph)
+        if (this->usesPureDefaultShaderPair() && !useMorph && !preLightShader)
         {
             const uint64_t key = makeDefaultProgramCacheKey(
                 fvf, useReservedLightScaffolding, canUsePointLight2D, skeletalLbsPaletteSize,
@@ -1367,6 +1377,7 @@ namespace mbm
             getTextureRoleShaderName(TEXTURE_ROLE_DIFFUSE, SHADER_TEXTURE_NAMING_SEMANTIC_ROLE);
         const char *textureNormalName =
             getTextureRoleShaderName(TEXTURE_ROLE_NORMAL, SHADER_TEXTURE_NAMING_SEMANTIC_ROLE);
+        const char *preLightCode = this->getPreLightShaderCode();
 
         std::string defaultCodePs;
         if (hasUV)
@@ -1376,11 +1387,24 @@ namespace mbm
                 "uniform sampler2D ";
             defaultCodePs += textureDiffuseName;
             defaultCodePs += ";";
+            if (preLightShader)
+            {
+                defaultCodePs += "uniform sampler2D TextureMask;";
+                if (preLightParameterVectorCount > 0)
+                {
+                    defaultCodePs += "uniform vec4 PreLightParameters[";
+                    defaultCodePs += std::to_string(preLightParameterVectorCount);
+                    defaultCodePs += "];";
+                }
+            }
             if (useReservedLightScaffolding == false)
             {
-                defaultCodePs += "void main() { gl_FragColor = texture2D(";
+                defaultCodePs += "void main() { vec4 texColor = texture2D(";
                 defaultCodePs += textureDiffuseName;
-                defaultCodePs += ", vTexCoord); }";
+                defaultCodePs += ", vTexCoord);";
+                if (preLightShader)
+                    defaultCodePs += preLightCode;
+                defaultCodePs += " gl_FragColor = texColor; }";
             }
             else
             {
@@ -1422,7 +1446,10 @@ namespace mbm
                 defaultCodePs += "void main() {"
                     " vec4 texColor = texture2D(";
                 defaultCodePs += textureDiffuseName;
-                defaultCodePs += ", vTexCoord);"
+                defaultCodePs += ", vTexCoord);";
+                if (preLightShader)
+                    defaultCodePs += preLightCode;
+                defaultCodePs +=
                     " if (LightEnabled == 0) { gl_FragColor = texColor; return; }"
                     " vec3 base = texColor.rgb * MaterialDiffuse.rgb;"
                     " vec3 light = AmbientColor.rgb * MaterialAmbient.rgb;"
@@ -1793,6 +1820,13 @@ namespace mbm
                 gles_shaderSpecific->morphTextureHandle >= 0 &&
                 gles_shaderSpecific->morphWeightsHandle >= 0;
         }
+        if (preLightShader && preLightParameterVectorCount > 0)
+        {
+            gles_shaderSpecific->preLightShaderParametersHandle =
+                GLGetUniformLocation(gles_shaderSpecific->programObject, "PreLightParameters[0]");
+            if (gles_shaderSpecific->preLightShaderParametersHandle < 0)
+                return false;
+        }
         if (shaderCodeDeclaresTextureRole(bothShaderCode.c_str(), TEXTURE_ROLE_DIFFUSE, textureNaming))
         {
             gles_shaderSpecific->samplerHandle0 = GLGetUniformLocation(
@@ -1830,7 +1864,7 @@ namespace mbm
                 getTextureRoleShaderName(TEXTURE_ROLE_MASK, textureNaming));
         }
 
-        if (this->usesPureDefaultShaderPair() && !useMorph)
+        if (this->usesPureDefaultShaderPair() && !useMorph && !preLightShader)
         {
             DefaultProgramCacheEntry entry;
             entry.programObject   = gles_shaderSpecific->programObject;
@@ -1986,6 +2020,13 @@ namespace mbm
             if (!backendBuffer->vboVertNorTexIB[0])
                 return false;
             GLUseProgram(gles_shaderSpecific->programObject);
+            if (gles_shaderSpecific->preLightShaderActive && this->getPreLightShaderParameterVectorCount() > 0)
+            {
+                if (gles_shaderSpecific->preLightShaderParametersHandle < 0) return false;
+                glUniform4fv(gles_shaderSpecific->preLightShaderParametersHandle,
+                             static_cast<GLsizei>(this->getPreLightShaderParameterVectorCount()),
+                             this->getPreLightShaderParameters());
+            }
             //-----------------------------------------------------------------------------------------------------------
             GLBindBuffer(GL_ARRAY_BUFFER, backendBuffer->vboVertNorTexIB[0]);
             GLEnableVertexAttribArray(gles_shaderSpecific->positionHandle);
@@ -2071,6 +2112,13 @@ namespace mbm
             if (!backendBuffer->vboVertexSubsetVB)
                 return false;
             GLUseProgram(gles_shaderSpecific->programObject);
+            if (gles_shaderSpecific->preLightShaderActive && this->getPreLightShaderParameterVectorCount() > 0)
+            {
+                if (gles_shaderSpecific->preLightShaderParametersHandle < 0) return false;
+                glUniform4fv(gles_shaderSpecific->preLightShaderParametersHandle,
+                             static_cast<GLsizei>(this->getPreLightShaderParameterVectorCount()),
+                             this->getPreLightShaderParameters());
+            }
             if (!bindMorph(gles_shaderSpecific, backendBuffer,
                                  morphWeights, morphWeightCount))
                 return false;
@@ -2130,7 +2178,6 @@ namespace mbm
                 bindTextureRoleOpenGlEs(pBufferId, i, TEXTURE_ROLE_SPECULAR, gles_shaderSpecific->samplerHandle3);
                 bindTextureRoleOpenGlEs(pBufferId, i, TEXTURE_ROLE_EMISSIVE, gles_shaderSpecific->samplerHandle4);
                 bindTextureRoleOpenGlEs(pBufferId, i, TEXTURE_ROLE_MASK, gles_shaderSpecific->samplerHandle5);
-
                 const bool useNormal = (gles_shaderSpecific->normalHandle != -1)
                     && backendBuffer->vboNormalSubsetVB && backendBuffer->vboNormalSubsetVB[i] != 0;
                 const bool useTexCoord = (gles_shaderSpecific->texCoordHandle != -1)

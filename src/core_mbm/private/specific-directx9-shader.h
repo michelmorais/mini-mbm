@@ -42,8 +42,10 @@ namespace mbm
         D3DXHANDLE mvMatrixHandle;
         D3DXHANDLE bonePaletteHandle;
         D3DXHANDLE morphWeightsHandle;
+        D3DXHANDLE preLightShaderParametersHandle;
         uint32_t morphTargetCount;
         bool morphActive;
+        bool preLightShaderActive;
         uint32_t skeletalPaletteSize;
         SKELETAL_SHADER_METHOD skeletalMethod;
         D3DXHANDLE samplerHandle0;

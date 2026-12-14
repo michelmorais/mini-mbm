@@ -416,6 +416,36 @@ namespace mbm
         return 1;
     }
 
+#if defined(USE_MESH_MORPH_TRANSITION)
+    int onGetMorphTransitionInfoLua(lua_State *lua)
+    {
+        MESH *mesh = getMeshFromRawTable(lua, 1, 1);
+        MESH_MORPH_TRANSITION_INFO info;
+        if (!mesh->getMorphTransitionInfo(info))
+        {
+            lua_pushnil(lua);
+            return 1;
+        }
+        lua_createtable(lua, 0, 15);
+        lua_pushboolean(lua, info.pairedMeshMode ? 1 : 0); lua_setfield(lua, -2, "pairedMeshMode");
+        lua_pushstring(lua, info.name); lua_setfield(lua, -2, "name");
+        lua_pushstring(lua, info.forwardCarrierPath); lua_setfield(lua, -2, "forwardCarrierPath");
+        lua_pushstring(lua, info.reverseCarrierPath); lua_setfield(lua, -2, "reverseCarrierPath");
+        lua_pushstring(lua, info.destinationPath); lua_setfield(lua, -2, "destinationPath");
+        lua_pushstring(lua, info.forwardTargetName); lua_setfield(lua, -2, "forwardTargetName");
+        lua_pushstring(lua, info.reverseTargetName); lua_setfield(lua, -2, "reverseTargetName");
+        lua_pushstring(lua, info.forwardTextureAtlasPath); lua_setfield(lua, -2, "forwardTextureAtlasPath");
+        lua_pushstring(lua, info.reverseTextureAtlasPath); lua_setfield(lua, -2, "reverseTextureAtlasPath");
+        lua_pushstring(lua, info.sourceAnimationName); lua_setfield(lua, -2, "sourceAnimationName");
+        lua_pushstring(lua, info.destinationAnimationName); lua_setfield(lua, -2, "destinationAnimationName");
+        lua_pushnumber(lua, info.crossoverProgress); lua_setfield(lua, -2, "crossoverProgress");
+        lua_pushnumber(lua, info.defaultDuration); lua_setfield(lua, -2, "defaultDuration");
+        lua_pushnumber(lua, info.sourceHandoffTime); lua_setfield(lua, -2, "sourceHandoffTime");
+        lua_pushnumber(lua, info.destinationStartTime); lua_setfield(lua, -2, "destinationStartTime");
+        return 1;
+    }
+#endif
+
     int onSetMorphWeightLua(lua_State *lua)
     {
         MESH *mesh = getMeshFromRawTable(lua, 1, 1);
@@ -425,6 +455,24 @@ namespace mbm
         lua_pushboolean(lua, ok ? 1 : 0);
         return 1;
     }
+
+#if defined(USE_MESH_MORPH_TRANSITION)
+    int onSetMorphTextureBlendLua(lua_State *lua)
+    {
+        MESH *mesh = getMeshFromRawTable(lua, 1, 1);
+        const char *targetName = luaL_checkstring(lua, 2);
+        const char *texturePath = luaL_checkstring(lua, 3);
+        lua_pushboolean(lua, mesh->setMorphTextureBlend(targetName, texturePath) ? 1 : 0);
+        return 1;
+    }
+
+    int onClearMorphTextureBlendLua(lua_State *lua)
+    {
+        MESH *mesh = getMeshFromRawTable(lua, 1, 1);
+        lua_pushboolean(lua, mesh->clearMorphTextureBlend() ? 1 : 0);
+        return 1;
+    }
+#endif
 
     int onGetMorphWeightLua(lua_State *lua)
     {
@@ -1398,7 +1446,14 @@ namespace mbm
                                                      {"getTotalMorphTargets", onGetTotalMorphTargetsLua},
                                                      {"getMorphTargetName", onGetMorphTargetNameLua},
                                                      {"getMorphTargetInfo", onGetMorphTargetInfoLua},
+#if defined(USE_MESH_MORPH_TRANSITION)
+                                                     {"getMorphTransitionInfo", onGetMorphTransitionInfoLua},
+#endif
                                                      {"setMorphWeight", onSetMorphWeightLua},
+#if defined(USE_MESH_MORPH_TRANSITION)
+                                                     {"setMorphTextureBlend", onSetMorphTextureBlendLua},
+                                                     {"clearMorphTextureBlend", onClearMorphTextureBlendLua},
+#endif
                                                      {"getMorphWeight", onGetMorphWeightLua},
                                                      {"clearMorphWeight", onClearMorphWeightLua},
                                                      {"resetMorphWeights", onResetMorphWeightsLua},
@@ -1522,7 +1577,14 @@ namespace mbm
                                                      {"getTotalMorphTargets", onGetTotalMorphTargetsLua},
                                                      {"getMorphTargetName", onGetMorphTargetNameLua},
                                                      {"getMorphTargetInfo", onGetMorphTargetInfoLua},
+#if defined(USE_MESH_MORPH_TRANSITION)
+                                                     {"getMorphTransitionInfo", onGetMorphTransitionInfoLua},
+#endif
                                                      {"setMorphWeight", onSetMorphWeightLua},
+#if defined(USE_MESH_MORPH_TRANSITION)
+                                                     {"setMorphTextureBlend", onSetMorphTextureBlendLua},
+                                                     {"clearMorphTextureBlend", onClearMorphTextureBlendLua},
+#endif
                                                      {"getMorphWeight", onGetMorphWeightLua},
                                                      {"clearMorphWeight", onClearMorphWeightLua},
                                                      {"resetMorphWeights", onResetMorphWeightsLua},

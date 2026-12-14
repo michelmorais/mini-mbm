@@ -151,6 +151,10 @@ namespace mbm
         skeletal::CANONICAL_ANIMATIONS canonicalAnimations;
         skeletal::CANONICAL_SOCKETS canonicalSockets;
         morph::ASSET morphAsset;
+#if defined(USE_MESH_MORPH_TRANSITION)
+        MORPH_TRANSITION_INFO_V11 morphTransitionInfo;
+        bool hasMorphTransitionInfo = false;
+#endif
         normal_map::ASSET_FRAMES normalMapFrames;
         normal_map::MATERIAL_SETTINGS_MAP normalMapMaterials;
         // FONT (INFO_BOUND_FONT*) or PARTICLE (std::vector<util::STAGE_PARTICLE*>*) detail data,
@@ -199,6 +203,10 @@ namespace mbm
               canonicalAnimations(std::move(other.canonicalAnimations)),
               canonicalSockets(std::move(other.canonicalSockets)),
               morphAsset(std::move(other.morphAsset)),
+#if defined(USE_MESH_MORPH_TRANSITION)
+              morphTransitionInfo(std::move(other.morphTransitionInfo)),
+              hasMorphTransitionInfo(other.hasMorphTransitionInfo),
+#endif
               normalMapFrames(std::move(other.normalMapFrames)),
               normalMapMaterials(std::move(other.normalMapMaterials))
         {
@@ -229,6 +237,10 @@ namespace mbm
             canonicalAnimations = std::move(other.canonicalAnimations);
             canonicalSockets = std::move(other.canonicalSockets);
             morphAsset = std::move(other.morphAsset);
+#if defined(USE_MESH_MORPH_TRANSITION)
+            morphTransitionInfo = std::move(other.morphTransitionInfo);
+            hasMorphTransitionInfo = other.hasMorphTransitionInfo;
+#endif
             normalMapFrames = std::move(other.normalMapFrames);
             normalMapMaterials = std::move(other.normalMapMaterials);
             renderBoundsMin = other.renderBoundsMin;
@@ -995,6 +1007,99 @@ namespace
         }
         return true;
     }
+
+#if defined(USE_MESH_MORPH_TRANSITION)
+    bool validateMorphTransitionInfo(const mbm::MORPH_TRANSITION_INFO_V11 &info)
+    {
+        const auto validText = [](const std::string &value, const size_t maxLength,
+                                  const bool required)
+        {
+            return (!required || !value.empty()) && value.size() <= maxLength &&
+                   value.find('\0') == std::string::npos;
+        };
+        const bool validAssetPaths = info.pairedMeshMode
+            ? info.forwardCarrierPath.empty() && info.reverseCarrierPath.empty() && info.destinationPath.empty()
+            : validText(info.forwardCarrierPath, 4096, true) &&
+              validText(info.reverseCarrierPath, 4096, true) &&
+              validText(info.destinationPath, 4096, true);
+        return validText(info.name, 128, true) && validAssetPaths &&
+               validText(info.forwardTargetName, 31, true) &&
+               validText(info.reverseTargetName, 31, true) &&
+               validText(info.forwardTextureAtlasPath, 4096, false) &&
+               validText(info.reverseTextureAtlasPath, 4096, false) &&
+               validText(info.sourceAnimationName, 255, false) &&
+               validText(info.destinationAnimationName, 255, false) &&
+               (info.sourceAnimationName.empty() == info.destinationAnimationName.empty()) &&
+               std::isfinite(info.crossoverProgress) && info.crossoverProgress > 0.0f &&
+               info.crossoverProgress < 1.0f && std::isfinite(info.defaultDuration) &&
+               info.defaultDuration > 0.0f && std::isfinite(info.sourceHandoffTime) &&
+               info.sourceHandoffTime >= 0.0f && std::isfinite(info.destinationStartTime) &&
+               info.destinationStartTime >= 0.0f;
+    }
+
+    bool readMorphTransitionSectionV11(util::MEM_CURSOR_V11 &cursor, const uint16_t sectionVersion,
+                                       mbm::MORPH_TRANSITION_INFO_V11 &out)
+    {
+        if (sectionVersion != 1 && sectionVersion != 2)
+            return false;
+        mbm::MORPH_TRANSITION_INFO_V11 candidate;
+        if (!util::readStringV11(cursor, candidate.name) ||
+            !util::readStringV11(cursor, candidate.forwardCarrierPath) ||
+            !util::readStringV11(cursor, candidate.reverseCarrierPath) ||
+            !util::readStringV11(cursor, candidate.destinationPath) ||
+            !util::readStringV11(cursor, candidate.forwardTargetName) ||
+            !util::readStringV11(cursor, candidate.reverseTargetName) ||
+            !util::readStringV11(cursor, candidate.forwardTextureAtlasPath) ||
+            !util::readStringV11(cursor, candidate.reverseTextureAtlasPath) ||
+            !util::readStringV11(cursor, candidate.sourceAnimationName) ||
+            !util::readStringV11(cursor, candidate.destinationAnimationName) ||
+            !util::le_io::readF32LE(cursor, candidate.crossoverProgress) ||
+            !util::le_io::readF32LE(cursor, candidate.defaultDuration) ||
+            !util::le_io::readF32LE(cursor, candidate.sourceHandoffTime) ||
+            !util::le_io::readF32LE(cursor, candidate.destinationStartTime))
+            return false;
+        if (sectionVersion >= 2)
+        {
+            uint8_t pairedMeshMode = 0;
+            if (!util::le_io::readBytes(cursor, &pairedMeshMode, sizeof(pairedMeshMode)) ||
+                pairedMeshMode > 1)
+                return false;
+            candidate.pairedMeshMode = pairedMeshMode != 0;
+        }
+        if (cursor.pos != cursor.size || !validateMorphTransitionInfo(candidate))
+            return false;
+        out = std::move(candidate);
+        return true;
+    }
+
+    bool writeMorphTransitionSectionV11(FILE *file,
+                                        const mbm::MORPH_TRANSITION_INFO_V11 &info)
+    {
+        if (!validateMorphTransitionInfo(info) ||
+            !util::writeStringV11(file, info.name) ||
+            !util::writeStringV11(file, info.forwardCarrierPath) ||
+            !util::writeStringV11(file, info.reverseCarrierPath) ||
+            !util::writeStringV11(file, info.destinationPath) ||
+            !util::writeStringV11(file, info.forwardTargetName) ||
+            !util::writeStringV11(file, info.reverseTargetName) ||
+            !util::writeStringV11(file, info.forwardTextureAtlasPath) ||
+            !util::writeStringV11(file, info.reverseTextureAtlasPath) ||
+            !util::writeStringV11(file, info.sourceAnimationName) ||
+            !util::writeStringV11(file, info.destinationAnimationName) ||
+            !util::le_io::writeF32LE(file, info.crossoverProgress) ||
+            !util::le_io::writeF32LE(file, info.defaultDuration) ||
+            !util::le_io::writeF32LE(file, info.sourceHandoffTime) ||
+            !util::le_io::writeF32LE(file, info.destinationStartTime))
+            return false;
+        if (info.pairedMeshMode)
+        {
+            const uint8_t enabled = 1;
+            if (!util::le_io::writeBytes(file, &enabled, sizeof(enabled)))
+                return false;
+        }
+        return true;
+    }
+#endif
 
     // Parses one SECTION_DETAIL_PARTICLE payload (already staged as `tmp`) into a freshly allocated
     // vector of STAGE_PARTICLE*, shared by MESH_MBM_DEBUG::loadV11 and parse_v11_intermediate.
@@ -1810,6 +1915,19 @@ namespace
                 }
                 out.hasPhysicsColliders = true;
             }
+#if defined(USE_MESH_MORPH_TRANSITION)
+            else if (staged.header.type == util::SECTION_MORPH_TRANSITION)
+            {
+                if (out.hasMorphTransitionInfo ||
+                    !readMorphTransitionSectionV11(tmp, staged.header.sectionVersion,
+                                                   out.morphTransitionInfo))
+                {
+                    errorOut = "failed to parse SECTION_MORPH_TRANSITION";
+                    return false;
+                }
+                out.hasMorphTransitionInfo = true;
+            }
+#endif
             else if (staged.header.type == util::SECTION_RENDER_BOUNDS)
             {
                 if (staged.header.sectionVersion != 1 || out.hasRenderBounds ||
@@ -2853,6 +2971,71 @@ namespace mbm
         impl->autoplayAnimation.name = name;
         return true;
     }
+
+#if defined(USE_MESH_MORPH_TRANSITION)
+    bool MESH_MBM_DEBUG::getMorphTransitionInfo(MESH_MORPH_TRANSITION_INFO &out) const noexcept
+    {
+        if (!impl->hasMorphTransitionInfo)
+            return false;
+        const MORPH_TRANSITION_INFO_V11 &info = impl->morphTransitionInfo;
+        out.pairedMeshMode = info.pairedMeshMode;
+        out.name = info.name.c_str();
+        out.forwardCarrierPath = info.forwardCarrierPath.c_str();
+        out.reverseCarrierPath = info.reverseCarrierPath.c_str();
+        out.destinationPath = info.destinationPath.c_str();
+        out.forwardTargetName = info.forwardTargetName.c_str();
+        out.reverseTargetName = info.reverseTargetName.c_str();
+        out.forwardTextureAtlasPath = info.forwardTextureAtlasPath.c_str();
+        out.reverseTextureAtlasPath = info.reverseTextureAtlasPath.c_str();
+        out.sourceAnimationName = info.sourceAnimationName.c_str();
+        out.destinationAnimationName = info.destinationAnimationName.c_str();
+        out.crossoverProgress = info.crossoverProgress;
+        out.defaultDuration = info.defaultDuration;
+        out.sourceHandoffTime = info.sourceHandoffTime;
+        out.destinationStartTime = info.destinationStartTime;
+        return true;
+    }
+
+    bool MESH_MBM_DEBUG::setMorphTransitionInfo(const MESH_MORPH_TRANSITION_INFO &info)
+    {
+        const auto assign = [](const char *source, std::string &destination,
+                               const bool required)
+        {
+            if (!source)
+                return !required;
+            destination = source;
+            return true;
+        };
+        MORPH_TRANSITION_INFO_V11 candidate;
+        candidate.pairedMeshMode = info.pairedMeshMode;
+        if (!assign(info.name, candidate.name, true) ||
+            !assign(info.forwardCarrierPath, candidate.forwardCarrierPath, !candidate.pairedMeshMode) ||
+            !assign(info.reverseCarrierPath, candidate.reverseCarrierPath, !candidate.pairedMeshMode) ||
+            !assign(info.destinationPath, candidate.destinationPath, !candidate.pairedMeshMode) ||
+            !assign(info.forwardTargetName, candidate.forwardTargetName, true) ||
+            !assign(info.reverseTargetName, candidate.reverseTargetName, true) ||
+            !assign(info.forwardTextureAtlasPath, candidate.forwardTextureAtlasPath, false) ||
+            !assign(info.reverseTextureAtlasPath, candidate.reverseTextureAtlasPath, false) ||
+            !assign(info.sourceAnimationName, candidate.sourceAnimationName, false) ||
+            !assign(info.destinationAnimationName, candidate.destinationAnimationName, false))
+            return false;
+        candidate.crossoverProgress = info.crossoverProgress;
+        candidate.defaultDuration = info.defaultDuration;
+        candidate.sourceHandoffTime = info.sourceHandoffTime;
+        candidate.destinationStartTime = info.destinationStartTime;
+        if (!validateMorphTransitionInfo(candidate))
+            return false;
+        impl->morphTransitionInfo = std::move(candidate);
+        impl->hasMorphTransitionInfo = true;
+        return true;
+    }
+
+    void MESH_MBM_DEBUG::clearMorphTransitionInfo() noexcept
+    {
+        impl->morphTransitionInfo = {};
+        impl->hasMorphTransitionInfo = false;
+    }
+#endif
 
     void MESH_MBM_DEBUG::clearBlendOperations() noexcept
     {
@@ -5233,6 +5416,11 @@ namespace mbm
                 return log_util::onFailed(nullptr, __FILE__, __LINE__,
                                           "%s [%s]", rigError.c_str(), fileOut);
         }
+#if defined(USE_MESH_MORPH_TRANSITION)
+        if (impl->hasMorphTransitionInfo && !validateMorphTransitionInfo(impl->morphTransitionInfo))
+            return log_util::onFailed(nullptr, __FILE__, __LINE__,
+                                      "invalid SECTION_MORPH_TRANSITION [%s]", fileOut);
+#endif
 
         // "wb+" (not "wb"): writeSectionV11Streamed seeks back and reads each section's just-written
         // payload bytes to compute crc32Value, which needs the stream open for reading too.
@@ -5266,7 +5454,11 @@ namespace mbm
                                      + ((impl->typeMe == util::TYPE_MESH_FONT) ? 1u : 0u)
                                      + ((impl->typeMe == util::TYPE_MESH_TILE_MAP) ? 1u : 0u)
                                      + (impl->hasPhysicsRig ? 1u : 0u)
-                                     + ((impl->hasPhysicsColliders || impl->physicsColliders.getTotal() > 0) ? 1u : 0u);
+                                     + ((impl->hasPhysicsColliders || impl->physicsColliders.getTotal() > 0) ? 1u : 0u)
+#if defined(USE_MESH_MORPH_TRANSITION)
+                                     + (impl->hasMorphTransitionInfo ? 1u : 0u)
+#endif
+                                     ;
         if (!util::writeFileHeaderV11(file, fileHeader))
             return log_util::onFailed(file,__FILE__, __LINE__, "failed to write v11 file header [%s]", fileOut);
 
@@ -5359,6 +5551,22 @@ namespace mbm
                 return log_util::onFailed(file, __FILE__, __LINE__,
                                           "failed to write SECTION_PHYSICS_COLLIDERS [%s]", fileOut);
         }
+
+#if defined(USE_MESH_MORPH_TRANSITION)
+        if (impl->hasMorphTransitionInfo)
+        {
+            util::SECTION_HEADER_V11 sectionHeader;
+            sectionHeader.type = util::SECTION_MORPH_TRANSITION;
+            sectionHeader.sectionVersion = impl->morphTransitionInfo.pairedMeshMode ? 2 : 1;
+            const bool ok = util::writeSectionV11Streamed(file, sectionHeader, [this](FILE *fp)
+            {
+                return writeMorphTransitionSectionV11(fp, this->impl->morphTransitionInfo);
+            });
+            if (!ok)
+                return log_util::onFailed(file, __FILE__, __LINE__,
+                                          "failed to write SECTION_MORPH_TRANSITION [%s]", fileOut);
+        }
+#endif
 
         // Canonical skeletal sections are emitted only from canonical data already loaded/imported.
         // Legacy editor-only joints and name palettes are deliberately not converted here.
@@ -6347,6 +6555,18 @@ namespace mbm
                                               "failed to parse SECTION_PHYSICS_COLLIDERS [%s]", fileNamePath);
                 impl->hasPhysicsColliders = true;
             }
+#if defined(USE_MESH_MORPH_TRANSITION)
+            else if (sectionHeader.type == util::SECTION_MORPH_TRANSITION)
+            {
+                util::MEM_CURSOR_V11 tmp = stage_payload_as_cursor(payload);
+                if (impl->hasMorphTransitionInfo ||
+                    !readMorphTransitionSectionV11(tmp, sectionHeader.sectionVersion,
+                                                   impl->morphTransitionInfo))
+                    return log_util::onFailed(fp, __FILE__, __LINE__,
+                                              "failed to parse SECTION_MORPH_TRANSITION [%s]", fileNamePath);
+                impl->hasMorphTransitionInfo = true;
+            }
+#endif
             else if (sectionHeader.type == util::SECTION_RENDER_BOUNDS)
             {
                 util::MEM_CURSOR_V11 tmp = stage_payload_as_cursor(payload);
@@ -11717,6 +11937,10 @@ namespace mbm
         impl->skeletalWeightProfiles.clear();
         impl->canonicalAnimations = {};
         impl->morphAsset = {};
+#if defined(USE_MESH_MORPH_TRANSITION)
+        impl->morphTransitionInfo = {};
+        impl->hasMorphTransitionInfo = false;
+#endif
         impl->normalMapFrames.clear();
         impl->normalMapMaterials.clear();
     }
@@ -11894,6 +12118,31 @@ namespace mbm
         return this->impl->autoplayAnimation.name.empty() ? nullptr : this->impl->autoplayAnimation.name.c_str();
     }
 
+#if defined(USE_MESH_MORPH_TRANSITION)
+    bool MESH_MBM::getMorphTransitionInfo(MESH_MORPH_TRANSITION_INFO &out) const noexcept
+    {
+        if (!impl->hasMorphTransitionInfo)
+            return false;
+        const MORPH_TRANSITION_INFO_V11 &info = impl->morphTransitionInfo;
+        out.pairedMeshMode = info.pairedMeshMode;
+        out.name = info.name.c_str();
+        out.forwardCarrierPath = info.forwardCarrierPath.c_str();
+        out.reverseCarrierPath = info.reverseCarrierPath.c_str();
+        out.destinationPath = info.destinationPath.c_str();
+        out.forwardTargetName = info.forwardTargetName.c_str();
+        out.reverseTargetName = info.reverseTargetName.c_str();
+        out.forwardTextureAtlasPath = info.forwardTextureAtlasPath.c_str();
+        out.reverseTextureAtlasPath = info.reverseTextureAtlasPath.c_str();
+        out.sourceAnimationName = info.sourceAnimationName.c_str();
+        out.destinationAnimationName = info.destinationAnimationName.c_str();
+        out.crossoverProgress = info.crossoverProgress;
+        out.defaultDuration = info.defaultDuration;
+        out.sourceHandoffTime = info.sourceHandoffTime;
+        out.destinationStartTime = info.destinationStartTime;
+        return true;
+    }
+#endif
+
     int MESH_MBM::getArticulatedAnimationDefaultPriority(const char *name) const noexcept
     {
         if (!name)
@@ -11989,6 +12238,10 @@ namespace mbm
         impl->skeletalWeightProfiles.clear();
         impl->canonicalAnimations = {};
         impl->morphAsset = {};
+#if defined(USE_MESH_MORPH_TRANSITION)
+        impl->morphTransitionInfo = {};
+        impl->hasMorphTransitionInfo = false;
+#endif
         impl->normalMapFrames.reset();
         impl->normalMapMaterials.clear();
         impl->gpuSkinningInput = {};
@@ -14625,6 +14878,26 @@ namespace mbm
         return true;
     }
 
+#if defined(USE_MESH_MORPH_TRANSITION)
+    namespace
+    {
+        const char *morphTransitionPreLightShaderCode() noexcept
+        {
+#if defined(USE_OPENGL_ES)
+            return " texColor=mix(texColor,texture2D(TextureMask,vTexCoord),clamp(PreLightParameters[0].x,0.0,1.0));";
+#elif defined(USE_DIRECTX9)
+            return " texColor=lerp(texColor,tex2D(TextureMask,texCoord),saturate(PreLightParameters[0].x));";
+#elif defined(USE_DIRECTX11)
+            return " texColor=lerp(texColor,TextureMask.Sample(DiffuseSampler,input.uv),saturate(PreLightParameters[0].x));";
+#elif defined(USE_METAL)
+            return " texColor=mix(texColor,TextureMask.sample(samp,in.uv),clamp(PreLightParameters[0].x,0.0f,1.0f));";
+#else
+            return nullptr;
+#endif
+        }
+    }
+#endif
+
     bool MESH_MBM::renderMorph(morph::RENDER_STATE &state, SHADER *shader, const RENDERIZABLE *owner) const
     {
         if (!state.ready || !shader || state.status != "ready") return false;
@@ -14691,6 +14964,11 @@ namespace mbm
                 state.buffer.pBufferGL->setTextureByStage(source.pBufferGL->getTextureByStage(0, subsetIndex), 0, subsetIndex);
                 for (uint32_t stage = 1; stage <= 5; ++stage)
                     state.buffer.pBufferGL->setTextureByStage(source.pBufferGL->getTextureByStage(stage, subsetIndex), stage, subsetIndex);
+#if defined(USE_MESH_MORPH_TRANSITION)
+                if (state.textureBlendTarget)
+                    state.buffer.pBufferGL->setTextureByStage(state.textureBlendTarget,
+                        static_cast<uint32_t>(getTextureRoleBackendSlot(TEXTURE_ROLE_MASK)), subsetIndex);
+#endif
             }
 
             state.initialized = true;
@@ -14704,63 +14982,110 @@ namespace mbm
                                                   state.morphLayout))
                 {
                     state.gpuMorph = false;
-                    state.gpuMorphShaderCompiled = false;
-                    state.gpuMorphShaderOwner = nullptr;
-                    state.gpuMorphShaderPaletteSize = 0;
+                    state.morphShaderCompiled = false;
+                    state.morphShaderOwner = nullptr;
+                    state.morphShaderPaletteSize = 0;
+#if defined(USE_MESH_MORPH_TRANSITION)
+                    state.morphShaderPreLight = false;
+#endif
                     state.dirty = true;
                     state.uploadDirty = true;
                     state.morphExecutionPath = "cpu-reference";
                     state.morphStatus = "gpu-morph-upload-failed";
+                    shader->releaseShader();
                 }
                 else
                     state.gpuMorphUploaded = true;
             }
-            const uint32_t desiredPaletteSize = state.gpuSkinning ? impl->gpuSkinningInput.requiredBoneCount : 0u;
-            if (state.gpuMorph && (!state.gpuMorphShaderCompiled || state.gpuMorphShaderOwner != shader ||
-                                   state.gpuMorphShaderPaletteSize != desiredPaletteSize ||
-                                   state.gpuMorphShaderMethod != state.skinningMethod))
-            {
-                const uint32_t paletteSize = desiredPaletteSize;
-                shader->releaseShader();
-                const bool compiled = shader->compileShader(nullptr, nullptr, state.buffer.pBufferGL->fvf,
-                    paletteSize, paletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE,
-                    state.morphLayout.targetCount, state.morphLayout.textureWidth,
-                    state.morphLayout.textureHeight, state.morphLayout.rowsPerTarget,
-                    state.morphLayout.hasNormals);
-                if (!compiled)
-                {
-                    state.gpuMorph = false;
-                    state.dirty = true;
-                    state.uploadDirty = true;
-                    state.gpuMorphShaderCompiled = false;
-                    state.gpuMorphShaderOwner = nullptr;
-                    state.gpuMorphShaderPaletteSize = 0;
-                    state.morphExecutionPath = "cpu-reference";
-                    state.morphStatus = "gpu-morph-shader-unavailable";
-                    if (!shader->compileShader(nullptr, nullptr, state.buffer.pBufferGL->fvf,
-                                               paletteSize,
-                                               paletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE))
-                        return false;
-                }
-                else
-                {
-                    state.gpuMorphShaderCompiled = true;
-                    state.gpuMorphShaderOwner = shader;
-                    state.gpuMorphShaderPaletteSize = paletteSize;
-                    state.gpuMorphShaderMethod = state.skinningMethod;
-                }
-            }
         }
 
-        if (!state.gpuMorph && state.gpuMorphShaderCompiled)
+        const uint32_t desiredPaletteSize = state.gpuSkinning ? impl->gpuSkinningInput.requiredBoneCount : 0u;
+        const bool usesTextureBlend =
+#if defined(USE_MESH_MORPH_TRANSITION)
+            state.textureBlendTarget != nullptr;
+#else
+            false;
+#endif
+        const char *preLightShaderCode = usesTextureBlend ? morphTransitionPreLightShaderCode() : nullptr;
+        if (usesTextureBlend && !preLightShaderCode)
+        {
+            state.status = "morph-texture-blend-shader-unavailable";
+            return false;
+        }
+        if (usesTextureBlend && !shader->setPreLightShaderCode(preLightShaderCode, 1u))
+        {
+            state.status = "morph-texture-blend-shader-unavailable";
+            return false;
+        }
+        if (!usesTextureBlend && state.morphShaderPreLight &&
+            !shader->setPreLightShaderCode(nullptr, 0u))
+        {
+            state.status = "morph-texture-blend-shader-unavailable";
+            return false;
+        }
+        const bool needsSpecializedShader = state.gpuMorph || usesTextureBlend;
+        const bool specializedShaderChanged = !state.morphShaderCompiled || !shader->isLoad() ||
+            state.morphShaderOwner != shader ||
+            state.morphShaderPaletteSize != desiredPaletteSize ||
+            state.morphShaderMethod != state.skinningMethod ||
+#if defined(USE_MESH_MORPH_TRANSITION)
+            state.morphShaderPreLight != usesTextureBlend;
+#else
+            false;
+#endif
+        if (needsSpecializedShader && specializedShaderChanged)
         {
             shader->releaseShader();
-            const uint32_t paletteSize = state.gpuSkinning ? impl->gpuSkinningInput.requiredBoneCount : 0u;
-            if (!shader->compileShader(nullptr, nullptr, state.buffer.pBufferGL->fvf, paletteSize,
-                    paletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE)) return false;
-            state.gpuMorphShaderCompiled = false;
-            state.gpuMorphShaderOwner = nullptr;
-            state.gpuMorphShaderPaletteSize = 0;
+            bool compiled = shader->compileShader(nullptr, nullptr, state.buffer.pBufferGL->fvf,
+                desiredPaletteSize, desiredPaletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE,
+                state.gpuMorph ? state.morphLayout.targetCount : 0u,
+                state.gpuMorph ? state.morphLayout.textureWidth : 0u,
+                state.gpuMorph ? state.morphLayout.textureHeight : 0u,
+                state.gpuMorph ? state.morphLayout.rowsPerTarget : 0u,
+                state.gpuMorph && state.morphLayout.hasNormals);
+            if (!compiled && state.gpuMorph)
+            {
+                state.gpuMorph = false;
+                state.dirty = true;
+                state.uploadDirty = true;
+                state.morphExecutionPath = "cpu-reference";
+                state.morphStatus = "gpu-morph-shader-unavailable";
+                shader->releaseShader();
+                compiled = shader->compileShader(nullptr, nullptr, state.buffer.pBufferGL->fvf,
+                    desiredPaletteSize, desiredPaletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE,
+                    0, 0, 0, 0, false);
+            }
+            if (!compiled)
+            {
+#if defined(USE_MESH_MORPH_TRANSITION)
+                state.status = usesTextureBlend ? "morph-texture-blend-shader-unavailable" :
+                    "morph-shader-unavailable";
+#else
+                state.status = "morph-shader-unavailable";
+#endif
+                return false;
+            }
+            state.morphShaderCompiled = true;
+            state.morphShaderOwner = shader;
+            state.morphShaderPaletteSize = desiredPaletteSize;
+            state.morphShaderMethod = state.skinningMethod;
+#if defined(USE_MESH_MORPH_TRANSITION)
+            state.morphShaderPreLight = usesTextureBlend;
+#endif
+        }
+        else if (!needsSpecializedShader &&
+                 (state.morphShaderCompiled || !shader->isLoad()))
+        {
+            shader->releaseShader();
+            if (!shader->compileShader(nullptr, nullptr, state.buffer.pBufferGL->fvf, desiredPaletteSize,
+                    desiredPaletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE))
+                return false;
+            state.morphShaderCompiled = false;
+            state.morphShaderOwner = nullptr;
+            state.morphShaderPaletteSize = 0;
+#if defined(USE_MESH_MORPH_TRANSITION)
+            state.morphShaderPreLight = false;
+#endif
         }
 
         // The morph buffer uses the same bind-vertex order as the canonical skeletal
@@ -14792,6 +15117,19 @@ namespace mbm
             state.uploadDirty = false;
             ++state.uploads;
         }
+        const float preLightParameter =
+#if defined(USE_MESH_MORPH_TRANSITION)
+            usesTextureBlend && state.textureBlendTargetIndex < state.weights.size()
+                ? state.weights[state.textureBlendTargetIndex] : 0.0f;
+#else
+            0.0f;
+#endif
+        const float preLightParameters[4] = { preLightParameter, 0.0f, 0.0f, 0.0f };
+        if (usesTextureBlend && !shader->setPreLightShaderParameters(preLightParameters, 1u))
+        {
+            state.status = "morph-texture-blend-shader-unavailable";
+            return false;
+        }
         DEVICE *device = DEVICE::getInstance();
         device->setRenderMaterial(impl->material);
         const bool result = shader->render(state.buffer.pBufferGL, owner, -1,
@@ -14803,17 +15141,32 @@ namespace mbm
         if (!result && state.gpuMorph)
         {
             state.gpuMorph = false;
-            state.gpuMorphShaderCompiled = false;
-            state.gpuMorphShaderOwner = nullptr;
-            state.gpuMorphShaderPaletteSize = 0;
+            state.morphShaderCompiled = false;
+            state.morphShaderOwner = nullptr;
+            state.morphShaderPaletteSize = 0;
+#if defined(USE_MESH_MORPH_TRANSITION)
+            state.morphShaderPreLight = false;
+#endif
             state.dirty = true;
             state.uploadDirty = true;
             state.morphExecutionPath = "cpu-reference";
             state.morphStatus = "gpu-morph-draw-failed";
             shader->releaseShader();
             const uint32_t paletteSize = state.gpuSkinning ? impl->gpuSkinningInput.requiredBoneCount : 0u;
-            shader->compileShader(nullptr, nullptr, state.buffer.pBufferGL->fvf, paletteSize,
-                                  paletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE);
+            const bool fallbackCompiled = shader->compileShader(nullptr, nullptr,
+                state.buffer.pBufferGL->fvf, paletteSize,
+                paletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE,
+                0, 0, 0, 0, false);
+#if defined(USE_MESH_MORPH_TRANSITION)
+            if (fallbackCompiled && usesTextureBlend)
+            {
+                state.morphShaderCompiled = true;
+                state.morphShaderOwner = shader;
+                state.morphShaderPaletteSize = paletteSize;
+                state.morphShaderMethod = state.skinningMethod;
+                state.morphShaderPreLight = true;
+            }
+#endif
         }
         if (!result) state.status = "morph-draw-failed";
         return result;
@@ -15391,6 +15744,10 @@ namespace mbm
         impl->canonicalAnimations = std::move(in.canonicalAnimations);
         impl->canonicalSockets = std::move(in.canonicalSockets);
         impl->morphAsset = std::move(in.morphAsset);
+#if defined(USE_MESH_MORPH_TRANSITION)
+        impl->morphTransitionInfo = std::move(in.morphTransitionInfo);
+        impl->hasMorphTransitionInfo = in.hasMorphTransitionInfo;
+#endif
         if (impl->morphAsset.meshId)
         {
             // Morph rendering uses the geometric normals from the bind mesh and its
@@ -16473,6 +16830,10 @@ namespace mbm
             *meshMemory->impl->normalMapFrames : normal_map::ASSET_FRAMES{};
         impl->normalMapMaterials = meshMemory->impl->normalMapMaterials;
         impl->morphAsset = meshMemory->impl->morphAsset;
+#if defined(USE_MESH_MORPH_TRANSITION)
+        impl->morphTransitionInfo = meshMemory->impl->morphTransitionInfo;
+        impl->hasMorphTransitionInfo = meshMemory->impl->hasMorphTransitionInfo;
+#endif
         if (impl->morphAsset.meshId)
         {
             impl->canonicalSkeleton = meshMemory->impl->canonicalSkeleton;
