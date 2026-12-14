@@ -63,10 +63,8 @@ local S = {
     actors = {},
     actorOrder = {},
     anchorActor = nil,
-    clockActor = nil,
-    clockKey = '',
     time = 0,
-    timelineDuration = 0.01,
+    timelineDuration = 1,
     timelineDurationExplicit = false,
     continueClipsAfterTimeline = false,
     playing = false,
@@ -345,12 +343,6 @@ local function setAnchorActor(id)
     seekAll(S.time, false)
 end
 
-local function setClockActor(id)
-    if not actor(id) then return end
-    S.clockActor = id
-    S.clockKey = actor(id).clipKey or ''
-end
-
 local function buildBaseReference()
     local reference = {actors = {}}
     for _, id in ipairs(S.actorOrder) do
@@ -385,7 +377,6 @@ local function addActor()
     rebuildActorOrder()
     S.baseReference = nil
     if not S.anchorActor then setAnchorActor(id) end
-    if not S.clockActor then setClockActor(id) end
     S.selectedActor = id
     S.modified = true
     return id
@@ -1930,30 +1921,6 @@ local function clipPlayAs(event, clip)
     return 'base'
 end
 
-local function clockClip()
-    local entry = actor(S.clockActor)
-    if not entry then return clipList(nil)[1] end
-    return findClip(entry, S.clockKey)
-end
-
-local function clockDuration()
-    local clip = clockClip()
-    return math.max(0.01, clip.duration or 0)
-end
-
-local function selectedClip(id)
-    local entry = actor(id)
-    if not entry then return clipList(nil)[1] end
-    local key = entry.clipKey
-    if id == S.clockActor and S.clockKey ~= '' then key = S.clockKey end
-    return findClip(entry, key)
-end
-
-local function refreshDefaultTimelineDuration()
-    -- The interaction timeline is always an explicit global duration. Clip
-    -- lengths are displayed as asset information only and never drive it.
-end
-
 projectDuration = function()
     return math.max(0.01, S.timelineDuration or 0)
 end
@@ -2278,7 +2245,6 @@ local function loadActor(id, path)
     else
         entry.weightProfile = profileName or 'default'
     end
-    refreshDefaultTimelineDuration()
     applyTransform(entry)
     S.baseReference = nil
     S.modified = true
@@ -2298,10 +2264,6 @@ local function resetPlayback()
 end
 
 local function playPlayback()
-    if clockClip().kind == 'none' and not S.timelineDurationExplicit then
-        setStatus(L('clock_missing'), true)
-        return
-    end
     S.playing = true
     if S.time >= projectDuration() - 0.0001 then
         seekAll(0, true)
@@ -2327,8 +2289,6 @@ local function serializeProject()
         actors = {},
         actorOrder = cloneTable(S.actorOrder),
         anchorActor = S.anchorActor,
-        clockActor = S.clockActor,
-        clockKey = S.clockKey,
         duration = projectDuration(),
         continueClipsAfterTimeline = S.continueClipsAfterTimeline,
         time = S.time,
@@ -2360,15 +2320,13 @@ local function clearActorSlots()
     S.actorOrder = {}
     S.cameraActorChoices.dirty = true
     S.anchorActor = nil
-    S.clockActor = nil
-    S.clockKey = ''
     S.selectedActor = nil
     S.selectedCamera = false
     S.cameraRig = nil
     S.cameraPreviewDirty = true
     S.baseReference = nil
     S.cameraSnapshotChoices.dirty = true
-    S.timelineDuration = 0.01
+    S.timelineDuration = 1
     S.timelineDurationExplicit = false
     S.continueClipsAfterTimeline = false
     S.conditions = {}
@@ -2441,9 +2399,7 @@ local function applyProject(project)
     S.timelineDuration = math.max(0.01, tonumber(project.duration) or 0)
     S.baseReference = cloneTable(project.baseReference) or buildBaseReference()
     local anchorActor = project.anchorActor
-    local clockActor = project.clockActor
     S.anchorActor = actor(anchorActor) and anchorActor or S.actorOrder[1]
-    S.clockActor = actor(clockActor) and clockActor or S.actorOrder[1]
     S.events = cloneTable(project.events or {})
     S.conditions = {}
     S.conditionalBranchAuto = {}
@@ -2459,8 +2415,6 @@ local function applyProject(project)
         if type(event.id) ~= 'string' then event.id = '' end
     end
     S.gizmo.axesWorld = nil
-    S.clockKey = project.clockKey or ''
-    if S.clockKey == '' and actor(S.clockActor) then S.clockKey = actor(S.clockActor).clipKey or '' end
     S.timelineDuration = projectDuration()
     S.continueClipsAfterTimeline = project.continueClipsAfterTimeline == true
     local maximumTime = projectDuration()
@@ -2521,7 +2475,7 @@ local function validateProject(forExport)
     for _, event in ipairs(S.events) do normalizeEventDefaults(event) end
     if not validateEventIds() then return false end
     local duration = S.timelineDuration
-    if not S.timelineDurationExplicit or not finite(duration) or duration <= 0 then
+    if not finite(duration) or duration <= 0 then
         return fail('validation_duration')
     end
     local branchesValid, branchError = Branches.validate(S.events, duration)
@@ -2578,10 +2532,6 @@ local function validateProject(forExport)
 
     if actorCount > 0 then
         if not actor(S.anchorActor) then return fail('validation_anchor') end
-        if not actor(S.clockActor) then return fail('validation_clock_actor') end
-        if forExport and clockClip().kind == 'none' and not S.timelineDurationExplicit then
-            return fail('validation_clock_animation')
-        end
     end
 
     local cameraSnapshots = {}
@@ -3566,7 +3516,7 @@ local function addEventAtTime(time, target, timeline)
         id = nextEventId(),
         timeline = eventTimeline,
         time = eventTime,
-        target = actor(target) and target or S.selectedActor or S.clockActor,
+        target = actor(target) and target or S.selectedActor or S.actorOrder[1],
         action = 'transform',
         x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1,
         transition = 'smooth',
@@ -3583,12 +3533,12 @@ local function addEventAtTime(time, target, timeline)
 end
 
 local function addEvent()
-    addEventAtTime(S.time, S.selectedActor or S.clockActor)
+    addEventAtTime(S.time, S.selectedActor or S.actorOrder[1])
 end
 
 local function addEventContextMenu(event, index, pending)
     if not tImGui.BeginPopupContextItem('iae_event_context_' .. tostring(index)) then return end
-    local target = event.action ~= 'notify' and event.target or S.selectedActor or S.clockActor
+    local target = event.action ~= 'notify' and event.target or S.selectedActor or S.actorOrder[1]
     if event.action == 'transform' and Bezier.isTimed(event) then
         local start, finish = transitionRange(event, projectDuration())
         if tImGui.MenuItem(string.format(L('create_event_transition_start'), start)) then
@@ -3623,13 +3573,6 @@ end
 
 local function updatePlayback(delta)
     if not S.playing then return end
-    local clip = clockClip()
-    local clockEntry = actor(S.clockActor)
-    if (not clockEntry and not S.timelineDurationExplicit) or
-        (clip.kind == 'none' and not S.timelineDurationExplicit) then
-        S.playing = false
-        return
-    end
     local previousTime = S.time
     S.time = math.min(projectDuration(), S.time + math.max(delta or 0, 0))
     local reachedTimelineEnd = false
@@ -3716,7 +3659,6 @@ local function actorPanel(id)
         if typeChanged then
             setActorKind(id, nextType == 2 and 'placeholder' or 'mesh')
             if isPlaceholder(entry) then ensurePlaceholderVisual(id, entry) end
-            refreshDefaultTimelineDuration()
             seekAll(S.time, false)
         end
         local wasAnchor = S.anchorActor == id
@@ -3760,8 +3702,6 @@ local function actorPanel(id)
             local clipChanged, clipIndex = tImGui.Combo(L('animation') .. '##' .. id, current, names)
             if clipChanged then
                 entry.clipKey = clips[clipIndex].key
-                if id == S.clockActor then S.clockKey = entry.clipKey end
-                refreshDefaultTimelineDuration()
                 S.modified = true
                 seekAll(S.time, false)
             end
@@ -3967,35 +3907,6 @@ local function showActors()
         if #S.actorOrder > 0 then
             tImGui.Separator()
             tImGui.TextWrapped(L('base_reference_auto'))
-            local choices, clockIndex = {}, 1
-            for index, id in ipairs(S.actorOrder) do
-                choices[index] = actorName(id, actor(id))
-                if id == S.clockActor then clockIndex = index end
-            end
-            tImGui.SetNextItemWidth(210)
-            local clockChanged, nextClock = tImGui.Combo(L('clock_actor'), clockIndex, choices)
-            if clockChanged then
-                setClockActor(S.actorOrder[nextClock])
-                refreshDefaultTimelineDuration()
-                S.modified = true
-                seekAll(S.time, false)
-            end
-            local clockNames, clockCurrent = {}, 1
-            for index, clip in ipairs(clipList(actor(S.clockActor))) do
-                clockNames[index] = clip.label
-                if clip.key == S.clockKey then clockCurrent = index end
-            end
-            tImGui.SetNextItemWidth(230)
-            local clockChanged2, clockIndex2 = tImGui.Combo(L('clock_animation'), clockCurrent, clockNames)
-            if clockChanged2 then
-                S.clockKey = clipList(actor(S.clockActor))[clockIndex2].key
-                actor(S.clockActor).clipKey = S.clockKey
-                refreshDefaultTimelineDuration()
-                S.time = 0
-                S.modified = true
-                seekAll(0, false)
-            end
-            tImGui.Text(string.format(L('clock_duration'), clockDuration()))
         end
         tImGui.TextWrapped(L('anchor_space_note'))
         local modeIndex = tImGui.RadioButton(L('move'), S.transformMode == 'move' and 1 or 2, 1)
@@ -4454,7 +4365,7 @@ local function showEvents()
                     event.duration = nil
                     event.bezier = nil
                 elseif event.action == 'visibility' then
-                    event.target = actor(event.target) and event.target or S.selectedActor or S.clockActor
+                    event.target = actor(event.target) and event.target or S.selectedActor or S.actorOrder[1]
                     event.visible = event.visible ~= false
                     event.clipKey = ''
                     event.weightProfile = nil
@@ -4464,7 +4375,7 @@ local function showEvents()
                     event.duration = nil
                     event.bezier = nil
                 elseif event.action == 'stop_all' then
-                    event.target = actor(event.target) and event.target or S.selectedActor or S.clockActor
+                    event.target = actor(event.target) and event.target or S.selectedActor or S.actorOrder[1]
                     event.clipKey = ''
                     event.playAs = nil
                     event.layerWeight = nil
@@ -4475,7 +4386,7 @@ local function showEvents()
                     event.duration = nil
                     event.bezier = nil
                 elseif not actor(event.target) then
-                    event.target = S.selectedActor or S.clockActor
+                    event.target = S.selectedActor or S.actorOrder[1]
                 end
                 if event.action == 'play' or event.action == 'stop' then
                     event.playAs = event.playAs or 'base'

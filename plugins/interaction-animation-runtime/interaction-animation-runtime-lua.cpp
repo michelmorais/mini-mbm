@@ -165,8 +165,6 @@ struct DEFINITION
     std::vector<EVENT> events;
     std::vector<std::size_t> schedule;
     std::string anchorActor;
-    std::string clockActor;
-    std::string clockKey;
     bool hasCameraRig = false;
     double duration = 0.0;
     bool continueClipsAfterTimeline = false;
@@ -1228,10 +1226,9 @@ void INTERACTION_INSTANCE::resetInstance()
     running = true;
     for (ACTOR_INSTANCE &actor : actors)
     {
-        std::string key = actor.definition.clipKey;
-        if (actor.definition.id == definition.clockActor) key = definition.clockKey;
         applyWeightProfile(actor.mesh, actor.definition.weightProfile);
-        if (!key.empty()) playClip(actor, key, "base", 1.0, "");
+        if (!actor.definition.clipKey.empty())
+            playClip(actor, actor.definition.clipKey, "base", 1.0, "");
     }
     processEvents(-0.0001, 0.0, true);
     applyTransforms();
@@ -1836,8 +1833,6 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
     lua_pop(lua, 2);
     if (definition.actors.empty()) luaL_error(lua, "Interaction definition has no actors");
     definition.anchorActor = stringField(lua, definitionTable, "anchorActor", definition.actors[0].id.c_str());
-    definition.clockActor = stringField(lua, definitionTable, "clockActor", definition.actors[0].id.c_str());
-    definition.clockKey = stringField(lua, definitionTable, "clockKey");
     definition.continueClipsAfterTimeline = booleanField(
         lua, definitionTable, "continueClipsAfterTimeline", false);
     const double requestedDuration = numberField(
@@ -1861,13 +1856,6 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
     definition.duration = requestedDuration;
     if (findActor(definition, definition.anchorActor) == std::numeric_limits<std::size_t>::max())
         luaL_error(lua, "Interaction anchor actor does not exist: %s", definition.anchorActor.c_str());
-    if (findActor(definition, definition.clockActor) == std::numeric_limits<std::size_t>::max())
-        luaL_error(lua, "Interaction clock actor does not exist: %s", definition.clockActor.c_str());
-    if (definition.clockKey.empty())
-    {
-        const std::size_t clockIndex = findActor(definition, definition.clockActor);
-        definition.clockKey = definition.actors[clockIndex].clipKey;
-    }
     std::unordered_set<std::string> timelines;
     timelines.insert("main");
     for (const EVENT &event : definition.events)

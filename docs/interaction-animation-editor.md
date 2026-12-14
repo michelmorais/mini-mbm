@@ -29,7 +29,6 @@ The `Interaction actors` window allows the user to:
 - select the base animation;
 - mark one actor as the anchor;
 - choose whether an actor can be selected by clicking in the viewport;
-- choose the actor and animation used by the master clock;
 - select an alternate skeletal weight profile for each loaded mesh actor;
 - edit base-pose position, rotation and scale;
 - switch between `Move` and `Rotate` modes.
@@ -125,8 +124,6 @@ interactionProject = {
     duration = 2.0,
     continueClipsAfterTimeline = false,
     anchorActor = "actor1",
-    clockActor = "actor1",
-    clockKey = "articulated:bite",
     actorOrder = {"actor1", "actor2"},
 
     cameraRig = {
@@ -213,17 +210,21 @@ The editor may also write `baseReference` to preserve pose references at time
 zero. Runtime objects are not saved; the project stores paths, clips, transforms
 and events.
 
-## Actors, anchor and clock
+## Actors and anchor
 
 Actor slots are dynamic and must appear in `actorOrder`. `anchorActor` identifies
 the actor that supplies the interaction axes. Relative translations and
 rotations are interpreted in that space.
 
-`clockActor` and `clockKey` identify the clip used by the editor preview as the
-master clock. The interaction timeline always has one explicit positive
-`duration` chosen by the user. It is independent of clip durations, and the end
-of an individual clip does not change it. A project without an explicit global
-duration cannot be saved or exported.
+The interaction timeline has a global positive `duration`, independent of actor
+animations. A new project starts at 1 second. Each actor may have its own base
+animation or none; its clip length and presence do not define the timeline or
+gate playback and export. The duration is edited in the timeline window, and
+changing or loading an actor animation does not change it.
+
+Older project files may contain `clockActor` and `clockKey`. The editor and
+runtime ignore those legacy fields; each actor's `clipKey` selects its own base
+animation.
 
 At time `0`, selected position, rotation, scale, visibility and animation form
 the base pose. At runtime, actual object transforms are captured when `start`
@@ -716,7 +717,7 @@ At startup, the runtime:
 2. requires a binding for each mesh actor and creates virtual placeholder state;
 3. captures mesh position, rotation, scale and visibility, using `base` for
    placeholders;
-4. starts base clips, using `clockKey` for the clock actor;
+4. starts each actor's selected base clip independently, if one is set;
 5. applies time-zero events;
 6. calls `onStart`.
 
@@ -767,8 +768,6 @@ When exporting, it also validates:
 - every mesh actor has a mesh path;
 - placeholders do not have clips;
 - selected base clips are valid for mesh actors;
-- a valid clock actor;
-- a valid clock animation unless timeline duration was explicitly set;
 - valid clips in `play` and `stop` events;
 - valid targets for `stop_all` events.
 
