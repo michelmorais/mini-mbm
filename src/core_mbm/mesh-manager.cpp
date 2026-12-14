@@ -14878,6 +14878,26 @@ namespace mbm
         return true;
     }
 
+#if defined(USE_MESH_MORPH_TRANSITION)
+    namespace
+    {
+        const char *morphTransitionPreLightShaderCode() noexcept
+        {
+#if defined(USE_OPENGL_ES)
+            return " texColor=mix(texColor,texture2D(TextureMask,vTexCoord),clamp(PreLightParameters[0].x,0.0,1.0));";
+#elif defined(USE_DIRECTX9)
+            return " texColor=lerp(texColor,tex2D(TextureMask,texCoord),saturate(PreLightParameters[0].x));";
+#elif defined(USE_DIRECTX11)
+            return " texColor=lerp(texColor,TextureMask.Sample(DiffuseSampler,input.uv),saturate(PreLightParameters[0].x));";
+#elif defined(USE_METAL)
+            return " texColor=mix(texColor,TextureMask.sample(samp,in.uv),clamp(PreLightParameters[0].x,0.0f,1.0f));";
+#else
+            return nullptr;
+#endif
+        }
+    }
+#endif
+
     bool MESH_MBM::renderMorph(morph::RENDER_STATE &state, SHADER *shader, const RENDERIZABLE *owner) const
     {
         if (!state.ready || !shader || state.status != "ready") return false;
@@ -14946,7 +14966,8 @@ namespace mbm
                     state.buffer.pBufferGL->setTextureByStage(source.pBufferGL->getTextureByStage(stage, subsetIndex), stage, subsetIndex);
 #if defined(USE_MESH_MORPH_TRANSITION)
                 if (state.textureBlendTarget)
-                    state.buffer.pBufferGL->setTextureByStage(state.textureBlendTarget, 6, subsetIndex);
+                    state.buffer.pBufferGL->setTextureByStage(state.textureBlendTarget,
+                        static_cast<uint32_t>(getTextureRoleBackendSlot(TEXTURE_ROLE_MASK)), subsetIndex);
 #endif
             }
 
@@ -14965,7 +14986,7 @@ namespace mbm
                     state.morphShaderOwner = nullptr;
                     state.morphShaderPaletteSize = 0;
 #if defined(USE_MESH_MORPH_TRANSITION)
-                    state.morphShaderTextureBlend = false;
+                    state.morphShaderPreLight = false;
 #endif
                     state.dirty = true;
                     state.uploadDirty = true;
@@ -14985,12 +15006,30 @@ namespace mbm
 #else
             false;
 #endif
+        const char *preLightShaderCode = usesTextureBlend ? morphTransitionPreLightShaderCode() : nullptr;
+        if (usesTextureBlend && !preLightShaderCode)
+        {
+            state.status = "morph-texture-blend-shader-unavailable";
+            return false;
+        }
+        if (usesTextureBlend && !shader->setPreLightShaderCode(preLightShaderCode, 1u))
+        {
+            state.status = "morph-texture-blend-shader-unavailable";
+            return false;
+        }
+        if (!usesTextureBlend && state.morphShaderPreLight &&
+            !shader->setPreLightShaderCode(nullptr, 0u))
+        {
+            state.status = "morph-texture-blend-shader-unavailable";
+            return false;
+        }
         const bool needsSpecializedShader = state.gpuMorph || usesTextureBlend;
-        const bool specializedShaderChanged = !state.morphShaderCompiled || state.morphShaderOwner != shader ||
+        const bool specializedShaderChanged = !state.morphShaderCompiled || !shader->isLoad() ||
+            state.morphShaderOwner != shader ||
             state.morphShaderPaletteSize != desiredPaletteSize ||
             state.morphShaderMethod != state.skinningMethod ||
 #if defined(USE_MESH_MORPH_TRANSITION)
-            state.morphShaderTextureBlend != usesTextureBlend;
+            state.morphShaderPreLight != usesTextureBlend;
 #else
             false;
 #endif
@@ -15003,7 +15042,7 @@ namespace mbm
                 state.gpuMorph ? state.morphLayout.textureWidth : 0u,
                 state.gpuMorph ? state.morphLayout.textureHeight : 0u,
                 state.gpuMorph ? state.morphLayout.rowsPerTarget : 0u,
-                state.gpuMorph && state.morphLayout.hasNormals, usesTextureBlend);
+                state.gpuMorph && state.morphLayout.hasNormals);
             if (!compiled && state.gpuMorph)
             {
                 state.gpuMorph = false;
@@ -15014,7 +15053,7 @@ namespace mbm
                 shader->releaseShader();
                 compiled = shader->compileShader(nullptr, nullptr, state.buffer.pBufferGL->fvf,
                     desiredPaletteSize, desiredPaletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE,
-                    0, 0, 0, 0, false, usesTextureBlend);
+                    0, 0, 0, 0, false);
             }
             if (!compiled)
             {
@@ -15031,7 +15070,7 @@ namespace mbm
             state.morphShaderPaletteSize = desiredPaletteSize;
             state.morphShaderMethod = state.skinningMethod;
 #if defined(USE_MESH_MORPH_TRANSITION)
-            state.morphShaderTextureBlend = usesTextureBlend;
+            state.morphShaderPreLight = usesTextureBlend;
 #endif
         }
         else if (!needsSpecializedShader &&
@@ -15045,7 +15084,7 @@ namespace mbm
             state.morphShaderOwner = nullptr;
             state.morphShaderPaletteSize = 0;
 #if defined(USE_MESH_MORPH_TRANSITION)
-            state.morphShaderTextureBlend = false;
+            state.morphShaderPreLight = false;
 #endif
         }
 
@@ -15078,19 +15117,26 @@ namespace mbm
             state.uploadDirty = false;
             ++state.uploads;
         }
+        const float preLightParameter =
+#if defined(USE_MESH_MORPH_TRANSITION)
+            usesTextureBlend && state.textureBlendTargetIndex < state.weights.size()
+                ? state.weights[state.textureBlendTargetIndex] : 0.0f;
+#else
+            0.0f;
+#endif
+        const float preLightParameters[4] = { preLightParameter, 0.0f, 0.0f, 0.0f };
+        if (usesTextureBlend && !shader->setPreLightShaderParameters(preLightParameters, 1u))
+        {
+            state.status = "morph-texture-blend-shader-unavailable";
+            return false;
+        }
         DEVICE *device = DEVICE::getInstance();
         device->setRenderMaterial(impl->material);
         const bool result = shader->render(state.buffer.pBufferGL, owner, -1,
                                            state.gpuSkinning && !state.palette.empty() ? state.palette.data() : nullptr,
                                            state.gpuSkinning ? static_cast<uint32_t>(state.palette.size()) : 0u,
                                            state.gpuMorph ? state.weights.data() : nullptr,
-                                           state.gpuMorph ? static_cast<uint32_t>(state.weights.size()) : 0u,
-#if defined(USE_MESH_MORPH_TRANSITION)
-                                           usesTextureBlend && state.textureBlendTargetIndex < state.weights.size()
-                                               ? state.weights[state.textureBlendTargetIndex] : 0.0f);
-#else
-                                           0.0f);
-#endif
+                                           state.gpuMorph ? static_cast<uint32_t>(state.weights.size()) : 0u);
         device->clearRenderMaterial();
         if (!result && state.gpuMorph)
         {
@@ -15099,7 +15145,7 @@ namespace mbm
             state.morphShaderOwner = nullptr;
             state.morphShaderPaletteSize = 0;
 #if defined(USE_MESH_MORPH_TRANSITION)
-            state.morphShaderTextureBlend = false;
+            state.morphShaderPreLight = false;
 #endif
             state.dirty = true;
             state.uploadDirty = true;
@@ -15110,7 +15156,7 @@ namespace mbm
             const bool fallbackCompiled = shader->compileShader(nullptr, nullptr,
                 state.buffer.pBufferGL->fvf, paletteSize,
                 paletteSize ? state.skinningMethod : SKELETAL_SHADER_METHOD::NONE,
-                0, 0, 0, 0, false, usesTextureBlend);
+                0, 0, 0, 0, false);
 #if defined(USE_MESH_MORPH_TRANSITION)
             if (fallbackCompiled && usesTextureBlend)
             {
@@ -15118,7 +15164,7 @@ namespace mbm
                 state.morphShaderOwner = shader;
                 state.morphShaderPaletteSize = paletteSize;
                 state.morphShaderMethod = state.skinningMethod;
-                state.morphShaderTextureBlend = true;
+                state.morphShaderPreLight = true;
             }
 #endif
         }

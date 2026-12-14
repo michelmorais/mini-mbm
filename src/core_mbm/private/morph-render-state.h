@@ -61,7 +61,7 @@ namespace mbm::morph
         bool hadSkin = false, gpuSkinning = false, gpuSkinningUploaded = false;
         bool gpuMorph = false, morphShaderCompiled = false, gpuMorphUploaded = false;
 #if defined(USE_MESH_MORPH_TRANSITION)
-        bool morphShaderTextureBlend = false;
+        bool morphShaderPreLight = false;
 #endif
         const SHADER *morphShaderOwner = nullptr;
         uint32_t morphShaderPaletteSize = 0;

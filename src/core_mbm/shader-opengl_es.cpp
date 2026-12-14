@@ -427,20 +427,6 @@ namespace mbm
         }
     }
 
-#if defined(USE_MESH_MORPH_TRANSITION)
-    static bool bindMorphTextureBlendOpenGlEs(const BUFFER_GL *pBufferId,
-                                               const uint32_t subsetIndex,
-                                               const GLES_PS_VS *shader)
-    {
-        if (!shader || !shader->morphTextureBlendActive) return true;
-        TEXTURE *texture = pBufferId ? pBufferId->getTextureByStage(6, subsetIndex) : nullptr;
-        if (!texture) return false;
-        GLActiveTexture(GL_TEXTURE7);
-        GLBindTexture(GL_TEXTURE_2D, texture->getBackendTextureId());
-        return true;
-    }
-#endif
-
     static const std::vector<float> &getIdentityLbsPalette(const uint32_t boneCount)
     {
         static std::unordered_map<uint32_t, std::vector<float>> palettes;
@@ -1199,8 +1185,7 @@ namespace mbm
           samplerHandle3(-1),
           samplerHandle4(-1),
           samplerHandle5(-1),
-          morphTextureBlendSamplerHandle(-1),
-          morphTextureBlendWeightHandle(-1),
+          preLightShaderParametersHandle(-1),
           morphVertexIdHandle(-1),
           morphTextureHandle(-1),
           morphTextureWidthHandle(-1),
@@ -1209,7 +1194,7 @@ namespace mbm
           morphWeightsHandle(-1),
           morphTargetCount(0),
           morphActive(false),
-          morphTextureBlendActive(false),
+          preLightShaderActive(false),
           programObject(0),
           isSharedProgram(false)
     {
@@ -1241,8 +1226,7 @@ namespace mbm
         samplerHandle3  = -1;
         samplerHandle4  = -1;
         samplerHandle5  = -1;
-        morphTextureBlendSamplerHandle = -1;
-        morphTextureBlendWeightHandle = -1;
+        preLightShaderParametersHandle = -1;
         morphVertexIdHandle = -1;
         morphTextureHandle = -1;
         morphTextureWidthHandle = -1;
@@ -1251,7 +1235,7 @@ namespace mbm
         morphWeightsHandle = -1;
         morphTargetCount = 0;
         morphActive = false;
-        morphTextureBlendActive = false;
+        preLightShaderActive = false;
         // A shared program is owned by SHADER's process-lifetime default-program cache (see
         // getDefaultProgramCache()), not by this instance -- deleting it here would leave every
         // other instance (and the cache itself) holding a dangling program id.
@@ -1309,8 +1293,7 @@ namespace mbm
                                const uint32_t morphTextureWidth,
                                const uint32_t morphTextureHeight,
                                const uint32_t morphRowsPerTarget,
-                               const bool morphHasNormals,
-                               const bool morphTextureBlend)
+                               const bool morphHasNormals)
     {
         if (fvf == FVF_PROVIDE_BY_ENGINE::FVF_NONE)
             return false;
@@ -1330,7 +1313,9 @@ namespace mbm
         }
         const bool hasNormal = (fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR || fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR_UV);
         const bool hasUV = (fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_UV || fvf == FVF_PROVIDE_BY_ENGINE::FVF_POS_NOR_UV);
-        if (morphTextureBlend && (!hasUV || ptrPshader || ptrVshader))
+        const bool preLightShader = this->hasPreLightShaderCode();
+        const uint32_t preLightParameterVectorCount = this->getPreLightShaderParameterVectorCount();
+        if (preLightShader && (!hasUV || ptrPshader || ptrVshader))
             return false;
         const bool useReservedLightScaffolding = this->shouldCompileReservedLightDefault() ||
             (ptrVshader == nullptr && ptrPshader && ptrPshader->fileName == "lit textured.ps");
@@ -1345,14 +1330,14 @@ namespace mbm
             ? skeletalMethod : SKELETAL_SHADER_METHOD::NONE;
         gles_shaderSpecific->morphTargetCount = useMorph ? morphTargetCount : 0;
         gles_shaderSpecific->morphActive = useMorph;
-        gles_shaderSpecific->morphTextureBlendActive = morphTextureBlend;
+        gles_shaderSpecific->preLightShaderActive = preLightShader;
 
         // Fast path: an earlier instance already compiled+linked this exact (fvf,
         // useReservedLightScaffolding, canUsePointLight2D) combination -- every placement of the
         // same mesh type after the first hits this branch, skipping GLSL source generation and the
         // real glCompileShader/glCreateProgram/glLinkProgram calls entirely (see comment on
         // getDefaultProgramCache() for why this matters on Windows specifically).
-        if (this->usesPureDefaultShaderPair() && !useMorph && !morphTextureBlend)
+        if (this->usesPureDefaultShaderPair() && !useMorph && !preLightShader)
         {
             const uint64_t key = makeDefaultProgramCacheKey(
                 fvf, useReservedLightScaffolding, canUsePointLight2D, skeletalLbsPaletteSize,
@@ -1392,6 +1377,7 @@ namespace mbm
             getTextureRoleShaderName(TEXTURE_ROLE_DIFFUSE, SHADER_TEXTURE_NAMING_SEMANTIC_ROLE);
         const char *textureNormalName =
             getTextureRoleShaderName(TEXTURE_ROLE_NORMAL, SHADER_TEXTURE_NAMING_SEMANTIC_ROLE);
+        const char *preLightCode = this->getPreLightShaderCode();
 
         std::string defaultCodePs;
         if (hasUV)
@@ -1401,27 +1387,27 @@ namespace mbm
                 "uniform sampler2D ";
             defaultCodePs += textureDiffuseName;
             defaultCodePs += ";";
+            if (preLightShader)
+            {
+                defaultCodePs += "uniform sampler2D TextureMask;";
+                if (preLightParameterVectorCount > 0)
+                {
+                    defaultCodePs += "uniform vec4 PreLightParameters[";
+                    defaultCodePs += std::to_string(preLightParameterVectorCount);
+                    defaultCodePs += "];";
+                }
+            }
             if (useReservedLightScaffolding == false)
             {
-                if (morphTextureBlend)
-                {
-                    defaultCodePs += "uniform sampler2D MorphTextureTarget;uniform float MorphTextureBlendWeight;"
-                        "void main() { vec4 sourceColor=texture2D(";
-                    defaultCodePs += textureDiffuseName;
-                    defaultCodePs += ",vTexCoord);vec4 targetColor=texture2D(MorphTextureTarget,vTexCoord);"
-                        "gl_FragColor=mix(sourceColor,targetColor,clamp(MorphTextureBlendWeight,0.0,1.0)); }";
-                }
-                else
-                {
-                    defaultCodePs += "void main() { gl_FragColor = texture2D(";
-                    defaultCodePs += textureDiffuseName;
-                    defaultCodePs += ", vTexCoord); }";
-                }
+                defaultCodePs += "void main() { vec4 texColor = texture2D(";
+                defaultCodePs += textureDiffuseName;
+                defaultCodePs += ", vTexCoord);";
+                if (preLightShader)
+                    defaultCodePs += preLightCode;
+                defaultCodePs += " gl_FragColor = texColor; }";
             }
             else
             {
-                if (morphTextureBlend)
-                    defaultCodePs += "uniform sampler2D MorphTextureTarget;uniform float MorphTextureBlendWeight;";
                 defaultCodePs += "uniform int LightEnabled;"
                     "uniform vec4 AmbientColor;"
                     "uniform vec3 LightDirectionView;"
@@ -1461,8 +1447,8 @@ namespace mbm
                     " vec4 texColor = texture2D(";
                 defaultCodePs += textureDiffuseName;
                 defaultCodePs += ", vTexCoord);";
-                if (morphTextureBlend)
-                    defaultCodePs += " texColor = mix(texColor,texture2D(MorphTextureTarget,vTexCoord),clamp(MorphTextureBlendWeight,0.0,1.0));";
+                if (preLightShader)
+                    defaultCodePs += preLightCode;
                 defaultCodePs +=
                     " if (LightEnabled == 0) { gl_FragColor = texColor; return; }"
                     " vec3 base = texColor.rgb * MaterialDiffuse.rgb;"
@@ -1834,14 +1820,11 @@ namespace mbm
                 gles_shaderSpecific->morphTextureHandle >= 0 &&
                 gles_shaderSpecific->morphWeightsHandle >= 0;
         }
-        if (morphTextureBlend)
+        if (preLightShader && preLightParameterVectorCount > 0)
         {
-            gles_shaderSpecific->morphTextureBlendSamplerHandle =
-                GLGetUniformLocation(gles_shaderSpecific->programObject, "MorphTextureTarget");
-            gles_shaderSpecific->morphTextureBlendWeightHandle =
-                GLGetUniformLocation(gles_shaderSpecific->programObject, "MorphTextureBlendWeight");
-            if (gles_shaderSpecific->morphTextureBlendSamplerHandle < 0 ||
-                gles_shaderSpecific->morphTextureBlendWeightHandle < 0)
+            gles_shaderSpecific->preLightShaderParametersHandle =
+                GLGetUniformLocation(gles_shaderSpecific->programObject, "PreLightParameters[0]");
+            if (gles_shaderSpecific->preLightShaderParametersHandle < 0)
                 return false;
         }
         if (shaderCodeDeclaresTextureRole(bothShaderCode.c_str(), TEXTURE_ROLE_DIFFUSE, textureNaming))
@@ -1881,7 +1864,7 @@ namespace mbm
                 getTextureRoleShaderName(TEXTURE_ROLE_MASK, textureNaming));
         }
 
-        if (this->usesPureDefaultShaderPair() && !useMorph && !morphTextureBlend)
+        if (this->usesPureDefaultShaderPair() && !useMorph && !preLightShader)
         {
             DefaultProgramCacheEntry entry;
             entry.programObject   = gles_shaderSpecific->programObject;
@@ -2016,12 +1999,8 @@ namespace mbm
     bool SHADER::renderBackend(const BUFFER_GL *pBufferId, const RENDERIZABLE *renderizableOwner,
                         const int32_t subsetIndex, const float *skeletalPaletteRows,
                         const uint32_t skeletalPaletteFloatCount,
-                        const float *morphWeights, const uint32_t morphWeightCount,
-                        const float morphTextureBlendWeight) const
+                        const float *morphWeights, const uint32_t morphWeightCount) const
     {
-#if !defined(USE_MESH_MORPH_TRANSITION)
-        (void)morphTextureBlendWeight;
-#endif
         const ScopedRenderizableContext scopedRenderizableContext(renderizableOwner);
         void *backendShaderSpecific = getBackendShaderSpecific();
         const GLES_PS_VS* gles_shaderSpecific = static_cast<const GLES_PS_VS*>(backendShaderSpecific);
@@ -2041,17 +2020,13 @@ namespace mbm
             if (!backendBuffer->vboVertNorTexIB[0])
                 return false;
             GLUseProgram(gles_shaderSpecific->programObject);
-#if defined(USE_MESH_MORPH_TRANSITION)
-            if (gles_shaderSpecific->morphTextureBlendActive)
+            if (gles_shaderSpecific->preLightShaderActive && this->getPreLightShaderParameterVectorCount() > 0)
             {
-                if (gles_shaderSpecific->morphTextureBlendSamplerHandle < 0 ||
-                    gles_shaderSpecific->morphTextureBlendWeightHandle < 0)
-                    return false;
-                GLUniform1i(gles_shaderSpecific->morphTextureBlendSamplerHandle, 7);
-                GLUniform1f(gles_shaderSpecific->morphTextureBlendWeightHandle,
-                    std::max(0.0f, std::min(1.0f, morphTextureBlendWeight)));
+                if (gles_shaderSpecific->preLightShaderParametersHandle < 0) return false;
+                glUniform4fv(gles_shaderSpecific->preLightShaderParametersHandle,
+                             static_cast<GLsizei>(this->getPreLightShaderParameterVectorCount()),
+                             this->getPreLightShaderParameters());
             }
-#endif
             //-----------------------------------------------------------------------------------------------------------
             GLBindBuffer(GL_ARRAY_BUFFER, backendBuffer->vboVertNorTexIB[0]);
             GLEnableVertexAttribArray(gles_shaderSpecific->positionHandle);
@@ -2113,9 +2088,6 @@ namespace mbm
                 bindTextureRoleOpenGlEs(pBufferId, i, TEXTURE_ROLE_SPECULAR, gles_shaderSpecific->samplerHandle3);
                 bindTextureRoleOpenGlEs(pBufferId, i, TEXTURE_ROLE_EMISSIVE, gles_shaderSpecific->samplerHandle4);
                 bindTextureRoleOpenGlEs(pBufferId, i, TEXTURE_ROLE_MASK, gles_shaderSpecific->samplerHandle5);
-#if defined(USE_MESH_MORPH_TRANSITION)
-                if (!bindMorphTextureBlendOpenGlEs(pBufferId, i, gles_shaderSpecific)) return false;
-#endif
                 uploadReservedLightUniformsOpenGlEs(gles_shaderSpecific->programObject, pBufferId, i);
                 disableUnusedVertexAttribs(gles_shaderSpecific, gles_shaderSpecific->normalHandle != -1, gles_shaderSpecific->texCoordHandle != -1);
 #if USE_NORMAL_MAPPING_3D
@@ -2140,17 +2112,13 @@ namespace mbm
             if (!backendBuffer->vboVertexSubsetVB)
                 return false;
             GLUseProgram(gles_shaderSpecific->programObject);
-#if defined(USE_MESH_MORPH_TRANSITION)
-            if (gles_shaderSpecific->morphTextureBlendActive)
+            if (gles_shaderSpecific->preLightShaderActive && this->getPreLightShaderParameterVectorCount() > 0)
             {
-                if (gles_shaderSpecific->morphTextureBlendSamplerHandle < 0 ||
-                    gles_shaderSpecific->morphTextureBlendWeightHandle < 0)
-                    return false;
-                GLUniform1i(gles_shaderSpecific->morphTextureBlendSamplerHandle, 7);
-                GLUniform1f(gles_shaderSpecific->morphTextureBlendWeightHandle,
-                    std::max(0.0f, std::min(1.0f, morphTextureBlendWeight)));
+                if (gles_shaderSpecific->preLightShaderParametersHandle < 0) return false;
+                glUniform4fv(gles_shaderSpecific->preLightShaderParametersHandle,
+                             static_cast<GLsizei>(this->getPreLightShaderParameterVectorCount()),
+                             this->getPreLightShaderParameters());
             }
-#endif
             if (!bindMorph(gles_shaderSpecific, backendBuffer,
                                  morphWeights, morphWeightCount))
                 return false;
@@ -2210,10 +2178,6 @@ namespace mbm
                 bindTextureRoleOpenGlEs(pBufferId, i, TEXTURE_ROLE_SPECULAR, gles_shaderSpecific->samplerHandle3);
                 bindTextureRoleOpenGlEs(pBufferId, i, TEXTURE_ROLE_EMISSIVE, gles_shaderSpecific->samplerHandle4);
                 bindTextureRoleOpenGlEs(pBufferId, i, TEXTURE_ROLE_MASK, gles_shaderSpecific->samplerHandle5);
-#if defined(USE_MESH_MORPH_TRANSITION)
-                if (!bindMorphTextureBlendOpenGlEs(pBufferId, i, gles_shaderSpecific)) return false;
-#endif
-
                 const bool useNormal = (gles_shaderSpecific->normalHandle != -1)
                     && backendBuffer->vboNormalSubsetVB && backendBuffer->vboNormalSubsetVB[i] != 0;
                 const bool useTexCoord = (gles_shaderSpecific->texCoordHandle != -1)

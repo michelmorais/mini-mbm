@@ -456,30 +456,6 @@ namespace mbm
         pd3dDevice->SetTexture(getTextureRoleBackendSlot(role), d3dTexture);
     }
 
-#if defined(USE_MESH_MORPH_TRANSITION)
-    static bool bindMorphTextureBlendD3D9(IDirect3DDevice9 *pd3dDevice,
-                                          const BUFFER_GL *buffer,
-                                          const uint32_t subsetIndex)
-    {
-        TEXTURE *texture = buffer ? buffer->getTextureByStage(6, subsetIndex) : nullptr;
-        IDirect3DTexture9 *target = texture ?
-            static_cast<IDirect3DTexture9 *>(texture->getBackendTexturePointer()) : nullptr;
-        if (!pd3dDevice || !target) return false;
-        if (FAILED(pd3dDevice->SetTexture(7, target))) return false;
-        static constexpr D3DSAMPLERSTATETYPE samplerStates[] = {
-            D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER, D3DSAMP_MIPFILTER,
-            D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV
-        };
-        for (const D3DSAMPLERSTATETYPE samplerState : samplerStates)
-        {
-            DWORD value = 0;
-            if (SUCCEEDED(pd3dDevice->GetSamplerState(0, samplerState, &value)))
-                pd3dDevice->SetSamplerState(7, samplerState, value);
-        }
-        return true;
-    }
-#endif
-
     BUFFER_SPECIFIC::BUFFER_SPECIFIC() noexcept :
         FVF(FVF_PROVIDE_BY_ENGINE::FVF_POS),
         sizeStructVertexInBytes(0),
@@ -1139,10 +1115,10 @@ namespace mbm
         mvMatrixHandle(nullptr),
         bonePaletteHandle(nullptr),
         morphWeightsHandle(nullptr),
-        morphTextureBlendWeightHandle(nullptr),
+        preLightShaderParametersHandle(nullptr),
         morphTargetCount(0),
         morphActive(false),
-        morphTextureBlendActive(false),
+        preLightShaderActive(false),
         skeletalPaletteSize(0),
         skeletalMethod(SKELETAL_SHADER_METHOD::NONE),
         samplerHandle0(nullptr),
@@ -1190,10 +1166,10 @@ namespace mbm
         mvMatrixHandle  = nullptr;
         bonePaletteHandle = nullptr;
         morphWeightsHandle = nullptr;
-        morphTextureBlendWeightHandle = nullptr;
+        preLightShaderParametersHandle = nullptr;
         morphTargetCount = 0;
         morphActive = false;
-        morphTextureBlendActive = false;
+        preLightShaderActive = false;
         skeletalPaletteSize = 0;
         skeletalMethod = SKELETAL_SHADER_METHOD::NONE;
         samplerHandle0  = nullptr;
@@ -1283,8 +1259,7 @@ namespace mbm
                                const SKELETAL_SHADER_METHOD skeletalMethod,
                                const uint32_t morphTargetCount, const uint32_t morphTextureWidth,
                                const uint32_t morphTextureHeight, const uint32_t morphRowsPerTarget,
-                               const bool morphHasNormals,
-                               const bool morphTextureBlend)
+                               const bool morphHasNormals)
     {
         if (fvf == FVF_PROVIDE_BY_ENGINE::FVF_NONE)
             return false;
@@ -1305,7 +1280,9 @@ namespace mbm
             ERROR_AT(__LINE__, __FILE__, "canonical DirectX9 morph does not support a custom vertex shader");
             return false;
         }
-        if (morphTextureBlend && (!hasUV || ptrPshader || ptrVshader))
+        const bool preLightShader = this->hasPreLightShaderCode();
+        const uint32_t preLightParameterVectorCount = this->getPreLightShaderParameterVectorCount();
+        if (preLightShader && (!hasUV || ptrPshader || ptrVshader))
             return false;
         const bool useReservedLightScaffolding = this->shouldCompileReservedLightDefault() ||
             (ptrPshader && ptrPshader->fileName == "lit textured.ps");
@@ -1338,7 +1315,7 @@ namespace mbm
         // useReservedLightScaffolding) combination -- every placement of the same mesh type after
         // the first hits this branch, skipping HLSL source generation and the real
         // D3DXCompileShader/CreatePixelShader/CreateVertexShader calls entirely.
-        if (!usesMorph && !morphTextureBlend && this->usesPureDefaultShaderPair())
+        if (!usesMorph && !preLightShader && this->usesPureDefaultShaderPair())
         {
             const uint64_t key = makeDefaultProgramCacheKeyD3D9(
                 fvf, useReservedLightScaffolding, skeletalPaletteSize, d3dPsVs->skeletalMethod, usesNormalMapping);
@@ -1375,6 +1352,7 @@ namespace mbm
             getTextureRoleShaderName(TEXTURE_ROLE_DIFFUSE, SHADER_TEXTURE_NAMING_SEMANTIC_ROLE);
         const char *textureNormalName =
             getTextureRoleShaderName(TEXTURE_ROLE_NORMAL, SHADER_TEXTURE_NAMING_SEMANTIC_ROLE);
+        const char *preLightCode = this->getPreLightShaderCode();
 
         std::string defaultCodePs;
         const std::string supportedMaxLights = std::to_string(DEFAULT_SUPPORTED_MAX_LIGHTS);
@@ -1383,8 +1361,16 @@ namespace mbm
             defaultCodePs = "sampler2D ";
             defaultCodePs += textureDiffuseName;
             defaultCodePs += " : register(s0);";
-            if (morphTextureBlend)
-                defaultCodePs += "sampler2D MorphTextureTarget : register(s7);float MorphTextureBlendWeight;";
+            if (preLightShader)
+            {
+                defaultCodePs += "sampler2D TextureMask : register(s5);";
+                if (preLightParameterVectorCount > 0)
+                {
+                    defaultCodePs += "float4 PreLightParameters[";
+                    defaultCodePs += std::to_string(preLightParameterVectorCount);
+                    defaultCodePs += "];";
+                }
+            }
             defaultCodePs += "float4 main(float2 texCoord : TEXCOORD0";
             if (useReservedLightScaffolding)
             {
@@ -1417,8 +1403,16 @@ namespace mbm
                     "sampler2D ";
                 defaultCodePs += textureNormalName;
                 defaultCodePs += " : register(s2);";
-                if (morphTextureBlend)
-                    defaultCodePs += "sampler2D MorphTextureTarget : register(s7);float MorphTextureBlendWeight;";
+                if (preLightShader)
+                {
+                    defaultCodePs += "sampler2D TextureMask : register(s5);";
+                    if (preLightParameterVectorCount > 0)
+                    {
+                        defaultCodePs += "float4 PreLightParameters[";
+                        defaultCodePs += std::to_string(preLightParameterVectorCount);
+                        defaultCodePs += "];";
+                    }
+                }
                 defaultCodePs += "float4 main(";
                 if (hasNormal)
                 {
@@ -1432,8 +1426,8 @@ namespace mbm
                     "{ float4 texColor = tex2D(";
                 defaultCodePs += textureDiffuseName;
                 defaultCodePs += ", texCoord);";
-                if (morphTextureBlend)
-                    defaultCodePs += " texColor=lerp(texColor,tex2D(MorphTextureTarget,texCoord),saturate(MorphTextureBlendWeight));";
+                if (preLightShader)
+                    defaultCodePs += preLightCode;
                 defaultCodePs += " if (LightEnabled == 0 || LightMode == 0) return texColor;"
                     " float3 base = texColor.rgb * MaterialDiffuse.rgb;"
                     " float3 light = AmbientColor.rgb * MaterialAmbient.rgb;"
@@ -1513,12 +1507,13 @@ namespace mbm
             }
             else
             {
-                if (morphTextureBlend)
+                if (preLightShader)
                 {
-                    defaultCodePs += ") : COLOR{float4 sourceColor=tex2D(";
+                    defaultCodePs += ") : COLOR{float4 texColor=tex2D(";
                     defaultCodePs += textureDiffuseName;
-                    defaultCodePs += ",texCoord);float4 targetColor=tex2D(MorphTextureTarget,texCoord);"
-                        "return lerp(sourceColor,targetColor,saturate(MorphTextureBlendWeight));}";
+                    defaultCodePs += ",texCoord);";
+                    defaultCodePs += preLightCode;
+                    defaultCodePs += "return texColor;}";
                 }
                 else
                 {
@@ -1783,9 +1778,9 @@ namespace mbm
                 d3dPsVs->samplerHandle2 = d3dPsVs->constantTablePS->GetConstantByName(
                     nullptr, getTextureRoleShaderName(TEXTURE_ROLE_NORMAL, textureNaming));
             }
-            if (morphTextureBlend)
-                d3dPsVs->morphTextureBlendWeightHandle =
-                    d3dPsVs->constantTablePS->GetConstantByName(nullptr, "MorphTextureBlendWeight");
+            if (preLightShader && preLightParameterVectorCount > 0)
+                d3dPsVs->preLightShaderParametersHandle =
+                    d3dPsVs->constantTablePS->GetConstantByName(nullptr, "PreLightParameters");
 
             //D3DXCONSTANT_DESC desc;
             //UINT count = 1;
@@ -1825,9 +1820,9 @@ namespace mbm
 
         d3dPsVs->morphTargetCount = usesMorph ? morphTargetCount : 0u;
         d3dPsVs->morphActive = usesMorph && d3dPsVs->morphWeightsHandle != nullptr;
-        d3dPsVs->morphTextureBlendActive = morphTextureBlend;
+        d3dPsVs->preLightShaderActive = preLightShader;
 
-        if (!usesMorph && !morphTextureBlend && this->usesPureDefaultShaderPair())
+        if (!usesMorph && !preLightShader && this->usesPureDefaultShaderPair())
         {
             DefaultProgramCacheEntryD3D9 entry;
             entry.pd3dPixelShader  = d3dPsVs->pd3dPixelShader;
@@ -1918,12 +1913,8 @@ namespace mbm
     bool SHADER::renderBackend(const BUFFER_GL *pBufferId, const RENDERIZABLE *renderizableOwner,
                         const int32_t subsetIndex, const float *skeletalPaletteRows,
                         const uint32_t skeletalPaletteFloatCount,
-                        const float *morphWeights, const uint32_t morphWeightCount,
-                        const float morphTextureBlendWeight) const
+                        const float *morphWeights, const uint32_t morphWeightCount) const
     {
-#if !defined(USE_MESH_MORPH_TRANSITION)
-        (void)morphTextureBlendWeight;
-#endif
         const ScopedRenderizableContextD3D scopedRenderizableContext(renderizableOwner);
         BUFFER_SPECIFIC *backendBuffer = pBufferId ? pBufferId->getBackendBuffer() : nullptr;
         if (backendBuffer == nullptr || backendBuffer->pVertexBuffer == nullptr)
@@ -1945,9 +1936,7 @@ namespace mbm
         void *backendShaderSpecific = getBackendShaderSpecific();
         D3D_PS_VS* d3dPsVs = static_cast<D3D_PS_VS*>(backendShaderSpecific);
         const bool morph = d3dPsVs->morphActive;
-#if defined(USE_MESH_MORPH_TRANSITION)
-        const bool morphTextureBlend = d3dPsVs->morphTextureBlendActive;
-#endif
+        const bool preLightShader = d3dPsVs->preLightShaderActive;
         if (morph && (!backendBuffer->morphTexture || !morphWeights ||
                             morphWeightCount != d3dPsVs->morphTargetCount))
             return false;
@@ -2012,14 +2001,14 @@ namespace mbm
         }
         uploadReservedLightConstantsD3D(pd3dDevice, d3dPsVs->constantTablePS, pBufferId, 0);
         uploadReservedLightConstantsD3D(pd3dDevice, d3dPsVs->constantTableVS, pBufferId, 0);
-#if defined(USE_MESH_MORPH_TRANSITION)
-        if (morphTextureBlend && (!d3dPsVs->constantTablePS ||
-            !d3dPsVs->morphTextureBlendWeightHandle ||
-            FAILED(d3dPsVs->constantTablePS->SetFloat(pd3dDevice,
-                d3dPsVs->morphTextureBlendWeightHandle,
-                std::max(0.0f, std::min(1.0f, morphTextureBlendWeight))))))
+        const uint32_t preLightParameterVectorCount = this->getPreLightShaderParameterVectorCount();
+        if (preLightShader && preLightParameterVectorCount > 0 &&
+            (!d3dPsVs->constantTablePS || !d3dPsVs->preLightShaderParametersHandle ||
+             FAILED(d3dPsVs->constantTablePS->SetFloatArray(pd3dDevice,
+                d3dPsVs->preLightShaderParametersHandle,
+                this->getPreLightShaderParameters(),
+                preLightParameterVectorCount * 4u))))
             return false;
-#endif
         #if defined DEBUG_SHADER_D3D_MINIMIZE_ERROR
         // You might have problem with shader, untill now the flow works fine, but in case suspicios if the constants are lost..
         // Re-apply PS/VS constants after shaders are bound (D3D9 can lose constants otherwise, e.g. pie.ps)
@@ -2132,9 +2121,6 @@ namespace mbm
                 bindTextureRoleD3D(pd3dDevice, pBufferId, i, TEXTURE_ROLE_SPECULAR);
                 bindTextureRoleD3D(pd3dDevice, pBufferId, i, TEXTURE_ROLE_EMISSIVE);
                 bindTextureRoleD3D(pd3dDevice, pBufferId, i, TEXTURE_ROLE_MASK);
-#if defined(USE_MESH_MORPH_TRANSITION)
-                if (morphTextureBlend && !bindMorphTextureBlendD3D9(pd3dDevice, pBufferId, i)) return false;
-#endif
                 uploadReservedLightConstantsD3D(pd3dDevice, d3dPsVs->constantTablePS, pBufferId, i);
                 uploadReservedLightConstantsD3D(pd3dDevice, d3dPsVs->constantTableVS, pBufferId, i);
 
@@ -2265,9 +2251,6 @@ namespace mbm
                 bindTextureRoleD3D(pd3dDevice, pBufferId, i, TEXTURE_ROLE_SPECULAR);
                 bindTextureRoleD3D(pd3dDevice, pBufferId, i, TEXTURE_ROLE_EMISSIVE);
                 bindTextureRoleD3D(pd3dDevice, pBufferId, i, TEXTURE_ROLE_MASK);
-#if defined(USE_MESH_MORPH_TRANSITION)
-                if (morphTextureBlend && !bindMorphTextureBlendD3D9(pd3dDevice, pBufferId, i)) return false;
-#endif
                 uploadReservedLightConstantsD3D(pd3dDevice, d3dPsVs->constantTablePS, pBufferId, i);
                 uploadReservedLightConstantsD3D(pd3dDevice, d3dPsVs->constantTableVS, pBufferId, i);
 

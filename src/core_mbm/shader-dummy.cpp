@@ -264,7 +264,7 @@ namespace mbm
                                mbm::FVF_PROVIDE_BY_ENGINE fvf, const uint32_t /*skeletalPaletteSize*/,
                                const SKELETAL_SHADER_METHOD /*skeletalMethod*/,
                                const uint32_t, const uint32_t, const uint32_t, const uint32_t,
-                               const bool, const bool)
+                               const bool)
     {
         if (fvf == FVF_PROVIDE_BY_ENGINE::FVF_NONE)
             return false;
@@ -293,7 +293,7 @@ namespace mbm
     bool SHADER::renderBackend(const BUFFER_GL *pBufferId, const RENDERIZABLE *renderizableOwner,
                         const int32_t subsetIndex, const float * /*skeletalPaletteRows*/,
                         const uint32_t /*skeletalPaletteFloatCount*/,
-                        const float *, const uint32_t, const float) const
+                        const float *, const uint32_t) const
     {
         REMINDER_TODO
         return true;
