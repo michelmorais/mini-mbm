@@ -230,8 +230,9 @@ tOptionsEditor = {
     fSceneCamScale           = 1,
     fSceneCamFocus           = {x = 0, y = 0,   z = 0},
     -- Editor-only, intentionally never persisted by Save/Export: picks which mesh-loading branch
-    -- (loadAsync vs sync load) gets baked into the next Export/Play-generated script.
-    bAsyncMeshLoad           = true,
+    -- (loadAsync vs sync load) gets baked into the next Export/Play-generated script. Generated
+    -- scenes default to synchronous mesh loading so the runtime does not start many async loads.
+    bAsyncMeshLoad           = false,
 }
 tOptionsLaunch = { iIndexResolution = 3, bInvertResolution = false }
 
