@@ -2316,7 +2316,8 @@ local function blenderImportCoroutine()
                             if addedPaths > 0 then
                                 blenderDebugPrint(st, 'added fallback mesh search paths: %d', addedPaths)
                             end
-                            if addMeshToTable(outMsh) then
+                            -- Imported GLB/FBX/Blender meshes must retain valid bounds through Mesh Debug saves.
+                            if addMeshToTable(outMsh, nil, nil, true) then
                                 imported = imported + 1
                                 bShowMeshTree = true
                                 blenderDebugPrint(st, 'imported mesh: %s', outMsh)
@@ -3409,7 +3410,7 @@ function onLoadMeshFromFolder()
     end
 end
 
-function addMeshToTable(fileName,imageMeshProjectOwner,imageMeshRegion)
+function addMeshToTable(fileName,imageMeshProjectOwner,imageMeshRegion,forceImportedRenderBounds)
     if not fileName or fileName:len() == 0 then return false end
     local meshD = meshDebug:new()
     if not meshD:load(fileName) then
@@ -3442,6 +3443,7 @@ function addMeshToTable(fileName,imageMeshProjectOwner,imageMeshRegion)
         info = info,
         loaded = true,
         modified = false,
+        forceImportedRenderBounds = forceImportedRenderBounds == true,
         tFrameSelection  = tFrameSel,
         tAnimFrameExpanded  = {},
         bAutoRefreshPreview  = true,
@@ -7446,6 +7448,7 @@ function saveCapturedSplitAs(tEntry)
     local okSave = tRenderBoundsSave.save(sourceForCopy, newFile, {
         modified = true,
         calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+        forceImportedRenderBounds = tEntry.forceImportedRenderBounds,
     })
     sourceForCopy = nil -- meshDebug userdata is released by Lua GC; it has no :destroy() method
     if okSave then
@@ -8461,6 +8464,7 @@ function showFrameNode(tEntry, meshD, index)
                 if tRenderBoundsSave.save(meshD, newFile, {
                         modified = tEntry.modified,
                         calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+                        forceImportedRenderBounds = tEntry.forceImportedRenderBounds,
                     }) then
                     local newInfo = refreshEntryInfoFromFile(nil, newFile)
                     if wasLegacy and not isLegacyTextureAnimationEffectStorage(newInfo) then
@@ -9398,6 +9402,7 @@ function showMeshOptions(tEntry, index)
             local ok = tRenderBoundsSave.save(meshD, tEntry.fileName, {
                 modified = tEntry.modified,
                 calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+                forceImportedRenderBounds = tEntry.forceImportedRenderBounds,
             })
             if ok then
                 tEntry.modified = false
@@ -9489,6 +9494,7 @@ function doSaveAs(tEntry, index)
         ok = tRenderBoundsSave.save(meshD, newFile, {
             modified = tEntry.modified,
             calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+            forceImportedRenderBounds = tEntry.forceImportedRenderBounds,
         })
     else
         local tempD = buildFilteredMeshForSave(tEntry)
@@ -9499,6 +9505,7 @@ function doSaveAs(tEntry, index)
         ok = tRenderBoundsSave.save(tempD, newFile, {
             modified = true,
             calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+            forceImportedRenderBounds = tEntry.forceImportedRenderBounds,
         })
     end
 
@@ -9654,12 +9661,14 @@ local function saveMeshEntryToPath(tEntry, outFile)
         return tRenderBoundsSave.save(tempD, outFile, {
             modified = true,
             calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+            forceImportedRenderBounds = tEntry.forceImportedRenderBounds,
         })
     end
 
     return tRenderBoundsSave.save(tEntry.meshDebug, outFile, {
         modified = tEntry.modified,
         calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+        forceImportedRenderBounds = tEntry.forceImportedRenderBounds,
     })
 end
 
@@ -9851,6 +9860,7 @@ function exportSelectedFrameSubsets(tEntry)
         if hasExactlyOneOccurrence and tRenderBoundsSave.save(isolatedMesh, outputPath, {
                 modified = true,
                 calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+                forceImportedRenderBounds = tEntry.forceImportedRenderBounds,
             }) then
             -- An earlier export with the same suffixed name may still be held by Mesh Debug's
             -- file cache. Invalidate it so reopening the output immediately shows this newly
@@ -10747,7 +10757,8 @@ local function applyAllSave(sType, bRecalcNormals, reviewed)
         local wasLegacy = isLegacyTextureAnimationEffectStorage(tEntry.info)
         local ok = tRenderBoundsSave.save(tEntry.meshDebug, tEntry.fileName, {
             modified = tEntry.modified,
-        calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+            calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+            forceImportedRenderBounds = tEntry.forceImportedRenderBounds,
         })
         if ok then
             tEntry.modified = false

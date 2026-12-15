@@ -23,14 +23,17 @@ local M = {}
 
 function M.save(meshDebug, path, options)
     options = options or {}
+    -- Blender-imported Mesh Debug entries keep render bounds even when the global save option is off.
+    local forceImportedRenderBounds = options.forceImportedRenderBounds == true
     local preserve = options.preserveRenderBounds
     if preserve == nil then preserve = options.modified ~= true end
+    if forceImportedRenderBounds then preserve = false end
     return meshDebug:save(path,
         options.recalculateNormal == true,
         options.recalculateUV == true,
         options.compress == true,
         options.relativeTextures == true,
-        options.calculateRenderBounds == true,
+        options.calculateRenderBounds == true or forceImportedRenderBounds,
         preserve)
 end
 
