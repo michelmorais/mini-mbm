@@ -670,6 +670,15 @@ Sprite Maker and importers can create very large editor states. Keep these const
 - Texture IDs are userdata and must be converted back into load code. For Sprite Maker, handle both `tFrameList[i]["tTexture"]["id"]` and nested `tFrameList[i]["tSubsetList"][j]["tTexture"]["id"]`.
 - Do not assume `{}` is accepted by engine bindings as an empty optional value. For example, `mesh:setPhysics({})` is invalid; only call `setPhysics(tPhysics)` when the physics array has entries.
 
+### Generated Scenes with Async Mesh Loading
+
+When generated runtime Lua starts `mesh:loadAsync`, keep its temporary mesh handle strongly
+reachable until the callback completes. The binding keeps the callback and initiating coroutine,
+but references the mesh table weakly; a short-lived local can be collected, cancel the callback, and
+strand a scene's progress counter or same-file request queue. Store the handle on persistent scene
+or queue state (for example `queue.inFlight = m`) and clear it in the callback after destroying the
+temporary object. Apply the same ownership rule to async mesh loads used by the editor itself.
+
 ---
 
 ## Window Positioning Patterns

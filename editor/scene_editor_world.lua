@@ -237,7 +237,9 @@ tOptionsEditor = {
 tOptionsLaunch = { iIndexResolution = 3, bInvertResolution = false }
 
 -- ---- Async loading / progress ----
-tLoadProgress = { bLoading = false, iLoaded = 0, iTotal = 0, sDetail = '' }
+-- mesh:loadAsync intentionally keeps its owner table weakly referenced. These strong keys keep
+-- editor-owned temporary mesh handles alive until their completion callback runs.
+tLoadProgress = { bLoading = false, iLoaded = 0, iTotal = 0, sDetail = '', tPendingAsyncMeshes = {} }
 
 -- ---- Mouse tracking (used for orbit-camera drag deltas) ----
 isClickedMouseleft  = false
@@ -921,11 +923,13 @@ end
 function placeMeshAsync(fileName, sType, coordType, onDone)
     if sType == 'mesh' and not tMeshAlreadyLoaded[fileName] then
         local m = mesh:new(coordType)
+        tLoadProgress.tPendingAsyncMeshes[m] = true
         m:loadAsync(fileName, function(self_mesh, success)
             -- Async completion can occur under another tab/asset's lighting state. Reuse the
             -- cached mesh to initialize this instance's shaders under its own saved preference.
             local loaded = success and placeMeshSync(fileName, sType, coordType) or nil
             self_mesh:destroy()
+            tLoadProgress.tPendingAsyncMeshes[self_mesh] = nil
             applyTabLighting()
             tLoadProgress.iLoaded = tLoadProgress.iLoaded + 1
             onDone(loaded)
@@ -4177,9 +4181,13 @@ tScene3d._loadMeshAsyncQueued = function(self, fileName, onLoaded, dynamicConfig
         end
         queue.bLoading = true
         local m = mesh:new('3d')
+        -- Keep the temporary owner rooted while loadAsync holds it weakly. If Lua collects it,
+        -- the binding cancels the callback and this per-file queue can never advance.
+        queue.inFlight = m
         m:loadAsync(fileName, function(self_mesh, success)
             local loaded = success and self:_createMeshWithLighting(fileName, req.dynamicConfig) or nil
             self_mesh:destroy()
+            queue.inFlight = nil
             req.onLoaded(loaded)
             processNext()
         end)

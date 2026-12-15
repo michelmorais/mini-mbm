@@ -143,6 +143,38 @@ local p = particle:new("2dw", x, y)
 p:load("fire.ptl")              -- or configure with setMin/Max* methods
 ```
 
+### Async Mesh Loading and Lua Ownership
+
+`mesh:loadAsync(fileName, callback)` holds the callback and initiating Lua thread until completion,
+but the mesh table is held through a **weak** registry value. Keep a strong Lua reference to every
+temporary mesh until its callback runs. A local inside a helper that returns immediately is not a
+strong reference for the rest of the load: GC may collect the mesh, cancel its callback, and leave
+scene progress or a per-file queue stuck.
+
+Keep pending handles in state that outlives the callback, then remove the handle on both success and
+failure:
+
+```lua
+local pendingMeshes = {}
+
+local function loadMeshAsync(fileName, onDone)
+    local m = mesh:new("3d")
+    pendingMeshes[m] = true -- a table key is a strong reference to m
+    m:loadAsync(fileName, function(selfMesh, success)
+        if success then
+            selfMesh:setPos(0, 0, 0)
+        end
+        selfMesh:destroy() -- this temporary object is no longer needed
+        pendingMeshes[selfMesh] = nil
+        onDone(success)
+    end)
+end
+```
+
+For a per-file scene queue, the queue itself can own the current handle, for example
+`queue.inFlight = m`; clear that field in the completion callback before starting the next request.
+Retain loaded scene objects separately if they must remain in the game after the callback.
+
 ### Common Object Properties (all render types)
 
 ```lua
