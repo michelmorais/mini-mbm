@@ -15,6 +15,7 @@
 
 -- OBJ interchange shared by the editors and the standalone tool fixtures.
 local M={}
+local ProjectIO=require 'editor_project_io'
 local function newFile(path)
     local existing=io.open(path,'rb')
     if existing then existing:close();error('Output already exists: '..path) end
@@ -135,4 +136,4 @@ function M.asset(data)
     d:addAnim('Static',1,1,1,0);d:removeNormals();assert(d:check())
     return d
 end
-return M
+return ProjectIO.wrap(M, {'export', 'read'})

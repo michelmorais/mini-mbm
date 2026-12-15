@@ -2575,6 +2575,11 @@ function writeRigPhysicsPreview(path)
     return true
 end
 
+local writeRigPhysicsPreviewWithLocale = writeRigPhysicsPreview
+writeRigPhysicsPreview = function(path)
+    return tUtil.withNumericLocale(writeRigPhysicsPreviewWithLocale, path)
+end
+
 function runRigPhysicsPreview()
     local path = tUtil.getTemporaryFilePath('_rig_physics_box2d_preview.lua')
     if not writeRigPhysicsPreview(path) then return false end

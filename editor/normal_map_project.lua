@@ -21,6 +21,7 @@
 ]]--
 
 local Height=require 'height_map_source'
+local ProjectIO=require 'editor_project_io'
 local M={}
 local function directory(path) return path:gsub('\\','/'):match('^(.*)/[^/]*$') or '.' end
 local function absolute(path) return path:match('^[/\\]') or path:match('^%a:') end
@@ -38,7 +39,11 @@ function M.save(path,source,options)
     if source:sub(1,#base)==base then source=source:sub(#base+1) end
     local lines={'normal-map-project 1','source='..source:gsub('.',function(c) return string.format('%02x',c:byte()) end)}
     local keys={};for key in pairs(Height.defaults) do keys[#keys+1]=key end;table.sort(keys)
-    for _,key in ipairs(keys) do lines[#lines+1]=key..'='..tostring(o[key]) end
+    for _,key in ipairs(keys) do
+        local value=o[key]
+        if type(value)=='number' then value=ProjectIO.formatNumber(value) end
+        lines[#lines+1]=key..'='..tostring(value)
+    end
     local f,err=io.open(path,'wb');assert(f,err)
     local ok,message=f:write(table.concat(lines,'\n')..'\n');local closed,closeError=f:close()
     assert(ok,message);assert(closed,closeError)
@@ -58,11 +63,11 @@ function M.load(path)
         assert(key and Height.defaults[key]~=nil and not seen[key],'Invalid project setting')
         seen[key]=true
         local kind=type(Height.defaults[key])
-        if kind=='number' then options[key]=assert(tonumber(value),'Invalid number')
+        if kind=='number' then options[key]=assert(tonumber((value:gsub(',', '.'))),'Invalid number')
         elseif kind=='boolean' then assert(value=='true' or value=='false');options[key]=value=='true'
         else options[key]=value end
     end
     if not absolute(source) then source=directory(path)..'/'..source end
     return source,Height.settings(options)
 end
-return M
+return ProjectIO.wrap(M,{'save','load'})

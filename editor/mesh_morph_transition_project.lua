@@ -21,6 +21,7 @@
 ]]--
 
 local M = {}
+local ProjectIO = require 'editor_project_io'
 local tVolumes = require 'mesh_morph_transition_volumes'
 local MAX_PROJECT_BYTES = 4 * 1024 * 1024
 local MAX_REGION_POINTS = 10000
@@ -230,13 +231,7 @@ local function serialize(value)
 end
 
 local function serializeWithNumericCLocale(value)
-    if not os or type(os.setlocale) ~= 'function' then return serialize(value) end
-    local previousLocale = os.setlocale(nil, 'numeric')
-    if not previousLocale or not os.setlocale('C', 'numeric') then return serialize(value) end
-    local ok, result = pcall(serialize, value)
-    os.setlocale(previousLocale, 'numeric')
-    if not ok then error(result) end
-    return result
+    return ProjectIO.withNumericLocale(serialize, value)
 end
 
 local function directory(path)
@@ -269,34 +264,6 @@ local function publish(stage, path)
         error(replaceError)
     end
     os.remove(backup)
-end
-
-local function normalizeLegacyDecimalCommas(source)
-    local output = {}
-    local quote = 0
-    local escaped = false
-    for index = 1, #source do
-        local byte = source:byte(index)
-        if quote ~= 0 then
-            if escaped then
-                escaped = false
-            elseif byte == 92 then
-                escaped = true
-            elseif byte == quote then
-                quote = 0
-            end
-        elseif byte == 34 or byte == 39 then
-            quote = byte
-        elseif byte == 44 and index > 1 and index < #source then
-            local previous = source:byte(index - 1)
-            local following = source:byte(index + 1)
-            if previous >= 48 and previous <= 57 and following >= 48 and following <= 57 then
-                byte = 46
-            end
-        end
-        output[#output + 1] = string.char(byte)
-    end
-    return table.concat(output)
 end
 
 local function fileExists(path)
@@ -460,8 +427,7 @@ function M.load(path)
     local source = file:read(MAX_PROJECT_BYTES + 1) or ''
     file:close()
     assert(#source <= MAX_PROJECT_BYTES, 'Project is too large')
-    source = normalizeLegacyDecimalCommas(source)
-    local chunk = assert(load(source, '@' .. path, 't', {}))
+    local chunk = assert(ProjectIO.loadSource(source, '@' .. path, 't', {}))
     local thread = coroutine.create(chunk)
     debug.sethook(thread, function() error('Project instruction limit exceeded') end, '', 1000000)
     local ok, project = coroutine.resume(thread)
@@ -505,4 +471,4 @@ function M.load(path)
     return project
 end
 
-return M
+return ProjectIO.wrap(M, {'save', 'load'})

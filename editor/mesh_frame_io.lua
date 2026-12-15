@@ -23,10 +23,11 @@
 ]]--
 
 local Model = require 'mesh_frame_model'
+local ProjectIO = require 'editor_project_io'
 local M = {}
 
 local function readProject(path)
-    local chunk, errorMessage = loadfile(path, 't', {})
+    local chunk, errorMessage = ProjectIO.loadFile(path, 't', {})
     assert(chunk, errorMessage)
     local ok, project = pcall(chunk)
     assert(ok, project)
@@ -54,4 +55,4 @@ function M.load(path)
     return project
 end
 
-return M
+return ProjectIO.wrap(M, {'save', 'load'})

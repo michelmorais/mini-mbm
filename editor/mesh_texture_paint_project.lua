@@ -21,6 +21,7 @@
 ]]--
 
 local M = {}
+local ProjectIO = require 'editor_project_io'
 
 M.FORMAT = 'mesh-texture-paint-project'
 M.VERSION = 1
@@ -233,7 +234,7 @@ local function readLuaProject(path)
     local data = file:read(M.MAX_FILE_BYTES + 1)
     assert(file:close())
     assert(data and #data <= M.MAX_FILE_BYTES, 'project file is too large')
-    local chunk, loadError = load(data, '@' .. path, 't', {})
+    local chunk, loadError = ProjectIO.loadSource(data, '@' .. path, 't', {})
     assert(chunk, loadError)
     local ok, value = pcall(chunk)
     assert(ok, value)
@@ -379,4 +380,4 @@ function M.loadLua(path)
     return M.validate(project)
 end
 
-return M
+return ProjectIO.wrap(M, {'save', 'saveLua', 'load', 'loadLua'})

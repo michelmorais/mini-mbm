@@ -21,6 +21,7 @@
 ]]--
 
 local M = {}
+local ProjectIO = require 'editor_project_io'
 function M.copy(v)
     if type(v) ~= 'table' then return v end
     local out = {}; for k,x in pairs(v) do out[k]=M.copy(x) end; return out
@@ -161,6 +162,7 @@ function M.signature(path)
 end
 local function serialize(v)
     if type(v)=='string' then return string.format('%q',v) end
+    if type(v)=='number' then return ProjectIO.formatNumber(v) end
     if type(v)~='table' then return tostring(v) end
     local keys={}; for k in pairs(v) do keys[#keys+1]=k end; table.sort(keys)
     local out={'{'}; for _,k in ipairs(keys) do out[#out+1]='['..string.format('%q',k)..']='..serialize(v[k])..',' end
@@ -195,7 +197,7 @@ end
 function M.load(path)
     local f=assert(io.open(path,'rb')); local data=f:read(65537); f:close()
     assert(#data<=65536,'Project too large')
-    local fn=assert(load(data,'@'..path,'t',{}))
+    local fn=assert(ProjectIO.loadSource(data,'@'..path,'t',{}))
     -- Bound execution even for malformed data masquerading as a Lua project.
     local co=coroutine.create(fn)
     debug.sethook(co,function() error('Project instruction limit') end,'',100000)
@@ -222,4 +224,4 @@ function M.load(path)
     if p.output~='' then p.output=M.absolute(p.output,base) end
     return p
 end
-return M
+return ProjectIO.wrap(M, {'save', 'load'})

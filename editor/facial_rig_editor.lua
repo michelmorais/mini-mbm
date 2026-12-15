@@ -306,7 +306,7 @@ local function loadSourceObjectCatalog(meshPath)
     local file=io.open(catalogPath,'rb')
     if not file then return 0 end
     file:close()
-    local chunk,errorMessage=loadfile(catalogPath)
+    local chunk,errorMessage=tUtil.loadProjectFile(catalogPath,'t',_G)
     if not chunk then
         print('[facial_rig_editor] source object catalog load failed: ' .. tostring(errorMessage))
         return 0

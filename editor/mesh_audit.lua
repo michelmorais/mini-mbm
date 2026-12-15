@@ -15,6 +15,7 @@
 
 -- Public, optional offline API. Does not load CGAL into the engine or mutate meshes.
 local M={}
+local ProjectIO=require 'editor_project_io'
 local active={}
 local configured
 local preference=os.getenv('MBM_CGAL_AUDIT_CONFIG') or
@@ -209,4 +210,4 @@ function M.shutdown()
     local jobs={};for job in pairs(active) do jobs[#jobs+1]=job end
     for _,job in ipairs(jobs) do job:destroy() end
 end
-return M
+return ProjectIO.wrap(M, {'startMesh'})

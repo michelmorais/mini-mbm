@@ -21,6 +21,7 @@
 ]]--
 
 local Model=require 'articulated_sprite_model'
+local ProjectIO=require 'editor_project_io'
 local M={}
 function M.directory(path) return path:gsub('\\','/'):match('^(.*)/[^/]*$') or '.' end
 local function absolute(path) return path:sub(1,1)=='/' or path:match('^%a:') end
@@ -84,7 +85,8 @@ function M.save(project,path)
     if existing then os.remove(backup) end
 end
 function M.load(path)
-    local project=assert(loadfile(path,'t',{}))()
+    local chunk=assert(ProjectIO.loadFile(path,'t',{}))
+    local project=chunk()
     Model.validate(project)
     for _,img in ipairs(project.images) do
         if not absolute(img.path) then img.path=M.directory(path)..'/'..img.path end
@@ -243,4 +245,4 @@ function M.import(path)
     end
     return Model.validate(project)
 end
-return M
+return ProjectIO.wrap(M,{'save','load','export','import'})

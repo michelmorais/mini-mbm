@@ -21,6 +21,7 @@
 ]]--
 
 local M={}
+local ProjectIO=require 'editor_project_io'
 
 function M.bindingReport(project, rig, binding)
     local report={valid=rig and rig.valid==true and #(binding and binding.roles or {})>0,
@@ -87,7 +88,7 @@ function M.save(path, payload, serializer)
 end
 
 function M.load(path)
-    local chunk,errorMessage=loadfile(path)
+    local chunk,errorMessage=ProjectIO.loadFile(path,'t',_G)
     if not chunk then return nil,errorMessage end
     local ok,payload=pcall(chunk)
     if not ok then return nil,payload end
@@ -97,4 +98,4 @@ function M.load(path)
     return payload
 end
 
-return M
+return ProjectIO.wrap(M,{'save','load'})

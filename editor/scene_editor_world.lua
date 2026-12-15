@@ -4713,6 +4713,11 @@ function writeScene3d(fileName, bAsyncMesh, bIsExport)
     return true
 end
 
+local writeScene3dWithNumericLocale = writeScene3d
+writeScene3d = function(...)
+    return tUtil.withNumericLocale(writeScene3dWithNumericLocale, ...)
+end
+
 -- Applies a loaded/deserialized scene3d-edit.lua module table to the editor's live global state.
 -- Extracted out of onOpenScene3d so it can be exercised directly in a headless test (no
 -- mbm.openFile dialog involved) -- also the single place that must tolerate old-format save files
