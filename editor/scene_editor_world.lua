@@ -979,6 +979,7 @@ function getOrCreateThumbnail(entry)
     end
     if entry.thumbState == nil then
         entry.thumbState = 'queued'
+        entry.thumbError = nil
         table.insert(tThumbnailGenQueue, entry)
     end
     return nil
@@ -1057,6 +1058,9 @@ function processThumbnailQueue()
     local ok = tThumbGenRt:create(160, 160, true, 'scene3d_editor_thumb_gen_scratch')
     if not ok then
         entry.thumbState = 'failed'
+        entry.thumbError = 'render target could not be created'
+        print(string.format('[%s] thumbnail failed for [%s]: %s', sceneSuffix,
+            tostring(entry.fileName), entry.thumbError))
         return
     end
     local wasEnabled = mbm.getLightState('3d').enabled
@@ -1065,6 +1069,9 @@ function processThumbnailQueue()
     mbm.setLightEnabled('3d', wasEnabled)
     if not tObj then
         entry.thumbState = 'failed'
+        entry.thumbError = 'mesh could not be loaded for thumbnail generation'
+        print(string.format('[%s] thumbnail failed for [%s]: %s', sceneSuffix,
+            tostring(entry.fileName), entry.thumbError))
         return
     end
     markMeshLoaded(entry.fileName)
@@ -1072,27 +1079,38 @@ function processThumbnailQueue()
     -- ~-32/4/0) would otherwise bake a tilted thumbnail that doesn't match how the asset actually
     -- looks once placed.
     tObj:setAngle(0, 0, 0)
-    tThumbGenRt:add(tObj)
     local w, h, d = tObj:getAABB(true)
     -- Cached here (computed once per bake, angle already normalized to (0,0,0) above) so the Mesh
     -- property tab can show a read-only Width/Height/Depth without loading a second live object.
     entry.physWidth, entry.physHeight, entry.physDepth = w, h, d
-    local fitDist = math.max(w or 50, h or 50, d or 50) * 2.2
-    -- Flag (for the Mesh Set / Mesh Selector tooltip) rather than correct: a physics box less than
-    -- half the mesh's true largest extent means whatever framed fitDist above is unreliable, and the
-    -- right fix lives in the Physics tab (physic_editor.lua), not here -- silently widening fitDist
-    -- to the true geometry would hide the authoring bug instead of surfacing it.
-    entry.physicsBoundsSuspect = false
+    local renderExtent = math.max(w or 0, h or 0, d or 0)
+    local fitExtent = math.max(w or 50, h or 50, d or 50)
+    local tw, th, td
     if entry.type == 'mesh' then
-        local tw, th, td = computeMeshTrueVertexExtentFrame1(entry.fileName)
-        if tw then
-            local trueMax = math.max(tw, th, td)
-            local physMax = math.max(w or 0, h or 0, d or 0)
-            if trueMax > 1e-4 and physMax < trueMax * 0.5 then
-                entry.physicsBoundsSuspect = true
-            end
+        tw, th, td = computeMeshTrueVertexExtentFrame1(entry.fileName)
+    end
+    -- Flag a runtime AABB less than half the mesh's true largest extent for the Mesh Set / Mesh
+    -- Selector tooltip. Do not silently widen fitDist to raw geometry: that would hide stale or
+    -- missing render bounds instead of surfacing the authoring/import problem.
+    entry.renderBoundsSuspect = false
+    if tw then
+        local trueMax = math.max(tw, th, td)
+        if trueMax > 1e-4 and renderExtent < trueMax * 0.5 then
+            entry.renderBoundsSuspect = true
         end
     end
+    if entry.type == 'mesh' and renderExtent <= 1e-4 then
+        local vertexExtent = tw and string.format('; frame-1 vertex size %.3f x %.3f x %.3f', tw, th, td) or ''
+        entry.thumbState = 'failed'
+        entry.thumbError = string.format('render bounds are empty (AABB %.3f x %.3f x %.3f)%s',
+            w or 0, h or 0, d or 0, vertexExtent)
+        print(string.format('[%s] thumbnail failed for [%s]: %s', sceneSuffix,
+            tostring(entry.fileName), entry.thumbError))
+        tObj:destroy()
+        return
+    end
+    local fitDist = fitExtent * 2.2
+    tThumbGenRt:add(tObj)
     -- Frame the mesh's true visual center, not its pivot (obj:getAABBCenter(), MBM_VERSION
     -- 6.9.0) -- for a mesh anchored at its base (e.g. a building), focusing on the pivot (its
     -- floor) would frame the thumbnail on its feet instead of centering the whole asset.
@@ -1132,15 +1150,32 @@ function tickThumbnailBake()
         thumbnailBaseName = string.format('__mbm_scene3d_thumbnail_%d.png', iThumbnailBakeFileSerial)
     until not mbm.existTexture(thumbnailBaseName)
     local pngPath = sThumbnailCacheDir .. thumbnailBaseName
-    tThumbGenRt:save(pngPath, 0, 0, 160, 160)
-    tThumbGenRt:remove(tThumbGenActive.tObj)
-    tThumbGenActive.tObj:destroy()
-    local texInfo = mbm.loadTexture(pngPath)
-    tThumbnailCache[tThumbGenActive.entry.fileName] = texInfo
-    -- Marking 'ready' when texInfo is actually nil would permanently mask a real bake/load
-    -- failure as success (getOrCreateThumbnail only re-queues when thumbState == nil) -- the
-    -- entry would then silently show no thumbnail forever instead of surfacing the failure.
-    tThumbGenActive.entry.thumbState = texInfo and 'ready' or 'failed'
+    local active = tThumbGenActive
+    local entry = active.entry
+    local object = active.tObj
+    local okSave, saved = dpCall(function() return tThumbGenRt:save(pngPath, 0, 0, 160, 160) end)
+    tThumbGenRt:remove(object)
+    object:destroy()
+    if not okSave or not saved then
+        entry.thumbState = 'failed'
+        entry.thumbError = not okSave and tostring(saved) or 'render target could not save the PNG'
+        print(string.format('[%s] thumbnail failed for [%s]: could not save [%s]: %s',
+            sceneSuffix, tostring(entry.fileName), pngPath, entry.thumbError))
+        tThumbGenActive = nil
+        return
+    end
+    local okLoad, texInfo = dpCall(mbm.loadTexture, pngPath)
+    if not okLoad or not texInfo then
+        entry.thumbState = 'failed'
+        entry.thumbError = not okLoad and tostring(texInfo) or 'generated PNG could not be loaded as a texture'
+        print(string.format('[%s] thumbnail failed for [%s]: could not load [%s]: %s',
+            sceneSuffix, tostring(entry.fileName), pngPath, entry.thumbError))
+        tThumbGenActive = nil
+        return
+    end
+    tThumbnailCache[entry.fileName] = texInfo
+    entry.thumbError = nil
+    entry.thumbState = 'ready'
     tThumbGenActive = nil
 end
 
@@ -3423,7 +3458,13 @@ function drawPlacedMeshRow(i, tPlaced, thumbSize, bFullControls)
     if texInfo then
         tImGui.Image(texInfo, thumbSize, {x = 0, y = 0}, {x = 1, y = 1})
     else
-        tImGui.Button(L('generating') .. '##placedpending' .. i, thumbSize)
+        local failed = entry and entry.thumbState == 'failed'
+        tImGui.Button(L(failed and 'thumb_failed' or 'generating') .. '##placedpending' .. i, thumbSize)
+        if failed and tImGui.IsItemHovered(0) then
+            tImGui.BeginTooltip()
+            tImGui.TextWrapped(entry.thumbError or L('thumb_failed'))
+            tImGui.EndTooltip()
+        end
     end
 
     tImGui.SameLine()
@@ -3638,15 +3679,22 @@ function drawMeshSelector(xStart)
                 if tImGui.IsItemHovered(0) then
                     tImGui.BeginTooltip()
                     tImGui.Text(tUtil.getShortName(entry.fileName))
-                    if entry.physicsBoundsSuspect then
+                    if entry.renderBoundsSuspect then
                         tImGui.PushStyleColor('ImGuiCol_Text', {r = 1, g = 0.7, b = 0, a = 1})
-                        tImGui.TextWrapped(L('thumb_physics_bounds_warning'))
+                        tImGui.TextWrapped(L('thumb_render_bounds_warning'))
                         tImGui.PopStyleColor(1)
                     end
                     tImGui.EndTooltip()
                 end
             else
-                tImGui.Button(L('generating') .. '##selpending' .. n, size)
+                local failed = entry.thumbState == 'failed'
+                tImGui.Button(L(failed and 'thumb_failed' or 'generating') .. '##selpending' .. n, size)
+                if failed and tImGui.IsItemHovered(0) then
+                    tImGui.BeginTooltip()
+                    tImGui.Text(tUtil.getShortName(entry.fileName))
+                    tImGui.TextWrapped(entry.thumbError or L('thumb_failed'))
+                    tImGui.EndTooltip()
+                end
             end
             -- Keep the complete next thumbnail inside the content region.  The
             -- old check used the full outer window width, which could include

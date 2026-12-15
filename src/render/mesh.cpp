@@ -221,7 +221,11 @@ namespace mbm
             this->setRenderBounds(renderBoundsMin, renderBoundsMax, source);
         }
         else
+        {
             this->clearRenderBounds();
+            WARN_LOG("mesh [%s] has no render bounds; AABB/size queries may return zero",
+                     fileName ? fileName : "<unknown>");
+        }
         this->restartAnimation();
         this->startAutoplayAnimation();
         this->updateAABB();

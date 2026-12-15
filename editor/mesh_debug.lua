@@ -1910,8 +1910,10 @@ local function saveGeneratedMesh(meshD, outMshPath)
         return false, errCheck or 'Mesh check failed.'
     end
 
+    -- Import output always needs runtime render bounds, independently of the normal Mesh Debug
+    -- save preference. Ordinary saves still honor calculateRenderBoundsOnSave below their own paths.
     if not tRenderBoundsSave.save(meshD, outMshPath, {
-            calculateRenderBounds = tRenderBoundsSaveOptions.calculateRenderBoundsOnSave,
+            calculateRenderBounds = true,
         }) then
         return false, 'Failed to save generated MSH.'
     end

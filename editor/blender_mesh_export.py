@@ -3340,6 +3340,7 @@ def build_direct_msh_output(args: argparse.Namespace, out_path: str) -> int:
         section_count = 1  # SECTION_MATERIAL_TRANSFORM
         if texture_path_list:
             section_count += 1  # SECTION_EXTRA_PATHS
+        # FBX/Blender/GLB imports always need runtime AABBs, regardless of Mesh Debug's save option.
         section_count += 1  # SECTION_RENDER_BOUNDS
         section_count += len(animations)
         section_count += len(frame_paths)
