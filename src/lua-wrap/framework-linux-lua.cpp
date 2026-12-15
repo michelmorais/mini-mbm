@@ -21,7 +21,6 @@
 
 #include <lua-wrap/framework-lua.h>
 #include <pwd.h>
-#include <langinfo.h>
 #include <tinyfiledialogs/tinyfiledialogs.h>
 #include <core_mbm/dialog-util.h>
 #include <core_mbm/device.h>
@@ -385,14 +384,23 @@ namespace mbm
 
     int onGetIdiom(lua_State *lua)
     {
-        const char *lang = getenv("LANG");
-        if (lang == nullptr)
-            lua_pushstring(lua, "unknown");
-        else
+        const char *localeName = getenv("LC_ALL");
+        if (localeName == nullptr || *localeName == '\0')
+            localeName = getenv("LC_MESSAGES");
+        if (localeName == nullptr || *localeName == '\0')
+            localeName = getenv("LANG");
+        if (localeName == nullptr || *localeName == '\0')
         {
-            setlocale(LC_ALL, lang);
-            lua_pushstring(lua, nl_langinfo(_NL_IDENTIFICATION_LANGUAGE));
+            lua_pushstring(lua, "unknown");
+            return 1;
         }
+        char language[64] = {};
+        snprintf(language, sizeof(language), "%s", localeName);
+        char *end = language;
+        while (*end && *end != '_' && *end != '.' && *end != '@' && *end != '-')
+            ++end;
+        *end = '\0';
+        lua_pushstring(lua, language[0] ? language : "unknown");
         return 1;
     }
 

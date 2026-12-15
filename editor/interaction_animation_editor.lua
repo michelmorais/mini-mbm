@@ -3160,6 +3160,11 @@ local function saveLua(path, name, value, returnValue)
     return true
 end
 
+local saveLuaWithNumericLocale = saveLua
+saveLua = function(...)
+    return tUtil.withNumericLocale(saveLuaWithNumericLocale, ...)
+end
+
 local function saveProject(path)
     if not validateProject(false) then return end
     path = path or S.projectPath
@@ -3181,7 +3186,7 @@ end
 local function loadProject(path)
     path = path or mbm.openFile(S.projectPath or '', 'iae.lua')
     if not path then return end
-    local fn, err = loadfile(path)
+    local fn, err = tUtil.loadProjectFile(path, 't', _G)
     if not fn then
         setStatus(err, true)
         return
@@ -3336,6 +3341,11 @@ end
 ]], conditionsSource, projectPath, cameraX, cameraY, cameraZ, focusX, focusY, focusZ,
         cameraUpX, cameraUpY, cameraUpZ, cameraFieldOfView,
         poseExampleActor, poseExampleActor)
+end
+
+local previewDriverSourceWithNumericLocale = previewDriverSource
+previewDriverSource = function(...)
+    return tUtil.withNumericLocale(previewDriverSourceWithNumericLocale, ...)
 end
 
 local function writePreviewFiles(projectPath, driverPath, conditions)

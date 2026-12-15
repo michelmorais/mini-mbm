@@ -22,6 +22,7 @@
 
 local Model=require 'image_mesh_model'
 local IO=require 'image_mesh_io'
+local ProjectIO=require 'editor_project_io'
 local M={}
 local function L(key) return tLang.L('ime_'..key) end
 local function cleanName(name)
@@ -81,7 +82,7 @@ function M.load(path)
     local f,err=io.open(path,'rb'); assert(f,err)
     local data=f:read(65537); f:close()
     assert(data and #data<=65536,'ime_preset_invalid')
-    local fn,loadError=load(data,'@'..path,'t',{}); assert(fn,loadError)
+    local fn,loadError=ProjectIO.loadSource(data,'@'..path,'t',{}); assert(fn,loadError)
     local value=fn()
     assert(type(value)=='table' and value.version==1,'ime_preset_invalid')
     Model.validatePresets({value})
@@ -148,4 +149,4 @@ function M.draw(E,action,dpCall)
         end) end
     end
 end
-return M
+return ProjectIO.wrap(M,{'save','load'})

@@ -1,5 +1,11 @@
 tUtil = {}
 tUtil.iCountsetInitialWindowPosition = {}
+local ProjectIO = require "editor_project_io"
+
+tUtil.withNumericLocale = ProjectIO.withNumericLocale
+tUtil.formatNumber = ProjectIO.formatNumber
+tUtil.loadProjectSource = ProjectIO.loadSource
+tUtil.loadProjectFile = ProjectIO.loadFile
 
 tLang = require "lang.language"
 
@@ -510,7 +516,7 @@ tUtil.createAlphaPattern = function(width,height,block_size,color1,color2)
      return mbm.createTexture(tPixel,widthTexture,heightTexture,channel)
 end
 
-tUtil.save = function(name, value, tOut, onSaveUserData, saved)
+local function saveEditorValue(name, value, tOut, onSaveUserData, saved)
 
     --[[
         Locale note (important for editor save/load files):
@@ -593,6 +599,14 @@ tUtil.save = function(name, value, tOut, onSaveUserData, saved)
             tOut[i] = nil
         end
     end
+end
+
+tUtil.save = function(name, value, tOut, onSaveUserData, saved)
+    if saved ~= nil then
+        return saveEditorValue(name, value, tOut, onSaveUserData, saved)
+    end
+    return ProjectIO.withNumericLocale(saveEditorValue,
+        name, value, tOut, onSaveUserData, saved)
 end
 
 tUtil.sMessageOverlay     = 'Welcome!'

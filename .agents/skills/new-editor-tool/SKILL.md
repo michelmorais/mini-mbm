@@ -592,11 +592,30 @@ on every success and error path. Keep the locale change scoped to the synchronou
 do not change `LC_ALL` or leave the process locale changed. Use the editor's `dpCall` wrapper (or
 the module's existing protected-call boundary) so cleanup runs before a save error is propagated.
 
+Use the shared `editor_project_io` helper instead of duplicating locale save/restore code. Its
+`formatNumber()` helper emits a locale-independent `%.17g` by default; pass a format string when
+the file format requires fixed precision:
+
+```lua
+-- Editor scripts can use the aliases exported by editor_utils.
+local saved = tUtil.withNumericLocale(function()
+    return project.save(path, projectData, tUtil.save)
+end)
+local stableNumber = tUtil.formatNumber(projectData.value)
+
+-- Standalone project modules can require the helper directly.
+local ProjectIO = require 'editor_project_io'
+return ProjectIO.withNumericLocale(function() ... end)
+```
+
 Keep a locale-independent fallback in the number formatter, such as replacing a locale decimal
-comma with `.`. When loading projects that may have been saved with decimal commas, normalize
-`digit,digit` decimal separators to `digit.digit` only outside quoted strings before `load()`;
-otherwise Lua treats the comma as a table-field separator and silently creates numeric keys.
-Verify the full save/load round trip under a locale whose decimal separator is a comma.
+comma with `.`. `editor_project_io.loadFile()` / `loadSource()` repair legacy decimal commas in
+numeric assignment values before compiling. Since `1,2` is also valid Lua in array and argument
+lists, the generic repair leaves those sequences intact; format-specific data such as the
+Particle Editor's historical six-place `%f` calls must use its signature-aware normalizer. The
+returned chunk also executes under `LC_NUMERIC='C'` and restores the caller's locale afterward.
+Use these for project files instead of raw `loadfile()` / `load()`. Verify the full save/load round
+trip under a locale whose decimal separator is a comma.
 
 ### Saving
 
@@ -606,17 +625,21 @@ function onSaveEditor(sFileName)
     if not sFile then return end
     sLastEditorFileName = sFile
     local tOut = {}
-    -- serialize each piece of state
-    tUtil.save("myState.someValue",  myState.someValue,  tOut)
-    tUtil.save("myState.tOptions",   myState.tOptions,   tOut)
-    -- write to file
-    local f = io.open(sFile, "w")
-    if f then
-        for _, line in ipairs(tOut) do
-            f:write(line .. "\n")
-        end
-        f:close()
+    local ok, errorMessage = pcall(function()
+        tUtil.withNumericLocale(function()
+            -- serialize each piece of state
+            tUtil.save("myState.someValue",  myState.someValue,  tOut)
+            tUtil.save("myState.tOptions",   myState.tOptions,   tOut)
+            -- write to file
+            local f = assert(io.open(sFile, "w"))
+            for _, line in ipairs(tOut) do f:write(line .. "\n") end
+            assert(f:close())
+        end)
+    end)
+    if ok then
         tUtil.showMessage("Saved: " .. tUtil.getShortName(sFile))
+    else
+        tUtil.showMessageWarn("Save failed: " .. tostring(errorMessage))
     end
 end
 ```
@@ -628,7 +651,7 @@ function onLoadEditor(sFileName)
     local sFile = sFileName or mbm.openFile(sLastEditorFileName, "myeditor")
     if not sFile then return end
     sLastEditorFileName = sFile
-    local fn, err = loadfile(sFile)
+    local fn, err = tUtil.loadProjectFile(sFile, 't', _G)
     if fn then
         fn()   -- executes the saved Lua code, restoring globals
         tUtil.showMessage("Loaded: " .. tUtil.getShortName(sFile))

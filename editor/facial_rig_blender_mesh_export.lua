@@ -22,6 +22,7 @@
 
 local M = {}
 local tMeshExport = require "mesh_debug_export_helper"
+local ProjectIO = require 'editor_project_io'
 
 local function invoke(object, method, ...)
     local args = table.pack(...)
@@ -207,4 +208,4 @@ function M.write(meshDebug, path)
     return true
 end
 
-return M
+return ProjectIO.wrap(M, {'write'})

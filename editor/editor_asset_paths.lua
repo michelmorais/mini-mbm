@@ -24,6 +24,7 @@
 -- Legacy absolute paths are recovered only through matching ancestor directory
 -- names, preserving the entire suffix. No recursive scans or basename guessing.
 local M = {}
+local ProjectIO = require 'editor_project_io'
 local function absolute(path)
     return path:sub(1,1) == '/' or path:match('^%a:/') ~= nil
 end
@@ -217,7 +218,7 @@ function M.loadScene(projectPath, engine)
     local paths = {}
     local proxy = setmetatable({addPath = function(path) paths[#paths+1] = path end}, {__index = engine})
     local env = setmetatable({mbm = proxy}, {__index = _G})
-    local chunk, err = loadfile(projectPath, 't', env)
+    local chunk, err = ProjectIO.loadFile(projectPath, 't', env)
     assert(chunk, err)
     local scene = chunk()
     assert(type(scene) == 'table', 'Invalid scene file')

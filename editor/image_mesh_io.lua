@@ -22,6 +22,7 @@
 
 local Model=require 'image_mesh_model'
 local HoleGeometry=require 'image_mesh_holes_geometry'
+local ProjectIO=require 'editor_project_io'
 local M={}
 local AssetPaths=require 'editor_asset_paths'
 M.directory=AssetPaths.directory
@@ -56,7 +57,7 @@ function M.load(path)
     local f,err=io.open(path,'rb'); assert(f,err)
     local data=f:read(4*1024*1024+1); f:close()
     assert(data and #data<=4*1024*1024,'ime_project_too_large')
-    local fn,loadError=load(data,'@'..path,'t',{}); assert(fn,loadError)
+    local fn,loadError=ProjectIO.loadSource(data,'@'..path,'t',{}); assert(fn,loadError)
     local loaded=fn()
     -- Normalize saved editor settings before validating the current schema.
     -- This is data migration only; no retired algorithm is available at runtime.
@@ -114,4 +115,4 @@ function M.exportName(region,includeId)
     if includeId==false then return name..'.msh' end
     return string.format('%03d_%s.msh',region.id,name)
 end
-return M
+return ProjectIO.wrap(M,{'save','load'})

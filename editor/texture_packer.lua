@@ -30,6 +30,7 @@
 
 tImGui        =     require "ImGui"
 tUtil         =     require "editor_utils"
+local ProjectIO = require 'editor_project_io'
 tInkscape     =     require "inkscape_cli_wrapper"
 tImageMagick  =     require "imagick_cli_wrapper"
 tGimp         =     require "gimp_cli_wrapper"
@@ -229,7 +230,9 @@ end
 function onLoadTextureConfiguration()
     local sFileName = mbm.openFile(sFileNameTextureCfg or '','*.texturecfg')
     if sFileName then
-        if mbm.include(sFileName) then
+        local chunk = ProjectIO.loadFile(sFileName, 't', _G)
+        if chunk then
+            chunk()
             sFileNameTextureCfg = sFileName
             adjustTextureSize()
             local tTexturesToEditorLoaded = tTexturesToEditor
@@ -348,6 +351,11 @@ function onSaveTextureConfiguration()
     if os and os.setlocale and prevNumericLocale then
         os.setlocale(prevNumericLocale, 'numeric')
     end
+end
+
+local saveTextureConfigurationWithLocale = onSaveTextureConfiguration
+onSaveTextureConfiguration = function()
+    return tUtil.withNumericLocale(saveTextureConfigurationWithLocale)
 end
 
 function onOpenTextures()

@@ -56,6 +56,8 @@ local ARMATURE_TEMPLATES = {
 local CANONICAL_NUMBER_FIELDS={'tx','ty','tz','qx','qy','qz','qw','sx','sy','sz',
     'radius','length','tailX','tailY','tailZ'}
 
+local ProjectIO = require 'editor_project_io'
+
 local function isFinite(value)
     return type(value)=='number' and value==value and value~=math.huge and value~=-math.huge
 end
@@ -274,7 +276,7 @@ local function saveFile(path,template)
 end
 
 local function loadFile(path)
-    local chunk,loadError=loadfile(path,'t',{})
+    local chunk,loadError=ProjectIO.loadFile(path,'t',{})
     if not chunk then return nil,loadError end
     local ok,template=pcall(chunk)
     if not ok then return nil,template end
@@ -355,6 +357,7 @@ for index,template in ipairs(ARMATURE_TEMPLATES) do
     ARMATURE_LABELS[index]=template.label
 end
 
-return {items=ARMATURE_TEMPLATES,labels=ARMATURE_LABELS,fit=fit,apply=apply,
+local api = {items=ARMATURE_TEMPLATES,labels=ARMATURE_LABELS,fit=fit,apply=apply,
     fromReport=fromReport,serialize=serialize,saveFile=saveFile,loadFile=loadFile,
     reorientVisualTails=reorientVisualTails}
+return ProjectIO.wrap(api, {'serialize', 'saveFile', 'loadFile'})

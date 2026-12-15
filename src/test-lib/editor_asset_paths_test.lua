@@ -23,6 +23,7 @@
 package.path = 'editor/?.lua;' .. package.path
 local P = require 'editor_asset_paths'
 local IO = require 'image_mesh_io'
+local ProjectIO = require 'editor_project_io'
 assert(P.normalize('C:\\Game\\raw\\..\\assets/a.msh') == 'C:/Game/assets/a.msh')
 assert(P.directory('/scene.lua') == '/')
 assert(P.directory('C:/scene.lua') == 'C:/')
@@ -86,7 +87,9 @@ local function serialize(value)
     return type(value) == 'string' and string.format('%q', value) or tostring(value)
 end
 local env = setmetatable({world="3d",assetPaths=P, mbm={getAllPaths=function() return {P.directory(temp)..'/assets'} end},
-    tUtil={save=function(name, value, lines) lines[#lines+1]=name..'='..serialize(value) end},
+    tUtil={withNumericLocale=ProjectIO.withNumericLocale,
+        save=function(name, value, lines) lines[#lines+1]=name..'='..serialize(value) end},
+    tLang={getLanguage=function() return 'en' end},
     getHeader3d=function() return '' end, getSceneLoaderCode3d=function() return 'return tScene3d' end,
     tOptionsEditor={iIndexResolution=1,sCurrentScriptExecution='',fSceneCamPos={},fSceneCamFocus={}},
     tResolution={{x=800,y=600}}, tLightConfig={}, tMeshOffsets={[expected]={y=7}},

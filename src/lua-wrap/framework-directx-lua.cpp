@@ -19,9 +19,10 @@
 
 #if defined USE_DIRECTX9
 #include <lua-wrap/framework-lua.h>
+#include <cstdio>
+#include <cstdlib>
 #if !defined(_WIN32) && !defined(_WIN64)
     #include <pwd.h>
-    #include <langinfo.h>
 #endif
 #include <tinyfiledialogs/tinyfiledialogs.h>
 #include <core_mbm/dialog-util.h>
@@ -842,14 +843,23 @@ namespace mbm
         }
         return 1;
     #elif defined __linux__ || defined(__APPLE__)
-        const char *lang = getenv("LANG");
-        if (lang == nullptr)
-            lua_pushstring(lua, "unknown");
-        else
+        const char *localeName = std::getenv("LC_ALL");
+        if (localeName == nullptr || *localeName == '\0')
+            localeName = std::getenv("LC_MESSAGES");
+        if (localeName == nullptr || *localeName == '\0')
+            localeName = std::getenv("LANG");
+        if (localeName == nullptr || *localeName == '\0')
         {
-            setlocale(LC_ALL, lang);
-            lua_pushstring(lua, nl_langinfo(_NL_IDENTIFICATION_LANGUAGE));
+            lua_pushstring(lua, "unknown");
+            return 1;
         }
+        char language[64] = {};
+        std::snprintf(language, sizeof(language), "%s", localeName);
+        char *end = language;
+        while (*end && *end != '_' && *end != '.' && *end != '@' && *end != '-')
+            ++end;
+        *end = '\0';
+        lua_pushstring(lua, language[0] ? language : "unknown");
         return 1;
     #else
     #error "platform not defined"

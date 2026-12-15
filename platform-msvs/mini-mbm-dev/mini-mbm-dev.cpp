@@ -86,7 +86,9 @@ int main(const int argc,const char **argv)
     // Set console to Windows ANSI code page for Portuguese
     SetConsoleOutputCP(1252);
     SetConsoleCP(1252);
-    setlocale(LC_ALL, "Portuguese");
+    // Select Portuguese character rules without changing numeric formatting.
+    // Editors and engine assets must keep the C decimal point process-wide.
+    setlocale(LC_CTYPE, "Portuguese");
 
     mbm::APP_RUN default_applications[] = {
             {"Asset packager"              , STR_PT_BR_ASSET_PACKAGER,               "asset_packager.lua"},

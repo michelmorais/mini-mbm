@@ -31,6 +31,7 @@
 tImGui        =     require "ImGui"
 tUtil         =     require "editor_utils"
 tRenderBoundsSave = require "render_bounds_save"
+local ProjectIO = require 'editor_project_io'
 
 function onInitScene()
     camera2d	              = mbm.getCamera("2d")
@@ -126,7 +127,10 @@ function onOpenParticle(sFileName)
                 tParticle:destroy()
             end
             tParticle = nil
-            dofile(fileName)
+            local chunk, loadError = ProjectIO.loadFile(fileName, 't', _G, function(source)
+                return ProjectIO.normalizeLegacyDecimalCommas(source, 6)
+            end)
+            if chunk then chunk() else print('error', tostring(loadError)) end
             if tParticle then
                 bShowParticleMenu = true
                 tUtil.showMessage(tLang.L("particle_loaded_ok"))
@@ -141,7 +145,8 @@ function onOpenParticle(sFileName)
             end
             tParticle = nil
 			tParticle = particle:new('2dw',0,0,0)
-            if tParticle:load(fileName) then
+            local loaded = tUtil.withNumericLocale(function() return tParticle:load(fileName) end)
+            if loaded then
                 bShowParticleMenu = true
                 tShader = tParticle:getShader()
                 sLastEditorFileName = fileName
@@ -238,7 +243,7 @@ function onSaveEditionParticle(sFileName)
             fp:write(string.format('    tParticle:setAriseTime(%d,%f)\n' ,i,arise))
             
             r, g, b = tParticle:getInvertedColor(i)
-            fp:write(string.format('    tParticle:setInvertedColor(%d,%s,%s,%s)\n' ,i,tostring(r), tostring(g), tostring(b)))
+            fp:write(string.format('    tParticle:setInvertedColor(%d,%.9g,%.9g,%.9g)\n' ,i,r,g,b))
 
             if tParticle.alpha then
                 fp:write(string.format('    tParticle.alpha     = true\n' ,i))
@@ -280,6 +285,11 @@ function onSaveEditionParticle(sFileName)
         tUtil.showMessageWarn(string.format(tLang.L("could_not_open_write_fmt"), sFileName))
         return false
     end
+end
+
+local saveParticleWithLocale = onSaveEditionParticle
+onSaveEditionParticle = function(fileName)
+    return tUtil.withNumericLocale(saveParticleWithLocale, fileName)
 end
 
 function onSaveParticleEditor()

@@ -22,6 +22,7 @@
 ]]--
 local P = require 'editor_asset_paths'
 local M = {}
+local ProjectIO = require 'editor_project_io'
 local function isAbsolute(path) return path:match('^/') or path:match('^%a:[/\\]') end
 function M.saved(path, project, engine)
     if not path or path=='' or path:sub(1,1)=='#' then return path or '' end
@@ -90,7 +91,7 @@ function M.load(project,engine)
     end}, {__index=engine})
     proxy.include=function(path,...) return engine.include(resolve(path),...) end
     local env=setmetatable({mbm=proxy},{__index=_G})
-    local chunk,err=loadfile(project,'t',env)
+    local chunk,err=ProjectIO.loadFile(project,'t',env)
     assert(chunk,err)
     local scene=chunk()
     assert(type(scene)=='table' and type(scene.tAllMeshInfo)=='table','Invalid GUI project')

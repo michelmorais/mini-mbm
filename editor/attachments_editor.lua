@@ -3574,7 +3574,7 @@ end
 local function loadDefinition(path)
     path = path or mbm.openFile(S.projectPath or '', 'att.lua')
     if not path then return end
-    local fn, errorMessage = loadfile(path)
+    local fn, errorMessage = tUtil.loadProjectFile(path, 't', _G)
     if not fn then setStatus(errorMessage, true); return end
     attachmentDefinition = nil
     local ok = dpCall(fn)

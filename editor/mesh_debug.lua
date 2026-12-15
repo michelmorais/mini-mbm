@@ -1587,7 +1587,7 @@ local function pollBlenderAnimationScan(row)
     if anim.scanStatus ~= 'scanning' then return end
 
     if tBlender.fileExists(anim.scanOutput) then
-        local chunk, loadErr = loadfile(anim.scanOutput)
+        local chunk, loadErr = tUtil.loadProjectFile(anim.scanOutput, 't', _G)
         if not chunk then
             anim.scanStatus = 'failed'
             anim.scanError = loadErr or tLang.L('blender_anim_scan_invalid')
@@ -1982,7 +1982,7 @@ local function buildMeshFromIntermediate(tData, outMshPath, options)
 end
 
 local function buildMeshFromStreamManifest(manifestPath, outMshPath, options)
-    local chunk, loadErr = loadfile(manifestPath)
+    local chunk, loadErr = tUtil.loadProjectFile(manifestPath, 't', _G)
     if not chunk then
         return false, loadErr or 'Failed to load stream manifest.'
     end
@@ -2008,7 +2008,7 @@ local function buildMeshFromStreamManifest(manifestPath, outMshPath, options)
     for fi = 1, totalFrames do
         local entry = manifest.frames[fi]
         local framePath = joinPath(baseDir, entry.path)
-        local frameChunk, frameLoadErr = loadfile(framePath)
+        local frameChunk, frameLoadErr = tUtil.loadProjectFile(framePath, 't', _G)
         if not frameChunk then
             return false, frameLoadErr or string.format('Failed to load stream frame %d.', fi)
         end
@@ -2293,7 +2293,7 @@ local function blenderImportCoroutine()
                     local okVal, errVal = (not modeIntermediateOnly), nil
 
                     if outSize > 0 and modeIntermediateOnly then
-                        chunk, loadErr = loadfile(outManifest)
+                        chunk, loadErr = tUtil.loadProjectFile(outManifest, 't', _G)
                         if chunk then
                             okRun, tData = dpCall(chunk)
                             if okRun then
@@ -5463,30 +5463,12 @@ local function writeMeshDebugJson(meshD, jsonPath)
         return false, tLang.L('bones_export_no_geometry')
     end
 
-    -- JSON numbers must use '.' as decimal separator, but string.format('%f', ...) follows
-    -- the C runtime's LC_NUMERIC locale -- on locales such as pt_BR/de_DE this produces ','
-    -- instead, corrupting the JSON (see editor_utils.lua's tUtil.save locale note). Force the
-    -- "C" locale for the duration of the write, same pattern as texture_packer.lua/
-    -- particle_editor.lua/scene_editor3d.lua/scene_editor2d.lua.
-    local prevNumericLocale = nil
-    if os and os.setlocale then
-        prevNumericLocale = os.setlocale(nil, 'numeric')
-        os.setlocale('C', 'numeric')
-    end
-    local function restoreLocale()
-        if os and os.setlocale and prevNumericLocale then
-            os.setlocale(prevNumericLocale, 'numeric')
-        end
-    end
-
     local f = io.open(jsonPath, 'w')
     if not f then
-        restoreLocale()
         return false, 'Failed to create file: ' .. jsonPath
     end
     local function abortWrite(message)
         f:close()
-        restoreLocale()
         os.remove(jsonPath)
         return false, message
     end
@@ -5741,13 +5723,17 @@ local function writeMeshDebugJson(meshD, jsonPath)
     end
     f:write('    ]\n  }\n}\n')
     f:close()
-    restoreLocale()
 
     if totalVerts == 0 then
         os.remove(jsonPath)
         return false, tLang.L('bones_export_no_geometry')
     end
     return true, nil
+end
+
+local writeMeshDebugJsonWithNumericLocale = writeMeshDebugJson
+writeMeshDebugJson = function(...)
+    return tUtil.withNumericLocale(writeMeshDebugJsonWithNumericLocale, ...)
 end
 
 local function getOSTempDirForExport()

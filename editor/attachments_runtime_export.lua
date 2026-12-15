@@ -22,6 +22,7 @@
 ]]--
 
 local M = {}
+local ProjectIO = require 'editor_project_io'
 
 local function finite(value)
     return type(value) == 'number' and value == value and value ~= math.huge and value ~= -math.huge
@@ -425,4 +426,4 @@ function M.write(path, definition)
     return true
 end
 
-return M
+return ProjectIO.wrap(M, {'build', 'write'})

@@ -21,6 +21,7 @@
 ]]--
 
 local M = {}
+local ProjectIO = require 'editor_project_io'
 local tTargetGizmo = require 'facial_rig_target_gizmo'
 local tGeneratedRegions = require 'facial_rig_generated_regions'
 local tFacialFACSProfiles = require 'facial_rig_facs_profiles'
@@ -1003,7 +1004,7 @@ function M.save(project, path, serializer)
 end
 
 function M.load(path)
-    local chunk, errorMessage = loadfile(path)
+    local chunk, errorMessage = ProjectIO.loadFile(path, 't', _G)
     if not chunk then return nil, errorMessage end
     local ok, project = pcall(chunk)
     if not ok then return nil, project end
@@ -1013,4 +1014,4 @@ function M.load(path)
     return normalized
 end
 
-return M
+return ProjectIO.wrap(M, {'save', 'load'})

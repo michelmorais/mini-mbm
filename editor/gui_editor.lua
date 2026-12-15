@@ -3727,6 +3727,11 @@ local function onSaveScene(sFileName)
     end
 end
 
+local onSaveSceneWithNumericLocale = onSaveScene
+onSaveScene = function(fileName)
+    return tUtil.withNumericLocale(onSaveSceneWithNumericLocale, fileName)
+end
+
 local function onSaveSceneEditor()
     if sLastEditorFileName:len() == 0 then
         local fileName = mbm.saveFile(sLastEditorFileName, '*.gui-edit.lua')
@@ -3962,6 +3967,11 @@ local function writeGuiScene(fileName)
     fp:close()
     os.setlocale(oldLocaleNumeric, 'numeric')
     return true
+end
+
+local writeGuiSceneWithNumericLocale = writeGuiScene
+writeGuiScene = function(fileName)
+    return tUtil.withNumericLocale(writeGuiSceneWithNumericLocale, fileName)
 end
 
 -- Returns a stable OS temp-dir path for the play-preview export (cross-platform).

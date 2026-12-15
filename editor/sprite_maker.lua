@@ -5410,28 +5410,9 @@ function onOpenSprite()
     local file_name = mbm.openFile(sLastEditorFileName,'*.sprite')
     if file_name then
         onNewSprite()
-        local ok, err = pcall(dofile, file_name)
-        if not ok then
-        	--print("Error on load file, trying workaround")
-            local fp = io.open(file_name, 'rb')
-            local content = fp and fp:read('*a') or nil
-            if fp then fp:close() end
-
-            if content and type(err) == 'string' and err:match('malformed number') then
-                local fixed = content:gsub('0x([0-9a-fA-F]+),([0-9a-fA-F]+)p([%+%-]?%d+)', '0x%1.%2p%3')
-                local chunk, load_err = load(fixed, '@' .. file_name)
-                if chunk then
-                    local ok2, err2 = pcall(chunk)
-                    if not ok2 then
-                        error(err2)
-                    end
-                else
-                    error(load_err)
-                end
-            else
-                error(err)
-            end
-        end
+        local chunk, loadError = tUtil.loadProjectFile(file_name, 't', _G)
+        assert(chunk, loadError)
+        chunk()
         sLastEditorFileName = file_name
         syncSaveBinaryStrideFromCurrentFrames()
         bShowAddFrameOnceWhenSelectedTexture = true

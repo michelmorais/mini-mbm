@@ -24,6 +24,7 @@ local tRegions=require 'morph_surface_regions'
 local tTargets=require 'morph_surface_targets'
 local tExpressions=require 'morph_surface_expressions'
 local tClips=require 'morph_surface_clips'
+local ProjectIO=require 'editor_project_io'
 local M={}
 
 local PROJECT_VERSION=6
@@ -231,11 +232,11 @@ function M.save(project,path,serializer)
 end
 
 function M.load(path)
-    local chunk,errorMessage=loadfile(path)
+    local chunk,errorMessage=ProjectIO.loadFile(path,'t',_G)
     if not chunk then return nil,errorMessage end
     local ok,project=pcall(chunk)
     if not ok then return nil,project end
     return M.normalize(project)
 end
 
-return M
+return ProjectIO.wrap(M,{'save','load'})
