@@ -229,9 +229,9 @@ tOptionsEditor = {
     fSceneCamPos             = is2d and {x=0,y=0,z=0} or {x = 0, y = 400, z = 900},
     fSceneCamScale           = 1,
     fSceneCamFocus           = {x = 0, y = 0,   z = 0},
-    -- Editor-only, intentionally never persisted by Save/Export: picks which mesh-loading branch
-    -- (loadAsync vs sync load) gets baked into the next Export/Play-generated script. Generated
-    -- scenes default to synchronous mesh loading so the runtime does not start many async loads.
+    -- Editor-only: persisted in the editable scene project, but not in game-facing export metadata.
+    -- It picks which mesh-loading branch (loadAsync vs sync load) gets baked into the generated
+    -- Export/Play script. Older projects without this field keep the synchronous default.
     bAsyncMeshLoad           = false,
 }
 tOptionsLaunch = { iIndexResolution = 3, bInvertResolution = false }
@@ -4679,6 +4679,7 @@ function writeScene3d(fileName, bAsyncMesh, bIsExport)
         writeSavedTable('tScene3d.tOptionsEditor', {
             iIndexResolution        = tOptionsEditor.iIndexResolution,
             bInvertResolution       = tOptionsEditor.bInvertResolution,
+            bAsyncMeshLoad          = tOptionsEditor.bAsyncMeshLoad,
             sCurrentScriptExecution = savedPath(tOptionsEditor.sCurrentScriptExecution),
             fSceneCamPos            = tOptionsEditor.fSceneCamPos,
             fSceneCamFocus          = tOptionsEditor.fSceneCamFocus,
@@ -4845,9 +4846,12 @@ function applyLoadedScene3d(tLoaded)
     -- Game-facing initial camera -- written by writeScene3d but never restored until now.
     tOptionsEditor.fSceneCamPos   = tLoaded.fCamPos or tOptionsEditor.fSceneCamPos
     tOptionsEditor.fSceneCamFocus = tLoaded.fCamFocus or tOptionsEditor.fSceneCamFocus
+    -- Per-project setting: reset to the synchronous default for older projects without it.
+    tOptionsEditor.bAsyncMeshLoad = false
     if tLoaded.tOptionsEditor then
         tOptionsEditor.iIndexResolution        = tLoaded.tOptionsEditor.iIndexResolution or tOptionsEditor.iIndexResolution
         tOptionsEditor.bInvertResolution        = tLoaded.tOptionsEditor.bInvertResolution
+        tOptionsEditor.bAsyncMeshLoad           = tLoaded.tOptionsEditor.bAsyncMeshLoad == true
         tOptionsEditor.sCurrentScriptExecution   = tLoaded.tOptionsEditor.sCurrentScriptExecution or tOptionsEditor.sCurrentScriptExecution
     end
     -- The editor's own per-tab orbit-navigation viewport camera (distinct from fSceneCamPos/
