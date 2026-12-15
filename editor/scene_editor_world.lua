@@ -2796,6 +2796,14 @@ function applyPlacedMeshWorldPositions(tSnapshots)
 end
 
 function drawMapTab(item_width)
+    if not is2d then
+        local retAsync = tImGui.Checkbox(L('async_mesh_load_export'), tOptionsEditor.bAsyncMeshLoad)
+        if retAsync ~= tOptionsEditor.bAsyncMeshLoad then tOptionsEditor.bAsyncMeshLoad = retAsync end
+        tImGui.SameLine()
+        tImGui.HelpMarker(L('async_mesh_load_export_help'))
+        tImGui.Separator()
+    end
+
     local ret, current_item = tImGui.Combo(L('map_type') .. '##MapType3d', tComboMapTypeIndexOf(tMapOptions.sMapType), tComboMapType3dCodes)
     -- Read immediately after each widget below (ImGui's "last item" state) -- a Combo only ever
     -- fires `ret`/deactivates once per selection anyway, but every grid field here is gated the
@@ -3932,12 +3940,6 @@ function main_menu_3d()
             if invL ~= tOptionsLaunch.bInvertResolution then tOptionsLaunch.bInvertResolution = invL end
             local retL, curL = tImGui.Combo('##ComboResolutionLaunch', tOptionsLaunch.iIndexResolution, tResStr)
             if retL then tOptionsLaunch.iIndexResolution = curL end
-
-            tImGui.Separator()
-            local retAsync = tImGui.Checkbox(L('async_mesh_load_export'), tOptionsEditor.bAsyncMeshLoad)
-            if retAsync ~= tOptionsEditor.bAsyncMeshLoad then tOptionsEditor.bAsyncMeshLoad = retAsync end
-            tImGui.SameLine()
-            tImGui.HelpMarker(L('async_mesh_load_export_help'))
 
             if tImGui.Button(L('play'), tUtil.getResponsiveItemSize(200)) then
                 onPlay3d()
