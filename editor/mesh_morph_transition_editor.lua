@@ -3341,7 +3341,7 @@ local function setTransitionProgress(progress)
     if E.workspace==E.workspaces.morph then setView(7) end
 end
 
-local function drawDistanceControls(side)
+local function drawDistanceControls(side,showPreviewControls)
     local oldLimit=E.limitDistance
     local limited=tImGui.Checkbox(L('limit_distance')..'##mmtpStageLimitDistance',oldLimit)
     tImGui.SameLine()
@@ -3386,6 +3386,7 @@ local function drawDistanceControls(side)
         clearCorrespondence()
         setView(E.workspace==2 and 2 or 1)
     end
+    if showPreviewControls==false then return end
     tImGui.TextWrapped(L('distance_preview_help'))
     tImGui.BeginDisabled(E.useAnimationPose)
     local pickKey=E.distancePreview.picking and 'cancel_distance_preview_pick' or
@@ -3863,10 +3864,12 @@ local function drawMappingOptions(side)
     if E.mappingOptionMode==1 then
         drawRegionControls(side)
     elseif E.mappingOptionMode==2 then
-        drawDistanceControls(side)
+        drawDistanceControls(side,true)
     elseif E.mappingOptionMode==3 then
         drawPairedVolumeControls(side,false)
     else
+        drawDistanceControls(side,false)
+        tImGui.Separator()
         drawPairedVolumeControls(side,true)
     end
 end
@@ -4767,10 +4770,10 @@ do
         E.guideArrowDrag=nil
         if E.useRegions then
             E.mappingOptionMode=1
-        elseif E.limitDistance then
-            E.mappingOptionMode=2
         elseif #E.guidePairs>0 then
             E.mappingOptionMode=4
+        elseif E.limitDistance then
+            E.mappingOptionMode=2
         elseif #E.volumePairs>0 then
             E.mappingOptionMode=3
         else
