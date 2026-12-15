@@ -20,21 +20,34 @@ Open the editor with the `mesh_morph_transition` launcher. Its workspaces are:
   poses, and can advance the clips with the transition. Preview lighting is available in every
   workspace and affects only the editor preview.
 
-Mapping can use paired surface regions, a maximum projection distance, or paired oriented volumes.
-These controls constrain geometric projection; they do not identify semantic anatomy. Incorrect
-correspondences can produce unwanted deformation. Surface regions and volumes are authored in
-rest-pose space. Oriented volumes limit the search to the paired volume on the other mesh; region
-masks leave vertices outside the selected source region unmapped. Projection distance rejects
-matches farther than the configured mesh-local distance.
+Mapping can use paired surface regions, a maximum projection distance, paired oriented volume
+constraints, and paired morph guides. These controls affect geometric correspondence; they do not
+identify semantic anatomy. Incorrect correspondences can produce unwanted deformation. Surface
+regions, volumes, and guides are authored in rest-pose space. Oriented volumes limit the search to
+the paired volume on the other mesh; region masks leave vertices outside the selected source region
+unmapped. Projection distance rejects matches farther than the configured mesh-local distance.
+
+Paired morph guides are separate from volume constraints. Each guide pair has one box on each
+mesh, and its source-to-destination and destination-to-source guides can be enabled independently.
+An enabled guide moves the correspondence search point toward an arrow direction, then projects
+the result back onto the target surface. Direction-only mode uses the natural match distance;
+desired-displacement mode supplies a preferred distance in mesh units. Strength blends between the
+natural and guided searches, while edge falloff fades the guide near the box boundary. Existing
+region masks and projection distance still apply to guided matches. Paired volume constraints can
+be disabled independently, preserving their boxes in the project while testing guide behavior.
+Use the **Edit direction in view** radio mode to drag only the arrow tip in the view plane while
+keeping its length and the box center fixed. **Edit length in view** lets the tip slide along the
+current direction; it sets the desired displacement distance while keeping the direction and box
+center fixed. These modes are exclusive with moving, rotating, or resizing the box.
 
 Review both mapping directions and the transition around the endpoint handoff. A successful
 projection is a geometric match, not a guarantee that two points or surfaces represent the same
 anatomical part. Volume boundaries and region boundaries are hard constraints and can create visible
 seams when placed across a surface.
 
-Editor projects use the `.mmtp` extension. They store mesh paths, mapping controls, paired regions
-and volumes, clip handoff samples, output paths, and preview/editor settings. A project is authoring
-data; it is not required by the game at runtime.
+Editor projects use the `.mmtp` extension. They store mesh paths, mapping controls, paired regions,
+volume constraints and guides, clip handoff samples, output paths, and preview/editor settings. A
+project is authoring data; it is not required by the game at runtime.
 
 ## Runtime assets and progress
 

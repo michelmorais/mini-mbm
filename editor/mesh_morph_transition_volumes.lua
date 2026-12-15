@@ -119,6 +119,31 @@ function M.contains(box, point)
     return point and M.containsXYZ(box, point.x, point.y, point.z) or false
 end
 
+function M.edgeWeight(box,point,falloff)
+    if not box or not box.center or not box.size or not box.rotation or
+            not point or not finite(point.x) or not finite(point.y) or
+            not finite(point.z) then return 0 end
+    local center,size=box.center,box.size
+    local localX,localY,localZ=point.x-center.x,point.y-center.y,point.z-center.z
+    local rx,ry,rz=math.rad(box.rotation.x),math.rad(box.rotation.y),
+        math.rad(box.rotation.z)
+    local cx,sx=math.cos(rx),math.sin(rx)
+    local cy,sy=math.cos(ry),math.sin(ry)
+    local cz,sz=math.cos(rz),math.sin(rz)
+    local x1,y1=cz*localX+sz*localY,-sz*localX+cz*localY
+    local x2,z2=cy*x1-sy*localZ,sy*x1+cy*localZ
+    local y3,z3=cx*y1+sx*z2,-sx*y1+cx*z2
+    local halfX,halfY,halfZ=size.x*0.5,size.y*0.5,size.z*0.5
+    local edgeDistance=math.min(halfX-math.abs(x2),halfY-math.abs(y3),
+        halfZ-math.abs(z3))
+    if edgeDistance<0 then return 0 end
+    local falloffAmount=math.max(0,math.min(1,tonumber(falloff) or 0))
+    local fadeWidth=math.min(size.x,size.y,size.z)*0.5*falloffAmount
+    if fadeWidth<=1e-8 then return 1 end
+    local ratio=math.max(0,math.min(1,edgeDistance/fadeWidth))
+    return ratio*ratio*(3-2*ratio)
+end
+
 function M.volume(box)
     if not box or not box.size then return math.huge end
     return box.size.x * box.size.y * box.size.z

@@ -198,8 +198,14 @@ local function visitClosest(node,context)
         for _,triangle in ipairs(node.triangles) do
             if not context.allowTriangle or context.allowTriangle(triangle) then
                 local x,y,z,wa,wb,wc=closestPointOnTriangle(context.point,triangle)
-            if x and (not context.allowPoint or
-                    context.allowPoint(x,y,z,triangle)) then
+                local withinOriginLimit=true
+                if x and context.originPoint then
+                    local dx,dy,dz=x-context.originPoint.x,y-context.originPoint.y,
+                        z-context.originPoint.z
+                    withinOriginLimit=dx*dx+dy*dy+dz*dz<=context.originDistanceSquared
+                end
+                if x and withinOriginLimit and (not context.allowPoint or
+                        context.allowPoint(x,y,z,triangle)) then
                     local dx,dy,dz=context.point.x-x,context.point.y-y,context.point.z-z
                     local distanceSquared=dx*dx+dy*dy+dz*dz
                     if distanceSquared<context.bestDistanceSquared or
@@ -225,7 +231,8 @@ local function visitClosest(node,context)
     end
 end
 
-local function closestSurfacePoint(surfaceIndex,point,maxDistance,allowTriangle,allowPoint,context)
+local function closestSurfacePoint(surfaceIndex,point,maxDistance,allowTriangle,allowPoint,context,
+        originPoint,originMaxDistance)
     if not surfaceIndex or not surfaceIndex.root or not pointFinite(point) then return nil end
     local distanceLimit = tonumber(maxDistance)
     if not finite(distanceLimit) or distanceLimit < 0 then distanceLimit = math.huge end
@@ -237,6 +244,10 @@ local function closestSurfacePoint(surfaceIndex,point,maxDistance,allowTriangle,
     context.bestA,context.bestB,context.bestC=nil,nil,nil
     context.allowTriangle=allowTriangle
     context.allowPoint=allowPoint
+    context.originPoint=originPoint
+    local originLimit=tonumber(originMaxDistance)
+    context.originDistanceSquared=finite(originLimit) and originLimit>=0 and
+        originLimit*originLimit or math.huge
     visitClosest(surfaceIndex.root,context)
     if not context.bestTriangle then return nil end
     return context.bestTriangle,context.bestX,context.bestY,context.bestZ,
@@ -254,6 +265,22 @@ function M.closestPoint(surfaceIndex, point, maxDistance, allowTriangle, allowPo
         triangleOrdinal=triangle.ordinal,
         barycentric={wa,wb,wc},
         distance=distance
+    }
+end
+
+function M.closestPointGuided(surfaceIndex,originPoint,queryPoint,maxOriginDistance,
+        allowTriangle,allowPoint,context)
+    local triangle,x,y,z,wa,wb,wc=closestSurfacePoint(surfaceIndex,queryPoint,math.huge,
+        allowTriangle,allowPoint,context,originPoint,maxOriginDistance)
+    if not triangle then return nil end
+    local dx,dy,dz=x-originPoint.x,y-originPoint.y,z-originPoint.z
+    return {
+        point={x=x,y=y,z=z},
+        normal=triangle.normal,
+        triangle=triangle.indices,
+        triangleOrdinal=triangle.ordinal,
+        barycentric={wa,wb,wc},
+        distance=math.sqrt(dx*dx+dy*dy+dz*dz)
     }
 end
 
@@ -289,6 +316,7 @@ function M.newMappingJob(sourceTopology, targetIndex, options)
         totalVertices = #sourceTopology.vertices,
         done = false,
         cancelled = false,
+        guideSearchContext = options.applyGuide and {} or nil,
         stats = {eligible = 0, matched = 0, unmatched = 0, maxDistance = 0,
             sumDistance = 0, sumDistanceSquared = 0},
         distances = {}
@@ -339,6 +367,21 @@ function M.stepMapping(job, vertexBudget)
             if targetIndex and targetIndex~=false then
                 match=M.closestPoint(targetIndex,sourcePoint,options.maxDistance,
                     options.allowTriangle,allowPoint)
+            end
+            if match and options.applyGuide then
+                local offset=options.applyGuide(vertexIndex,sourcePoint,match)
+                if pointFinite(offset) then
+                    local queryPoint={x=sourcePoint.x+offset.x,
+                        y=sourcePoint.y+offset.y,z=sourcePoint.z+offset.z}
+                    local guidedMatch=M.closestPointGuided(targetIndex,sourcePoint,queryPoint,
+                        options.maxDistance,options.allowTriangle,allowPoint,
+                        job.guideSearchContext)
+                    if guidedMatch then
+                        guidedMatch.volumePairIndex=volumePairIndex
+                        guidedMatch.guidePairIndex=offset.pairIndex
+                        match=guidedMatch
+                    end
+                end
             end
             if match then
                 match.volumePairIndex=volumePairIndex
