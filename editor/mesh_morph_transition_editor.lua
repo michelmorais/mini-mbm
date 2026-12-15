@@ -31,6 +31,7 @@ local tRegionEditor = require 'mesh_morph_transition_regions'
 local tWeightTransfer = require 'mesh_morph_weight_transfer'
 local tTextureTransfer = require 'mesh_morph_texture_transfer'
 local tVolumes = require 'mesh_morph_transition_volumes'
+local tGuides = require 'mesh_morph_transition_guides'
 local tVolumeGizmo = require 'mesh_morph_transition_box_gizmo'
 local tAssetPaths = require 'editor_asset_paths'
 local tProject = require 'mesh_morph_transition_project'
@@ -143,8 +144,15 @@ local E = {
     volumePairs = {},
     volumePairLabels = {},
     activeVolumePair = 1,
+    volumeConstraintsEnabled = true,
+    guidePairs = {},
+    guidePairLabels = {},
+    activeGuidePair = 1,
+    guideArrowDrag = nil,
     volumeOverlayLines = {source = nil, destination = nil},
     volumeOverlayFaces = {source = nil, destination = nil},
+    guideOverlayLines = {source = nil, destination = nil},
+    guideArrowHandleLines = {source = nil, destination = nil},
     volumeOverlayDirty = true,
     volumeGizmo = tVolumeGizmo.new(),
     distancePreview = {side = nil, vertexIndex = nil, point = nil, lines = {}, picking = false},
@@ -196,6 +204,7 @@ local applyWorkspaceAnimationSamples
 local stopPoseSample
 local refreshVolumeOverlay
 local refreshDistancePreview
+local clearCorrespondence
 local textureAtlasBatch
 
 local function L(key)
@@ -225,8 +234,8 @@ local function drawActionButton(label,id,needsAction)
     return pressed
 end
 
-local function markCorrespondenceActionsDirty()
-    E.runtimeTransitionDirty=true
+local function markCorrespondenceActionsDirty(preserveRuntimeTransition)
+    if not preserveRuntimeTransition then E.runtimeTransitionDirty=true end
     E.actionDirty.sourceMapping=true
     E.actionDirty.destinationMapping=true
     E.actionDirty.sourceCarrierPreview=E.actionDirty.sourceCarrierPreview or
@@ -368,8 +377,8 @@ local function setPoseComparisonLayout(enabled, fitCamera)
             destinationPosition.y+destinationCenter.y)*0.5
         local centerZ=(sourcePosition.z+sourceCenter.z+
             destinationPosition.z+destinationCenter.z)*0.5
-        local sourceTargetX=centerX-totalWidth*0.5+sourceWidth*0.5
-        local destinationTargetX=centerX+totalWidth*0.5-destinationWidth*0.5
+        local destinationTargetX=centerX-totalWidth*0.5+destinationWidth*0.5
+        local sourceTargetX=centerX+totalWidth*0.5-sourceWidth*0.5
 
         comparison.sourcePosition=sourcePosition
         comparison.destinationPosition=destinationPosition
@@ -468,15 +477,206 @@ local function morphMappingsReady()
 end
 
 local function activeVolumeGizmoBox()
-    if E.mappingOptionMode~=3 or E.useAnimationPose then return nil,nil end
+    if (E.mappingOptionMode~=3 and E.mappingOptionMode~=4) or E.useAnimationPose then
+        return nil,nil
+    end
     local side
     if E.workspace==E.workspaces.source and E.view==1 then
         side='source'
     elseif E.workspace==E.workspaces.destination and E.view==2 then
         side='destination'
     end
-    local pair=side and E.volumePairs[E.activeVolumePair] or nil
+    local pair
+    if E.mappingOptionMode==4 then
+        pair=side and E.guidePairs[E.activeGuidePair] or nil
+        return side,pair and pair[side] and pair[side].box or nil
+    end
+    pair=side and E.volumePairs[E.activeVolumePair] or nil
     return side,pair and pair[side] or nil
+end
+
+local function volumeGizmoBoxForDrag(drag)
+    if not drag then return nil end
+    if drag.kind=='guide' then
+        local pair=E.guidePairs[drag.pairIndex]
+        local guide=pair and pair[drag.side]
+        return guide and guide.box or nil
+    end
+    local pair=E.volumePairs[drag.pairIndex]
+    return pair and pair[drag.side] or nil
+end
+
+local function isGuideArrowEditMode()
+    return E.volumeGizmo.mode=='guide-direction' or E.volumeGizmo.mode=='guide-length'
+end
+
+local function activeGuideArrow(side)
+    if not side or E.mappingOptionMode~=4 or E.useAnimationPose or E.regionEditing or
+            not isGuideArrowEditMode() then return nil end
+    local pair=E.guidePairs[E.activeGuidePair]
+    return pair and pair[side] or nil
+end
+
+local function guideArrowCameraNormal()
+    local elevation,azimuth=E.camera.elevation,E.camera.azimuth
+    local horizontal=math.cos(elevation)
+    return {x=math.sin(azimuth)*horizontal,y=math.sin(elevation),
+        z=math.cos(azimuth)*horizontal}
+end
+
+local function guideArrowRay(sx,sy)
+    local ok,ox,oy,oz,dx,dy,dz=dpCall(mbm.getPickRay,sx,sy)
+    if not ok or type(ox)~='number' or type(oy)~='number' or type(oz)~='number' or
+            type(dx)~='number' or type(dy)~='number' or type(dz)~='number' then return nil end
+    return {x=ox,y=oy,z=oz},{x=dx,y=dy,z=dz}
+end
+
+local function guideArrowRayPointDistance(sx,sy,point)
+    local origin,direction=guideArrowRay(sx,sy)
+    if not origin then return nil end
+    local dx,dy,dz=direction.x,direction.y,direction.z
+    local lengthSquared=dx*dx+dy*dy+dz*dz
+    if lengthSquared<=1e-12 then return nil end
+    local px,py,pz=point.x-origin.x,point.y-origin.y,point.z-origin.z
+    local distance=(px*dx+py*dy+pz*dz)/lengthSquared
+    if distance<0 then return nil end
+    local ex,ey,ez=px-dx*distance,py-dy*distance,pz-dz*distance
+    return math.sqrt(ex*ex+ey*ey+ez*ez)
+end
+
+local function guideArrowRayPlaneHit(sx,sy,point,normal)
+    local origin,direction=guideArrowRay(sx,sy)
+    if not origin then return nil end
+    local denominator=normal.x*direction.x+normal.y*direction.y+normal.z*direction.z
+    if math.abs(denominator)<1e-6 then return nil end
+    local distance=((point.x-origin.x)*normal.x+(point.y-origin.y)*normal.y+
+        (point.z-origin.z)*normal.z)/denominator
+    if distance<0 then return nil end
+    return {x=origin.x+direction.x*distance,y=origin.y+direction.y*distance,
+        z=origin.z+direction.z*distance}
+end
+
+local function beginGuideArrowDrag(side,guide,sx,sy)
+    local mode=E.volumeGizmo.mode
+    if mode~='guide-direction' and mode~='guide-length' then return false end
+    local tip,baseLength=tGuides.arrowTip(guide)
+    if not tip then return false end
+    local box=guide.box
+    local extent=math.max(box.size.x,box.size.y,box.size.z)
+    local pickRadius=math.max(extent*0.055,0.06)
+    local pointDistance=guideArrowRayPointDistance(sx,sy,tip)
+    if not pointDistance or pointDistance>pickRadius then return false end
+    local directionLength=math.sqrt(guide.direction.x*guide.direction.x+
+        guide.direction.y*guide.direction.y+guide.direction.z*guide.direction.z)
+    if directionLength<=1e-8 then return false end
+    local baseDirection={x=guide.direction.x/directionLength,
+        y=guide.direction.y/directionLength,z=guide.direction.z/directionLength}
+    local planeNormal=guideArrowCameraNormal()
+    local startPlaneHit=guideArrowRayPlaneHit(sx,sy,tip,planeNormal)
+    if not startPlaneHit then return false end
+    local drag={mode=mode,side=side,pairIndex=E.activeGuidePair,baseLength=baseLength,
+        baseDirection={x=baseDirection.x,y=baseDirection.y,z=baseDirection.z},
+        baseUseDesiredDisplacement=guide.useDesiredDisplacement,
+        baseDesiredDistance=guide.desiredDistance,mappingInvalidated=false,
+        planePoint=tip,planeNormal=planeNormal,startPlaneHit=startPlaneHit,
+        offset={x=tip.x-startPlaneHit.x,y=tip.y-startPlaneHit.y,
+            z=tip.z-startPlaneHit.z}}
+    if mode=='guide-length' then
+        local alongView=baseDirection.x*planeNormal.x+baseDirection.y*planeNormal.y+
+            baseDirection.z*planeNormal.z
+        local screenAxis={x=baseDirection.x-planeNormal.x*alongView,
+            y=baseDirection.y-planeNormal.y*alongView,
+            z=baseDirection.z-planeNormal.z*alongView}
+        local screenAxisLengthSquared=screenAxis.x*screenAxis.x+screenAxis.y*screenAxis.y+
+            screenAxis.z*screenAxis.z
+        if screenAxisLengthSquared<=1e-4 then
+            local azimuth=E.camera.azimuth
+            local right={x=math.cos(azimuth),y=0,z=-math.sin(azimuth)}
+            screenAxis={x=planeNormal.y*right.z-planeNormal.z*right.y,
+                y=planeNormal.z*right.x-planeNormal.x*right.z,
+                z=planeNormal.x*right.y-planeNormal.y*right.x}
+            screenAxisLengthSquared=screenAxis.x*screenAxis.x+screenAxis.y*screenAxis.y+
+                screenAxis.z*screenAxis.z
+        end
+        drag.screenAxis=screenAxis
+        drag.screenAxisLengthSquared=screenAxisLengthSquared
+    end
+    E.guideArrowDrag=drag
+    return true
+end
+
+local function updateGuideArrowDrag(sx,sy)
+    local drag=E.guideArrowDrag
+    local pair=drag and E.guidePairs[drag.pairIndex] or nil
+    local guide=pair and pair[drag.side] or nil
+    if not guide then return false end
+    local direction,distance
+    if drag.mode=='guide-direction' then
+        local hit=guideArrowRayPlaneHit(sx,sy,drag.planePoint,drag.planeNormal)
+        if not hit then return false end
+        local tip={x=hit.x+drag.offset.x,y=hit.y+drag.offset.y,z=hit.z+drag.offset.z}
+        direction={x=tip.x-guide.box.center.x,y=tip.y-guide.box.center.y,
+            z=tip.z-guide.box.center.z}
+        distance=math.sqrt(direction.x*direction.x+direction.y*direction.y+
+            direction.z*direction.z)
+        if distance<=1e-6 then return false end
+        direction.x,direction.y,direction.z=direction.x/distance,direction.y/distance,
+            direction.z/distance
+    else
+        local hit=guideArrowRayPlaneHit(sx,sy,drag.planePoint,drag.planeNormal)
+        if not hit then return false end
+        local dx,dy,dz=hit.x-drag.startPlaneHit.x,hit.y-drag.startPlaneHit.y,
+            hit.z-drag.startPlaneHit.z
+        local delta=(dx*drag.screenAxis.x+dy*drag.screenAxis.y+dz*drag.screenAxis.z)/
+            drag.screenAxisLengthSquared
+        distance=math.max(0,drag.baseLength+delta)
+        direction=drag.baseDirection
+    end
+    local changesDirection=drag.mode=='guide-direction' and
+        (math.abs(guide.direction.x-direction.x)>1e-5 or
+        math.abs(guide.direction.y-direction.y)>1e-5 or
+        math.abs(guide.direction.z-direction.z)>1e-5)
+    local changesLength=drag.mode=='guide-length' and
+        (not guide.useDesiredDisplacement or math.abs(guide.desiredDistance-distance)>1e-5)
+    local changed=changesDirection or changesLength
+    if not changed then return false end
+    guide.direction.x,guide.direction.y,guide.direction.z=
+        direction.x,direction.y,direction.z
+    if drag.mode=='guide-length' then
+        guide.useDesiredDisplacement=true
+        guide.desiredDistance=distance
+    end
+    E.volumeOverlayDirty=true
+    if not drag.mappingInvalidated then
+        drag.mappingInvalidated=true
+        clearCorrespondence()
+    end
+    refreshVolumeOverlay()
+    return true
+end
+
+local function cancelGuideArrowDrag()
+    local drag=E.guideArrowDrag
+    if not drag then return false end
+    local pair=E.guidePairs[drag.pairIndex]
+    local guide=pair and pair[drag.side] or nil
+    E.guideArrowDrag=nil
+    if not guide then return false end
+    local changed=guide.useDesiredDisplacement~=drag.baseUseDesiredDisplacement or
+        math.abs(guide.desiredDistance-drag.baseDesiredDistance)>1e-5 or
+        math.abs(guide.direction.x-drag.baseDirection.x)>1e-5 or
+        math.abs(guide.direction.y-drag.baseDirection.y)>1e-5 or
+        math.abs(guide.direction.z-drag.baseDirection.z)>1e-5
+    guide.direction.x,guide.direction.y,guide.direction.z=drag.baseDirection.x,
+        drag.baseDirection.y,drag.baseDirection.z
+    guide.useDesiredDisplacement=drag.baseUseDesiredDisplacement
+    guide.desiredDistance=drag.baseDesiredDistance
+    if changed then
+        E.volumeOverlayDirty=true
+        if drag.mappingInvalidated then clearCorrespondence() end
+        refreshVolumeOverlay()
+    end
+    return changed
 end
 
 local function updateVolumeGizmo()
@@ -578,9 +778,12 @@ end
 
 refreshVolumeOverlay=function()
     if E.volumeOverlayDirty then
-        local pair=E.volumePairs[E.activeVolumePair]
+        local isGuide=E.mappingOptionMode==4
+        local pair=isGuide and E.guidePairs[E.activeGuidePair] or
+            E.volumePairs[E.activeVolumePair]
         for _,side in ipairs({'source','destination'}) do
-            local box=pair and pair[side]
+            local sideData=pair and pair[side]
+            local box=isGuide and sideData and sideData.box or sideData
             local segments=box and tVolumes.wireSegments(box) or {}
             local object=E.volumeOverlayLines[side]
             if #segments==0 then
@@ -621,23 +824,84 @@ refreshVolumeOverlay=function()
                     object.alwaysRender=true
                 end
             end
+
+            local showArrow=isGuide and isGuideArrowEditMode()
+            local guideSegments=showArrow and tGuides.arrowSegments(sideData) or nil
+            object=E.guideOverlayLines[side]
+            if not guideSegments then
+                if object then object:destroy();E.guideOverlayLines[side]=nil end
+            else
+                if not object then
+                    object=line:new('3d',0,0,0)
+                    E.guideOverlayLines[side]=object
+                    for _,segment in ipairs(guideSegments) do object:add(segment) end
+                else
+                    for index,segment in ipairs(guideSegments) do object:set(segment,index) end
+                end
+                object:setColor(side=='source' and 1 or 0.12,
+                    side=='source' and 0.82 or 0.92,side=='source' and 0.05 or 1,
+                    1)
+                object.alwaysOnTop=true
+                object.alwaysOnTopPriority=4
+                object.alwaysRender=true
+            end
+
+            local handleSegments=showArrow and tGuides.arrowHandleSegments(sideData) or nil
+            object=E.guideArrowHandleLines[side]
+            if not handleSegments then
+                if object then object:destroy();E.guideArrowHandleLines[side]=nil end
+            else
+                if not object then
+                    object=line:new('3d',0,0,0)
+                    E.guideArrowHandleLines[side]=object
+                    for _,segment in ipairs(handleSegments) do object:add(segment) end
+                else
+                    for index,segment in ipairs(handleSegments) do object:set(segment,index) end
+                end
+                object:setColor(1,0.85,0.05,1)
+                object.alwaysOnTop=true
+                object.alwaysOnTopPriority=5
+                object.alwaysRender=true
+            end
         end
         E.volumeOverlayDirty=false
     end
+    local showBoxes=(E.mappingOptionMode==3 or E.mappingOptionMode==4) and
+        not E.useAnimationPose and not E.regionEditing
     if E.volumeOverlayLines.source then
-        E.volumeOverlayLines.source.visible=E.mappingOptionMode==3 and not E.useAnimationPose and
+        E.volumeOverlayLines.source.visible=showBoxes and
             E.workspace==E.workspaces.source and E.view==1
     end
     if E.volumeOverlayLines.destination then
-        E.volumeOverlayLines.destination.visible=E.mappingOptionMode==3 and not E.useAnimationPose and
+        E.volumeOverlayLines.destination.visible=showBoxes and
             E.workspace==E.workspaces.destination and E.view==2
     end
     if E.volumeOverlayFaces.source then
-        E.volumeOverlayFaces.source.visible=E.mappingOptionMode==3 and not E.useAnimationPose and
+        E.volumeOverlayFaces.source.visible=showBoxes and
             E.workspace==E.workspaces.source and E.view==1
     end
     if E.volumeOverlayFaces.destination then
-        E.volumeOverlayFaces.destination.visible=E.mappingOptionMode==3 and not E.useAnimationPose and
+        E.volumeOverlayFaces.destination.visible=showBoxes and
+            E.workspace==E.workspaces.destination and E.view==2
+    end
+    if E.guideOverlayLines.source then
+        E.guideOverlayLines.source.visible=E.mappingOptionMode==4 and not E.useAnimationPose and
+            not E.regionEditing and isGuideArrowEditMode() and
+            E.workspace==E.workspaces.source and E.view==1
+    end
+    if E.guideOverlayLines.destination then
+        E.guideOverlayLines.destination.visible=E.mappingOptionMode==4 and not E.useAnimationPose and
+            not E.regionEditing and isGuideArrowEditMode() and
+            E.workspace==E.workspaces.destination and E.view==2
+    end
+    if E.guideArrowHandleLines.source then
+        E.guideArrowHandleLines.source.visible=E.mappingOptionMode==4 and
+            not E.useAnimationPose and not E.regionEditing and isGuideArrowEditMode() and
+            E.workspace==E.workspaces.source and E.view==1
+    end
+    if E.guideArrowHandleLines.destination then
+        E.guideArrowHandleLines.destination.visible=E.mappingOptionMode==4 and
+            not E.useAnimationPose and not E.regionEditing and isGuideArrowEditMode() and
             E.workspace==E.workspaces.destination and E.view==2
     end
 end
@@ -809,10 +1073,10 @@ local function clearReverseTextureTransfer()
     E.reverseTextureTransferSavedPath=nil
 end
 
-local function clearCorrespondence()
+clearCorrespondence=function(preserveRuntimeTransition)
     E.projectRestorePending=nil
     textureAtlasBatch=nil
-    markCorrespondenceActionsDirty()
+    markCorrespondenceActionsDirty(preserveRuntimeTransition)
     if E.mappingJob and not E.mappingJob.done then
         tCorrespondence.cancelMapping(E.mappingJob)
     end
@@ -986,6 +1250,12 @@ local function loadSide(side, selectedPath)
         E.volumePairs={}
         E.volumePairLabels={}
         E.activeVolumePair=1
+        E.volumeConstraintsEnabled=true
+        E.guidePairs={}
+        E.guidePairLabels={}
+        E.activeGuidePair=1
+        E.guideArrowDrag=nil
+        E.volumeGizmo.mode='move'
         E.volumeOverlayDirty=true
         refreshVolumeOverlay()
     end
@@ -1059,9 +1329,9 @@ local function allowedDestinationVertices(topology, selectedSubset)
     return allowed
 end
 
-local function startMapping()
+local function startMapping(preserveRuntimeTransition)
     if not E.source or not E.destination then return end
-    clearCorrespondence()
+    clearCorrespondence(preserveRuntimeTransition)
     local sourceRegionWeights,destinationRegionWeights
     if E.useRegions then
         local sourceStatus,destinationStatus
@@ -1098,7 +1368,7 @@ local function startMapping()
         return
     end
     local volumeSurfaceIndices,volumePointFilters={},{}
-    if #E.volumePairs>0 then
+    if E.volumeConstraintsEnabled and #E.volumePairs>0 then
         local volumeOk,indices,filters=dpCall(tVolumes.buildTargetIndexes,
             E.destination.topology,E.volumePairs,'destination',includeTriangle,
             tCorrespondence.buildSurfaceIndex,surfaceIndex)
@@ -1119,10 +1389,15 @@ local function startMapping()
         includeSourceVertex = includeSourceVertex,
         maxDistance = E.limitDistance and E.maxDistance or math.huge
     }
-    if #E.volumePairs>0 then
+    if E.volumeConstraintsEnabled and #E.volumePairs>0 then
         options.resolveTarget=function(_,point)
             return tVolumes.resolveTarget(E.volumePairs,'source',surfaceIndex,
                 volumeSurfaceIndices,volumePointFilters,point)
+        end
+    end
+    if tGuides.hasEnabled(E.guidePairs,'source') then
+        options.applyGuide=function(_,point,match)
+            return tGuides.offset(E.guidePairs,'source',point,match.distance)
         end
     end
     local job, jobError = tCorrespondence.newMappingJob(E.source.topology, surfaceIndex, options)
@@ -1223,7 +1498,7 @@ local function startReverseMapping()
         return
     end
     local volumeSurfaceIndices,volumePointFilters={},{}
-    if #E.volumePairs>0 then
+    if E.volumeConstraintsEnabled and #E.volumePairs>0 then
         local volumeOk,indices,filters=dpCall(tVolumes.buildTargetIndexes,
             E.source.topology,E.volumePairs,'source',includeTriangle,
             tCorrespondence.buildSurfaceIndex,surfaceIndex)
@@ -1245,10 +1520,15 @@ local function startReverseMapping()
         includeSourceVertex=includeDestinationVertex,
         maxDistance=E.limitDistance and E.maxDistance or math.huge
     }
-    if #E.volumePairs>0 then
+    if E.volumeConstraintsEnabled and #E.volumePairs>0 then
         options.resolveTarget=function(_,point)
             return tVolumes.resolveTarget(E.volumePairs,'destination',surfaceIndex,
                 volumeSurfaceIndices,volumePointFilters,point)
+        end
+    end
+    if tGuides.hasEnabled(E.guidePairs,'destination') then
+        options.applyGuide=function(_,point,match)
+            return tGuides.offset(E.guidePairs,'destination',point,match.distance)
         end
     end
     local job,jobError=tCorrespondence.newMappingJob(E.destination.topology,surfaceIndex,options)
@@ -3061,7 +3341,7 @@ local function setTransitionProgress(progress)
     if E.workspace==E.workspaces.morph then setView(7) end
 end
 
-local function drawDistanceControls(side)
+local function drawDistanceControls(side,showPreviewControls)
     local oldLimit=E.limitDistance
     local limited=tImGui.Checkbox(L('limit_distance')..'##mmtpStageLimitDistance',oldLimit)
     tImGui.SameLine()
@@ -3106,6 +3386,7 @@ local function drawDistanceControls(side)
         clearCorrespondence()
         setView(E.workspace==2 and 2 or 1)
     end
+    if showPreviewControls==false then return end
     tImGui.TextWrapped(L('distance_preview_help'))
     tImGui.BeginDisabled(E.useAnimationPose)
     local pickKey=E.distancePreview.picking and 'cancel_distance_preview_pick' or
@@ -3226,112 +3507,217 @@ local function drawRegionControls(side)
     tImGui.EndDisabled()
 end
 
-local function drawVolumeControls(side)
-    tImGui.TextWrapped(L('volume_constraints_help'))
+local function drawPairedVolumeControls(side,isGuide)
+    local pairs=isGuide and E.guidePairs or E.volumePairs
+    local labels=isGuide and E.guidePairLabels or E.volumePairLabels
+    local activeIndex=isGuide and E.activeGuidePair or E.activeVolumePair
+    local pairLimit=isGuide and tGuides.MAX_GUIDE_PAIRS or tVolumes.MAX_VOLUME_PAIRS
+    local keyPrefix=isGuide and 'Guide' or 'Volume'
+    local helpKey=isGuide and 'morph_guides_help' or 'volume_constraints_help'
+    local addKey=isGuide and 'guide_pair_add' or 'volume_pair_add'
+    local nameKey=isGuide and 'guide_pair_name_fmt' or 'volume_pair_name_fmt'
+    local selectKey=isGuide and 'guide_pair_select' or 'volume_pair_select'
+    local removeKey=isGuide and 'guide_pair_remove' or 'volume_pair_remove'
+    tImGui.TextWrapped(L(helpKey))
     local sourceName=side=='destination' and 'destination' or 'source'
     if not E.source or not E.destination then
         tImGui.TextWrapped(L('regions_need_both'))
         return
     end
     tImGui.SetNextItemWidth(280)
-    tImGui.BeginDisabled(#E.volumePairs>=tVolumes.MAX_VOLUME_PAIRS)
-    if tImGui.Button(L('volume_pair_add')..'##mmtpVolumeAdd'..side) then
-        local nameIndex=#E.volumePairs+1
+    tImGui.BeginDisabled(#pairs>=pairLimit)
+    if tImGui.Button(L(addKey)..'##mmtp'..keyPrefix..'Add'..side) then
+        local nameIndex=#pairs+1
         local pairName
         local nameExists
         repeat
-            pairName=string.format(L('volume_pair_name_fmt'),nameIndex)
+            pairName=string.format(L(nameKey),nameIndex)
             nameIndex=nameIndex+1
             nameExists=false
-            for _,existingName in ipairs(E.volumePairLabels) do
+            for _,existingName in ipairs(labels) do
                 if existingName==pairName then
                     nameExists=true
                     break
                 end
             end
         until not nameExists
-        local pair=tVolumes.newPair(E.source.topology.bounds,E.destination.topology.bounds,pairName)
-        E.volumePairs[#E.volumePairs+1]=pair
-        E.volumePairLabels[#E.volumePairLabels+1]=pair.name
-        E.activeVolumePair=#E.volumePairs
+        local pair=isGuide and tGuides.newPair(E.source.topology.bounds,
+            E.destination.topology.bounds,pairName) or
+            tVolumes.newPair(E.source.topology.bounds,E.destination.topology.bounds,pairName)
+        pairs[#pairs+1]=pair
+        labels[#labels+1]=pair.name
+        activeIndex=#pairs
+        if isGuide then E.activeGuidePair=activeIndex else E.activeVolumePair=activeIndex end
         tVolumeGizmo.endDrag(E.volumeGizmo)
         E.volumeOverlayDirty=true
         clearCorrespondence()
         setView(sourceName=='destination' and 2 or 1)
     end
     tImGui.EndDisabled()
-    if #E.volumePairs>0 then
+    if #pairs>0 then
         tImGui.SetNextItemWidth(280)
-        local changed,index=tImGui.Combo(L('volume_pair_select')..'##mmtpVolumePair'..side,
-            E.activeVolumePair,E.volumePairLabels)
+        local changed,index=tImGui.Combo(L(selectKey)..'##mmtp'..keyPrefix..'Pair'..side,
+            activeIndex,labels)
         if changed then
             tVolumeGizmo.endDrag(E.volumeGizmo)
-            E.activeVolumePair=math.max(1,math.min(#E.volumePairs,index))
+            activeIndex=math.max(1,math.min(#pairs,index))
+            if isGuide then E.activeGuidePair=activeIndex else E.activeVolumePair=activeIndex end
             E.volumeOverlayDirty=true
             refreshVolumeOverlay()
         end
-        if tImGui.Button(L('volume_pair_remove')..'##mmtpVolumeRemove'..side) then
+        if tImGui.Button(L(removeKey)..'##mmtp'..keyPrefix..'Remove'..side) then
             tVolumeGizmo.endDrag(E.volumeGizmo)
-            table.remove(E.volumePairs,E.activeVolumePair)
-            table.remove(E.volumePairLabels,E.activeVolumePair)
-            E.activeVolumePair=math.max(1,math.min(#E.volumePairs,E.activeVolumePair))
+            table.remove(pairs,activeIndex)
+            table.remove(labels,activeIndex)
+            activeIndex=math.max(1,math.min(#pairs,activeIndex))
+            if isGuide then E.activeGuidePair=activeIndex else E.activeVolumePair=activeIndex end
             E.volumeOverlayDirty=true
             clearCorrespondence()
             setView(sourceName=='destination' and 2 or 1)
         end
-        local pair=E.volumePairs[E.activeVolumePair]
-        local box=pair and pair[sourceName]
+        local pair=pairs[activeIndex]
+        local sideData=pair and pair[sourceName]
+        local box=isGuide and sideData and sideData.box or sideData
         if box then
             local modeIndex=1
             if E.volumeGizmo.mode=='rotate' then modeIndex=2
-            elseif E.volumeGizmo.mode=='size' then modeIndex=3 end
-            modeIndex=tImGui.RadioButton(L('volume_gizmo_move')..'##mmtpVolumeGizmoMove'..side,
+            elseif E.volumeGizmo.mode=='size' then modeIndex=3
+            elseif isGuide and E.volumeGizmo.mode=='guide-direction' then modeIndex=4
+            elseif isGuide and E.volumeGizmo.mode=='guide-length' then modeIndex=5 end
+            modeIndex=tImGui.RadioButton(L('volume_gizmo_move')..'##mmtp'..keyPrefix..
+                'GizmoMove'..side,
                 modeIndex,1)
             tImGui.SameLine()
-            modeIndex=tImGui.RadioButton(L('volume_gizmo_rotate')..'##mmtpVolumeGizmoRotate'..side,
+            modeIndex=tImGui.RadioButton(L('volume_gizmo_rotate')..'##mmtp'..keyPrefix..
+                'GizmoRotate'..side,
                 modeIndex,2)
             tImGui.SameLine()
-            modeIndex=tImGui.RadioButton(L('volume_gizmo_size')..'##mmtpVolumeGizmoSize'..side,
+            modeIndex=tImGui.RadioButton(L('volume_gizmo_size')..'##mmtp'..keyPrefix..
+                'GizmoSize'..side,
                 modeIndex,3)
+            if isGuide then
+                modeIndex=tImGui.RadioButton(L('guide_edit_direction_view')..
+                    '##mmtpGuideDirectionView'..side,modeIndex,4)
+                modeIndex=tImGui.RadioButton(L('guide_edit_length_view')..
+                    '##mmtpGuideLengthView'..side,modeIndex,5)
+            end
             local newMode='move'
             if modeIndex==2 then newMode='rotate'
-            elseif modeIndex==3 then newMode='size' end
+            elseif modeIndex==3 then newMode='size'
+            elseif modeIndex==4 and isGuide then newMode='guide-direction'
+            elseif modeIndex==5 and isGuide then newMode='guide-length' end
             if newMode~=E.volumeGizmo.mode then
                 E.volumeGizmo.mode=newMode
+                cancelGuideArrowDrag()
                 tVolumeGizmo.endDrag(E.volumeGizmo)
+                E.volumeOverlayDirty=true
+                refreshVolumeOverlay()
+                updateVolumeGizmo()
             end
             local helpKey='volume_gizmo_move_help'
             if newMode=='rotate' then helpKey='volume_gizmo_rotate_help'
-            elseif newMode=='size' then helpKey='volume_gizmo_size_help' end
+            elseif newMode=='size' then helpKey='volume_gizmo_size_help'
+            elseif newMode=='guide-direction' then helpKey='guide_edit_direction_help'
+            elseif newMode=='guide-length' then helpKey='guide_edit_length_help' end
             tImGui.TextWrapped(L(helpKey))
-            tImGui.Text(L(sourceName..'_volume_box'))
-            tImGui.SetNextItemWidth(280)
-            local changedCenter,center=tImGui.DragFloat3(
-                L('volume_box_center')..'##mmtpVolumeCenter'..side,
-                {box.center.x,box.center.y,box.center.z},0.01,-math.huge,math.huge,'%.3f')
-            local changedSize,size=tImGui.DragFloat3(
-                L('volume_box_size')..'##mmtpVolumeSize'..side,
-                {box.size.x,box.size.y,box.size.z},0.01,0.001,math.huge,'%.3f')
-            local changedRotation,rotation=tImGui.DragFloat3(
-                L('volume_box_rotation')..'##mmtpVolumeRotation'..side,
-                {box.rotation.x,box.rotation.y,box.rotation.z},0.5,-360,360,'%.2f')
-            if changedCenter or changedSize or changedRotation then
-                if changedCenter then
-                    box.center.x,box.center.y,box.center.z=table.unpack(center)
+            local editArrowMode=isGuide and isGuideArrowEditMode()
+            if not editArrowMode then
+                tImGui.Text(L(sourceName..'_volume_box'))
+                tImGui.SetNextItemWidth(280)
+                local changedCenter,center=tImGui.DragFloat3(
+                    L('volume_box_center')..'##mmtp'..keyPrefix..'Center'..side,
+                    {box.center.x,box.center.y,box.center.z},0.01,-math.huge,math.huge,'%.3f')
+                local changedSize,size=tImGui.DragFloat3(
+                    L('volume_box_size')..'##mmtp'..keyPrefix..'Size'..side,
+                    {box.size.x,box.size.y,box.size.z},0.01,0.001,math.huge,'%.3f')
+                local changedRotation,rotation=tImGui.DragFloat3(
+                    L('volume_box_rotation')..'##mmtp'..keyPrefix..'Rotation'..side,
+                    {box.rotation.x,box.rotation.y,box.rotation.z},0.5,-360,360,'%.2f')
+                if changedCenter or changedSize or changedRotation then
+                    if changedCenter then
+                        box.center.x,box.center.y,box.center.z=table.unpack(center)
+                    end
+                    if changedSize then
+                        box.size.x=math.max(0.001,size[1])
+                        box.size.y=math.max(0.001,size[2])
+                        box.size.z=math.max(0.001,size[3])
+                    end
+                    if changedRotation then
+                        box.rotation.x,box.rotation.y,box.rotation.z=table.unpack(rotation)
+                    end
+                    E.volumeOverlayDirty=true
+                    clearCorrespondence()
+                    setView(sourceName=='destination' and 2 or 1)
                 end
-                if changedSize then
-                    box.size.x=math.max(0.001,size[1])
-                    box.size.y=math.max(0.001,size[2])
-                    box.size.z=math.max(0.001,size[3])
+            end
+            if isGuide then
+                tImGui.Separator()
+                local enabled=tImGui.Checkbox(L('guide_enabled')..'##mmtpGuideEnabled'..side,
+                    sideData.enabled)
+                if enabled~=sideData.enabled then
+                    sideData.enabled=enabled
+                    E.volumeOverlayDirty=true
+                    clearCorrespondence()
+                    setView(sourceName=='destination' and 2 or 1)
                 end
-                if changedRotation then
-                    box.rotation.x,box.rotation.y,box.rotation.z=table.unpack(rotation)
+                tImGui.SetNextItemWidth(280)
+                local directionChanged,direction=tImGui.DragFloat3(
+                    L('guide_direction')..'##mmtpGuideDirection'..side,
+                    {sideData.direction.x,sideData.direction.y,sideData.direction.z},
+                    0.01,-1,1,'%.3f')
+                if directionChanged then
+                    local length=math.sqrt(direction[1]*direction[1]+direction[2]*direction[2]+
+                        direction[3]*direction[3])
+                    if length>1e-6 then
+                        sideData.direction.x,sideData.direction.y,sideData.direction.z=
+                            table.unpack(direction)
+                        E.volumeOverlayDirty=true
+                        clearCorrespondence()
+                        setView(sourceName=='destination' and 2 or 1)
+                    else
+                        E.status=L('guide_direction_zero')
+                    end
                 end
-                E.volumeOverlayDirty=true
-                clearCorrespondence()
-                setView(sourceName=='destination' and 2 or 1)
+                local useDesired=tImGui.Checkbox(
+                    L('guide_use_desired_displacement')..'##mmtpGuideDesired'..side,
+                    sideData.useDesiredDisplacement)
+                if useDesired~=sideData.useDesiredDisplacement then
+                    sideData.useDesiredDisplacement=useDesired
+                    E.volumeOverlayDirty=true
+                    clearCorrespondence()
+                    setView(sourceName=='destination' and 2 or 1)
+                end
+                if sideData.useDesiredDisplacement then
+                    tImGui.SetNextItemWidth(280)
+                    local distanceChanged,distance=tImGui.DragFloat(
+                        L('guide_desired_distance')..'##mmtpGuideDistance'..side,
+                        sideData.desiredDistance,0.01,0,0,'%.3f',0)
+                    if distanceChanged then
+                        sideData.desiredDistance=math.max(0,distance)
+                        E.volumeOverlayDirty=true
+                        clearCorrespondence()
+                        setView(sourceName=='destination' and 2 or 1)
+                    end
+                end
+                tImGui.SetNextItemWidth(280)
+                local strengthChanged,strength=tImGui.SliderFloat(
+                    L('guide_strength')..'##mmtpGuideStrength'..side,sideData.strength,0,1,'%.2f')
+                if strengthChanged then
+                    sideData.strength=strength
+                    clearCorrespondence()
+                end
+                tImGui.SetNextItemWidth(280)
+                local falloffChanged,falloff=tImGui.SliderFloat(
+                    L('guide_falloff')..'##mmtpGuideFalloff'..side,sideData.falloff,0,1,'%.2f')
+                if falloffChanged then
+                    sideData.falloff=falloff
+                    clearCorrespondence()
+                end
+                tImGui.TextWrapped(L('guide_controls_help'))
             end
         end
+    else
+        tImGui.TextWrapped(L(isGuide and 'guide_pair_empty' or 'volume_pair_empty'))
     end
 end
 
@@ -3454,21 +3840,37 @@ local function drawMappingOptions(side)
         '##mmtpMappingModeDistance',mappingOptionMode,2)
     mappingOptionMode=tImGui.RadioButton(L('mapping_mode_volumes')..
         '##mmtpMappingModeVolumes',mappingOptionMode,3)
+    mappingOptionMode=tImGui.RadioButton(L('mapping_mode_guides')..
+        '##mmtpMappingModeGuides',mappingOptionMode,4)
     if mappingOptionMode~=E.mappingOptionMode then
+        cancelGuideArrowDrag()
         E.mappingOptionMode=mappingOptionMode
         E.regionEditing=false
         E.distancePreview.picking=false
         tVolumeGizmo.endDrag(E.volumeGizmo)
+        E.volumeOverlayDirty=true
         setView(E.view)
         updateVolumeGizmo()
+    end
+    if #E.volumePairs>0 then
+        local enabled=tImGui.Checkbox(L('apply_volume_constraints')..
+            '##mmtpApplyVolumeConstraints',E.volumeConstraintsEnabled)
+        if enabled~=E.volumeConstraintsEnabled then
+            E.volumeConstraintsEnabled=enabled
+            clearCorrespondence()
+        end
     end
     tImGui.TextWrapped(L('mapping_mode_help'))
     if E.mappingOptionMode==1 then
         drawRegionControls(side)
     elseif E.mappingOptionMode==2 then
-        drawDistanceControls(side)
+        drawDistanceControls(side,true)
+    elseif E.mappingOptionMode==3 then
+        drawPairedVolumeControls(side,false)
     else
-        drawVolumeControls(side)
+        drawDistanceControls(side,false)
+        tImGui.Separator()
+        drawPairedVolumeControls(side,true)
     end
 end
 
@@ -4060,6 +4462,9 @@ do
         data.bakeAtlasesOnSave=E.bakeAtlasesOnSave
         data.volumePairs=tVolumes.copyPairs(E.volumePairs)
         data.activeVolumePair=math.max(1,math.min(#E.volumePairs,E.activeVolumePair))
+        data.volumeConstraintsEnabled=E.volumeConstraintsEnabled
+        data.guidePairs=tGuides.copyPairs(E.guidePairs)
+        data.activeGuidePair=math.max(1,math.min(#E.guidePairs,E.activeGuidePair))
         local sourceAtlasReady=type(E.textureTransferBytes)=='string' and
             not E.actionDirty.sourceAtlas
         local destinationAtlasReady=type(E.reverseTextureTransferBytes)=='string' and
@@ -4124,6 +4529,9 @@ do
         if E.actionDirty[dirtyKey] then return true end
         local bytes=E[prefix..'Bytes']
         if type(bytes)~='string' then return true end
+        local previousPath=E[prefix..'SavedPath']
+        local atlasPathChanged=type(previousPath)~='string' or previousPath=='' or
+            not samePath(outputPath,previousPath)
         if atlasOutputConflictsWithInput(outputPath) then
             return false,L('texture_transfer_output_input_same')
         end
@@ -4134,7 +4542,7 @@ do
             return false,L('texture_transfer_write_failed')..': '..tostring(saveError or saved)
         end
         E[prefix..'SavedPath']=outputPath
-        E.runtimeTransitionDirty=true
+        if atlasPathChanged then E.runtimeTransitionDirty=true end
         E[isReverse and 'destinationAtlasExported' or 'sourceAtlasExported']=true
         E.actionDirty[exportedKey]=false
         return true
@@ -4345,14 +4753,25 @@ do
         E.camera={fx=data.camera.fx,fy=data.camera.fy,fz=data.camera.fz,
             distance=data.camera.distance,azimuth=data.camera.azimuth,elevation=data.camera.elevation}
         tVolumeGizmo.endDrag(E.volumeGizmo)
+        E.volumeGizmo.mode='move'
         E.volumePairs=tVolumes.copyPairs(data.volumePairs)
+        E.volumeConstraintsEnabled=data.volumeConstraintsEnabled
         E.volumePairLabels={}
         for index,pair in ipairs(E.volumePairs) do
             E.volumePairLabels[index]=pair.name
         end
         E.activeVolumePair=math.max(1,math.min(#E.volumePairs,data.activeVolumePair))
+        E.guidePairs=tGuides.copyPairs(data.guidePairs)
+        E.guidePairLabels={}
+        for index,pair in ipairs(E.guidePairs) do
+            E.guidePairLabels[index]=pair.name
+        end
+        E.activeGuidePair=math.max(1,math.min(#E.guidePairs,data.activeGuidePair))
+        E.guideArrowDrag=nil
         if E.useRegions then
             E.mappingOptionMode=1
+        elseif #E.guidePairs>0 then
+            E.mappingOptionMode=4
         elseif E.limitDistance then
             E.mappingOptionMode=2
         elseif #E.volumePairs>0 then
@@ -4375,7 +4794,8 @@ do
         applyCamera()
         applyWorkspaceAnimationSamples()
         setView(1)
-        startMapping()
+        -- Rebuild the saved mapping without treating project restoration as an edit.
+        startMapping(true)
         startReverseMapping()
         local sourceAtlasRestored=restoreAtlas(data.sourceAtlasPath,false)
         local destinationAtlasRestored=restoreAtlas(data.destinationAtlasPath,true)
@@ -4654,6 +5074,9 @@ local function drawCameraPanel()
             E.camera.distance=math.max(0.05,distance)
             applyCamera()
         end
+        if tImGui.Button(tLang.L('reset_camera')..'##mmtpCameraReset',{x=190,y=0}) then
+            E.resetCameraView()
+        end
     end
     tImGui.End()
 end
@@ -4717,6 +5140,56 @@ function onInitScene()
     refreshMorphLightState()
     E.light.enabled=true
     applyMorphLightState(E.light)
+    E.resetCameraView=function()
+        E.camera.azimuth=0.45
+        E.camera.elevation=0.22
+        local bounds
+        local function includeMesh(owner)
+            if not owner or not owner.mesh or not owner.topology or
+                    not owner.topology.bounds then return end
+            local ok,position=dpCall(function() return owner.mesh:getPos() end)
+            if not ok or type(position)~='table' then position={x=0,y=0,z=0} end
+            local x,y,z=tonumber(position.x) or 0,tonumber(position.y) or 0,
+                tonumber(position.z) or 0
+            local meshBounds=owner.topology.bounds
+            local current={
+                minX=meshBounds.minX+x,maxX=meshBounds.maxX+x,
+                minY=meshBounds.minY+y,maxY=meshBounds.maxY+y,
+                minZ=meshBounds.minZ+z,maxZ=meshBounds.maxZ+z
+            }
+            if not bounds then
+                bounds=current
+                return
+            end
+            bounds.minX=math.min(bounds.minX,current.minX)
+            bounds.maxX=math.max(bounds.maxX,current.maxX)
+            bounds.minY=math.min(bounds.minY,current.minY)
+            bounds.maxY=math.max(bounds.maxY,current.maxY)
+            bounds.minZ=math.min(bounds.minZ,current.minZ)
+            bounds.maxZ=math.max(bounds.maxZ,current.maxZ)
+        end
+        if E.poseComparison.active or E.view==7 then
+            includeMesh(E.source)
+            includeMesh(E.destination)
+        else
+            local owner=(E.view==2 or E.view==5 or E.view==6) and E.destination or E.source
+            if not owner then owner=E.destination end
+            includeMesh(owner)
+        end
+        if bounds then
+            E.camera.fx=(bounds.minX+bounds.maxX)*0.5
+            E.camera.fy=(bounds.minY+bounds.maxY)*0.5
+            E.camera.fz=(bounds.minZ+bounds.maxZ)*0.5
+            local dx=bounds.maxX-bounds.minX
+            local dy=bounds.maxY-bounds.minY
+            local dz=bounds.maxZ-bounds.minZ
+            E.camera.distance=math.max(1,math.sqrt(dx*dx+dy*dy+dz*dz)*2)
+        else
+            E.camera.fx,E.camera.fy,E.camera.fz=0,0,0
+            E.camera.distance=10
+        end
+        applyCamera()
+    end
     local camera = mbm.getCamera('3d')
     camera:setFar(9999999)
     applyCamera()
@@ -4761,10 +5234,13 @@ function onLoop(delta)
 end
 
 function onKeyDown(key)
+    if key==mbm.getKeyCode('ESC') and E.guideArrowDrag then
+        cancelGuideArrowDrag()
+        return
+    end
     if key==mbm.getKeyCode('ESC') and E.volumeGizmo.drag then
         local drag=E.volumeGizmo.drag
-        local pair=E.volumePairs[drag.pairIndex]
-        local box=pair and pair[drag.side]
+        local box=volumeGizmoBoxForDrag(drag)
         local changed=tVolumeGizmo.cancelDrag(E.volumeGizmo,box)
         if changed then
             E.volumeOverlayDirty=true
@@ -4852,10 +5328,17 @@ function onTouchDown(key, x, y)
         return
     end
     if key==0 then
+        local arrowSide=activeDistancePreviewSide()
+        local guide=activeGuideArrow(arrowSide)
+        if guide and beginGuideArrowDrag(arrowSide,guide,x,y) then return end
         local side,box=activeVolumeGizmoBox()
-        if box and tVolumeGizmo.beginDrag(E.volumeGizmo,box,x,y) then
+        local boxEditMode=E.volumeGizmo.mode=='move' or E.volumeGizmo.mode=='rotate' or
+            E.volumeGizmo.mode=='size'
+        if boxEditMode and box and tVolumeGizmo.beginDrag(E.volumeGizmo,box,x,y) then
             E.volumeGizmo.drag.side=side
-            E.volumeGizmo.drag.pairIndex=E.activeVolumePair
+            E.volumeGizmo.drag.kind=E.mappingOptionMode==4 and 'guide' or 'volume'
+            E.volumeGizmo.drag.pairIndex=E.mappingOptionMode==4 and E.activeGuidePair or
+                E.activeVolumePair
             return
         end
     end
@@ -4867,10 +5350,13 @@ function onTouchDown(key, x, y)
 end
 
 function onTouchMove(key, x, y)
+    if E.guideArrowDrag then
+        updateGuideArrowDrag(x,y)
+        return
+    end
     local drag=E.volumeGizmo.drag
     if drag then
-        local pair=E.volumePairs[drag.pairIndex]
-        local box=pair and pair[drag.side]
+        local box=volumeGizmoBoxForDrag(drag)
         local changed=tVolumeGizmo.moveDrag(E.volumeGizmo,box,x,y)
         if changed then
             E.volumeOverlayDirty=true
@@ -4900,6 +5386,7 @@ function onTouchMove(key, x, y)
 end
 
 function onTouchUp(key)
+    if key==0 then E.guideArrowDrag=nil end
     if key == 0 then tVolumeGizmo.endDrag(E.volumeGizmo) end
     if key==0 then E.cameraDrag=nil end
     if key==1 then E.cameraPan=nil end
@@ -4913,6 +5400,7 @@ end
 
 function onEndScene()
     clearCorrespondence()
+    E.guideArrowDrag=nil
     clearDistancePreview()
     tRegionEditor.destroy(E.regions)
     tVolumeGizmo.destroy(E.volumeGizmo)
@@ -4921,6 +5409,10 @@ function onEndScene()
         if object then object:destroy(); E.volumeOverlayLines[side]=nil end
         object=E.volumeOverlayFaces[side]
         if object then object:destroy(); E.volumeOverlayFaces[side]=nil end
+        object=E.guideOverlayLines[side]
+        if object then object:destroy(); E.guideOverlayLines[side]=nil end
+        object=E.guideArrowHandleLines[side]
+        if object then object:destroy(); E.guideArrowHandleLines[side]=nil end
     end
     if E.source then releaseRuntimeMesh(E.source.mesh); E.source = nil end
     if E.destination then releaseRuntimeMesh(E.destination.mesh); E.destination = nil end

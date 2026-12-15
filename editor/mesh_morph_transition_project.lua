@@ -23,6 +23,7 @@
 local M = {}
 local ProjectIO = require 'editor_project_io'
 local tVolumes = require 'mesh_morph_transition_volumes'
+local tGuides = require 'mesh_morph_transition_guides'
 local MAX_PROJECT_BYTES = 4 * 1024 * 1024
 local MAX_REGION_POINTS = 10000
 local MAX_VOLUME_PAIRS = tVolumes.MAX_VOLUME_PAIRS
@@ -106,9 +107,56 @@ local function checkVolumePairs(volumePairs)
     end
 end
 
+local function checkGuideSide(side,name)
+    assert(type(side)=='table',name..': invalid guide')
+    checkVolumeBox(side.box,name..'.box')
+    assert(type(side.enabled)=='boolean',name..'.enabled: invalid flag')
+    checkVector(side.direction,name..'.direction',false)
+    assert(side.direction.x*side.direction.x+side.direction.y*side.direction.y+
+        side.direction.z*side.direction.z>1e-12,name..'.direction: cannot be zero')
+    assert(type(side.useDesiredDisplacement)=='boolean',
+        name..'.useDesiredDisplacement: invalid flag')
+    assert(finite(side.desiredDistance) and side.desiredDistance>=0,
+        name..'.desiredDistance: must be finite and non-negative')
+    assert(finite(side.strength) and side.strength>=0 and side.strength<=1,
+        name..'.strength: must be between 0 and 1')
+    assert(finite(side.falloff) and side.falloff>=0 and side.falloff<=1,
+        name..'.falloff: must be between 0 and 1')
+    for key in pairs(side) do
+        assert(key=='box' or key=='enabled' or key=='direction' or
+            key=='useDesiredDisplacement' or key=='desiredDistance' or
+            key=='strength' or key=='falloff',name..': unknown field '..tostring(key))
+    end
+end
+
+local function checkGuidePairs(guidePairs)
+    assert(type(guidePairs)=='table','guidePairs: invalid list')
+    assert(#guidePairs<=tGuides.MAX_GUIDE_PAIRS,'guidePairs: too many pairs')
+    local count,names=0,{}
+    for key in pairs(guidePairs) do
+        assert(type(key)=='number' and key>=1 and key%1==0 and key<=#guidePairs,
+            'guidePairs: list must be dense')
+        count=count+1
+    end
+    assert(count==#guidePairs,'guidePairs: list must be dense')
+    for index,pair in ipairs(guidePairs) do
+        assert(type(pair)=='table' and type(pair.name)=='string' and
+            #pair.name>0 and #pair.name<=64 and not pair.name:find('%z'),
+            'guidePairs['..index..']: invalid name')
+        assert(not names[pair.name],'guidePairs['..index..']: duplicate name')
+        names[pair.name]=true
+        checkGuideSide(pair.source,'guidePairs['..index..'].source')
+        checkGuideSide(pair.destination,'guidePairs['..index..'].destination')
+        for key in pairs(pair) do
+            assert(key=='name' or key=='source' or key=='destination',
+                'guidePairs['..index..']: unknown field '..tostring(key))
+        end
+    end
+end
+
 function M.defaults()
     return {
-        version = 8,
+        version = 9,
         language = 'en', workspace = 'source',
         sourcePath = '', destinationPath = '',
         forwardCarrierPath = '', reverseCarrierPath = '', runtimeOutputPath = '',
@@ -127,6 +175,8 @@ function M.defaults()
         sourceTexturePath = '', destinationTexturePath = '',
         sourceAtlasBaked = false, destinationAtlasBaked = false,
         volumePairs = {}, activeVolumePair = 1,
+        volumeConstraintsEnabled = true,
+        guidePairs = {}, activeGuidePair = 1,
         transitionProgress = 0.5, sourceMorphPreviewProgress = 0,
         destinationMorphPreviewProgress = 1,
         camera = {fx = 0, fy = 0, fz = 0, distance = 10, azimuth = 0.45, elevation = 0.22},
@@ -146,7 +196,8 @@ local function checkShape(value, reference, name)
     elseif type(reference) == 'string' then
         assert(#value <= 4096 and not value:find('%z'), name .. ': invalid text')
     elseif type(reference) == 'table' then
-        if name:match('%.points$') or name=='project.volumePairs' then return end
+        if name:match('%.points$') or name=='project.volumePairs' or
+                name=='project.guidePairs' then return end
         for key, expected in pairs(reference) do
             assert(value[key] ~= nil, name .. '.' .. key .. ': missing value')
             checkShape(value[key], expected, name .. '.' .. key)
@@ -206,6 +257,10 @@ function M.validate(project)
     assert(project.activeVolumePair>=1 and project.activeVolumePair%1==0 and
         project.activeVolumePair<=math.max(1,#project.volumePairs),
         'Invalid active volume pair')
+    checkGuidePairs(project.guidePairs)
+    assert(project.activeGuidePair>=1 and project.activeGuidePair%1==0 and
+        project.activeGuidePair<=math.max(1,#project.guidePairs),
+        'Invalid active guide pair')
     return project
 end
 
@@ -438,6 +493,12 @@ function M.load(path)
         project.version = 8
         project.sourceTexturePath = project.sourceTexturePath or ''
         project.destinationTexturePath = project.destinationTexturePath or ''
+    end
+    if project.version==8 then
+        project.version=9
+        project.volumeConstraintsEnabled=true
+        project.guidePairs={}
+        project.activeGuidePair=1
     end
     assert(project.version == M.defaults().version, 'Unsupported mesh morph project version')
     M.validate(project)
