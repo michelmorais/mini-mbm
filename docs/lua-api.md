@@ -71,6 +71,16 @@ meshes used only for authoring or future production remain under `raw/meshes/`.
 Do not use `tMeshOffsets` as the package inventory: it can retain editor metadata for meshes that are
 no longer present in the scene's render objects.
 
+Scene Editor 2D and Scene Editor 3D exports additionally provide `scene:getByLayer(layer)` (first
+render object or `nil`), `scene:getAllByLayer(layer)` (all render objects, in load order), and
+`scene:getLayerIndex(object)` (the object's 1-based layer number or `nil` if it is not assigned to
+that scene). Each exported `scene.tPlacedMeshInfo` entry stores this number in its `layer` field.
+The number follows the layer order in the editor project; the editor's grid and layer definitions
+remain project-only. These values are grouping metadata: the game decides what a layer means, such
+as physics objects in layer 1 or animation objects in layer 2. Runtime-created objects can join a
+layer by passing `layer` in `scene:addMesh()`'s dynamic configuration table, for example
+`scene:addMesh("rock.msh", {layer = 1})`. Objects created without it are not assigned to a layer.
+
 ---
 
 ## 1b. Method Syntax: `:` vs `.`

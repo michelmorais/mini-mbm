@@ -4167,6 +4167,12 @@ function getHeader3d(fileName, bIsExport)
         local tMesh = tScene3d:getByNickName('player') -- first instance with this nick_name
         local tAll  = tScene3d:getAllByNickName('enemy') -- all instances; nicknames may repeat
 
+    * To retrieve objects assigned to an editor layer (1-based layer number):
+
+        local tPhysics = tScene3d:getAllByLayer(1)
+        local tFirstAnimationObject = tScene3d:getByLayer(2)
+        local layer = tScene3d:getLayerIndex(tMesh)
+
     * To retrieve the unique asset files directly referenced by this scene:
 
         local tAssets = tScene3d:getRequiredAssets()
@@ -4178,6 +4184,7 @@ function getHeader3d(fileName, bIsExport)
 
         local tNew = tScene3d:addMesh('rock.msh')
         local tUnlitImmediate = tScene3d:addMesh('rock.msh', {receiveLight = false, async = false})
+        local tPhysicsProp = tScene3d:addMesh('rock.msh', {layer = 1})
 
     * To read back the scene's lighting:
 
@@ -4351,6 +4358,15 @@ tScene3d._addMesh = function(self, tInfo, onDone)
             table.insert(self.tMeshesLoaded, tObj)
             self.tMeshesLoadedDictionary[tInfo.fileName] = self.tMeshesLoadedDictionary[tInfo.fileName] or {}
             table.insert(self.tMeshesLoadedDictionary[tInfo.fileName], tObj)
+            local layerIndex = tInfo.layer
+            if layerIndex == nil and tInfo.dynamicConfig then
+                layerIndex = tInfo.dynamicConfig.layer
+            end
+            if type(layerIndex) == 'number' and layerIndex >= 1 and layerIndex % 1 == 0 then
+                self.tMeshesLoadedByLayer[layerIndex] = self.tMeshesLoadedByLayer[layerIndex] or {}
+                table.insert(self.tMeshesLoadedByLayer[layerIndex], tObj)
+                self.tMeshesLoadedLayerByObject[tObj] = layerIndex
+            end
             if type(tInfo.nick_name) == 'string' and tInfo.nick_name ~= '' then
                 self.tMeshesLoadedByNickName[tInfo.nick_name] = self.tMeshesLoadedByNickName[tInfo.nick_name] or {}
                 table.insert(self.tMeshesLoadedByNickName[tInfo.nick_name], tObj)
@@ -4395,6 +4411,8 @@ tScene3d.load = function(self, onProgress)
     self.tMeshesLoaded = {}
     self.tMeshesLoadedDictionary = {}
     self.tMeshesLoadedByNickName = {}
+    self.tMeshesLoadedByLayer = {}
+    self.tMeshesLoadedLayerByObject = {}
     self.iLoadedCount = 0
     self.iTotalCount  = #self.tPlacedMeshInfo
     for i = 1, #self.tPlacedMeshInfo do
@@ -4430,6 +4448,19 @@ end
 
 tScene3d.getAllByNickName = function(self, nickName)
     return self.tMeshesLoadedByNickName[nickName] or {}
+end
+
+tScene3d.getByLayer = function(self, layerIndex)
+    local list = self.tMeshesLoadedByLayer[layerIndex]
+    return list and list[1] or nil
+end
+
+tScene3d.getAllByLayer = function(self, layerIndex)
+    return self.tMeshesLoadedByLayer[layerIndex] or {}
+end
+
+tScene3d.getLayerIndex = function(self, object)
+    return self.tMeshesLoadedLayerByObject[object]
 end
 
 tScene3d.getAmbientLight = function(self)
@@ -4710,9 +4741,9 @@ function writeScene3d(fileName, bAsyncMesh, bIsExport)
     end
     writeSavedTable('tScene3d.tSceneObjects', sceneObjectsToWrite)
 
-    -- Full editor-authoring state (map/grid settings, layers, per-mesh cell/attachment info) is
-    -- Save-only -- Export must keep producing a clean, game-facing file with no editor concepts in
-    -- it, per the earlier, separate "no editor information" requirement for Export Game Scene.
+    -- Full editor-authoring state (map/grid settings, layer definitions, per-mesh cell/attachment
+    -- info) is Save-only. Export carries only each placed object's 1-based layer number as runtime
+    -- grouping metadata; it does not include the editor grid or layer layout.
     if not bIsExport then
         -- Language is editor authoring state, not runtime scene data. Keep it in the editable
         -- project so reopening the project restores the same UI language, while game exports
@@ -4744,8 +4775,8 @@ function writeScene3d(fileName, bAsyncMesh, bIsExport)
         local x, y, z = resolvePlacedMeshWorldPos(tPlaced)
         if bIsExport then
             fp:write(string.format(
-                '[%d]={fileName=%q,type=%q,nick_name=%q,x=%g,y=%g,z=%g,rotationY=%g,rotationX=%g,rotationZ=%g,sx=%g,sy=%g,sz=%g,animationName=%q,articulatedAnimationNames=%s},\n',
-                i, savedPath(tPlaced.fileName), tPlaced.type, tPlaced.nick_name or '', x, y, z, tPlaced.rotationY or 0,
+                '[%d]={fileName=%q,type=%q,nick_name=%q,layer=%d,x=%g,y=%g,z=%g,rotationY=%g,rotationX=%g,rotationZ=%g,sx=%g,sy=%g,sz=%g,animationName=%q,articulatedAnimationNames=%s},\n',
+                i, savedPath(tPlaced.fileName), tPlaced.type, tPlaced.nick_name or '', tPlaced.layerIndex or 1, x, y, z, tPlaced.rotationY or 0,
                 tPlaced.rotationX or 0, tPlaced.rotationZ or 0, tPlaced.scale.x, tPlaced.scale.y, tPlaced.scale.z,
                 tPlaced.animationName or '', formatLuaStringList(tPlaced.articulatedAnimationNames)))
         else
