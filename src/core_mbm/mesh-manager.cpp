@@ -5360,12 +5360,12 @@ namespace mbm
         VEC3 renderBoundsMax = impl->renderBoundsMax;
         bool hasRenderBounds = preserveRenderBounds && impl->hasRenderBounds;
         const bool preserveExplicitRenderBounds = hasRenderBounds && impl->renderBoundsExplicit;
-        const bool hasAnimatedCanonicalAsset = impl->canonicalSkeleton.skeletonId != 0 &&
-            impl->canonicalWeights.skeletonId != 0 && !impl->canonicalAnimations.clips.empty();
-        if ((calculateRenderBounds && !preserveExplicitRenderBounds) ||
-            (!hasRenderBounds && !hasAnimatedCanonicalAsset))
+        // If no SECTION_RENDER_BOUNDS or legacy physics fallback will be written, synthesize one.
+        const bool missingRenderBounds = !hasRenderBounds;
+        const bool shouldCalculateRenderBounds = calculateRenderBounds || missingRenderBounds;
+        if (shouldCalculateRenderBounds && !preserveExplicitRenderBounds)
         {
-            if (calculateRenderBounds && impl->canonicalSkeleton.skeletonId != 0 &&
+            if (shouldCalculateRenderBounds && impl->canonicalSkeleton.skeletonId != 0 &&
                 impl->canonicalWeights.skeletonId != 0 &&
                 impl->canonicalWeights.frameIndex < impl->buffer.size())
             {

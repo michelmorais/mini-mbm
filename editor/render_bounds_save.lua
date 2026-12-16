@@ -23,27 +23,39 @@ local M = {}
 
 function M.save(meshDebug, path, options)
     options = options or {}
-    -- Blender-imported Mesh Debug entries keep render bounds even when the global save option is off.
-    local forceImportedRenderBounds = options.forceImportedRenderBounds == true
+    local ensureRenderBounds = options.ensureRenderBounds == true
+    local calculateRenderBounds = options.calculateRenderBounds == true
     local preserve = options.preserveRenderBounds
     if preserve == nil then preserve = options.modified ~= true end
-    if forceImportedRenderBounds then preserve = false end
+    if ensureRenderBounds then
+        -- Treat a SECTION_RENDER_BOUNDS payload or legacy physics-derived bounds as existing data.
+        local existingBounds = meshDebug:getRenderBounds() ~= nil
+        if not existingBounds then
+            calculateRenderBounds = true
+            preserve = false
+        -- With recalculation disabled, keep existing bounds even when geometry was edited.
+        elseif not calculateRenderBounds and options.preserveRenderBounds == nil then
+            preserve = true
+        end
+    end
     return meshDebug:save(path,
         options.recalculateNormal == true,
         options.recalculateUV == true,
         options.compress == true,
         options.relativeTextures == true,
-        options.calculateRenderBounds == true or forceImportedRenderBounds,
+        calculateRenderBounds,
         preserve)
 end
 
-function M.menu(tImGui, tLang, state, enabled)
+function M.menu(tImGui, tLang, state, enabled, ensureMissingBounds)
     local changed, checked = tImGui.MenuItem(
         tLang.L('recalculate_render_bounds_on_save'), nil,
         state.calculateRenderBoundsOnSave == true, enabled ~= false)
     if changed then state.calculateRenderBoundsOnSave = checked end
     if tImGui.IsItemHovered(0) then
-        tImGui.SetTooltip(tLang.L('recalculate_render_bounds_on_save_help'))
+        local helpKey = ensureMissingBounds and 'recalculate_render_bounds_on_save_help_missing_only'
+            or 'recalculate_render_bounds_on_save_help'
+        tImGui.SetTooltip(tLang.L(helpKey))
     end
 end
 

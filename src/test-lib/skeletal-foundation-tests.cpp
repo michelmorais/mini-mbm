@@ -1223,8 +1223,8 @@ namespace
 
         expect(mesh.saveV11(ordinary, false, false, false, error, sizeof(error)),
                "ordinary animated mesh save must succeed");
-        expect(!hasSection(ordinary, util::SECTION_RENDER_BOUNDS),
-               "ordinary animated mesh save must not synthesize a geometry-only envelope");
+        expect(hasSection(ordinary, util::SECTION_RENDER_BOUNDS),
+               "ordinary animated mesh save must synthesize a pose envelope when no bounds source exists");
 
         // The explicit calculation must persist an envelope section for the asymmetric fixture;
         // the v11 parser validates that its payload contains the complete min/max tuple.
@@ -1243,13 +1243,12 @@ namespace
         expect(hasSection(preserved, util::SECTION_RENDER_BOUNDS),
                "preserved render bounds must remain in the MSH section stream");
 
-        // An animated canonical asset with no explicit recalculation must not synthesize a
-        // geometry-only envelope, and preserve=false must remove a previously persisted one.
+        // If preserve=false removes an existing section, saveV11 synthesizes a replacement bounds section.
         expect(calculatedReload.saveV11(discarded, false, false, false, error, sizeof(error),
                                         false, false, false),
                "modified animated mesh save without recalculation must succeed");
-        expect(!hasSection(discarded, util::SECTION_RENDER_BOUNDS),
-               "modified animated mesh must discard stale render bounds without recalculation");
+        expect(hasSection(discarded, util::SECTION_RENDER_BOUNDS),
+               "modified animated mesh save must not omit render bounds when the old section is discarded");
 
         std::remove(source); std::remove(ordinary);
         std::remove(calculated);
