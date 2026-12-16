@@ -689,6 +689,7 @@ function physicsEditorRefreshCapabilities()
     local path = tostring(sLastEditorFileName or '')
     local lowerPath = path:lower()
     local isSprite = bSpriteBackedObject == true or lowerPath:match('%.spt$') ~= nil
+    local isMesh = bIs3d == true or lowerPath:match('%.msh$') ~= nil
     local hasAsset = tMesh ~= nil and path ~= ''
     local skeletalCount = isSprite and 0 or physicsEditorSafeCount('getTotalSkeletalAnimations')
     local articulatedCount = physicsEditorSafeCount('getTotalArticulatedParts')
@@ -707,7 +708,7 @@ function physicsEditorRefreshCapabilities()
     state.capabilities = {
         legacy_physics = hasAsset,
         render_bounds = hasAsset and (lowerPath:match('%.spt$') ~= nil or lowerPath:match('%.msh$') ~= nil),
-        box2d_simulation = hasAsset and isSprite and type(tInfoPhysics) == 'table'
+        box2d_simulation = hasAsset and (isSprite or isMesh) and type(tInfoPhysics) == 'table'
             and #tInfoPhysics > 0,
         rig_physics_skeletal_mesh = hasAsset and not isSprite and tRigPhysics ~= nil and boneCount > 0,
         rig_physics_articulated_mesh = hasAsset and not isSprite and tRigPhysics ~= nil and articulatedCount > 0,
@@ -959,7 +960,7 @@ function onInitScene()
         rectangle = {width=100,height=100},
         circle = {width=100,height=100},
         triangle = {width=100,height=100},
-        sprite = {scale=1},
+        asset = {scale=1},
     }
     tRigSimulationOptions = {
         clipIndex=1,
@@ -1154,6 +1155,7 @@ function destroySimulationBody(world, body)
 end
 
 function stopBox2dSimulation()
+    local simulation = tBox2dSimulation
     if tPhysicSimulate then
         for i=1,#tSimulate do
             destroySimulationBody(tPhysicSimulate,tSimulate[i])
@@ -1164,7 +1166,21 @@ function stopBox2dSimulation()
     tBox2dSimulation = nil
     tMouseJoint = nil
     tMeshJoint = nil
-    camera2d:setPos(0,0)
+    if simulation and simulation.camera3d then
+        local camera = simulation.camera3d
+        tCam3d.azimuth = camera.azimuth
+        tCam3d.elevation = camera.elevation
+        tCam3d.distance = camera.distance
+        tCam3d.fx = camera.fx
+        tCam3d.fy = camera.fy
+        tCam3d.fz = camera.fz
+        applyCam3d(tCam3d)
+    end
+    if simulation and simulation.camera2d then
+        camera2d:setPos(simulation.camera2d.x,simulation.camera2d.y)
+    elseif simulation then
+        camera2d:setPos(0,0)
+    end
 end
 
 function stopPhysicsSimulation()
@@ -1214,13 +1230,34 @@ function stopPhysicsSimulation()
 end
 
 function getBox2dSimulationSelectedKind()
-    local kinds = {'rectangle','circle','triangle','sprite'}
+    local kinds = {'rectangle','circle','triangle','asset'}
     return kinds[tBox2dSimulationOptions.kindIndex] or kinds[1]
 end
 
 function box2dSimulationViewportCenter()
+    if tBox2dSimulation and tBox2dSimulation.is3d then
+        local screenW,screenH = mbm.getSizeScreen()
+        local centerX,centerY = box2dSimulationScreenToWorld(screenW * 0.5,screenH * 0.5)
+        if centerX and centerY then return centerX,centerY end
+        local focus = tBox2dSimulation.cameraFocus or {}
+        return focus.x or 0,focus.y or 0
+    end
     local screenW,screenH = mbm.getSizeScreen()
     return mbm.to2dw(screenW * 0.5,screenH * 0.5)
+end
+
+function box2dSimulationScreenToWorld(screenX,screenY)
+    if not tBox2dSimulation or not tBox2dSimulation.is3d then
+        return mbm.to2dw(screenX,screenY)
+    end
+    local ok,ox,oy,oz,dx,dy,dz = dpCall(mbm.getPickRay,screenX,screenY)
+    if not ok or not ox or not oy or not oz or not dx or not dy or not dz or
+        math.abs(dz) < 0.000001 then
+        return nil
+    end
+    local distance = ((tBox2dSimulation.z or 0) - oz) / dz
+    if distance < 0 then return nil end
+    return ox + dx * distance,oy + dy * distance
 end
 
 function createBox2dSimulationSprite(x,y,initialScale)
@@ -1240,9 +1277,47 @@ function createBox2dSimulationSprite(x,y,initialScale)
     return simulationSprite
 end
 
+function createBox2dSimulationMesh(x,y,z,initialScale)
+    local meshDebugObject = meshDebug:new()
+    if not meshDebugObject:load(sLastEditorFileName) then return nil end
+    meshDebugObject:setPhysicsColliders(tInfoPhysics)
+    local temporaryPath = tUtil.getTemporaryFilePath('.xxx')
+    if not meshDebugObject:save(temporaryPath) then return nil end
+    local simulationMesh = mesh:new('3d')
+    if not simulationMesh:load(temporaryPath) then
+        simulationMesh:destroy()
+        return nil
+    end
+    simulationMesh:setAnim(select(2,tMesh:getAnim()))
+    local sourceAngle = tMesh:getAngle() or {}
+    local sourceScale = tMesh:getScale() or {}
+    local factor = math.max(tonumber(initialScale) or 1,0.05)
+    simulationMesh:setPos(x,y,z)
+    -- Box2D uses XY colliders. Z depth and X/Y rotation stay out of the 2D simulation;
+    -- rotation around Z maps to Box2D's angle.
+    simulationMesh:setAngle(0,0,sourceAngle.z or 0)
+    simulationMesh:setScale((sourceScale.x or 1) * factor,
+        (sourceScale.y or 1) * factor,(sourceScale.z or 1) * factor)
+    simulationMesh.alwaysRender = true
+    return simulationMesh
+end
+
+function box2dSimulationCameraState()
+    ensureCam3dState()
+    return {azimuth=tCam3d.azimuth,elevation=tCam3d.elevation,distance=tCam3d.distance,
+        fx=tCam3d.fx,fy=tCam3d.fy,fz=tCam3d.fz}
+end
+
+function createBox2dSimulationAsset(x,y,z,initialScale)
+    if bSpriteBackedObject then
+        return createBox2dSimulationSprite(x,y,initialScale)
+    end
+    return createBox2dSimulationMesh(x,y,z,initialScale)
+end
+
 function startBox2dSimulation()
-    if not tMesh or not bSpriteBackedObject or not tInfoPhysics or #tInfoPhysics == 0 then
-        tUtil.showMessageWarn(tLang.L('box2d_simulation_requires_sprite_physics'))
+    if not tMesh or (not bSpriteBackedObject and not bIs3d) or not tInfoPhysics or #tInfoPhysics == 0 then
+        tUtil.showMessageWarn(tLang.L('box2d_simulation_requires_physics'))
         return false
     end
     stopBox2dSimulation()
@@ -1255,43 +1330,85 @@ function startBox2dSimulation()
     end
     tPhysicSimulate = world
 
-    local screenW,screenH = mbm.getSizeScreen()
-    local simulationX = 100000
-    camera2d:setPos(simulationX,0)
-    local _,groundY = mbm.to2dw(0,screenH)
-    local ground = shape:new('2dw',simulationX,groundY)
-    ground:create('rectangle',math.max(screenW * 4,2000),200)
-    ground:setColor(0.35,0.35,0.35,0.35)
-    ground.alwaysOnTop = true
+    local is3d = not bSpriteBackedObject
+    local sourcePosition = is3d and (tMesh:getPos() or {}) or nil
+    local simulationX = is3d and ((sourcePosition.x or 0) + 10000) or 100000
+    local camera3dBefore = is3d and box2dSimulationCameraState() or nil
+    tBox2dSimulation = {
+        assetPath=sLastEditorFileName,is3d=is3d,camera3d=camera3dBefore,cameraX=simulationX,
+        camera2d=is3d and {x=camera2d.x,y=camera2d.y} or nil,
+    }
+    tSimulate = {}
+
+    local simulationObject,ground,simulationCenterX,simulationCenterY,simulationCenterZ
+    if is3d then
+        simulationObject = createBox2dSimulationAsset(simulationX,sourcePosition.y or 0,
+            sourcePosition.z or 0,1)
+        if not simulationObject then
+            stopBox2dSimulation()
+            tUtil.showMessageWarn(tLang.L('box2d_simulation_asset_failed'))
+            return false
+        end
+
+        local centerX,centerY,centerZ = simulationObject:getAABBCenter(true)
+        local width,height,depth = simulationObject:getAABB(true)
+        simulationCenterX = centerX or simulationX
+        simulationCenterY = centerY or sourcePosition.y or 0
+        simulationCenterZ = centerZ or sourcePosition.z or 0
+        width,height,depth = math.abs(width or 300),math.abs(height or 300),math.abs(depth or 0)
+
+        local cameraDistance = math.max(width,height,depth,300) * 3
+        tBox2dSimulation.cameraFocus = {x=simulationCenterX,y=simulationCenterY,z=simulationCenterZ}
+        tBox2dSimulation.cameraDistance = cameraDistance
+        tBox2dSimulation.z = simulationCenterZ
+        tCam3d.fx,tCam3d.fy,tCam3d.fz = simulationCenterX,simulationCenterY,simulationCenterZ
+        tCam3d.distance = cameraDistance
+        tCam3d.azimuth,tCam3d.elevation = 0,0
+        applyCam3d(tCam3d)
+
+        local groundHeight = math.max(height * 0.12,30)
+        local groundWidth = math.max(width * 3,1500)
+        local groundY = simulationCenterY - height * 0.5 - groundHeight * 0.5
+        ground = shape:new('3d',simulationCenterX,groundY,simulationCenterZ)
+        ground:create('rectangle',groundWidth,groundHeight)
+        ground:setColor(0.35,0.35,0.35,0.35)
+        ground.alwaysOnTop = true
+    else
+        local screenW,screenH = mbm.getSizeScreen()
+        camera2d:setPos(simulationX,0)
+        local _,groundY = mbm.to2dw(0,screenH)
+        ground = shape:new('2dw',simulationX,groundY)
+        ground:create('rectangle',math.max(screenW * 4,2000),200)
+        ground:setColor(0.35,0.35,0.35,0.35)
+        ground.alwaysOnTop = true
+        local objectX,objectY = box2dSimulationViewportCenter()
+        simulationObject = createBox2dSimulationAsset(objectX,objectY,0,1)
+    end
+
+    if not simulationObject then
+        ground:destroy()
+        stopBox2dSimulation()
+        tUtil.showMessageWarn(tLang.L('box2d_simulation_asset_failed'))
+        return false
+    end
     if not world:addStaticBody(ground) then
         ground:destroy()
+        simulationObject:destroy()
         stopBox2dSimulation()
         tUtil.showMessageWarn(tLang.L('box2d_simulation_world_failed'))
         return false
     end
     tSimulate = {ground}
-
-    local objectX,objectY = box2dSimulationViewportCenter()
-    local simulationSprite = createBox2dSimulationSprite(objectX,objectY)
-    if not simulationSprite then
-        stopBox2dSimulation()
-        tUtil.showMessageWarn(tLang.L('box2d_simulation_asset_failed'))
-        return false
-    end
-    if not world:addDynamicBody(simulationSprite) then
-        simulationSprite:destroy()
+    if not world:addDynamicBody(simulationObject) then
+        simulationObject:destroy()
         stopBox2dSimulation()
         tUtil.showMessageWarn(tLang.L('box2d_simulation_world_failed'))
         return false
     end
-    table.insert(tSimulate,simulationSprite)
-    camera2d.mx,camera2d.my = simulationX,0
-    tBox2dSimulation = {
-        assetPath = sLastEditorFileName,
-        cameraX = simulationX,
-        ground = ground,
-        sprite = simulationSprite,
-    }
+    table.insert(tSimulate,simulationObject)
+    if not is3d then camera2d.mx,camera2d.my = simulationX,0 end
+    tBox2dSimulation.ground = ground
+    tBox2dSimulation.object = simulationObject
     return true
 end
 
@@ -1306,8 +1423,10 @@ function addBox2dSimulationPrimitive(kind,worldX,worldY)
     end
     local x,y = worldX,worldY
     local options = tBox2dSimulationOptions[kind]
-    if kind == 'sprite' then
-        local object = createBox2dSimulationSprite(x,y,options and options.scale or 1)
+    local is3d = tBox2dSimulation.is3d == true
+    local z = is3d and (tBox2dSimulation.z or 0) or nil
+    if kind == 'asset' then
+        local object = createBox2dSimulationAsset(x,y,z,options and options.scale or 1)
         if not object then return false end
         if not tPhysicSimulate:addDynamicBody(object) then
             object:destroy()
@@ -1316,7 +1435,7 @@ function addBox2dSimulationPrimitive(kind,worldX,worldY)
         table.insert(tSimulate,object)
         return true
     end
-    local object = shape:new('2dw',x,y)
+    local object = shape:new(is3d and '3d' or '2dw',x,y,z)
     local width = options and options.width or 100
     local height = options and options.height or 100
     if kind == 'circle' then
@@ -1364,11 +1483,14 @@ function showBox2dSimulationWorktree()
     kindIndex = tImGui.RadioButton(tLang.L('rectangle') .. '##box2dSimulationRectangle',kindIndex,1)
     kindIndex = tImGui.RadioButton(tLang.L('circle') .. '##box2dSimulationCircle',kindIndex,2)
     kindIndex = tImGui.RadioButton(tLang.L('triangle') .. '##box2dSimulationTriangle',kindIndex,3)
-    kindIndex = tImGui.RadioButton(tLang.L('box2d_simulation_sprite') .. '##box2dSimulationSprite',kindIndex,4)
+    kindIndex = tImGui.RadioButton(tLang.L('box2d_simulation_current_asset') .. '##box2dSimulationAsset',kindIndex,4)
     tBox2dSimulationOptions.kindIndex = kindIndex
     local selectedKind = getBox2dSimulationSelectedKind()
     local selectedOptions = tBox2dSimulationOptions[selectedKind]
-    if selectedKind == 'sprite' then
+    if tBox2dSimulation.is3d then
+        tImGui.TextDisabled(tLang.L('box2d_simulation_xy_projection'))
+    end
+    if selectedKind == 'asset' then
         local changed,newScale = tImGui.DragFloat(tLang.L('scale') .. '##box2dSimulationScale',
             selectedOptions.scale,0.05,0.05,100,'%.2f')
         if changed then selectedOptions.scale = math.max(newScale,0.05) end
@@ -2700,6 +2822,14 @@ end
 -- Frames tCam3d around the currently loaded 3D mesh.
 function initCam3dFraming()
     ensureCam3dState()
+    if tBox2dSimulation and tBox2dSimulation.is3d and tBox2dSimulation.cameraFocus then
+        local focus = tBox2dSimulation.cameraFocus
+        tCam3d.fx,tCam3d.fy,tCam3d.fz = focus.x,focus.y,focus.z
+        tCam3d.distance = tBox2dSimulation.cameraDistance
+        tCam3d.azimuth,tCam3d.elevation = 0,0
+        applyCam3d(tCam3d)
+        return
+    end
     local w,h,d = tMesh:getSize()
     if not w or w == 0 then w = 300 end
     if not h or h == 0 then h = 300 end
@@ -5769,7 +5899,8 @@ end
 function beginBox2dSimulationPointer(x,y)
     if not tPhysicSimulate or not tBox2dSimulation then return end
     bEnableMoveWorld = true
-    local worldX,worldY = mbm.to2dw(x,y)
+    local worldX,worldY = box2dSimulationScreenToWorld(x,y)
+    if not worldX or not worldY then return end
     for i=2,#tSimulate do
         local object = tSimulate[i]
         if tPhysicSimulate:testPoint(object,worldX,worldY) and tMouseJoint == nil then
@@ -6077,6 +6208,13 @@ function onTouchMove(key,x,y)
             applyCam3d(tCam3d)
             return
         end
+        if ensurePhysicsEditorState().activeWorktree == 'box2d_simulation' and
+            tMouseJoint and isClickedMouseLeft then
+            local worldX,worldY = box2dSimulationScreenToWorld(x,y)
+            if worldX and worldY then setTarget(worldX,worldY) end
+            lastMouse3d.x,lastMouse3d.y = x,y
+            return
+        end
         if physicsEditorRigSimulationActive() and
             tRigSimulationPointer.draggingMesh and isClickedMouseLeft then
             moveRigSimulationMeshPointer(x,y)
@@ -6204,8 +6342,8 @@ function onTouchMove(key,x,y)
 
     if ensurePhysicsEditorState().activeWorktree == 'box2d_simulation' then
         if tMouseJoint and isClickedMouseLeft then
-            local worldX,worldY = mbm.to2dw(x,y)
-            setTarget(worldX,worldY)
+            local worldX,worldY = box2dSimulationScreenToWorld(x,y)
+            if worldX and worldY then setTarget(worldX,worldY) end
         elseif bEnableMoveWorld and isClickedMouseLeft then
             local px = (camera2d.mx - x) * camera2d.sx
             local py = (camera2d.my - y) * camera2d.sy
