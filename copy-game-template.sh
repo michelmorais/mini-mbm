@@ -137,7 +137,7 @@ else
 fi
 
 # Validate all sources before creating the destination.
-for source in game-template/main.lua game-template/AGENTS.md game-template/ENGINE.md \
+for source in game-template/assets/main.lua game-template/AGENTS.md game-template/ENGINE.md \
               game-template/ENGINE.local.example.md \
               game-template/.gitignore \
               game-template/.github/copilot-instructions.md \
@@ -168,7 +168,7 @@ if [[ -e "$DEST" && ! -d "$DEST" ]]; then
     exit 1
 fi
 # Refuse directory/file collisions before changing any project files.
-for target in main.lua AGENTS.md CLAUDE.md ENGINE.md ENGINE.local.md ENGINE.local.example.md \
+for target in assets/main.lua AGENTS.md CLAUDE.md ENGINE.md ENGINE.local.md ENGINE.local.example.md \
               .gitignore .github/copilot-instructions.md docs/ENGINE-LICENSE.md "${docs[@]/#/docs/}"; do
     if [[ -d "$DEST/$target" ]]; then
         echo "Error: expected a file, found a directory: $DEST/$target" >&2
@@ -180,7 +180,7 @@ shopt -s nullglob dotglob
 entries=("$DEST"/*)
 if [[ ${#entries[@]} -ne 0 ]]; then
     echo "Destination contains files: $DEST"
-    echo "This overwrites main.lua, agent instructions, ENGINE.local.md and selected docs."
+    echo "This overwrites assets/main.lua, agent instructions, ENGINE.local.md and selected docs."
     echo "Other files are preserved."
     answer=""
     if ! read -r -p "Continue? [y/N] " answer || [[ ! "$answer" =~ ^([yY]|[yY][eE][sS])$ ]]; then
@@ -192,13 +192,14 @@ fi
 mkdir -p -- "$DEST"
 DEST="$(cd -- "$DEST" && pwd)"
 mkdir -p -- "$DEST/.github" "$DEST/docs" "$DEST/raw" "$DEST/concepts" "$DEST/scenes"
-for asset in logic levels sounds sprites tilesets fonts textures meshes; do
+for asset in logic logic/action-handlers levels attachments interactions sounds sprites tilesets fonts textures meshes; do
     mkdir -p -- "$DEST/assets/$asset"
 done
 
 # Copy only the standalone starter, not engine-dependent manual test scenes.
-cp -- "$TEMPLATE_DIR/main.lua" "$TEMPLATE_DIR/AGENTS.md" "$TEMPLATE_DIR/ENGINE.md" \
+cp -- "$TEMPLATE_DIR/AGENTS.md" "$TEMPLATE_DIR/ENGINE.md" \
     "$TEMPLATE_DIR/ENGINE.local.example.md" "$DEST/"
+cp -- "$TEMPLATE_DIR/assets/main.lua" "$DEST/assets/main.lua"
 cp -- "$TEMPLATE_DIR/ENGINE.local.example.md" "$DEST/ENGINE.local.md"
 cp -- "$TEMPLATE_DIR/.github/copilot-instructions.md" "$DEST/.github/"
 cp -- "$TEMPLATE_DIR/assets/logic/action-config.example.lua" \
@@ -247,4 +248,4 @@ echo "Current engine documentation: $DEST/docs/lua-api.md"
 echo "Engine binary directory: $ENGINE_BIN_DIR"
 echo "Local engine configuration: $DEST/ENGINE.local.md (ignored by Git)"
 echo "Run your game with your Lua-enabled engine build:"
-printf '  cd %q && %q/mini-mbm --scene main.lua --disable_select_monitor --nosplash\n' "$DEST" "$ENGINE_BIN_DIR"
+printf '  cd %q && %q/mini-mbm --scene assets/main.lua --disable_select_monitor --nosplash\n' "$DEST" "$ENGINE_BIN_DIR"

@@ -3,15 +3,17 @@
 return {
     version = 1,
     assetPaths = {
-        'assets',
-        'assets/logic',
-        'assets/levels',
-        'assets/meshes',
-        'assets/textures',
-        'assets/sprites',
-        'assets/fonts',
-        'assets/sounds',
-        'assets/tilesets',
+        'logic',
+        'logic/action-handlers',
+        'levels',
+        'attachments',
+        'interactions',
+        'meshes',
+        'textures',
+        'sprites',
+        'fonts',
+        'sounds',
+        'tilesets',
     },
     runtimeModules = {
         'content-manifest',
@@ -24,17 +26,17 @@ return {
         scenes = {
             ['level-01'] = {
                 module = 'level-01-scene3d',
-                file = 'assets/levels/level-01-scene3d.lua',
+                file = 'levels/level-01-scene3d.lua',
             },
         },
         interactions = {
             hazard = {
                 module = 'hazard-interaction',
-                file = 'assets/logic/hazard-interaction.lua',
+                file = 'interactions/hazard-interaction.lua',
             },
             rescue = {
                 module = 'rescue-interaction',
-                file = 'assets/logic/rescue-interaction.lua',
+                file = 'interactions/rescue-interaction.lua',
             },
         },
         attachments = {},

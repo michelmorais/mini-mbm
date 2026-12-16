@@ -73,7 +73,7 @@ goto engine_bin_ready
 :engine_bin_ready
 
 rem Validate sources before creating the destination.
-for %%F in ("game-template\main.lua" "game-template\AGENTS.md" "game-template\ENGINE.md" "game-template\ENGINE.local.example.md" "game-template\.gitignore" "game-template\.github\copilot-instructions.md" "game-template\%DOC_LIST%" "LICENSE.md") do (
+for %%F in ("game-template\assets\main.lua" "game-template\AGENTS.md" "game-template\ENGINE.md" "game-template\ENGINE.local.example.md" "game-template\.gitignore" "game-template\.github\copilot-instructions.md" "game-template\%DOC_LIST%" "LICENSE.md") do (
     if not exist "%ENGINE_DIR%%%~F" (
         echo Error: required source not found: "%ENGINE_DIR%%%~F" 1>&2
         exit /b 1
@@ -95,7 +95,7 @@ for /f "usebackq eol=# delims=" %%F in ("%ENGINE_DIR%game-template\%DOC_LIST%") 
 )
 
 rem Refuse directory/file collisions before copying or deleting link entries.
-for %%F in (main.lua AGENTS.md CLAUDE.md ENGINE.md ENGINE.local.md ENGINE.local.example.md .gitignore .github\copilot-instructions.md docs\ENGINE-LICENSE.md) do (
+for %%F in (assets\main.lua AGENTS.md CLAUDE.md ENGINE.md ENGINE.local.md ENGINE.local.example.md .gitignore .github\copilot-instructions.md docs\ENGINE-LICENSE.md) do (
     if exist "%DEST%\%%F\" (
         echo Error: expected a file, found a directory: "%DEST%\%%F" 1>&2
         exit /b 1
@@ -127,7 +127,7 @@ goto copy_template
 
 :confirm_overwrite
 echo Destination contains files: "%DEST%"
-echo This overwrites main.lua, agent instructions, ENGINE.local.md and selected docs.
+echo This overwrites assets\main.lua, agent instructions, ENGINE.local.md and selected docs.
 echo Other files are preserved.
 choice /c YN /n /m "Continue? [Y/N] "
 if errorlevel 2 goto cancelled
@@ -139,7 +139,7 @@ echo Cancelled; existing files were not changed.
 exit /b 1
 
 :copy_template
-for %%D in (.github docs raw concepts scenes assets\logic assets\levels assets\sounds assets\sprites assets\tilesets assets\fonts assets\textures assets\meshes) do (
+for %%D in (.github docs raw concepts scenes assets\logic assets\logic\action-handlers assets\levels assets\attachments assets\interactions assets\sounds assets\sprites assets\tilesets assets\fonts assets\textures assets\meshes) do (
     if not exist "%DEST%\%%D\" (
         mkdir "%DEST%\%%D"
         if errorlevel 1 goto failed
@@ -147,7 +147,7 @@ for %%D in (.github docs raw concepts scenes assets\logic assets\levels assets\s
 )
 
 rem Exclude engine-dependent manual test scenes.
-copy /y "%ENGINE_DIR%game-template\main.lua" "%DEST%\main.lua" >nul
+copy /y "%ENGINE_DIR%game-template\assets\main.lua" "%DEST%\assets\main.lua" >nul
 if errorlevel 1 goto failed
 copy /y "%ENGINE_DIR%game-template\AGENTS.md" "%DEST%\AGENTS.md" >nul
 if errorlevel 1 goto failed
@@ -208,7 +208,7 @@ echo Engine binary directory: %ENGINE_BIN%
 echo Local engine configuration: "%DEST%\ENGINE.local.md" (ignored by Git)
 echo Run your game with your Lua-enabled engine build:
 echo   cd /d "%DEST%"
-echo   "%ENGINE_BIN%\mini-mbm.exe" --scene main.lua --disable_select_monitor --nosplash
+echo   "%ENGINE_BIN%\mini-mbm.exe" --scene assets\main.lua --disable_select_monitor --nosplash
 exit /b 0
 
 :link_failed

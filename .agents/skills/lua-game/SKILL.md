@@ -7,7 +7,7 @@ description: "Step-by-step workflow for creating or scaffolding a new mini-mbm L
 
 ## When to Use
 
-- Scaffolding a new game project (directory, `main.lua`, `.github/copilot-instructions.md`, `AGENTS.md`, `CLAUDE.md`)
+- Scaffolding a new game project (directory, `assets/main.lua`, `.github/copilot-instructions.md`, `AGENTS.md`, `CLAUDE.md`)
 - Answering "how do I do X in mini-mbm Lua?"
 - Implementing game features: sprites, physics, HUD, input, particles, shaders
 - Helping someone work in a **standalone game folder** that has no engine source
@@ -25,9 +25,16 @@ The engine binary and shared libraries (`box2d.so`, `ImGui.so`, etc.) are extern
 │   └── copilot-instructions.md    ← API context auto-loaded by Copilot
 ├── AGENTS.md                      ← API context auto-loaded by Codex
 ├── CLAUDE.md                      ← symlink to AGENTS.md; auto-loaded by Claude Code
-├── main.lua                       ← entry point
 ├── assets/
+│   ├── main.lua                   ← entry point and runtime package root
+│   ├── logic/                     ← game-owned code/configuration
+│   │   └── action-handlers/
+│   ├── levels/                    ← exported scene files
+│   ├── attachments/               ← attachment editor exports
+│   ├── interactions/              ← interaction editor exports
+│   ├── meshes/                    ← .msh files and dependencies
 │   ├── sprites/                   ← .spt files
+│   ├── tilesets/                  ← .tile files
 │   ├── fonts/                     ← bitmap font files
 │   ├── textures/                  ← PNG, JPG, BMP
 │   └── sounds/                    ← WAV, OGG, MP3
@@ -38,10 +45,12 @@ Run with:
 ```sh
 # Use the engine path recorded in ENGINE.local.md by copy-game-template.sh.
 ENGINE_BIN="/path/to/mini-mbm/bin/<platform-build>"
-"$ENGINE_BIN/mini-mbm" --scene main.lua --disable_select_monitor --nosplash
+"$ENGINE_BIN/mini-mbm" --scene assets/main.lua --disable_select_monitor --nosplash
 ```
 
 The `.github/copilot-instructions.md` and `AGENTS.md` files are the **game-project API context** for Copilot and Codex. They should be copied from `game-template/.github/copilot-instructions.md` and `game-template/AGENTS.md` in this engine repo. `CLAUDE.md` is a symlink to the game folder's own `AGENTS.md` — not a copy — so Claude Code sees the same content without a second file to keep in sync; `game-template/CLAUDE.md` itself follows the same pattern (symlinked to `game-template/AGENTS.md`) for anyone opening `game-template/` directly.
+
+Keep game-written behavior under `assets/logic/` (including action and interaction handlers). Put editor exports in their own runtime folders: scene exports under `assets/levels/`, attachment exports under `assets/attachments/`, and interaction exports under `assets/interactions/`. Do not hand-edit generated exports such as `*-scene2d.lua`, `*-scene3d.lua`, `*-attachment.lua`, or `*-interaction.lua`; change the matching editor project and export again. Other common editor outputs include GUI Lua exports (`*-gui.lua`), `.msh`, `.spt`, `.fnt`, `.tile`, `.ptl`, and generated `.png` textures/atlases. Store authoring projects in `raw/` or `scenes/`, outside the runtime package.
 
 ---
 
@@ -53,19 +62,23 @@ When users ask to create a new game project at a path like `/home/michel/my-game
 2. Copy `game-template/.github/copilot-instructions.md` to `<game-folder>/.github/copilot-instructions.md`.
 3. Copy `game-template/AGENTS.md` to `<game-folder>/AGENTS.md`.
 4. In `<game-folder>`, run `ln -s AGENTS.md CLAUDE.md` (do **not** copy — a symlink keeps Claude Code's context identical to Codex's without a second file to drift).
-5. Copy `game-template/main.lua` to `<game-folder>/main.lua`.
-6. Customize `main.lua` for the specific game concept.
+5. Copy `game-template/assets/main.lua` to `<game-folder>/assets/main.lua`.
+6. Customize `assets/main.lua` for the specific game concept.
 
 ---
 
-## Step 2 — Scaffold main.lua
+## Step 2 — Scaffold assets/main.lua
 
 All game scripts follow this pattern:
 
 ```lua
--- Asset path: add directory of this script
-local script_dir = ...
-if script_dir then mbm.addPath(script_dir) end
+-- Asset path: use the directory containing assets/main.lua as the package root
+local source = debug.getinfo(0, "S").source
+local script_path = source:sub(1, 1) == "@" and source:sub(2) or ""
+script_path = script_path:gsub("\\", "/")
+local asset_dir = script_path:match("^(.*)/[^/]+$") or "."
+if asset_dir == "" then asset_dir = "." end
+mbm.addPath(asset_dir)
 
 -- State variables
 local player = nil
@@ -83,7 +96,7 @@ function onInitScene()
     mbm.setColor(20, 20, 40)          -- background
 
     player = sprite:new("2dw", 0, 0)
-    player:load("assets/sprites/player.spt")
+    player:load("sprites/player.spt")
 end
 
 function onLoop(delta)
@@ -268,8 +281,8 @@ end
 - [ ] `ENGINE.md` copied as shared, platform-neutral testing guidance
 - [ ] `ENGINE.local.md` generated with the matching local engine binary directory
 - [ ] `CLAUDE.md` symlinked to `AGENTS.md` (`ln -s AGENTS.md CLAUDE.md`), not copied
-- [ ] `main.lua` created with `onInitScene`, `onLoop`, key callbacks
-- [ ] `mbm.addPath(script_dir)` at top so assets resolve correctly
+- [ ] `assets/main.lua` created with `onInitScene`, `onLoop`, key callbacks
+- [ ] `mbm.addPath(asset_dir)` near the top so assets resolve correctly
 - [ ] `mbm.setColor(r,g,b)` sets background
 - [ ] All `sprite:new` / `font:new` / etc. done inside `onInitScene`
 - [ ] `onLoop(delta)` uses `delta` for movement speed (frame-rate independent)

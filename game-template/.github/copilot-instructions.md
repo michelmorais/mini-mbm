@@ -37,7 +37,7 @@ mini-mbm is a lightweight, cross-platform 2D/3D game engine written in C++17. Ga
 Run the game with:
 ```sh
 # Use the ENGINE_BIN value from ENGINE.local.md and the command guidance in ENGINE.md.
-"$ENGINE_BIN/mini-mbm" --scene main.lua --disable_select_monitor --nosplash
+"$ENGINE_BIN/mini-mbm" --scene assets/main.lua --disable_select_monitor --nosplash
 ```
 
 ---
@@ -51,25 +51,35 @@ Run the game with:
 ├── AGENTS.md                     ← Codex context
 ├── CLAUDE.md                     ← symlink to AGENTS.md
 ├── docs/                         ← engine documentation snapshot
-├── main.lua                      ← runtime entry point
 ├── raw/                          ← editor sources and production-only assets
 │   └── meshes/                   ← meshes not included in the current runtime
 ├── concepts/                     ← references and production materials
 ├── scenes/                       ← editor work scenes and temporary exports
 └── assets/                       ← all runtime code and assets
+    ├── main.lua                  ← runtime entry point; package root
     ├── logic/                    ← Lua game logic and configuration
+    │   └── action-handlers/      ← game-owned action behavior
     ├── levels/                   ← exported scenes loaded by the game
+    ├── attachments/              ← exported attachment modules
+    ├── interactions/             ← exported interaction modules
     ├── meshes/                   ← scene and runtime-created mesh dependencies
     ├── sprites/
+    ├── tilesets/
     ├── fonts/
+    ├── textures/
     └── sounds/
 ```
 
-The final runtime package is `main.lua` plus `assets/`. Production-only folders
-such as `raw/`, `concepts/` and `scenes/` contain editor projects, temporary
-work scenes and authoring data and are not runtime dependencies. Editor exports
+The final runtime package is the `assets/` directory itself, with `main.lua` at
+its root. Production-only folders such as `raw/`, `concepts/` and `scenes/`
+contain editor projects, temporary work scenes and authoring data and are not
+runtime dependencies. Editor exports
 such as game scenes, attachment modules and interaction modules belong under
-`assets/`; do not copy their internal definitions into local game configuration.
+`assets/`. Keep attachment exports in `assets/attachments/` and interaction
+exports in `assets/interactions/`. Keep gameplay behavior, interaction
+handlers, action handlers and configuration written for the game in
+`assets/logic/` (use `assets/logic/action-handlers/` for action modules); do not
+copy editor-owned definitions into local game configuration.
 The template includes `assets/logic/*.example.lua` and
 `assets/content-manifest.example.lua` as reference-only examples; the runtime
 does not load files with that suffix.
@@ -95,18 +105,39 @@ metadata for meshes no longer placed in the scene.
 | `*.gui-edit.lua` | `*-gui.lua` |
 | `*.iae.lua` | `<name>-interaction.lua` |
 | `*.att.lua` | `<name>-attachment.lua` |
+| `*.sprite` | `.spt` |
 | `*.asprite` and `.asprite.assets/` | `.spt` plus referenced images |
 | `*.mesh2sprite` | `.spt` plus referenced images |
-| `*.normalmap` | exported normal-map image, normally `.png` |
-| editor-created `.lua` projects/templates | usually exported into `.msh` or another runtime asset |
+| `*.particle` | `.ptl` |
+| `*.normalmap` | generated normal-map image, normally `.png` |
+| `*.imesh` | `.msh` plus any exported texture images |
+| `*.meshpaint.lua` | `.msh` and companion `.png` texture |
+| `*.morph.lua`, `*.mfmesh` | `.msh` |
+| `*.mmtp` | paired `.msh` files and optional atlas `.png` files |
+| editor-created `.lua` projects/templates | editor-specific runtime assets; check the editor's export command |
 
-The engine editors also produce runtime asset formats: `.msh` (mesh), `.spt`
-(sprite), `.fnt` (pre-parsed font), `.tile` (tile map) and `.ptl` (particle
-configuration). Treat these binary assets and all exported Lua scenes/modules
-as generated and do not hand-edit them. Change the editor project, then export
-again. Keep mesh/clip bindings, logical animation names, asset paths and other
-game semantics in developer-owned configuration under `assets/logic/` and
-`assets/content-manifest.lua`.
+Treat the exported Lua files above as editor-owned runtime output. Do not edit,
+reformat or regenerate them as part of ordinary game-code changes. To change a
+scene, GUI, attachment or interaction, update its editor project and export it
+again. In particular, `*-scene2d.lua`, `*-scene3d.lua`, `*-gui.lua`,
+`*-attachment.lua` and `*-interaction.lua` are consumed by the game as exports.
+
+Other editor-generated runtime assets include `.msh` (mesh), `.spt` (sprite),
+`.fnt` (font atlas), `.tile` (tile map), `.ptl` (particle configuration), and
+image outputs such as normal maps, atlases and painted textures (`.png`). The
+Asset Packager creates `.asset` distribution files; rebuild those from the
+source assets instead of editing them. Do not hand-edit generated runtime
+assets: change the editor project or source image and export again. Keep mesh
+and clip bindings, logical animation names, asset paths, attachment/interaction
+dispatch and other game behavior in developer-owned code and configuration
+under `assets/logic/` and `assets/content-manifest.lua`.
+
+File extension alone does not establish ownership. In particular, some editor
+projects are serialized as Lua, while exported runtime scenes and modules are
+also Lua. Keep editor projects under `raw/` or `scenes/`; keep only outputs the
+game loads under `assets/`. A task that requires changing a generated export
+must describe the corresponding editor project change and re-export, rather
+than directly changing the exported file.
 
 Meshes may expose different capabilities. In `character-config.lua`, keep
 original clip names under semantic action keys and declare only the minimum in

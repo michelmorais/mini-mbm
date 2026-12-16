@@ -1025,7 +1025,7 @@ Create or refresh a standalone Lua game template:
 cd /path/to/my-game
 cat ENGINE.md
 ENGINE_BIN="/path/to/mini-mbm/bin/<platform-build>"
-"$ENGINE_BIN/mini-mbm" --scene main.lua \
+"$ENGINE_BIN/mini-mbm" --scene assets/main.lua \
     --disable_select_monitor --nosplash
 ```
 
@@ -1038,18 +1038,24 @@ shared and platform-neutral. For `CLAUDE.md`, it tries a relative symbolic link,
 then a hard link if symbolic-link creation is unavailable. A hard link shares file
 contents, but replacing either file can break synchronization.
 
-The script copies `main.lua`, `ENGINE.md`, `ENGINE.local.example.md`, Codex/Copilot instructions, a `CLAUDE.md` symlink to
+The script copies `assets/main.lua`, `ENGINE.md`, `ENGINE.local.example.md`, Codex/Copilot instructions, a `CLAUDE.md` symlink to
 `AGENTS.md`, and the current game-development documents listed in
 `game-template/docs-list.txt`: the canonical Lua API, lighting/materials, animation,
-and asset editor guides. Future plans, investigations, and engine-internal audits are
-excluded. Both scripts share this list. Production folders `raw/`, `scenes/` and
-`concepts/`, together with runtime folders `assets/logic/` and
-`assets/levels/`, are created as needed; manual engine test scenes are excluded.
-The final game package is `main.lua` plus `assets/`; `scenes/`, `raw/` and
-`concepts/` are authoring data and should not be required at runtime.
+and asset editor guides. For delivery builds, pass this same `assets/` directory
+to `-DGAME_ASSETS_DIR`; its root contains the entry point. Future plans,
+investigations, and engine-internal audits are excluded. Both scripts share this
+list. Production folders `raw/`, `scenes/` and
+`concepts/`, together with the runtime structure `assets/logic/action-handlers/`,
+`assets/levels/`, `assets/attachments/`, `assets/interactions/`, `assets/meshes/`,
+`assets/sprites/`, `assets/tilesets/`, `assets/fonts/`, `assets/textures/` and
+`assets/sounds/`, are created as needed; manual engine test scenes are excluded.
+The final game package is the `assets/` directory itself, with `main.lua` at its
+root; `scenes/`, `raw/` and `concepts/` are authoring data and should not be
+required at runtime. For a delivery build, point `-DGAME_ASSETS_DIR` directly
+to this folder, for example `/home/michel/my-game/assets`.
 The template also includes non-executable examples in `assets/logic/` and
 `assets/` with the suffix `.example.lua`: action, character, level and package
-bindings. They are copied for reference only and are not loaded by `main.lua`.
+bindings. They are copied for reference only and are not loaded by `assets/main.lua`.
 The `assets/content-manifest.example.lua` example demonstrates a package
 manifest for centralizing asset paths, runtime modules and exported levels.
 
@@ -1067,16 +1073,28 @@ separate:
 | GUI scenes | `*.gui-edit.lua` | `*-gui.lua` |
 | Interactions | `*.iae.lua` | `<name>-interaction.lua` |
 | Attachments | `*.att.lua` | `<name>-attachment.lua` |
+| Sprite Maker | `*.sprite` | `.spt` |
 | Articulated sprites | `*.asprite` and its `.asprite.assets/` directory | `.spt` plus referenced images |
 | Mesh to Sprite | `*.mesh2sprite` | `.spt` plus referenced images |
-| Normal maps | `*.normalmap` | exported normal-map image, normally `.png` |
-| Other editor data | editor-created `.lua` projects/templates | usually exported into `.msh` or another runtime asset |
-| Runtime asset data | editor source/project files | `.msh`, `.spt`, `.fnt`, `.tile`, `.ptl` |
+| Particle Editor | `*.particle` | `.ptl` |
+| Image Mesh Editor | `*.imesh` | `.msh` plus exported texture images |
+| Mesh Texture Paint | `*.meshpaint.lua` | `.msh` plus companion `.png` texture |
+| Morph Region / Mesh Frame | `*.morph.lua`, `*.mfmesh` | `.msh` |
+| Mesh Morph Transition | `*.mmtp` | paired `.msh` files and optional atlas `.png` files |
+| Normal maps | `*.normalmap` | generated normal-map image, normally `.png` |
+| Font Maker | source font or BMFont data | `.fnt` plus atlas image |
+| Tilemap Editor | editor-managed tile map | `.tile` |
+| Other editor data | editor-created `.lua` projects/templates | editor-specific runtime assets; use the editor's export command |
+| Runtime asset data | editor source/project files | `.msh`, `.spt`, `.fnt`, `.tile`, `.ptl` and generated images |
 
 The project files are the editable source for their respective editors. The
 runtime files are generated outputs, even when their format is Lua. Do not
-hand-edit exported scenes, generated interaction/attachment modules, or the
-engine binary assets. Re-export them after changing the source project.
+edit, reformat or regenerate exported scenes, GUI scenes, interaction/attachment
+modules, or engine binary assets as part of ordinary game-code changes. Change
+the editor project and export again when the authored scene or asset needs to
+change. Store attachment and interaction exports in `assets/attachments/` and
+`assets/interactions/`; put game-owned behavior and dispatch code in
+`assets/logic/` and `assets/logic/action-handlers/`.
 Generated files may contain asset paths, mesh names and original animation
 clip names; game semantics must be kept in developer-owned configuration such
 as `assets/logic/` and `assets/content-manifest.lua`, not patched into the
@@ -1096,7 +1114,7 @@ projects/templates remain authoring data when they live under `raw/` or
 `scenes/`.
 
 For a nonempty destination, the script asks for confirmation before overwriting
-`main.lua`, agent instructions, `CLAUDE.md`, and the selected documents. Declining
+`assets/main.lua`, agent instructions, `CLAUDE.md`, and the selected documents. Declining
 leaves the destination unchanged. Unrelated files are preserved, including documents
 copied by older versions of the script; these are not automatically removed.
 The Lua-enabled engine executable and plugins are provided externally.

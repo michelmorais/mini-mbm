@@ -391,11 +391,15 @@ When creating a new standalone Lua game project (e.g., `/home/michel/tower-defen
    VS Code Copilot auto-loads it, giving the agent full mini-mbm Lua API knowledge without engine source being present.
 3. Copy `game-template/AGENTS.md` → `<game-folder>/AGENTS.md`.
    Codex auto-loads it as the game project's repository instructions.
-4. Copy `game-template/main.lua` as the entry-point script for the game. The
-   runtime package convention is `main.lua` plus `assets/`; place reusable Lua
-   game logic/configuration in `assets/logic/` and exported runtime scenes in
-   `assets/levels/`. Keep authoring-only `raw/`, `concepts/` and `scenes/`
-   outside the final package.
+4. Copy `game-template/assets/main.lua` to `<game-folder>/assets/main.lua` as
+   the entry-point script for the game. The runtime package is the `assets/`
+   directory itself, so it can be passed directly as `GAME_ASSETS_DIR`. Place
+   reusable Lua game logic/configuration in `assets/logic/` (including `action-handlers/`),
+   exported scenes in `assets/levels/`, attachment exports in
+   `assets/attachments/` and interaction exports in `assets/interactions/`.
+   Do not hand-edit generated scene, attachment or interaction exports; change
+   their editor projects and export again. Keep authoring-only `raw/`,
+   `concepts/` and `scenes/` outside the final package.
    For static scene dependencies, use the exported scene's
    `scene:getRequiredAssets()` result as the source of truth. Keep only those
    assets, plus assets created dynamically by game logic and declared in local

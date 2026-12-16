@@ -49,7 +49,7 @@ git diff --check
 test -x "$ENGINE_BIN/mini-mbm"
 
 # Interactive run of the game's entry scene. Press Esc to leave it.
-"$ENGINE_BIN/mini-mbm" --scene main.lua \
+"$ENGINE_BIN/mini-mbm" --scene assets/main.lua \
     --disable_select_monitor --nosplash -w 640 -h 480
 ```
 
@@ -57,7 +57,7 @@ On Windows, use the same path from `ENGINE.local.md` in PowerShell:
 
 ```powershell
 $EngineBin = 'C:\path\to\mini-mbm\bin\debug\windows_x86'
-& "$EngineBin\mini-mbm.exe" --scene main.lua --disable_select_monitor --nosplash -w 640 -h 480
+& "$EngineBin\mini-mbm.exe" --scene assets/main.lua --disable_select_monitor --nosplash -w 640 -h 480
 ```
 
 For an unattended Lua smoke test, use a temporary scene that calls

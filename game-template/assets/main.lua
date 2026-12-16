@@ -2,28 +2,40 @@
 --------------------------------------------------------------------------------
 | mini-mbm Lua Game Template                                                   |
 |                                                                              |
-| Copy this file to your game project and rename it main.lua (or any name     |
-| you pass on the command line).                                               |
+| This file is the runtime entry point inside the assets package.              |
+| You may pass another script path with --scene when running the game.          |
 |                                                                              |
 | Run with the engine executable configured in ENGINE.local.md:                |
-|   "$ENGINE_BIN/mini-mbm" --scene main.lua                                   |
+|   "$ENGINE_BIN/mini-mbm" --scene assets/main.lua                            |
 --------------------------------------------------------------------------------
 ]]--
 
 -- ---------------------------------------------------------------------------
 -- Asset path setup
--- The runtime package is main.lua plus assets/. Keep authoring folders such as
--- scenes/, raw/ and concepts/ outside this package.
+-- The runtime package is this assets/ directory, with main.lua at its root.
+-- Keep authoring folders such as scenes/, raw/ and concepts/ outside it.
 -- ---------------------------------------------------------------------------
-local script_dir = ...  -- engine passes the script directory as vararg
-local project_dir = script_dir or "."
-mbm.addPath(project_dir)
-mbm.addPath(project_dir .. "/assets")
-for _, folder in ipairs({"logic", "levels", "fonts", "sprites", "meshes", "tilesets", "textures", "sounds"}) do
-    mbm.addPath(project_dir .. "/assets/" .. folder)
+local source = debug.getinfo(0, "S").source
+local script_path = source:sub(1, 1) == "@" and source:sub(2) or ""
+script_path = script_path:gsub("\\", "/")
+local asset_dir = script_path:match("^(.*)/[^/]+$") or "."
+if asset_dir == "" then asset_dir = "." end
+local path_separator = package.config:sub(1, 1)
+if path_separator == "\\" then asset_dir = asset_dir:gsub("/", "\\") end
+mbm.addPath(asset_dir)
+local asset_folders = {
+    "logic", "logic/action-handlers", "levels", "attachments", "interactions",
+    "fonts", "sprites", "meshes", "tilesets", "textures", "sounds",
+}
+for _, folder in ipairs(asset_folders) do
+    mbm.addPath(asset_dir .. path_separator .. folder:gsub("/", path_separator))
 end
-package.path = project_dir .. "/?.lua;" .. project_dir .. "/assets/logic/?.lua;" ..
-    project_dir .. "/assets/levels/?.lua;" .. package.path
+package.path = asset_dir .. path_separator .. "?.lua;" ..
+    asset_dir .. path_separator .. "logic" .. path_separator .. "?.lua;" ..
+    asset_dir .. path_separator .. "logic" .. path_separator .. "action-handlers" .. path_separator .. "?.lua;" ..
+    asset_dir .. path_separator .. "levels" .. path_separator .. "?.lua;" ..
+    asset_dir .. path_separator .. "attachments" .. path_separator .. "?.lua;" ..
+    asset_dir .. path_separator .. "interactions" .. path_separator .. "?.lua;" .. package.path
 
 -- ---------------------------------------------------------------------------
 -- State — declare all your game objects here so they are accessible from
