@@ -430,31 +430,46 @@ Obtained via `local cam = mbm.getCamera("2d")` or `mbm.getCamera("3d")`.
 
 ### Properties (read/write)
 
-| Property | Type | Description |
+| Camera | Properties | Description |
 |---|---|---|
-| `cam.x`, `cam.y`, `cam.z` | number | Camera position in world space |
-| `cam.fx`, `cam.fy`, `cam.fz` | number | Camera look-at / focus point |
-| `cam.ux`, `cam.uy`, `cam.uz` | number | Camera up vector |
+| 2D | `cam.x`, `cam.y` | Camera position in logical units |
+| 2D | `cam.sx`, `cam.sy` | Camera scale |
+| 3D | `cam.x`, `cam.y`, `cam.z` | Camera position in world space |
+| 3D | `cam.fx`, `cam.fy`, `cam.fz` | Camera look-at / focus point |
+| 3D | `cam.ux`, `cam.uy`, `cam.uz` | Camera up vector |
 
-### Methods
+These are built-in properties for the camera type shown in the table. Other camera keys are stored
+as dynamic Lua values and do not change the camera transform.
+
+### 2D Camera Methods
 
 | Method | Signature | Returns | Description |
 |---|---|---|---|
-| `cam:setPos` | `(x, y, z?)` | — | Set camera position |
-| `cam:getPos` | `()` | vec3 | Get camera position |
-| `cam:setFocus` | `(x, y, z?)` | — | Set look-at target |
-| `cam:getFocus` | `()` | vec3 | Get look-at target |
-| `cam:setUp` | `(x, y, z?)` | — | Set up vector |
-| `cam:getUp` | `()` | vec3 | Get up vector |
+| `cam:setPos` | `(vec2)` or `(x [, y])` | — | Set the 2D camera position |
+| `cam:getPos` | `()` | vec2 view | Get the 2D camera position |
 | `cam:scaleToScreen` | `(width, height, axis?)` | — | 2D camera only. Fit the logical design size to the current screen; `axis` accepts `"x"`, `"y"`, or `"xy"` |
-| `cam:getNormal` | `(direction: "R"|"L"|"U"|"D"|"B"|"F")` | vec3 | 3D camera only. Return the current camera-relative direction vector |
-| `cam:setAngleOfView` | `(degrees)` | — | 3D camera only. Field-of-view angle |
-| `cam:setFar` | `(distance)` | — | 3D camera only. Far clip plane distance — objects beyond this are culled. **Default is only 1000**, easy to exceed in a normal 3D scene |
-| `cam:setNear` | `(distance)` | — | 3D camera only. Near clip plane distance |
+| `cam:move` | `(vec2)`, `(x)`, or `(x, y)` | — | Move the camera using per-second velocity values scaled by frame delta |
 
-`setFar`/`setNear`/`setAngleOfView` exist only on the 3D camera (`mbm.getCamera("3d")`) — the 2D
-camera has no equivalent (it has no perspective/clipping planes). There is currently no `getFar`/
-`getNear`/`getAngleOfView` getter exposed to Lua.
+### 3D Camera Methods
+
+| Method | Signature | Returns | Description |
+|---|---|---|---|
+| `cam:setPos` | `(vec3)` or `(x [, y [, z]])` | — | Set the camera position; omitted numeric components are unchanged |
+| `cam:getPos` | `()` | vec3 view | Get the camera position |
+| `cam:setFocus` | `(vec3)` or `(x [, y [, z]])` | — | Set the look-at target; omitted numeric components are unchanged |
+| `cam:getFocus` | `()` | vec3 view | Get the look-at target |
+| `cam:setUp` | `(vec3)` or `(x, y, z)` | — | Set the up vector |
+| `cam:getUp` | `()` | vec3 view | Get the up vector |
+| `cam:getNormal` | `(direction: "R"|"L"|"U"|"D"|"B"|"F")` | vec3 | Return the current camera-relative direction vector |
+| `cam:move` | `(vec3)`, `(x [, y [, z]])`, or `(direction, unit)` | — | Move using per-second velocity values scaled by frame delta; directions are `"R"`, `"L"`, `"U"`, `"D"`, `"B"`, or `"F"` |
+| `cam:setAngleOfView` | `(degrees)` | — | Set the field-of-view angle |
+| `cam:setFar` | `(distance)` | — | Set the far clip plane distance. Objects beyond it are culled; the default is 1000 |
+| `cam:setNear` | `(distance)` | — | Set the near clip plane distance |
+
+The `getPos` result on either camera, plus the 3D `getFocus` and `getUp` results, are live views
+into camera state; these getters do not return independent copies. The 3D camera's `setFar`,
+`setNear`, and `setAngleOfView` methods have no corresponding getters in Lua. The 2D camera has no
+perspective clipping planes.
 
 ---
 

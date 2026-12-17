@@ -38,6 +38,7 @@ namespace mbm
     int onSetUp3dCameraLua(lua_State *lua);
     int onGetPos3dCameraLua(lua_State *lua);
     int onGetFocusCameraLua(lua_State *lua);
+    int onGetUpCameraLua(lua_State *lua);
     int onGetNormalDirectionCameraLua(lua_State *lua);
     int onSetFocusCameraLua(lua_State *lua);
     int onNewIndexCamera2d(lua_State *lua);

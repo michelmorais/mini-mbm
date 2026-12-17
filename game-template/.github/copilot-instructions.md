@@ -232,14 +232,22 @@ mbm.enableTextureFilter(bool)   -- bilinear texture filtering
 ### Camera
 
 ```lua
-local cam = mbm.getCamera("2d")   -- or "3d"
-cam.x, cam.y, cam.z = 0, 0, 0    -- position (read/write)
-cam.fx, cam.fy, cam.fz = 0, 0, 0 -- focus/look-at (read/write)
-cam.ux, cam.uy, cam.uz = 0, 1, 0 -- up vector (read/write)
-cam:setPos(x, y, z?)
-cam:getPos()          -- → vec3
-cam:setFocus(x, y, z?)
-cam:getFocus()        -- → vec3
+local cam2d = mbm.getCamera("2d")
+cam2d.x, cam2d.y = 0, 0       -- position (read/write)
+cam2d.sx, cam2d.sy = 1, 1     -- scale (read/write)
+cam2d:setPos(x, y)
+cam2d:getPos()                -- → live vec2 view
+
+local cam3d = mbm.getCamera("3d")
+cam3d.x, cam3d.y, cam3d.z = 0, 0, -100 -- position (read/write)
+cam3d.fx, cam3d.fy, cam3d.fz = 0, 0, 0 -- focus (read/write)
+cam3d.ux, cam3d.uy, cam3d.uz = 0, 1, 0 -- up vector (read/write)
+cam3d:setPos(0, 0, -100)
+cam3d:getPos()                 -- → live vec3 view
+cam3d:setFocus(0, 0, 0)
+cam3d:getFocus()              -- → live vec3 view
+cam3d:setUp(0, 1, 0)
+cam3d:getUp()                 -- → live vec3 view
 ```
 
 ### Asset Paths

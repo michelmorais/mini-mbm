@@ -384,11 +384,18 @@ namespace mbm
         return onNewVec3LuaNoGC(lua, &camera->focus);
     }
 
+    int onGetUpCameraLua(lua_State *lua)
+    {
+        DEVICE *device = DEVICE::getInstance();
+        CAMERA *camera = &device->getCamera();
+        return onNewVec3LuaNoGC(lua, &camera->up);
+    }
+
     int onGetNormalDirectionCameraLua(lua_State *lua)
     {
         DEVICE *device          = DEVICE::getInstance();
         CAMERA *     camera     = &device->getCamera();
-        const char* direction   = lua_tostring(lua, 2);
+        const char *direction   = luaL_checkstring(lua, 2);
         switch(direction[0])
         {
             case 'R':
@@ -578,6 +585,20 @@ namespace mbm
                         }
                     }
                     break;
+                    case 'u':
+                    {
+                        switch (what[1])
+                        {
+                            case 'x': { camera->up.x = luaL_checknumber(lua, 3);}
+                            break;
+                            case 'y': { camera->up.y = luaL_checknumber(lua, 3);}
+                            break;
+                            case 'z': { camera->up.z = luaL_checknumber(lua, 3);}
+                            break;
+                            default: { return setVariableFromCam(lua, userScene->_lsDynamicVarCam3d, what);}
+                        }
+                    }
+                    break;
                     default: { return setVariableFromCam(lua, userScene->_lsDynamicVarCam3d, what);}
                 }
             }
@@ -682,6 +703,20 @@ namespace mbm
                             case 'y': { lua_pushnumber(lua, camera->focus.y);}
                             break;
                             case 'z': { lua_pushnumber(lua, camera->focus.z);}
+                            break;
+                            default: { return getVariableFromCam(lua, userScene->_lsDynamicVarCam3d, what);}
+                        }
+                    }
+                    break;
+                    case 'u':
+                    {
+                        switch (what[1])
+                        {
+                            case 'x': { lua_pushnumber(lua, camera->up.x);}
+                            break;
+                            case 'y': { lua_pushnumber(lua, camera->up.y);}
+                            break;
+                            case 'z': { lua_pushnumber(lua, camera->up.z);}
                             break;
                             default: { return getVariableFromCam(lua, userScene->_lsDynamicVarCam3d, what);}
                         }
@@ -899,6 +934,7 @@ namespace mbm
                                              {"setUp", onSetUp3dCameraLua},
                                              {"getPos", onGetPos3dCameraLua},
                                              {"getFocus", onGetFocusCameraLua},
+                                             {"getUp", onGetUpCameraLua},
                                              {"setFocus", onSetFocusCameraLua},
                                              {"getNormal", onGetNormalDirectionCameraLua},
                                              {"move", onMoveCamera3d},
