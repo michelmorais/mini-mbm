@@ -655,9 +655,24 @@ function setAlphaPatternVisible(visible)
     if tex_alpha_pattern then tex_alpha_pattern.visible = visible == true end
 end
 
-function updateAlphaPatternPosition()
-    if tex_alpha_pattern and camera2d then
-        tex_alpha_pattern:setPos(camera2d.x, camera2d.y)
+do
+    local lastAlphaPattern, lastAlphaPatternX, lastAlphaPatternY
+
+    function updateAlphaPatternPosition()
+        if not tex_alpha_pattern or not camera2d then
+            lastAlphaPattern, lastAlphaPatternX, lastAlphaPatternY = nil, nil, nil
+            return
+        end
+
+        local cameraX, cameraY = camera2d.x, camera2d.y
+        if lastAlphaPattern == tex_alpha_pattern and
+            cameraX == lastAlphaPatternX and cameraY == lastAlphaPatternY then
+            return
+        end
+
+        tex_alpha_pattern:setPos(cameraX, cameraY)
+        lastAlphaPattern = tex_alpha_pattern
+        lastAlphaPatternX, lastAlphaPatternY = cameraX, cameraY
     end
 end
 
@@ -6851,7 +6866,6 @@ function onLoop(delta)
     end
 
     tUtil.showOverlayMessage()
-    updateAlphaPatternPosition()
 
     if bIs3d and tMesh then
         ensureCam3dState()

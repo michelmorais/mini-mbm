@@ -5553,6 +5553,8 @@ function onKeyUp(key)
     end
 end
 
+local alphaPatternPositionCache = {}
+
 function onLoop(delta)
     main_menu_sprite()
     if bTextureViewOpened then
@@ -5570,7 +5572,7 @@ function onLoop(delta)
     if tFrameAddOptions.bShowAddFrame then
         showFrameAdd()
     end
-    
+
     if bShowFrameList then
         showFrameList()
     end
@@ -5602,5 +5604,17 @@ function onLoop(delta)
             addPhysics(tFrameList[1].tSubsetList[i].tShape)
         end
     end
-    tex_alpha_pattern:setPos(camera2d.x,camera2d.y)
+
+    if tex_alpha_pattern and camera2d then
+        local cameraX, cameraY = camera2d.x, camera2d.y
+        if alphaPatternPositionCache.object ~= tex_alpha_pattern or
+            cameraX ~= alphaPatternPositionCache.x or cameraY ~= alphaPatternPositionCache.y then
+            tex_alpha_pattern:setPos(cameraX, cameraY)
+            alphaPatternPositionCache.object = tex_alpha_pattern
+            alphaPatternPositionCache.x, alphaPatternPositionCache.y = cameraX, cameraY
+        end
+    else
+        alphaPatternPositionCache.object = nil
+        alphaPatternPositionCache.x, alphaPatternPositionCache.y = nil, nil
+    end
 end
