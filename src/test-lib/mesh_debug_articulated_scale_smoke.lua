@@ -24,6 +24,7 @@
 -- --disable_select_monitor --nosplash. Optional MBM_SCALE_TEST_ASSET is read-only.
 package.path = 'editor/?.lua;' .. package.path
 local Transform = require 'mesh_debug_transform'
+local MeshFrameOperations = require 'mesh_frame_operations'
 local files = {}
 
 local function snapshot(mesh)
@@ -126,10 +127,87 @@ local function verify(mesh,sx,sy,sz)
     equal(expectedScaled(before,1/sx,1/sy,1/sz),snapshot(loaded))
 end
 
+local function expectedWholeScale(before, factor, dx, dy, dz)
+    local roots = {}
+    for _, part in ipairs(before.parts) do
+        roots[tostring(part[1])] = tonumber(part[12]) == 0
+        local rootOffset = roots[tostring(part[1])]
+        part[5] = part[5] * factor + (rootOffset and dx or 0)
+        part[6] = part[6] * factor + (rootOffset and dy or 0)
+        part[7] = part[7] * factor + (rootOffset and dz or 0)
+    end
+    for _, clip in ipairs(before.clips) do
+        for _, track in ipairs(clip.tracks) do
+            local rootOffset = roots[tostring(track.meta[1])] == true
+            for _, key in ipairs(track.keys) do
+                key[2] = key[2] * factor + (rootOffset and dx or 0)
+                key[3] = key[3] * factor + (rootOffset and dy or 0)
+                key[4] = key[4] * factor + (rootOffset and dz or 0)
+            end
+        end
+    end
+    for _, vertex in ipairs(before.vertices) do
+        vertex.x, vertex.y, vertex.z = vertex.x * factor + dx,
+            vertex.y * factor + dy, vertex.z * factor + dz
+    end
+    return before
+end
+
+local function verifyMeshFrameWholeScale()
+    local mesh = fixture()
+    local sourcePath = 'articulated-scale-fixture.msh'
+    local factor, dx, dy, dz = 1.75, 4, -2, 3
+    local instances = {}
+    for frame = 1, mesh:getTotalFrame() do
+        for subset = 1, mesh:getTotalSubset(frame) do
+            local transform = MeshFrameOperations.newTransform()
+            transform.sx, transform.sy, transform.sz = factor, factor, factor
+            transform.dx, transform.dy, transform.dz = dx, dy, dz
+            instances[#instances + 1] = {
+                origin = {group='base', path=sourcePath},
+                destination = {frame=frame, subset=subset},
+                transform = transform,
+            }
+        end
+    end
+    local transform = MeshFrameOperations.wholeAssetUniformScale(mesh, instances, sourcePath,
+        function(instance) return instance.destination.frame end,
+        function(instance) return instance.destination.subset end,
+        function(instance) return instance.removed == true end)
+    assert(transform and transform.frame == 0 and transform.subset == 0,
+        'matching base transforms must become a whole-asset transform')
+
+    local before = snapshot(mesh)
+    MeshFrameOperations.apply(mesh, transform)
+    equal(expectedWholeScale(before, factor, dx, dy, dz), snapshot(mesh))
+
+    local boundaries = {
+        {type='cube', center={x=1,y=2,z=3}, half={x=2,y=3,z=4}},
+        {type='sphere', center={x=-1,y=0,z=2}, ray=1.5},
+    }
+    mesh:setPhysicsColliders(boundaries)
+    local transformedBoundaries = Transform.transformPhysicsColliders(boundaries,
+        factor, factor, factor, dx, dy, dz)
+    mesh:setPhysicsColliders(transformedBoundaries)
+    local physics = mesh:getPhysicsColliders()
+    assert(physics[1].center.x == 5.75 and physics[1].center.y == 1.5 and
+        physics[1].center.z == 8.25 and physics[1].half.x == 3.5 and
+        physics[1].half.y == 5.25 and physics[1].half.z == 7,
+        'project boundary cube must receive whole-asset scale and offset')
+    assert(physics[2].center.x == 2.25 and physics[2].center.y == -2 and
+        physics[2].center.z == 6.5 and physics[2].ray == 2.625,
+        'project boundary sphere must receive whole-asset scale and offset')
+
+    local loaded = roundtrip(mesh)
+    equal(snapshot(mesh), snapshot(loaded))
+    equal(physics, loaded:getPhysicsColliders())
+end
+
 function onInitScene()
     local ok,err=pcall(function()
         verify(fixture(),0.71,0.71,0.71)
         verify(fixture(),2,3,4)
+        verifyMeshFrameWholeScale()
         local partial=fixture()
         local before=snapshot(partial)
         Transform.apply(partial,'scale',{frame=1,subset=2,sx=2,sy=2,sz=2})

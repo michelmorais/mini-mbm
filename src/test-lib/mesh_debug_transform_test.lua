@@ -296,3 +296,89 @@ local indexedPreviewMesh = geometryFixture(true)
 Transform.applyPreviewWinding(indexedPreviewMesh, {frame=2, subset=1, invertZ=true})
 assert(table.concat(indexedPreviewMesh:getIndex(2, 1), ',') == '1,3,2',
     'indexed preview winding was not repaired')
+
+-- Mesh Frame's uniform transform across every base slot must also resize legacy
+-- articulated pivots and animation translations. Root offsets follow the mesh;
+-- child transforms remain local to their parents.
+local articulatedMesh, articulatedCalls = fixture(false)
+local articulatedParts = {
+    {101, 1, 1, 'root1', 1, 2, 3, 0, 0, 0, 1, 0},
+    {102, 1, 2, 'child1', 4, 5, 6, 0, 0, 0, 1, 101},
+    {201, 2, 1, 'root2', 2, 3, 4, 0, 0, 0, 1, 0},
+    {202, 2, 2, 'child2', 7, 8, 9, 0, 0, 0, 1, 201},
+}
+local articulatedTracks = {
+    {partId=101, keys={table.pack(0, 1, 2, 3, 0, 0, 0, 1, 1, 1, 1)}},
+    {partId=102, keys={table.pack(0, 4, 5, 6, 0, 0, 0, 1, 1, 1, 1)}},
+}
+local articulatedClips = {{tracks=articulatedTracks}}
+function articulatedMesh:getTotalArticulatedParts() return #articulatedParts end
+function articulatedMesh:getArticulatedPart(index) return table.unpack(articulatedParts[index]) end
+function articulatedMesh:updateArticulatedPart(index, name, px, py, pz, qx, qy, qz, qw, parent)
+    local part = articulatedParts[index]
+    part[4], part[5], part[6], part[7] = name, px, py, pz
+    part[8], part[9], part[10], part[11], part[12] = qx, qy, qz, qw, parent
+end
+function articulatedMesh:getTotalArticulatedAnimations() return #articulatedClips end
+function articulatedMesh:getTotalArticulatedTracks(clip) return #articulatedClips[clip].tracks end
+function articulatedMesh:getArticulatedTrack(clip, track)
+    local value = articulatedClips[clip].tracks[track]
+    return value.partId, 7, #value.keys
+end
+function articulatedMesh:getArticulatedKey(clip, track, key)
+    return table.unpack(articulatedClips[clip].tracks[track].keys[key])
+end
+function articulatedMesh:updateArticulatedKey(clip, track, key, ...)
+    local old = articulatedClips[clip].tracks[track].keys[key]
+    local updated = table.pack(...)
+    for index = 1, updated.n do old[index] = updated[index] end
+end
+function articulatedMesh:scaleFrame(frame, sx, sy, sz, subset)
+    articulatedCalls[#articulatedCalls + 1] = {'scaleFrame', frame, sx, sy, sz, subset}
+    local firstFrame, lastFrame = frame <= 0 and 1 or frame, frame <= 0 and self:getTotalFrame() or frame
+    for currentFrame = firstFrame, lastFrame do
+        local firstSubset = subset and subset > 0 and subset or 1
+        local lastSubset = subset and subset > 0 and subset or self:getTotalSubset(currentFrame)
+        for currentSubset = firstSubset, lastSubset do
+            for vertexIndex = 1, self:getTotalVertex(currentFrame, currentSubset) do
+                local vertex = self:getVertex(currentFrame, currentSubset, vertexIndex)
+                vertex.x, vertex.y, vertex.z = vertex.x * sx, vertex.y * sy, vertex.z * sz
+                self:setVertex(currentFrame, currentSubset, vertexIndex, vertex)
+            end
+        end
+    end
+end
+local articulatedInstances = {}
+local articulatedSourcePath = 'articulated.msh'
+for frame = 1, articulatedMesh:getTotalFrame() do
+    for subset = 1, articulatedMesh:getTotalSubset(frame) do
+        local transform = MeshFrameOperations.newTransform()
+        transform.sx, transform.sy, transform.sz = 2, 2, 2
+        transform.dx, transform.dy, transform.dz = 3, -4, 5
+        articulatedInstances[#articulatedInstances + 1] = {
+            origin={group='base', path=articulatedSourcePath},
+            destination={frame=frame, subset=subset}, transform=transform,
+        }
+    end
+end
+local articulatedTransform = MeshFrameOperations.wholeAssetUniformScale(articulatedMesh,
+    articulatedInstances, articulatedSourcePath,
+    function(instance) return instance.destination.frame end,
+    function(instance) return instance.destination.subset end,
+    function(instance) return instance.removed == true end)
+assert(articulatedTransform and articulatedTransform.frame == 0 and articulatedTransform.subset == 0)
+MeshFrameOperations.apply(articulatedMesh, articulatedTransform)
+assert(articulatedParts[1][5] == 5 and articulatedParts[1][6] == 0 and articulatedParts[1][7] == 11)
+assert(articulatedParts[2][5] == 8 and articulatedParts[2][6] == 10 and articulatedParts[2][7] == 12)
+assert(articulatedParts[3][5] == 7 and articulatedParts[3][6] == 2 and articulatedParts[3][7] == 13)
+assert(articulatedParts[4][5] == 14 and articulatedParts[4][6] == 16 and articulatedParts[4][7] == 18)
+assert(articulatedTracks[1].keys[1][2] == 5 and articulatedTracks[1].keys[1][3] == 0 and
+    articulatedTracks[1].keys[1][4] == 11)
+assert(articulatedTracks[2].keys[1][2] == 8 and articulatedTracks[2].keys[1][3] == 10 and
+    articulatedTracks[2].keys[1][4] == 12)
+local articulatedVertex = articulatedMesh:getVertex(1, 1, 1)
+assert(articulatedVertex.x == 23 and articulatedVertex.y == -4 and articulatedVertex.z == 5)
+assert(articulatedCalls[1][1] == 'scaleFrame' and articulatedCalls[1][2] == 0 and
+    articulatedCalls[#articulatedCalls][1] == 'translateFrame',
+    'whole-asset geometry must use the consolidated scale and offset')
+print('Mesh Frame articulated whole-asset scale OK')
