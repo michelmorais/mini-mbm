@@ -246,6 +246,7 @@ isClickedMouseleft  = false
 isClickedMouseRight = false
 mouseLastX, mouseLastY = 0, 0
 bOpenFillLayerPopup = false
+tFillLayerPopupCell = nil
 
 ------------------------------------------------------------------------------------------------------------------
 -- Lighting
@@ -3758,6 +3759,35 @@ function fillActiveLayerEmptyCellsWithMesh(fileName)
     end
 end
 
+-- Fill the row (X) or column (Y, the second axis of the active layer plane) that contains the
+-- clicked cell. On floor layers this second grid axis is world Z; on wall/2D layers it is Y.
+function fillLayerLineWithMesh(fileName, cellX, cellZ, layerIndex, axis)
+    if tMapOptions.sMapType == 'Free' or layerIndex == 0 or
+        not isCellWithinGridBounds(cellX, cellZ) then
+        return
+    end
+    local entry = nil
+    for _, e in ipairs(tMeshSetEntries) do
+        if e.fileName == fileName then entry = e; break end
+    end
+    if not entry then return end
+    local cxMin, cxMax = gridCellRange(math.max(1, tMapOptions.iGridCountX))
+    local czMin, czMax = gridCellRange(math.max(1, tMapOptions.iGridCountZ))
+    if axis == 'x' then
+        for cx = cxMin, cxMax do
+            local existingIndex = findPlacedMeshAtCell(layerIndex, cx, cellZ)
+            if existingIndex then removePlacedMesh(existingIndex) end
+            addPlacedMesh(fileName, entry.type, layerIndex, cx, cellZ, nil, nil, true)
+        end
+    else
+        for cz = czMin, czMax do
+            local existingIndex = findPlacedMeshAtCell(layerIndex, cellX, cz)
+            if existingIndex then removePlacedMesh(existingIndex) end
+            addPlacedMesh(fileName, entry.type, layerIndex, cellX, cz, nil, nil, true)
+        end
+    end
+end
+
 function menuPopUpOptionToAddMesh()
     -- "Fill layer" is a Map edition (Layer tab) action against the active grid -- keep it out of
     -- reach while the Mesh Selector is showing on the Mesh property tab, where there's no grid in
@@ -3783,6 +3813,21 @@ function menuPopUpOptionToAddMesh()
                     fillActiveLayerEmptyCellsWithMesh(sMeshSelectedForPlacement)
                     pushUndoSnapshot()
                 end
+                local hasGridCell = tFillLayerPopupCell ~= nil
+                tImGui.BeginDisabled(not hasGridCell)
+                if tImGui.Selectable(L('fill_x_with_selected_mesh')) then
+                    local target = tFillLayerPopupCell
+                    fillLayerLineWithMesh(sMeshSelectedForPlacement, target.cellX, target.cellZ,
+                        target.layerIndex, 'x')
+                    pushUndoSnapshot()
+                end
+                if tImGui.Selectable(L('fill_y_with_selected_mesh')) then
+                    local target = tFillLayerPopupCell
+                    fillLayerLineWithMesh(sMeshSelectedForPlacement, target.cellX, target.cellZ,
+                        target.layerIndex, 'y')
+                    pushUndoSnapshot()
+                end
+                tImGui.EndDisabled()
             else
                 tImGui.TextDisabled(L('fill_layer_unavailable_free'))
             end
@@ -5475,9 +5520,29 @@ function onTouchUp(key, x, y)
             end
         end
     end
-    if key == 1 and not tImGui.GetWantCaptureMouse() and not bCameraDraggedThisPress
-        and sActiveTab == 'layer' and sMeshSelectedForPlacement then
-        bOpenFillLayerPopup = true
+    if key == 1 then
+        bOpenFillLayerPopup = false
+        tFillLayerPopupCell = nil
+        if not tImGui.GetWantCaptureMouse() and not bCameraDraggedThisPress
+            and sActiveTab == 'layer' and sMeshSelectedForPlacement then
+            if iSelectedLayer > 0 then
+                local layer = tLayers[iSelectedLayer]
+                if layer then
+                    local wx, wy, wz = screenToWorldOnLayerPlane(x, y, layer)
+                    if wx then
+                        local cellX, cellZ = worldToGridCell(wx, wy, wz, layer)
+                        if isCellWithinGridBounds(cellX, cellZ) then
+                            tFillLayerPopupCell = {
+                                cellX = cellX,
+                                cellZ = cellZ,
+                                layerIndex = iSelectedLayer,
+                            }
+                        end
+                    end
+                end
+            end
+            bOpenFillLayerPopup = true
+        end
     end
     bRectSelecting      = false
     isClickedMouseleft  = false
