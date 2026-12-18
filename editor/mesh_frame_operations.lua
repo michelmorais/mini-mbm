@@ -69,4 +69,67 @@ function M.applyAll(asset, operations)
     for _, operation in ipairs(operations or {}) do M.apply(asset, operation) end
 end
 
+function M.wholeAssetUniformScale(asset, instances, sourcePath, frameOf, subsetOf, isRemoved)
+    if type(instances) ~= 'table' or #instances == 0 then return nil end
+
+    local slots = {}
+    local expectedCount = 0
+    for frame = 1, asset:getTotalFrame() or 0 do
+        for subset = 1, asset:getTotalSubset(frame) or 0 do
+            slots[frame .. ':' .. subset] = true
+            expectedCount = expectedCount + 1
+        end
+    end
+    if expectedCount == 0 or #instances ~= expectedCount then return nil end
+
+    local common
+    local function close(left, right)
+        left, right = tonumber(left) or 0, tonumber(right) or 0
+        return math.abs(left - right) <= math.max(1, math.abs(left), math.abs(right)) * 0.000001
+    end
+    local function finite(value)
+        return type(value) == 'number' and value == value and math.abs(value) < math.huge
+    end
+
+    for _, instance in ipairs(instances) do
+        local origin = instance.origin
+        if isRemoved(instance) or type(origin) ~= 'table' or origin.group ~= 'base' or
+                origin.path ~= sourcePath then
+            return nil
+        end
+
+        local frame, subset = frameOf(instance), subsetOf(instance)
+        local slot = tostring(frame) .. ':' .. tostring(subset)
+        if not slots[slot] then return nil end
+        slots[slot] = nil
+
+        local transform = instance.transform or M.newTransform()
+        local sx, sy, sz = transform.sx or 1, transform.sy or 1, transform.sz or 1
+        local dx, dy, dz = transform.dx or 0, transform.dy or 0, transform.dz or 0
+        local rx, ry, rz = transform.rx or 0, transform.ry or 0, transform.rz or 0
+        if transform.invertX or transform.invertY or transform.invertZ or
+                rx ~= 0 or ry ~= 0 or rz ~= 0 or
+                not finite(sx) or not finite(sy) or not finite(sz) or
+                not finite(dx) or not finite(dy) or not finite(dz) or
+                sx <= 0 or sy <= 0 or sz <= 0 or
+                not close(sx, sy) or not close(sx, sz) or
+                close(sx, 1) then
+            return nil
+        end
+
+        if not common then
+            common = M.copyTransform(transform)
+        elseif not close(common.sx, sx) or not close(common.sy, sy) or not close(common.sz, sz) or
+                not close(common.dx, dx) or not close(common.dy, dy) or
+                not close(common.dz, dz) then
+            return nil
+        end
+    end
+
+    if next(slots) ~= nil then return nil end
+    common.frame, common.subset = 0, 0
+    common.allowSkeletalScaleTranslation = true
+    return common
+end
+
 return M

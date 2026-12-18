@@ -29,24 +29,183 @@ end
 -- A whole-asset resize changes the units of pivots and animated translations too.
 -- Rotations and key scale factors are dimensionless. Keep the geometry-only API's
 -- partial-edit behavior; this runs once per explicit transform, never while idle.
-local function scaleArticulatedData(meshD, sx, sy, sz)
+local function scaleArticulatedData(meshD, sx, sy, sz, dx, dy, dz)
+    dx, dy, dz = dx or 0, dy or 0, dz or 0
+    local roots = {}
     for part = 1, meshD:getTotalArticulatedParts() do
-        local _, _, _, name, px, py, pz, qx, qy, qz, qw, parent = meshD:getArticulatedPart(part)
-        meshD:updateArticulatedPart(part, name, px*sx, py*sy, pz*sz, qx, qy, qz, qw, parent)
+        local id, _, _, name, px, py, pz, qx, qy, qz, qw, parent = meshD:getArticulatedPart(part)
+        local root = tonumber(parent) == 0
+        roots[tostring(id)] = root
+        meshD:updateArticulatedPart(part, name, px*sx + (root and dx or 0),
+            py*sy + (root and dy or 0), pz*sz + (root and dz or 0), qx, qy, qz, qw, parent)
     end
     for clip = 1, meshD:getTotalArticulatedAnimations() do
         for track = 1, meshD:getTotalArticulatedTracks(clip) do
-            local _, _, count = meshD:getArticulatedTrack(clip, track)
+            local partId, _, count = meshD:getArticulatedTrack(clip, track)
+            local root = roots[tostring(partId)] == true
             for key = 1, count do
                 local time, px, py, pz, qx, qy, qz, qw, kx, ky, kz =
                     meshD:getArticulatedKey(clip, track, key)
                 -- Updating at the same time preserves easing, Bezier and authored Euler data.
                 meshD:updateArticulatedKey(clip, track, key, time,
-                    px*sx, py*sy, pz*sz, qx, qy, qz, qw, kx, ky, kz)
+                    px*sx + (root and dx or 0), py*sy + (root and dy or 0),
+                    pz*sz + (root and dz or 0), qx, qy, qz, qw, kx, ky, kz)
             end
         end
     end
 end
+
+local function copyTable(value)
+    if type(value) ~= 'table' then return value end
+    local copy = {}
+    for key, item in pairs(value) do copy[key] = copyTable(item) end
+    return copy
+end
+
+local function scaleVector(value, sx, sy, sz)
+    if type(value) ~= 'table' then return end
+    if type(value.x) == 'number' then value.x = value.x * sx end
+    if type(value.y) == 'number' then value.y = value.y * sy end
+    if type(value.z) == 'number' then value.z = value.z * sz end
+end
+
+local function transformVector(value, sx, sy, sz, dx, dy, dz)
+    if type(value) ~= 'table' then return end
+    if type(value.x) == 'number' then value.x = value.x * sx + dx end
+    if type(value.y) == 'number' then value.y = value.y * sy + dy end
+    if type(value.z) == 'number' then value.z = value.z * sz + dz end
+end
+
+local function transformPointList(points, sx, sy, sz, dx, dy, dz, translate)
+    if type(points) ~= 'table' then return end
+    for _, point in ipairs(points) do
+        if translate then transformVector(point, sx, sy, sz, dx, dy, dz)
+        else scaleVector(point, sx, sy, sz) end
+    end
+end
+
+local function transformPhysicsColliders(shapes, sx, sy, sz, dx, dy, dz)
+    local result = copyTable(shapes or {})
+    dx, dy, dz = dx or 0, dy or 0, dz or 0
+    local uniformScale = math.abs(math.abs(sx) - math.abs(sy)) <= 0.000001 and
+        math.abs(math.abs(sx) - math.abs(sz)) <= 0.000001
+    local radialScale = uniformScale and math.abs(sx) or
+        math.max(math.abs(sx), math.abs(sy), math.abs(sz))
+
+    for _, shape in ipairs(result) do
+        local hasCenter = type(shape.center) == 'table'
+        if hasCenter then transformVector(shape.center, sx, sy, sz, dx, dy, dz) end
+
+        scaleVector(shape.half, math.abs(sx), math.abs(sy), math.abs(sz))
+        scaleVector(shape.dimensions, math.abs(sx), math.abs(sy), math.abs(sz))
+        for _, field in ipairs({'ray', 'radius', 'length'}) do
+            if type(shape[field]) == 'number' then shape[field] = shape[field] * radialScale end
+        end
+        if type(shape.width) == 'number' then shape.width = shape.width * math.abs(sx) end
+        if type(shape.height) == 'number' then shape.height = shape.height * math.abs(sy) end
+        if type(shape.depth) == 'number' then shape.depth = shape.depth * math.abs(sz) end
+
+        if type(shape.position) == 'table' then
+            transformVector(shape.position, sx, sy, sz, dx, dy, dz)
+        elseif not hasCenter and (shape.type == 'triangle' or shape.type == 'rectangle') then
+            transformVector(shape, sx, sy, sz, dx, dy, dz)
+        end
+
+        transformPointList(shape.points, sx, sy, sz, dx, dy, dz, not hasCenter)
+        for _, field in ipairs({'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'}) do
+            transformVector(shape[field], sx, sy, sz, dx, dy, dz)
+        end
+        if type(shape.dimensions) == 'table' then
+            transformPointList(shape.dimensions.points, sx, sy, sz, dx, dy, dz, false)
+        end
+    end
+    return result
+end
+
+local function scalePhysicsRig(meshD, sx, sy, sz)
+    if type(meshD.getPhysicsRig) ~= 'function' or type(meshD.setPhysicsRig) ~= 'function' then return end
+    local rig = meshD:getPhysicsRig()
+    if type(rig) ~= 'table' or type(rig.colliders) ~= 'table' then return end
+
+    local uniformScale = math.abs(math.abs(sx) - math.abs(sy)) <= 0.000001 and
+        math.abs(math.abs(sx) - math.abs(sz)) <= 0.000001
+    local radialScale = uniformScale and math.abs(sx) or
+        math.max(math.abs(sx), math.abs(sy), math.abs(sz))
+    for _, collider in ipairs(rig.colliders) do
+        scaleVector(collider.dimensions, math.abs(sx), math.abs(sy), math.abs(sz))
+        scaleVector(collider.offset, sx, sy, sz)
+        transformPointList(collider.points, sx, sy, sz, 0, 0, 0, false)
+        if type(collider.dimensions) == 'table' then
+            transformPointList(collider.dimensions.points, sx, sy, sz, 0, 0, 0, false)
+            if type(collider.dimensions.radius) == 'number' then
+                collider.dimensions.radius = collider.dimensions.radius * radialScale
+            end
+            if type(collider.dimensions.length) == 'number' then
+                collider.dimensions.length = collider.dimensions.length * radialScale
+            end
+        end
+        if type(collider.radius) == 'number' then collider.radius = collider.radius * radialScale end
+        if type(collider.length) == 'number' then collider.length = collider.length * radialScale end
+        for _, targetName in ipairs({'target', 'targetEnd'}) do
+            local target = collider[targetName]
+            if type(target) == 'table' then
+                scaleVector(target.tailOffset, sx, sy, sz)
+            end
+        end
+    end
+    meshD:setPhysicsRig(rig)
+end
+
+local ROOT_BONE_ID = '0000000000000000'
+
+local function translateCanonicalRoots(meshD, dx, dy, dz)
+    if dx == 0 and dy == 0 and dz == 0 then return end
+    local report = meshD:getSkeletonBindReport(false)
+    if type(report) ~= 'table' or type(report.bones) ~= 'table' then return end
+
+    local roots = {}
+    for index, bone in ipairs(report.bones) do
+        if bone.parentBoneId == ROOT_BONE_ID then
+            roots[bone.boneId] = true
+            local position = bone.localTranslation or {}
+            local rotation = bone.localRotation or {}
+            local scale = bone.localScale or {}
+            meshD:setSkeletalBoneBind(index,
+                (position.x or 0) + dx, (position.y or 0) + dy, (position.z or 0) + dz,
+                rotation.x or 0, rotation.y or 0, rotation.z or 0, rotation.w or 1,
+                scale.x or 1, scale.y or 1, scale.z or 1, bone.radius or 0, bone.length or 0)
+        end
+    end
+
+    local clips = meshD:getSkeletalAnimationReport()
+    for clipIndex, clip in ipairs(clips or {}) do
+        for trackIndex, track in ipairs(clip.tracks or {}) do
+            if roots[track.boneId] and ((tonumber(track.channelMask) or 0) & 1) ~= 0 then
+                for keyIndex, key in ipairs(track.keys or {}) do
+                    local position = key.translation or {}
+                    local rotation = key.rotation or {}
+                    local scale = key.scale or {}
+                    local bezier = key.bezier or {}
+                    meshD:updateSkeletalKey(clipIndex, trackIndex, keyIndex, key.time or 0,
+                        (position.x or 0) + dx, (position.y or 0) + dy, (position.z or 0) + dz,
+                        rotation.x or 0, rotation.y or 0, rotation.z or 0, rotation.w or 1,
+                        scale.x or 1, scale.y or 1, scale.z or 1, key.easing or 0,
+                        bezier.x1 or 0, bezier.y1 or 0, bezier.x2 or 1, bezier.y2 or 1)
+                end
+            end
+        end
+    end
+end
+
+local function translatePhysicsColliders(meshD, dx, dy, dz)
+    if dx == 0 and dy == 0 and dz == 0 then return end
+    if type(meshD.getPhysicsColliders) ~= 'function' or type(meshD.setPhysicsColliders) ~= 'function' then return end
+    local shapes = meshD:getPhysicsColliders()
+    if type(shapes) ~= 'table' or #shapes == 0 then return end
+    meshD:setPhysicsColliders(transformPhysicsColliders(shapes, 1, 1, 1, dx, dy, dz))
+end
+
+M.transformPhysicsColliders = transformPhysicsColliders
 
 local ratioAxes = {'', 'X', 'Y', 'Z'}
 local ratioFields = {'', 'targetWidth', 'targetHeight', 'targetDepth'}
@@ -250,10 +409,7 @@ function M.apply(meshD, operation, xf)
         morph = type(morphData) == 'table' and type(morphData.targets) == 'table' and
             #morphData.targets > 0 and (tonumber(morphData.vertexCount) or 0) > 0
     end
-    -- Preflight the entire combined operation before touching any geometry or skeletal data.
-    if skeletal and (rotate or translate or centralize) then
-        error('mesh_debug_skeletal_transform_blocked', 0)
-    end
+    local uniformScale = false
     if (skeletal or morph) and positiveScale then
         local tolerance = math.max(1, scaleX, scaleY, scaleZ) * 0.000001
         if scaleX ~= scaleX or scaleY ~= scaleY or scaleZ ~= scaleZ or scaleX == math.huge or
@@ -261,6 +417,21 @@ function M.apply(meshD, operation, xf)
                 scaleZ <= 0 or math.abs(scaleX-scaleY) > tolerance or math.abs(scaleX-scaleZ) > tolerance then
             error('bones_uniform_positive_scale_required', 0)
         end
+        uniformScale = true
+    elseif positiveScale then
+        local tolerance = math.max(1, scaleX, scaleY, scaleZ) * 0.000001
+        uniformScale = math.abs(scaleX-scaleY) <= tolerance and math.abs(scaleX-scaleZ) <= tolerance
+    end
+    -- A whole uniform resize may include the offset required by the editor's
+    -- current pivot. The scale operation updates the root bind/animation data;
+    -- translation by itself and rotations remain unsafe for skeletal assets.
+    local allowScaleTranslation = xf.allowSkeletalScaleTranslation == true and
+        positiveScale and uniformScale
+    if skeletal and (rotate or centralize or (translate and not allowScaleTranslation)) then
+        error('mesh_debug_skeletal_transform_blocked', 0)
+    end
+    if morph and (rotate or translate) then
+        error('mesh_debug_skeletal_transform_blocked', 0)
     end
     -- Read and validate the complete inversion target before any rotation or scale is
     -- applied. This preserves the MeshDebug atomic-failure guarantee for negative
@@ -276,14 +447,36 @@ function M.apply(meshD, operation, xf)
     if positiveScale then
         if skeletal or morph then meshD:scaleSkeletalAsset(scaleX)
         else meshD:scaleFrame(frame, scaleX, scaleY, scaleZ, subset) end
-        if whole then scaleArticulatedData(meshD, scaleX, scaleY, scaleZ) end
+        if whole then
+            scaleArticulatedData(meshD, scaleX, scaleY, scaleZ, xf.dx or 0, xf.dy or 0, xf.dz or 0)
+            scalePhysicsRig(meshD, scaleX, scaleY, scaleZ)
+            if skeletal then
+                translateCanonicalRoots(meshD, xf.dx or 0, xf.dy or 0, xf.dz or 0)
+                translatePhysicsColliders(meshD, xf.dx or 0, xf.dy or 0, xf.dz or 0)
+            elseif not morph then
+                if type(meshD.getPhysicsColliders) == 'function' and type(meshD.setPhysicsColliders) == 'function' then
+                    local physics = transformPhysicsColliders(meshD:getPhysicsColliders(),
+                        scaleX, scaleY, scaleZ, xf.dx or 0, xf.dy or 0, xf.dz or 0)
+                    if #physics > 0 then meshD:setPhysicsColliders(physics) end
+                end
+            end
+        end
     end
     if reflection then
         applyInvertTargets(meshD, {
             invertX = invertX, invertY = invertY, invertZ = invertZ,
         }, invertTargets)
     end
-    if translate then meshD:translateFrame(frame, xf.dx, xf.dy, xf.dz, subset) end
+    if translate then
+        if whole and not positiveScale then
+            if type(meshD.getPhysicsColliders) == 'function' and type(meshD.setPhysicsColliders) == 'function' then
+                local physics = transformPhysicsColliders(meshD:getPhysicsColliders(),
+                    1, 1, 1, xf.dx or 0, xf.dy or 0, xf.dz or 0)
+                if #physics > 0 then meshD:setPhysicsColliders(physics) end
+            end
+        end
+        meshD:translateFrame(frame, xf.dx, xf.dy, xf.dz, subset)
+    end
     if centralize then meshD[operation](meshD, frame, subset) end
 end
 

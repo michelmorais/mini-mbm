@@ -3260,34 +3260,53 @@ local function updateBinary()
             end
         end
 
-        for _, instance in ipairs(State.project.instances or {}) do
-            if importedInstance(instance) and not instanceRemoved(instance) then
-                local origin = instance.origin
-                local copied = destinationSubset(instance)
-                if not copied or copied == 0 or copied == 4294967295 then
-                    return false, L('mfe_import_failed') .. ': ' .. tostring(origin.path)
-                end
-                if not Operations.isIdentity(instance.transform) then
-                    local transform = Operations.copyTransform(instance.transform)
-                    transform.frame = instanceFrame(instance)
-                    transform.subset = copied
-                    Operations.apply(working, transform)
+        local mergeGroups = pendingMergeGroups()
+        local boundaryState = BinaryImport.Boundaries.ensureState(State.project)
+        local wholeAssetTransform
+        if #(State.project.operations or {}) == 0 and #(State.project.captures or {}) == 0 and
+                mergeGroups and #mergeGroups == 0 and next(boundaryState.sources) == nil then
+            wholeAssetTransform = Operations.wholeAssetUniformScale(working,
+                State.project.instances, State.project.sourcePath,
+                instanceFrame, instanceSubset, instanceRemoved)
+        end
+
+        if wholeAssetTransform then
+            Operations.apply(working, wholeAssetTransform)
+        else
+            for _, instance in ipairs(State.project.instances or {}) do
+                if importedInstance(instance) and not instanceRemoved(instance) then
+                    local origin = instance.origin
+                    local copied = destinationSubset(instance)
+                    if not copied or copied == 0 or copied == 4294967295 then
+                        return false, L('mfe_import_failed') .. ': ' .. tostring(origin.path)
+                    end
+                    if not Operations.isIdentity(instance.transform) then
+                        local transform = Operations.copyTransform(instance.transform)
+                        transform.frame = instanceFrame(instance)
+                        transform.subset = copied
+                        Operations.apply(working, transform)
+                    end
                 end
             end
-        end
-        for _, instance in ipairs(State.project.instances or {}) do
-            if not importedInstance(instance) and not primitiveInstance(instance) and
-                    not instanceRemoved(instance) and
-                    not Operations.isIdentity(instance.transform) then
-                local transform = Operations.copyTransform(instance.transform)
-                transform.frame = instanceFrame(instance)
-                transform.subset = destinationSubset(instance)
-                Operations.apply(working, transform)
+            for _, instance in ipairs(State.project.instances or {}) do
+                if not importedInstance(instance) and not primitiveInstance(instance) and
+                        not instanceRemoved(instance) and
+                        not Operations.isIdentity(instance.transform) then
+                    local transform = Operations.copyTransform(instance.transform)
+                    transform.frame = instanceFrame(instance)
+                    transform.subset = destinationSubset(instance)
+                    Operations.apply(working, transform)
+                end
             end
         end
         local merged, mergeError = applyPendingSubsetMerges(working)
         if not merged then return false, mergeError or L('mfe_merge_binary_failed') end
         local boundaryShapes = BinaryImport.Boundaries.combined(BinaryImport.Boundaries.ensureState(State.project))
+        if wholeAssetTransform then
+            boundaryShapes = MeshTransform.transformPhysicsColliders(boundaryShapes,
+                wholeAssetTransform.sx, wholeAssetTransform.sy, wholeAssetTransform.sz,
+                wholeAssetTransform.dx, wholeAssetTransform.dy, wholeAssetTransform.dz)
+        end
         if #boundaryShapes > 0 then working:setPhysicsColliders(boundaryShapes) end
         return RenderBoundsSave.save(working, outputPath, {
             compress = true,
