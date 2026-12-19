@@ -33,7 +33,7 @@ local function readVector(value)
     return {x=x,y=y,z=z}
 end
 
-function M.buildPlan(track)
+function M.buildPlan(track,keepY)
     if type(track)~='table' or ((tonumber(track.channelMask) or 0)&1)==0 then
         return nil,'swl_animation_in_place_no_translation'
     end
@@ -50,9 +50,10 @@ function M.buildPlan(track)
         if not translation or not finiteNumber(time) then
             return nil,'swl_animation_in_place_invalid'
         end
-        if math.abs(translation.x-reference.x)>1e-7 or
-                math.abs(translation.y-reference.y)>1e-7 or
-                math.abs(translation.z-reference.z)>1e-7 then
+        local target={x=reference.x,y=keepY and translation.y or reference.y,z=reference.z}
+        if math.abs(translation.x-target.x)>1e-7 or
+                math.abs(translation.y-target.y)>1e-7 or
+                math.abs(translation.z-target.z)>1e-7 then
             local rotation=key.rotation or {}
             local scale=readVector(key.scale)
             local bezier=key.bezier or {}
@@ -69,7 +70,7 @@ function M.buildPlan(track)
                 return nil,'swl_animation_in_place_invalid'
             end
             plan[#plan+1]={keyIndex=keyIndex,time=time,
-                translation=reference,rotation={x=qx,y=qy,z=qz,w=qw},scale=scale,
+                translation=target,rotation={x=qx,y=qy,z=qz,w=qw},scale=scale,
                 easing=tonumber(key.easing) or 0,
                 bezier={x1=x1,y1=y1,x2=x2,y2=y2}}
         end

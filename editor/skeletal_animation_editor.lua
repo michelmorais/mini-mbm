@@ -61,6 +61,7 @@ local state = {
     animationEditClipId = nil,
     animationInPlaceBoneId = nil,
     animationInPlaceCache = nil,
+    animationInPlaceKeepY = false,
     animationClipName = 'Clip',
     animationClipDuration = 1,
     animationClipResizeDuration = 1,
@@ -9796,10 +9797,14 @@ function swlShowAnimationInPlaceControls(clip)
     end
 
     local selected=candidates[selectedIndex]
+    state.animationInPlaceKeepY=tImGui.Checkbox(
+        tLang.L('swl_animation_in_place_keep_y')..'##swlAnimationInPlaceKeepY',
+        state.animationInPlaceKeepY)
+    showItemTooltip(tLang.L('swl_animation_in_place_keep_y_help'))
     tImGui.TextWrapped(tLang.L('swl_animation_in_place_help'))
     if tImGui.Button(tLang.L('swl_animation_in_place_apply')..'##swlAnimationInPlaceApply') then
         local inPlace=require 'skeletal_animation_in_place'
-        local plan,planError=inPlace.buildPlan(selected.track)
+        local plan,planError=inPlace.buildPlan(selected.track,state.animationInPlaceKeepY)
         if not plan then
             setStatus(tLang.L(planError or 'swl_animation_in_place_invalid'),true)
             return
