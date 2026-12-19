@@ -73,6 +73,7 @@ iMainPanelWidth = 312
 sActiveTab            = 'map'  -- 'map' | 'mesh_set' | 'layer'
 bEnableMainTabBar      = true
 sFileNameScene3d       = ''
+sLastSceneExportPath    = ''
 
 ImGuiPopupFlags_MouseButtonRight = 0
 
@@ -4881,6 +4882,9 @@ function writeScene3d(fileName, bAsyncMesh, bIsExport)
         -- project so reopening the project restores the same UI language, while game exports
         -- remain independent of the editor's localization choice.
         writeSavedTable('tScene3d.sLanguage', tLang.getLanguage())
+        -- The last game-scene export location belongs to the editable project, so it survives
+        -- reopening without adding editor state to the runtime export.
+        writeSavedTable('tScene3d.sLastExportPath', sLastSceneExportPath)
         writeSavedTable('tScene3d.bShowSceneObjectMarkers', bShowSceneObjectMarkers)
         writeSavedTable('tScene3d.tMapOptions', tMapOptions)
         writeSavedTable('tScene3d.tLayers', tLayers)
@@ -4954,6 +4958,7 @@ function applyLoadedScene3d(tLoaded)
     if tLoaded.sLanguage == 'en' or tLoaded.sLanguage == 'pt_br' then
         tLang.setLanguage(tLoaded.sLanguage)
     end
+    sLastSceneExportPath = type(tLoaded.sLastExportPath) == 'string' and tLoaded.sLastExportPath or ''
     tOptionsEditor.fSceneCamScale = tLoaded.fCamScale or 1
     tMeshOffsets  = tLoaded.tMeshOffsets or {}
     tLightConfig  = tLoaded.tLightConfig or tLightConfig
@@ -5126,12 +5131,15 @@ function onSaveAsScene3d()
 end
 
 function onExportGameScene3d()
-    -- derive the export default: my-scene.scene3d-edit.lua -> my-scene-scene3d.lua
-    local exportDefault = sFileNameScene3d:gsub('%.' .. sceneSuffix .. '%-edit%.lua$', '-' .. sceneSuffix .. '.lua')
-    if exportDefault == sFileNameScene3d then
-        -- fallback for files not following the convention (or not yet saved at all)
-        local base = (sFileNameScene3d ~= '' and sFileNameScene3d) or 'scene'
-        exportDefault = base:gsub('%.lua$', '') .. '-' .. sceneSuffix .. '.lua'
+    local exportDefault = sLastSceneExportPath
+    if exportDefault == '' then
+        -- derive the first export suggestion: my-scene.scene3d-edit.lua -> my-scene-scene3d.lua
+        exportDefault = sFileNameScene3d:gsub('%.' .. sceneSuffix .. '%-edit%.lua$', '-' .. sceneSuffix .. '.lua')
+        if exportDefault == sFileNameScene3d then
+            -- fallback for files not following the convention (or not yet saved at all)
+            local base = (sFileNameScene3d ~= '' and sFileNameScene3d) or 'scene'
+            exportDefault = base:gsub('%.lua$', '') .. '-' .. sceneSuffix .. '.lua'
+        end
     end
     local fileName = mbm.saveFile(exportDefault, '*-' .. sceneSuffix .. '.lua')
     if not fileName then return end
@@ -5141,6 +5149,7 @@ function onExportGameScene3d()
         tUtil.showMessageWarn(err)
         return
     end
+    sLastSceneExportPath = fileName
     tUtil.showMessage(string.format(L('scene_exported_ok_fmt'), fileName))
 end
 
