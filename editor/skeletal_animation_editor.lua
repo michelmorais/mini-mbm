@@ -59,6 +59,8 @@ local state = {
         directionalDirection={x=-0.4,y=-0.8,z=0.5},orbit=nil},
     animationClipSelected = 1,
     animationEditClipId = nil,
+    animationInPlaceBoneId = nil,
+    animationInPlaceCache = nil,
     animationClipName = 'Clip',
     animationClipDuration = 1,
     animationClipResizeDuration = 1,
@@ -4051,6 +4053,8 @@ local function loadMesh(path)
     state.subsetBone.metrics=nil
     state.subsetBone.subsetLabels=nil
     state.animationClipSelected=1
+    state.animationInPlaceBoneId=nil
+    state.animationInPlaceCache=nil
     state.articulatedConversion.report=nil
     state.articulatedConversion.clipSelected=1
     state.articulatedConversion.clipName=''
@@ -9736,6 +9740,121 @@ local function updateAuthoringPlayback(delta)
     refreshAuthoringPose(clip)
 end
 
+-- Deliberately global: the top-level editor chunk is at Lua 5.4's local-variable ceiling.
+function swlShowAnimationInPlaceControls(clip)
+    local cache=state.animationInPlaceCache
+    if not cache or cache.clip~=clip then
+        local bones=getBones()
+        local candidates={}
+        local names={}
+        local defaultIndex=nil
+        local hipsIndex=nil
+        for trackIndex,track in ipairs(clip.tracks or {}) do
+            if ((track.channelMask or 0)&1)~=0 then
+                local bone=bones[track.boneIndex]
+                candidates[#candidates+1]={track=track,trackIndex=trackIndex}
+                names[#names+1]=track.boneName or ('Bone '..tostring(track.boneIndex or #names+1))
+                local name=(track.boneName or ''):lower()
+                if not hipsIndex and (name:find('hips',1,true) or name:find('pelvis',1,true)) then
+                    hipsIndex=#candidates
+                end
+                if not defaultIndex and bone and (bone.parentIndex or 0)==0 then
+                    defaultIndex=#candidates
+                end
+            end
+        end
+        cache={clip=clip,candidates=candidates,names=names,
+            defaultIndex=hipsIndex or defaultIndex or 1}
+        state.animationInPlaceCache=cache
+    end
+    local candidates=cache.candidates
+    if #candidates==0 then
+        state.animationInPlaceBoneId=nil
+        tImGui.TextDisabled(tLang.L('swl_animation_in_place_no_translation'))
+        return
+    end
+
+    local selectedIndex=nil
+    for index,candidate in ipairs(candidates) do
+        if candidate.track.boneId==state.animationInPlaceBoneId then
+            selectedIndex=index
+            break
+        end
+    end
+    if not selectedIndex then
+        selectedIndex=cache.defaultIndex
+        state.animationInPlaceBoneId=candidates[selectedIndex].track.boneId
+    end
+
+    tImGui.PushItemWidth(240)
+    local changed,newIndex=tImGui.Combo(tLang.L('swl_animation_in_place_bone')..
+        '##swlAnimationInPlaceBone',selectedIndex,cache.names,-1)
+    tImGui.PopItemWidth()
+    if changed and candidates[newIndex] then
+        selectedIndex=newIndex
+        state.animationInPlaceBoneId=candidates[selectedIndex].track.boneId
+    end
+
+    local selected=candidates[selectedIndex]
+    tImGui.TextWrapped(tLang.L('swl_animation_in_place_help'))
+    if tImGui.Button(tLang.L('swl_animation_in_place_apply')..'##swlAnimationInPlaceApply') then
+        local inPlace=require 'skeletal_animation_in_place'
+        local plan,planError=inPlace.buildPlan(selected.track)
+        if not plan then
+            setStatus(tLang.L(planError or 'swl_animation_in_place_invalid'),true)
+            return
+        end
+        if #plan==0 then
+            setStatus(tLang.L('swl_animation_in_place_no_change'),false)
+            return
+        end
+        local snapshot=stageRollbackSnapshot('swl_history_animation_in_place')
+        if not snapshot then
+            setStatus(tLang.L('swl_snapshot_failed'),true)
+        else
+            local applied=true
+            for _,edit in ipairs(plan) do
+                local ok,updated=safeCall(function()
+                    local translation=edit.translation
+                    local rotation=edit.rotation
+                    local scale=edit.scale
+                    local bezier=edit.bezier
+                    return state.meshD:updateSkeletalKey(state.animationClipSelected,
+                        selected.trackIndex,edit.keyIndex,edit.time,
+                        translation.x,translation.y,translation.z,
+                        rotation.x,rotation.y,rotation.z,rotation.w,
+                        scale.x,scale.y,scale.z,edit.easing,
+                        bezier.x1,bezier.y1,bezier.x2,bezier.y2)
+                end)
+                if not ok or not updated then
+                    applied=false
+                    break
+                end
+            end
+            if not applied then
+                if restoreHistoryEntry(snapshot) then
+                    discardRollbackSnapshot(snapshot)
+                    setStatus(tLang.L('swl_animation_in_place_failed'),true)
+                else
+                    commitRollbackSnapshot(snapshot,'swl_history_animation_in_place')
+                    state.modified=true
+                end
+            else
+                commitRollbackSnapshot(snapshot,'swl_history_animation_in_place')
+                state.modified=true
+                state.animationKeyEdits={}
+                clearAuthoringOverride()
+                refreshBindReport()
+                state.animationTimelineClip=clip
+                state.authoringActiveClip=clip
+                refreshAuthoringPose(clip)
+                setStatus(string.format(tLang.L('swl_animation_in_place_applied_fmt'),
+                    selected.track.boneName or '?',#plan),false)
+            end
+        end
+    end
+end
+
 local function showSkeletalAnimationInspection()
     tImGui.TextWrapped(tLang.L('swl_animation_inspection_help'))
     local playback=state.skeletalPreview
@@ -9811,6 +9930,7 @@ local function showSkeletalAnimationInspection()
         local clip=clips[state.animationClipSelected]
         state.animationTimelineClip=clip
         state.authoringActiveClip=clip
+        swlShowAnimationInPlaceControls(clip)
         local autoplay=state.meshD:isAutoplayAnimation('skeletal',clip.name)
         local newAutoplay=tImGui.Checkbox(tLang.L('autoplay_animation_on_load')..
             '##swlSkeletalAutoplay'..tostring(state.animationClipSelected),autoplay)
