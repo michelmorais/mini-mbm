@@ -40,6 +40,14 @@ function M.normalizePlane(plane)
     return normalizedPlane(plane)
 end
 
+function M.offPlaneAxis(plane)
+    if is2d then return nil end
+    plane = M.normalizePlane(plane)
+    if plane == 'xz' then return 'y' end
+    if plane == 'yz' then return 'x' end
+    return 'z'
+end
+
 function M.defaultPlaneForType(objectType)
     if is2d then return 'xy' end
     -- Keep the old editor defaults for files created before plane selection existed.
@@ -223,6 +231,7 @@ end
 function M.ensureObjectGeometry(object)
     object.x,object.y,object.z = object.x or 0,object.y or 0,object.z or 0
     object.plane = M.normalizePlane(object.plane or M.defaultPlaneForType(object.type))
+    if object.blockedAxis ~= M.offPlaneAxis(object.plane) then object.blockedAxis = nil end
     if object.type == 'rectangle' or object.type == 'cube' then
         object.width = object.width or 100
         object.height = object.height or 100

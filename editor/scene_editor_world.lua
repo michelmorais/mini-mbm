@@ -124,6 +124,7 @@ tComboObjectPlane3d       = is2d and {'X + Y'} or {'X + Y', 'X + Z', 'Y + Z'}
 tComboObjectPlane3dCodes   = is2d and {'xy'} or {'xy', 'xz', 'yz'}
 sNewSceneObjectType       = 'point'
 sNewSceneObjectPlane      = is2d and 'xy' or 'xy'
+bNewSceneObjectBlockOffPlaneAxis = true
 iNewPolygonSides         = 6
 sNewPolygonBase          = 'circle'
 bEditSceneObjectPoints    = true
@@ -2176,6 +2177,10 @@ function sceneObjectPlaneLabel(plane)
     return tComboObjectPlane3d[sceneObjectPlaneIndex(plane)] or tComboObjectPlane3d[1]
 end
 
+function sceneObjectBlockAxisLabel(axis, id)
+    return string.format(L('scene3d_block_axis_fmt'), axis:upper()) .. '##' .. id
+end
+
 function sceneObjectPointHandleSize(object)
     local size = markerMath.pointRadius(tMapOptions) * 1.5
     local points = object and object.points or {}
@@ -2285,7 +2290,9 @@ function updateSceneObjectInteraction()
     local length = markerMath.pointRadius(tMapOptions) * 9
     for name, axis in pairs(markerMath.axes) do
         local handle = tMarkerEdit.axes[name]
-        if movableSelected and (not is2d or name ~= 'z') then
+        local showAxis = movableSelected and (not is2d or name ~= 'z') and
+            movableSelected.blockedAxis ~= name
+        if showAxis then
             if not handle then
                 handle = view.newLine()
                 handle:add({0,0,0,axis.x,axis.y,axis.z})
@@ -2299,7 +2306,7 @@ function updateSceneObjectInteraction()
             end
             if tMarkerEdit.axisLength ~= length then handle:setScale(length,length,length) end
         end
-        if handle then handle.visible = movableSelected ~= nil and (not is2d or name ~= 'z') end
+        if handle then handle.visible = showAxis == true end
     end
     tMarkerEdit.axisLength = movableSelected and length or nil
     -- Re-pick only when the view, pointer, or geometry changes, including numeric UI edits.
@@ -2356,7 +2363,9 @@ function beginSceneObjectDrag(x,y)
                 y=selected.y+axis.y*length,z=selected.z+axis.z*length}
             local hit = markerMath.raySegmentDistance(ox,oy,oz,dx,dy,dz,start,finish,length*0.07)
             local value = markerMath.axisParameter(x,y,selected,axis,view.pickRay)
-            if hit and value and hit < best then axisName,parameter,best = name,value,hit end
+            if selected.blockedAxis ~= name and hit and value and hit < best then
+                axisName,parameter,best = name,value,hit
+            end
         end
     end
     if not axisName then selected = pickSceneObject(x,y) end
@@ -2403,6 +2412,9 @@ function moveSceneObjectDrag(x,y)
         local px,py,pz = markerMath.planeHit(x,y,origin,drag.normal,view.pickRay)
         if not px or not drag.px then return end
         nx,ny,nz = origin.x+px-drag.px,origin.y+py-drag.py,origin.z+pz-drag.pz
+        if drag.object.blockedAxis == 'x' then nx = origin.x end
+        if drag.object.blockedAxis == 'y' then ny = origin.y end
+        if drag.object.blockedAxis == 'z' then nz = origin.z end
     end
     if markerMath.translate(drag.object,nx,ny,nz) then
         drag.moved = true
@@ -2427,10 +2439,13 @@ function appendSceneLinePoint(x,y)
 end
 
 function addSceneObjectMarker(objectType, plane, polygonSides, polygonBase)
+    local objectPlane = markerMath.normalizePlane(plane or sNewSceneObjectPlane)
     local tObj = {
         type = objectType or sNewSceneObjectType,
-        plane = markerMath.normalizePlane(plane or sNewSceneObjectPlane),
+        plane = objectPlane,
         name = 'no_name', x = 0, y = 0, z = 0, locked = false,
+        blockedAxis = not is2d and bNewSceneObjectBlockOffPlaneAxis and
+            markerMath.offPlaneAxis(objectPlane) or nil,
     }
     if tObj.type == 'polygon' then
         tObj.sides = markerMath.clampPolygonSides(polygonSides or iNewPolygonSides)
@@ -2752,6 +2767,19 @@ function drawObjectMarkerFields(tObj, markerIndex)
         pushUndoSnapshot()
     end
     tImGui.BeginDisabled(tObj.locked == true)
+    local offPlaneAxis = markerMath.offPlaneAxis(tObj.plane)
+    if offPlaneAxis then
+        local currentAxisLocked = tObj.blockedAxis == offPlaneAxis
+        local axisLocked = tImGui.Checkbox(sceneObjectBlockAxisLabel(offPlaneAxis,
+            'marker_block_axis_' .. markerIndex), currentAxisLocked)
+        if axisLocked ~= currentAxisLocked then
+            tObj.blockedAxis = axisLocked and offPlaneAxis or nil
+            tMarkerEdit.drag = nil
+            tMarkerEdit.hoverKey = nil
+            tMarkerEdit.dirty = true
+            pushUndoSnapshot()
+        end
+    end
     -- tImGui.InputText(label, text, flags?) has no "max length" parameter at all -- its C++
     -- binding always auto-sizes the edit buffer from the current text's own length + 256 bytes of
     -- headroom. The "64" here was passed expecting some other framework's (label, text, maxLength)
@@ -2768,14 +2796,23 @@ function drawObjectMarkerFields(tObj, markerIndex)
     -- Physics anchors can extend beyond every layer/grid. Equal DragFloat bounds disable
     -- coordinate clamping; dimensions keep only their positive minimum after editing.
     tImGui.PushItemWidth(fieldWidths.dragFloat)
+    tImGui.BeginDisabled(tObj.blockedAxis == 'x')
     local c1, x = tImGui.DragFloat(L('axis_x') .. '##marker_x' .. markerIndex, tObj.x, 1, 0, 0, '%.2f')
+    tImGui.EndDisabled()
+    tImGui.BeginDisabled(tObj.blockedAxis == 'y')
     local c2, y = tImGui.DragFloat(L('axis_y') .. '##marker_y' .. markerIndex, tObj.y, 1, 0, 0, '%.2f')
+    tImGui.EndDisabled()
+    tImGui.BeginDisabled(tObj.blockedAxis == 'z')
     local c3, z = tImGui.DragFloat(L('axis_z') .. '##marker_z' .. markerIndex, tObj.z, 1, 0, 0, '%.2f')
+    tImGui.EndDisabled()
     tImGui.PopItemWidth()
     if c1 or c2 or c3 then
         tMarkerEdit.dirty = true
         -- Absolute path/corner points move together with their object's origin.
-        markerMath.translate(tObj, x, y, z)
+        markerMath.translate(tObj,
+            tObj.blockedAxis == 'x' and tObj.x or x,
+            tObj.blockedAxis == 'y' and tObj.y or y,
+            tObj.blockedAxis == 'z' and tObj.z or z)
     end
 
     tImGui.PushItemWidth(fieldWidths.dragFloat)
@@ -2799,10 +2836,21 @@ function drawObjectMarkerFields(tObj, markerIndex)
         end
         for i, p in ipairs(tObj.points) do
             tImGui.Text(L('object') .. ' ' .. i)
+            tImGui.BeginDisabled(tObj.blockedAxis == 'x')
             local pc1, px = tImGui.DragFloat(L('axis_x') .. '##tri_x' .. markerIndex .. '_' .. i, p.x, 1, 0, 0, '%.2f')
+            tImGui.EndDisabled()
+            tImGui.BeginDisabled(tObj.blockedAxis == 'y')
             local pc2, py = tImGui.DragFloat(L('axis_y') .. '##tri_y' .. markerIndex .. '_' .. i, p.y, 1, 0, 0, '%.2f')
+            tImGui.EndDisabled()
+            tImGui.BeginDisabled(tObj.blockedAxis == 'z')
             local pc3, pz = tImGui.DragFloat(L('axis_z') .. '##tri_z' .. markerIndex .. '_' .. i, p.z, 1, 0, 0, '%.2f')
-            if pc1 or pc2 or pc3 then tMarkerEdit.dirty = true; p.x, p.y, p.z = px, py, pz end
+            tImGui.EndDisabled()
+            if pc1 or pc2 or pc3 then
+                tMarkerEdit.dirty = true
+                if tObj.blockedAxis ~= 'x' then p.x = px end
+                if tObj.blockedAxis ~= 'y' then p.y = py end
+                if tObj.blockedAxis ~= 'z' then p.z = pz end
+            end
         end
     elseif tObj.type == 'line' then
         local capture = tImGui.Checkbox(L('scene3d_click_line_points') .. '##capture' .. markerIndex,
@@ -2842,10 +2890,21 @@ function drawObjectMarkerFields(tObj, markerIndex)
             tMarkerEdit.dirty = true
         end
         for i, p in ipairs(tObj.points) do
+            tImGui.BeginDisabled(tObj.blockedAxis == 'x')
             local pc1, px = tImGui.DragFloat(L('axis_x') .. '##pt_x' .. markerIndex .. '_' .. i, p.x, 1, 0, 0, '%.2f')
+            tImGui.EndDisabled()
+            tImGui.BeginDisabled(tObj.blockedAxis == 'y')
             local pc2, py = tImGui.DragFloat(L('axis_y') .. '##pt_y' .. markerIndex .. '_' .. i, p.y, 1, 0, 0, '%.2f')
+            tImGui.EndDisabled()
+            tImGui.BeginDisabled(tObj.blockedAxis == 'z')
             local pc3, pz = tImGui.DragFloat(L('axis_z') .. '##pt_z' .. markerIndex .. '_' .. i, p.z, 1, 0, 0, '%.2f')
-            if pc1 or pc2 or pc3 then tMarkerEdit.dirty = true; p.x, p.y, p.z = px, py, pz end
+            tImGui.EndDisabled()
+            if pc1 or pc2 or pc3 then
+                tMarkerEdit.dirty = true
+                if tObj.blockedAxis ~= 'x' then p.x = px end
+                if tObj.blockedAxis ~= 'y' then p.y = py end
+                if tObj.blockedAxis ~= 'z' then p.z = pz end
+            end
         end
     end
     tImGui.PopItemWidth()
@@ -3040,6 +3099,12 @@ function drawMapTab(item_width)
                 planeIndex = nextIndex
                 sNewSceneObjectPlane = tComboObjectPlane3dCodes[planeIndex]
             end
+        end
+        local offPlaneAxis = markerMath.offPlaneAxis(sNewSceneObjectPlane)
+        local blockOffPlane = tImGui.Checkbox(sceneObjectBlockAxisLabel(offPlaneAxis,
+            'new_scene_object_block_axis'), bNewSceneObjectBlockOffPlaneAxis)
+        if blockOffPlane ~= bNewSceneObjectBlockOffPlaneAxis then
+            bNewSceneObjectBlockOffPlaneAxis = blockOffPlane
         end
     end
     if tImGui.Button(L('add_object'), tUtil.getResponsiveItemSize(item_width - 40)) then
@@ -4861,13 +4926,13 @@ function writeScene3d(fileName, bAsyncMesh, bIsExport)
     for _, object in ipairs(tSceneObjects) do markerMath.ensureObjectGeometry(object) end
     local sceneObjectsToWrite = tSceneObjects
     if bIsExport then
-        -- `locked` is editor-only protection against accidental authoring edits. Keep it in the
-        -- editable project, but never leak it into the game-facing scene object data.
+        -- `locked` and `blockedAxis` are editor-only protection against accidental authoring
+        -- edits. Keep them in the editable project, but never leak them into game-facing data.
         sceneObjectsToWrite = {}
         for i, object in ipairs(tSceneObjects) do
             local copy = {}
             for key, value in pairs(object) do
-                if key ~= 'locked' then copy[key] = value end
+                if key ~= 'locked' and key ~= 'blockedAxis' then copy[key] = value end
             end
             sceneObjectsToWrite[i] = copy
         end
