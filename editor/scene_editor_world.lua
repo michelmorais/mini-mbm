@@ -33,6 +33,7 @@
 return function(world)
 local is2d = world == '2dw'
 local view = require('scene_editor_view')(world)
+local fieldWidths = view.fieldWidths
 local sceneSuffix = is2d and 'scene2d' or 'scene3d'
 local primaryRotation = is2d and 'rotationZ' or 'rotationY'
 local function dpCall(fn, ...)
@@ -463,7 +464,9 @@ function drawLightPanel()
     end
 
     tImGui.Text(L('light_ambient'))
+    tImGui.PushItemWidth(fieldWidths.colorEdit)
     local changedAmbient, ambientColor = tImGui.ColorEdit4('##light_ambient', tLightConfig.ambientColor)
+    tImGui.PopItemWidth()
     if changedAmbient then
         tLightConfig.ambientColor = ambientColor
         mbm.setAmbientLight(world, ambientColor)
@@ -474,7 +477,9 @@ function drawLightPanel()
         if tImGui.Button(L('scene2d_reset_ambient')) then resetSceneAmbientLight() end
     else
         tImGui.Text(L('light_directional'))
+        tImGui.PushItemWidth(fieldWidths.colorEdit)
         local changedDirColor, dirColor = tImGui.ColorEdit4('##light_directional_color', tLightConfig.directionalColor)
+        tImGui.PopItemWidth()
         if changedDirColor then
             tLightConfig.directionalColor = dirColor
             mbm.setDirectionalLightColor(world, dirColor)
@@ -506,13 +511,15 @@ function drawLightPanel()
     end
     local minX, maxX, minY, maxY, minZ, maxZ = getPointLightDragRange()
     for i, pl in ipairs(tLightConfig.pointLights) do
-        tImGui.PushItemWidth(120)
+        tImGui.PushItemWidth(fieldWidths.dragFloat)
         local p1, px = tImGui.DragFloat(L('axis_x') .. '##pl_x' .. i, pl.x, (maxX - minX) * 0.01, minX, maxX, '%.2f')
         local p2, py = tImGui.DragFloat(L('axis_y') .. '##pl_y' .. i, pl.y, (maxY - minY) * 0.01, minY, maxY, '%.2f')
         local p3, pz = tImGui.DragFloat(L('axis_z') .. '##pl_z' .. i, pl.z, (maxZ - minZ) * 0.01, minZ, maxZ, '%.2f')
-        tImGui.PopItemWidth()
         local p4, pr = tImGui.DragFloat(L('light_radius') .. '##pl_r' .. i, pl.radius, 1, 1, math.max(maxX - minX, maxZ - minZ), '%.2f')
+        tImGui.PopItemWidth()
+        tImGui.PushItemWidth(fieldWidths.colorEdit)
         local changedColor, plColor = tImGui.ColorEdit4('##pl_color' .. i, {r = pl.r, g = pl.g, b = pl.b, a = pl.a})
+        tImGui.PopItemWidth()
         if p1 or p2 or p3 or p4 or changedColor then
             pl.x, pl.y, pl.z, pl.radius = px, py, pz, pr
             if changedColor then pl.r, pl.g, pl.b, pl.a = plColor.r, plColor.g, plColor.b, plColor.a end
@@ -2112,6 +2119,51 @@ function sceneObjectsEditable()
     return sActiveTab == 'map' and bShowSceneObjectMarkers and not tLoadProgress.bLoading
 end
 
+-- Object markers store absolute world-space positions, unlike placed meshes which keep grid-cell
+-- indices. Scale their centers by the cell-size ratio so their positions stay fixed relative to
+-- the grid when its width/depth changes. Translate authored vertices by the same delta to preserve
+-- each marker's shape and size. Markers have no layer index, so use layer 1 as the reference plane;
+-- its wall/floor setting determines whether the second grid axis is Y or Z.
+function rescaleSceneObjectMarkersForGridResize(oldWidth, oldDepth, newWidth, newDepth)
+    local scaleX = oldWidth > 0 and newWidth / oldWidth or 1
+    local scaleDepth = oldDepth > 0 and newDepth / oldDepth or 1
+    if math.abs(scaleX - 1) < 1e-9 and math.abs(scaleDepth - 1) < 1e-9 then return end
+    if #tSceneObjects == 0 then return end
+
+    local referenceLayer = tLayers[1]
+    local depthIsY = is2d or (referenceLayer and referenceLayer.bWall == true)
+    local depthField = depthIsY and 'y' or 'z'
+    local layerOffset = referenceLayer and referenceLayer.offset or {}
+    local originX = layerOffset.x or 0
+    local originDepth = depthIsY and (referenceLayer and referenceLayer.fY or 0)
+        or (layerOffset.z or 0)
+    local rotation = getMapRotationRad()
+    local cosr, sinr = math.cos(rotation), math.sin(rotation)
+    local function scaledPosition(position)
+        local worldDepth = position[depthField]
+        local relativeX, relativeDepth = position.x - originX, worldDepth - originDepth
+        local localX = relativeX * cosr + relativeDepth * sinr
+        local localDepth = -relativeX * sinr + relativeDepth * cosr
+        local scaledX, scaledDepth = localX * scaleX, localDepth * scaleDepth
+        return originX + scaledX * cosr - scaledDepth * sinr,
+            originDepth + scaledX * sinr + scaledDepth * cosr
+    end
+
+    for _, object in ipairs(tSceneObjects) do
+        markerMath.ensureObjectGeometry(object)
+        local newX, newDepth = scaledPosition(object)
+        local dx, depthDelta = newX - object.x, newDepth - object[depthField]
+        object.x = newX
+        object[depthField] = newDepth
+        for _, point in ipairs(object.points or {}) do
+            point.x = point.x + dx
+            point[depthField] = point[depthField] + depthDelta
+        end
+    end
+    tMarkerEdit.dirty = true
+    tMarkerEdit.hoverKey = nil
+end
+
 function sceneObjectPlaneIndex(plane)
     for i, code in ipairs(tComboObjectPlane3dCodes) do
         if code == plane then return i end
@@ -2707,12 +2759,14 @@ function drawObjectMarkerFields(tObj, markerIndex)
     -- changed this field's contract to "only report a change once Enter is pressed" instead of
     -- "report a change on every keystroke", which is why a typed name never appeared to stick
     -- (confirmed: the user never pressed Enter after typing, just moved on).
+    tImGui.PushItemWidth(fieldWidths.inputText)
     local cName, sName = tImGui.InputText('##marker_name' .. markerIndex, tObj.name or 'no_name')
+    tImGui.PopItemWidth()
     if cName then tObj.name = sName end
 
     -- Physics anchors can extend beyond every layer/grid. Equal DragFloat bounds disable
     -- coordinate clamping; dimensions keep only their positive minimum after editing.
-    tImGui.PushItemWidth(120)
+    tImGui.PushItemWidth(fieldWidths.dragFloat)
     local c1, x = tImGui.DragFloat(L('axis_x') .. '##marker_x' .. markerIndex, tObj.x, 1, 0, 0, '%.2f')
     local c2, y = tImGui.DragFloat(L('axis_y') .. '##marker_y' .. markerIndex, tObj.y, 1, 0, 0, '%.2f')
     local c3, z = tImGui.DragFloat(L('axis_z') .. '##marker_z' .. markerIndex, tObj.z, 1, 0, 0, '%.2f')
@@ -2723,6 +2777,7 @@ function drawObjectMarkerFields(tObj, markerIndex)
         markerMath.translate(tObj, x, y, z)
     end
 
+    tImGui.PushItemWidth(fieldWidths.dragFloat)
     if tObj.type == 'rectangle' or tObj.type == 'cube' then
         local cw, w = tImGui.DragFloat(L('width') .. '##marker_w' .. markerIndex, tObj.width or 100, 1, 0, 0, '%.2f')
         local ch, h = tImGui.DragFloat(L('height') .. '##marker_h' .. markerIndex, tObj.height or 100, 1, 0, 0, '%.2f')
@@ -2792,6 +2847,7 @@ function drawObjectMarkerFields(tObj, markerIndex)
             if pc1 or pc2 or pc3 then tMarkerEdit.dirty = true; p.x, p.y, p.z = px, py, pz end
         end
     end
+    tImGui.PopItemWidth()
     tImGui.EndDisabled()
 end
 
@@ -2844,12 +2900,14 @@ function drawMapTab(item_width)
         tImGui.Separator()
     end
 
+    tImGui.PushItemWidth(fieldWidths.combo)
     local ret, current_item = tImGui.Combo(L('map_type') .. '##MapType3d', tComboMapTypeIndexOf(tMapOptions.sMapType), tComboMapType3dCodes)
     -- Read immediately after each widget below (ImGui's "last item" state) -- a Combo only ever
     -- fires `ret`/deactivates once per selection anyway, but every grid field here is gated the
     -- same uniform way for consistency, since the InputFloat/InputInt fields right below genuinely
     -- need it (see their own comment).
     local bMapTypeChanged = tImGui.IsItemDeactivatedAfterEdit()
+    tImGui.PopItemWidth()
     if ret then
         local tSnapshots = captureAllPlacedMeshWorldPositions() -- BEFORE the switch, while the old mode/rotation is still active
         tMapOptions.sMapType = tComboMapType3dCodes[current_item]
@@ -2871,6 +2929,7 @@ function drawMapTab(item_width)
     -- These fields are shown/editable in ALL three map types now, not just Orthogonal/Isometric --
     -- Free mode still has no snapping, but it's now bordered by this same grid (see
     -- isWorldPosWithinGridBounds), so its extent must stay adjustable there too.
+    tImGui.PushItemWidth(fieldWidths.inputFloat)
     local c1, w = tImGui.InputFloat(L('grid_width_x') .. '##GridWidthX', tMapOptions.fGridCellWidthX, 1, 10, '%.2f')
     -- InputFloat/InputInt below can return true repeatedly while a user holds down their +/-
     -- spinner button (auto-repeat), not just once on commit -- pushing a snapshot on every `true`
@@ -2880,9 +2939,13 @@ function drawMapTab(item_width)
     local bWidthChanged = tImGui.IsItemDeactivatedAfterEdit()
     local c2, d = tImGui.InputFloat(L('grid_depth_z_height_y') .. '##GridDepthZ', tMapOptions.fGridCellDepthZ, 1, 10, '%.2f')
     local bDepthChanged = tImGui.IsItemDeactivatedAfterEdit()
+    tImGui.PopItemWidth()
+    local oldWidth, oldDepth = tMapOptions.fGridCellWidthX, tMapOptions.fGridCellDepthZ
     if c1 then tMapOptions.fGridCellWidthX = math.max(MIN_GRID_CELL_SIZE, w) end
     if c2 then tMapOptions.fGridCellDepthZ = math.max(MIN_GRID_CELL_SIZE, d) end
     if c1 or c2 then
+        rescaleSceneObjectMarkersForGridResize(oldWidth, oldDepth,
+            tMapOptions.fGridCellWidthX, tMapOptions.fGridCellDepthZ)
         rebuildGridVisual()
         -- Placed meshes are stored by cell index (cellX/cellZ), not world position -- their
         -- world position (and, under a snap-scale mode, their scale) is derived from the cell
@@ -2893,10 +2956,12 @@ function drawMapTab(item_width)
 
     -- How many cells wide/deep the visible grid (and "fill layer") span -- previously fixed
     -- at 10 half-lines (21x21) regardless of any setting.
+    tImGui.PushItemWidth(fieldWidths.inputInt)
     local c3, cx = tImGui.InputInt(L('grid_count_x') .. '##GridCountX', tMapOptions.iGridCountX, 1, 10)
     local bCountXChanged = tImGui.IsItemDeactivatedAfterEdit()
     local c4, cz = tImGui.InputInt(L('grid_count_z_height_y') .. '##GridCountZ', tMapOptions.iGridCountZ, 1, 10)
     local bCountZChanged = tImGui.IsItemDeactivatedAfterEdit()
+    tImGui.PopItemWidth()
     if c3 then tMapOptions.iGridCountX = math.max(MIN_GRID_COUNT, cx) end
     if c4 then tMapOptions.iGridCountZ = math.max(MIN_GRID_COUNT, cz) end
     if c3 or c4 then
@@ -2912,8 +2977,10 @@ function drawMapTab(item_width)
     if tMapOptions.sMapType ~= 'Free' then
         -- Snapping/scaling to the grid is meaningless in Free mode (no snapping applies there at
         -- all), so this combo stays exclusive to the two grid-snapped modes.
+        tImGui.PushItemWidth(fieldWidths.combo)
         local retSnap, curSnap = tImGui.Combo(L('snap_scale_mode') .. '##SnapScaleMode', tComboSnapScaleModeIndexOf(tMapOptions.sSnapScaleMode), tComboSnapScaleModeLabel)
         local bSnapChanged = tImGui.IsItemDeactivatedAfterEdit()
+        tImGui.PopItemWidth()
         if retSnap then
             tMapOptions.sSnapScaleMode = tComboSnapScaleMode[curSnap]
             resyncAllPlacedMeshes()
@@ -2943,11 +3010,15 @@ function drawMapTab(item_width)
         tMarkerEdit.drag, tMarkerEdit.capture = nil, nil
     end
     tImGui.Text(L('scene3d_new_object_type'))
+    tImGui.PushItemWidth(fieldWidths.combo)
     local retType, currentType = tImGui.Combo('##new_scene_object_type',
         tComboObjectTypeIndexOf(sNewSceneObjectType), tComboObjectType3d)
+    tImGui.PopItemWidth()
     if retType then sNewSceneObjectType = tComboObjectType3dCodes[currentType] end
     if sNewSceneObjectType == 'polygon' then
+        tImGui.PushItemWidth(fieldWidths.inputInt)
         local changedSides, sides = tImGui.InputInt(L('polygon_sides') .. '##new_polygon_sides', iNewPolygonSides, 1, 5)
+        tImGui.PopItemWidth()
         if changedSides then iNewPolygonSides = markerMath.clampPolygonSides(sides) end
         tImGui.Text(L('polygon_base'))
         local baseIndex = sNewPolygonBase == 'square' and 2 or 1
@@ -3098,7 +3169,9 @@ function drawMeshSetTab(item_width)
         end
     end
 
+    tImGui.PushItemWidth(fieldWidths.combo)
     local retF, curF = tImGui.Combo(L('filter_type') .. '##MeshSetFilter', tComboMeshSetFilterIndexOf(sMeshSetFilterType), tComboMeshSetFilter)
+    tImGui.PopItemWidth()
     if retF then
         sMeshSetFilterType = tComboMeshSetFilter[curF]
     end
@@ -3133,25 +3206,31 @@ function drawMeshSetTab(item_width)
             end
 
             tImGui.Text(L('offset_position'))
+            tImGui.PushItemWidth(fieldWidths.inputFloat)
             local o1, ox = tImGui.InputFloat(L('axis_x') .. '##offset_x', offset.x, 1, 10, '%.2f')
             local o2, oy = tImGui.InputFloat(L('axis_y') .. '##offset_y', offset.y, 1, 10, '%.2f')
             local o3, oz = tImGui.InputFloat(L('axis_z') .. '##offset_z', offset.z, 1, 10, '%.2f')
+            tImGui.PopItemWidth()
 
             -- Stored/applied in radians (matching rotationY and every other angle in this editor)
             -- but edited in degrees here -- degrees are what a human reasonably types by hand.
             tImGui.Text(L('offset_rotation'))
+            tImGui.PushItemWidth(fieldWidths.inputFloat)
             local o4, orxDeg = tImGui.InputFloat(L('axis_x') .. '##offset_rx', math.deg(offset.rx), 1, 10, '%.2f')
             local o5, oryDeg = tImGui.InputFloat(L('axis_y') .. '##offset_ry', math.deg(offset.ry), 1, 10, '%.2f')
             local o6, orzDeg = tImGui.InputFloat(L('axis_z') .. '##offset_rz', math.deg(offset.rz), 1, 10, '%.2f')
+            tImGui.PopItemWidth()
 
             local bakeRotation = meshPanel.button(entry, 'rotate')
 
             -- A multiplier on top of whatever scale placement/snap-scale already computed, not a
             -- replacement for it -- 1.0 (the default) means "no change".
             tImGui.Text(L('offset_scale'))
+            tImGui.PushItemWidth(fieldWidths.inputFloat)
             local o7, osx = tImGui.InputFloat(L('axis_x') .. '##offset_sx', offset.sx, 0.1, 1, '%.2f')
             local o8, osy = tImGui.InputFloat(L('axis_y') .. '##offset_sy', offset.sy, 0.1, 1, '%.2f')
             local o9, osz = tImGui.InputFloat(L('axis_z') .. '##offset_sz', offset.sz, 0.1, 1, '%.2f')
+            tImGui.PopItemWidth()
 
             local bakeScale = meshPanel.button(entry, 'scale')
 
@@ -3182,7 +3261,7 @@ function drawMeshSetTab(item_width)
             if bakeRotation then meshPanel.run(entry, 'rotate', false) end
             if bakeScale then meshPanel.run(entry, 'scale', false) end
             tImGui.Text(L('mesh_dimensions_fmt'):format(tUtil.getShortName(entry.fileName)))
-            meshPanel.dimensions(entry)
+            meshPanel.dimensions(entry, fieldWidths)
             tImGui.TextWrapped(L('scene3d_bake_help'))
         end
     end
@@ -3288,9 +3367,11 @@ function drawLayerTab(item_width)
             if wall ~= (layer.bWall == true) then setLayerWall(i, wall) end
             end
 
+            tImGui.PushItemWidth(fieldWidths.inputFloat)
             local cY, y = tImGui.InputFloat(L('offset_y') .. '##layer_offset_y' .. i, layer.fY, 1, 10, '%.2f')
             local cOX, ox = tImGui.InputFloat(L('offset_x') .. '##layer_offset_x' .. i, layer.offset.x, 1, 10, '%.2f')
             local cOZ, oz = tImGui.InputFloat(L('offset_z') .. '##layer_offset_z' .. i, layer.offset.z, 1, 10, '%.2f')
+            tImGui.PopItemWidth()
             if cY or cOX or cOZ then
                 if cY then layer.fY = y end
                 if cOX then layer.offset.x = ox end
@@ -3400,8 +3481,10 @@ function drawPlacedMeshAnimationControls(i, tPlaced)
             if okCurrent and currentIndex then selected = currentIndex end
         end
         tImGui.SetCursorPosX(controlX)
+        tImGui.PushItemWidth(fieldWidths.combo)
         local changed, newIndex = tImGui.Combo(L('animation') .. '##placed_anim' .. i,
             selected, names, -1)
+        tImGui.PopItemWidth()
         if changed then
             tPlaced.animationName = names[newIndex]
             tObj:setAnim(tPlaced.animationName)
@@ -3486,7 +3569,7 @@ function drawPlacedMeshRow(i, tPlaced, thumbSize, bFullControls)
     -- Stored/applied in radians (matching rotationY everywhere else in this editor, see
     -- rotateSelectedMeshes) but shown in degrees, same convention as the mesh Offset rotation
     -- fields above. Unbounded (min=-360, max=360)
-    tUtil.pushResponsiveItemWidth(30, tImGui.CalcTextSize(L(is2d and 'placed_rotation_z' or 'placed_rotation_y')).x + 16)
+    tImGui.PushItemWidth(fieldWidths.dragFloat)
     local cRotY, rotYDeg = tImGui.DragFloat(L(is2d and 'placed_rotation_z' or 'placed_rotation_y') .. '##placed_roty' .. i,
         math.deg(tPlaced[primaryRotation] or 0), 1, -360, 360, '%.2f')
     -- Must be read immediately after the widget (ImGui's "last item" state) -- fires exactly once,
@@ -3520,25 +3603,19 @@ function drawPlacedMeshRow(i, tPlaced, thumbSize, bFullControls)
     local cursorStart = tImGui.GetCursorStartPos()
     tImGui.SetCursorPosX(cursorStart.x)
     tImGui.Spacing()
-    local labelWidth = 0
-    for _, axis in ipairs(placedTransformAxes.rotation) do
-        labelWidth = math.max(labelWidth, tImGui.CalcTextSize(L('placed_rotation_' .. axis:lower())).x)
-    end
-    for _, axis in ipairs(placedTransformAxes.scale) do
-        labelWidth = math.max(labelWidth, tImGui.CalcTextSize(L('scale_' .. axis)).x)
-    end
-    tUtil.pushResponsiveItemWidth(30, labelWidth + 16)
 
-    -- Keep the nickname in the transform column, with the same responsive width as Rotation X,
-    -- instead of letting it stretch with the full row/window width.
+    -- Keep text and numeric fields at stable widths when the panel is resized.
+    tImGui.PushItemWidth(fieldWidths.inputText)
     local cNickName, nickName = tImGui.InputText(L('mesh_nickname') .. '##placed_nickname' .. i,
         tPlaced.nick_name or '')
     local bNickNameFinished = tImGui.IsItemDeactivatedAfterEdit()
     if cNickName then tPlaced.nick_name = nickName end
     if bNickNameFinished then pushUndoSnapshot() end
+    tImGui.PopItemWidth()
 
     -- Per-instance controls: mesh-set offsets remain a separate shared adjustment.
     -- Only changed widgets synchronize transforms; one undo entry per completed edit.
+    tImGui.PushItemWidth(fieldWidths.dragFloat)
     for _, axis in ipairs(placedTransformAxes.rotation) do
         local field = 'rotation' .. axis
         local changed, degrees = tImGui.DragFloat(L('placed_rotation_' .. axis:lower())
@@ -4002,7 +4079,9 @@ function main_menu_3d()
             for i, r in ipairs(tResolution) do
                 tResStr[i] = string.format('%dx%d (%s)', r.x, r.y, r.comment)
             end
+            tImGui.PushItemWidth(fieldWidths.combo)
             local retR, curR = tImGui.Combo('##ComboResolutionWorld', tOptionsEditor.iIndexResolution, tResStr)
+            tImGui.PopItemWidth()
             if retR then tOptionsEditor.iIndexResolution = curR end
 
             tImGui.Separator()
@@ -4010,16 +4089,20 @@ function main_menu_3d()
                 view.drawGameCamera(tOptionsEditor, cam3d)
             else
             tImGui.Text(L('camera_position'))
+            tImGui.PushItemWidth(fieldWidths.inputFloat)
             local cx1, px = tImGui.InputFloat(L('axis_x') .. '##cam_pos_x', tOptionsEditor.fSceneCamPos.x, 1, 10, '%.2f')
             local cy1, py = tImGui.InputFloat(L('axis_y') .. '##cam_pos_y', tOptionsEditor.fSceneCamPos.y, 1, 10, '%.2f')
             local cz1, pz = tImGui.InputFloat(L('axis_z') .. '##cam_pos_z', tOptionsEditor.fSceneCamPos.z, 1, 10, '%.2f')
+            tImGui.PopItemWidth()
             if cx1 or cy1 or cz1 then
                 tOptionsEditor.fSceneCamPos = {x = px, y = py, z = pz}
             end
             tImGui.Text(L('camera_focus'))
+            tImGui.PushItemWidth(fieldWidths.inputFloat)
             local cx2, fx = tImGui.InputFloat(L('axis_x') .. '##cam_focus_x', tOptionsEditor.fSceneCamFocus.x, 1, 10, '%.2f')
             local cy2, fy = tImGui.InputFloat(L('axis_y') .. '##cam_focus_y', tOptionsEditor.fSceneCamFocus.y, 1, 10, '%.2f')
             local cz2, fz = tImGui.InputFloat(L('axis_z') .. '##cam_focus_z', tOptionsEditor.fSceneCamFocus.z, 1, 10, '%.2f')
+            tImGui.PopItemWidth()
             if cx2 or cy2 or cz2 then
                 tOptionsEditor.fSceneCamFocus = {x = fx, y = fy, z = fz}
             end
@@ -4035,7 +4118,9 @@ function main_menu_3d()
             tImGui.Text(L('resolution'))
             local invL = tImGui.Checkbox(L('invert_width_height') .. '##launch', tOptionsLaunch.bInvertResolution)
             if invL ~= tOptionsLaunch.bInvertResolution then tOptionsLaunch.bInvertResolution = invL end
+            tImGui.PushItemWidth(fieldWidths.combo)
             local retL, curL = tImGui.Combo('##ComboResolutionLaunch', tOptionsLaunch.iIndexResolution, tResStr)
+            tImGui.PopItemWidth()
             if retL then tOptionsLaunch.iIndexResolution = curL end
 
             if tImGui.Button(L('play'), tUtil.getResponsiveItemSize(200)) then
@@ -4159,7 +4244,9 @@ function main_menu_3d()
         if tImGui.BeginMenu(L('zoom')) then
             -- This is the orbit camera's distance from its focus point, not a scale factor --
             -- labeled/formatted accordingly (was previously showing "Scale %.1f").
+            tImGui.PushItemWidth(fieldWidths.sliderFloat)
             local retZ, distance = tImGui.SliderFloat('##Scale3d', cam3d.distance, 50, iCameraFarPlane3d - 5000, L('camera_distance_format'))
+            tImGui.PopItemWidth()
             if retZ then cam3d.distance = distance end
             tImGui.SameLine()
             if tImGui.Button(L('default') .. '##zoom_default') then
@@ -5280,12 +5367,13 @@ function onLoop(delta)
     -- camera panel (cam3dGetPos/applyCam3d are the same shared spherical-coordinate formulas,
     -- re-implemented locally per the comment above since mesh_debug.lua doesn't export them).
     local orbitPx, orbitPy, orbitPz = cam3dGetPos(cam3d)
-    tUtil.pushResponsiveItemWidth(72)
 
     tImGui.Text(L('cam_position'))
+    tImGui.PushItemWidth(fieldWidths.inputFloat)
     local rpx, npx = tImGui.InputFloat('X##orbitCamPx', orbitPx, 0, 0, '%.1f', 0)
     local rpy, npy = tImGui.InputFloat('Y##orbitCamPy', orbitPy, 0, 0, '%.1f', 0)
     local rpz, npz = tImGui.InputFloat('Z##orbitCamPz', orbitPz, 0, 0, '%.1f', 0)
+    tImGui.PopItemWidth()
     if rpx or rpy or rpz then
         npx = rpx and npx or orbitPx
         npy = rpy and npy or orbitPy
@@ -5301,19 +5389,22 @@ function onLoop(delta)
     end
 
     tImGui.Text(L('cam_focus'))
+    tImGui.PushItemWidth(fieldWidths.dragFloat)
     local rfx, nfx = tImGui.DragFloat('X##orbitCamFx', cam3d.fx, 1.0, 0, 0, '%.1f', 0)
     local rfy, nfy = tImGui.DragFloat('Y##orbitCamFy', cam3d.fy, 1.0, 0, 0, '%.1f', 0)
     local rfz, nfz = tImGui.DragFloat('Z##orbitCamFz', cam3d.fz, 1.0, 0, 0, '%.1f', 0)
+    tImGui.PopItemWidth()
     if rfx then cam3d.fx = nfx end
     if rfy then cam3d.fy = nfy end
     if rfz then cam3d.fz = nfz end
     if rfx or rfy or rfz then applyCam3d(cam3d) end
 
+    tImGui.PushItemWidth(fieldWidths.inputFloat)
     local rd, ndist = tImGui.InputFloat(L('cam_distance') .. '##orbitCamDist',
                                         cam3d.distance, 10, 100, '%.0f', 0)
+    tImGui.PopItemWidth()
     if rd and ndist and ndist > 0 then cam3d.distance = ndist; applyCam3d(cam3d) end
 
-    tImGui.PopItemWidth()
     end
     tImGui.End()
 

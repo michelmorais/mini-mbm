@@ -24,6 +24,16 @@
 return function(world)
     local M = {labels = {}}
     local is2d = world == '2dw'
+    -- Keep field widths stable across window resizing; direct-entry floats are slightly narrower.
+    M.fieldWidths = {
+        inputFloat = 92,
+        inputInt = 92,
+        dragFloat = 108,
+        inputText = 160,
+        combo = 180,
+        colorEdit = 176,
+        sliderFloat = 200,
+    }
     if is2d then
         M.labels = {
             scene_editor_3d='scene_editor_2d', welcome_scene_editor_3d='welcome_scene_editor_2d',
@@ -118,7 +128,7 @@ return function(world)
 
     function M.drawCamera(c)
         if tImGui.Button(tLang.L('reset_camera'),{x=110,y=0}) then c.fx,c.fy,c.distance=0,0,800 end
-        tUtil.pushResponsiveItemWidth(72)
+        tImGui.PushItemWidth(M.fieldWidths.inputFloat)
         local cx,x=tImGui.InputFloat('X##camera2d',c.fx,1,10,'%.1f')
         local cy,y=tImGui.InputFloat('Y##camera2d',c.fy,1,10,'%.1f')
         local cz,zoom=tImGui.InputFloat(tLang.L('scene_zoom'),800/c.distance,0.1,1,'%.2f')
@@ -130,9 +140,11 @@ return function(world)
 
     function M.drawGameCamera(options,c)
         local pos=options.fSceneCamPos
+        tImGui.PushItemWidth(M.fieldWidths.inputFloat)
         local cx,x=tImGui.InputFloat('X##game_camera2d',pos.x,1,10,'%.1f')
         local cy,y=tImGui.InputFloat('Y##game_camera2d',pos.y,1,10,'%.1f')
         local cz,zoom=tImGui.InputFloat(tLang.L('scene_zoom')..'##game_camera2d',options.fSceneCamScale,0.1,1,'%.2f')
+        tImGui.PopItemWidth()
         if cx then pos.x=x end
         if cy then pos.y=y end
         if cz then options.fSceneCamScale=math.max(0.01,math.min(100,zoom)) end

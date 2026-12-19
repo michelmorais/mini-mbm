@@ -275,8 +275,8 @@ function M.syncRatio(xf, bounds)
     end
 end
 
-function M.drawRatio(imgui, lang, xf, id, bounds)
-    imgui.SetNextItemWidth(140)
+function M.drawRatio(imgui, lang, xf, id, bounds, itemWidth)
+    imgui.SetNextItemWidth(itemWidth or 140)
     local changed, mode = imgui.Combo(lang.L('transform_keep_ratio') .. '##' .. id,
         xf.keepRatio or 1, {lang.L('none'), lang.L('width'), lang.L('height'), lang.L('depth')}, -1)
     if changed then xf.keepRatio = mode end

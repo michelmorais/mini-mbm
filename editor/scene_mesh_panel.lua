@@ -220,7 +220,7 @@ function M.button(entry,operation)
     if entry.type~='mesh' then return end
     return tImGui.Button(tLang.L('scene3d_bake_'..operation))
 end
-function M.dimensions(entry)
+function M.dimensions(entry, fieldWidths)
     if entry.type~='mesh' then
         getOrCreateThumbnail(entry)
         if entry.physWidth then
@@ -241,11 +241,15 @@ function M.dimensions(entry)
     end
     if entry.geometryError then tImGui.TextWrapped(tLang.L('scene3d_dimensions_failed')..' '..entry.geometryError);return end
     local b,xf=entry.geometryBounds,entry.resize
-    transforms.drawRatio(tImGui,tLang,xf,'scene3dRatio',b)
+    local inputFloatWidth = fieldWidths and fieldWidths.inputFloat or 92
+    local comboWidth = fieldWidths and fieldWidths.combo or 140
+    transforms.drawRatio(tImGui,tLang,xf,'scene3dRatio',b,comboWidth)
+    tImGui.PushItemWidth(inputFloatWidth)
     for _,axis in ipairs(dimensions) do
         local changed,value=tImGui.InputFloat(tLang.L(axis[1])..'##scene3dSize',xf[axis[2]],.1,1,'%.3f')
         if changed then xf[axis[2]]=math.max(.001,value);transforms.syncRatio(xf,b) end
     end
+    tImGui.PopItemWidth()
     if tImGui.Button(tLang.L('scene3d_apply_dimensions')) then
         local scale={}
         for i,axis in ipairs(dimensions) do
