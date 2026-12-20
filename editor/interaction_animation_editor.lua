@@ -60,8 +60,13 @@ local function newActorState(baseX)
 end
 
 local S = {
+    attachmentPreviewModule = require 'interaction_attachment_preview',
     actors = {},
     actorOrder = {},
+    previewAttachments = {},
+    previewAttachmentRuntimes = {},
+    previewAttachmentApi = nil,
+    attachmentPreviewRestoreError = nil,
     anchorActor = nil,
     time = 0,
     timelineDuration = 1,
@@ -419,6 +424,12 @@ local function setActorKind(id, kind)
     local entry = actor(id)
     if not entry or (kind ~= 'mesh' and kind ~= 'placeholder') then return end
     if entry.kind == kind then return end
+    for _, preview in ipairs(S.previewAttachments) do
+        if preview.sourceActor == id then
+            S.attachmentPreviewModule.clear(S.previewAttachmentRuntimes[preview])
+            S.previewAttachmentRuntimes[preview] = nil
+        end
+    end
     if entry.object then entry.object:destroy(); entry.object = nil end
     destroyActorPreview(entry)
     entry.bundle = nil
@@ -2412,6 +2423,12 @@ local function loadActor(id, path)
         return Animation.load(path, 'auto')
     end)
     if not ok or not bundle then return false end
+    for _, preview in ipairs(S.previewAttachments) do
+        if preview.sourceActor == id then
+            S.attachmentPreviewModule.clear(S.previewAttachmentRuntimes[preview])
+            S.previewAttachmentRuntimes[preview] = nil
+        end
+    end
     if entry.object then entry.object:destroy() end
     entry.bundle = bundle
     entry.object = bundle.object
@@ -2433,9 +2450,10 @@ local function loadActor(id, path)
         entry.weightProfile = profileName or 'default'
     end
     applyTransform(entry)
+    setStatus(string.format(L('loaded'), actorName(id, entry), path))
+    S.rebuildAttachmentPreviews(id)
     S.baseReference = nil
     S.modified = true
-    setStatus(string.format(L('loaded'), actorName(id, entry), path))
     return true
 end
 
@@ -2469,10 +2487,11 @@ local function serializeProject()
     local maximumTime = projectDuration()
     for _, event in ipairs(events) do normalizeTransition(event, maximumTime) end
     local project = {
-        version = 18,
+        version = 19,
         language = tLang.getLanguage(),
         cameraRig = serializedCameraRig(),
         baseReference = cloneTable(S.baseReference),
+        previewAttachments = cloneTable(S.previewAttachments),
         actors = {},
         actorOrder = cloneTable(S.actorOrder),
         anchorActor = S.anchorActor,
@@ -2497,6 +2516,12 @@ local function serializeProject()
 end
 
 local function clearActorSlots()
+    for _, preview in ipairs(S.previewAttachments) do
+        S.attachmentPreviewModule.clear(S.previewAttachmentRuntimes[preview])
+    end
+    S.previewAttachments = {}
+    S.previewAttachmentRuntimes = {}
+    S.previewAttachmentApi = nil
     for _, id in ipairs(actorSlots) do
         local entry = S.actors[id]
         if entry.object then entry.object:destroy() end
@@ -2534,10 +2559,63 @@ local function clearActorSlots()
     S.eventDiagnosticWarning = false
 end
 
+S.rebuildAttachmentPreviews = function(sourceActorId)
+    S.attachmentPreviewRestoreError = nil
+    local hasReadyPreview = false
+    for _, preview in ipairs(S.previewAttachments) do
+        if (sourceActorId == nil or preview.sourceActor == sourceActorId) and
+                S.attachmentPreviewModule.isComplete(preview) then
+            local sourceEntry = actor(preview.sourceActor)
+            if not sourceEntry or sourceEntry.kind ~= 'mesh' or not sourceEntry.object then
+                S.attachmentPreviewRestoreError = string.format(
+                    L('attachment_actor_requires_mesh'),
+                    sourceEntry and actorName(preview.sourceActor, sourceEntry) or tostring(preview.sourceActor))
+                setStatus(S.attachmentPreviewRestoreError, true)
+                return false
+            end
+            hasReadyPreview = true
+        end
+    end
+    if not hasReadyPreview then return true end
+
+    if not S.previewAttachmentApi then
+        local apiLoaded, attachmentApi = dpCall(function() return require 'attachments' end)
+        if not apiLoaded then
+            S.attachmentPreviewRestoreError = L('attachment_plugin_missing')
+            setStatus(S.attachmentPreviewRestoreError, true)
+            return false
+        end
+        S.previewAttachmentApi = attachmentApi
+    end
+
+    local allAttached = true
+    for _, preview in ipairs(S.previewAttachments) do
+        local sourceEntry = actor(preview.sourceActor)
+        if (sourceActorId == nil or preview.sourceActor == sourceActorId) and
+                sourceEntry and sourceEntry.object and S.attachmentPreviewModule.isComplete(preview) then
+            local runtime = S.previewAttachmentRuntimes[preview]
+            if not runtime then
+                runtime = {objects = {}, relations = {}}
+                S.previewAttachmentRuntimes[preview] = runtime
+            end
+            local callOk, attached, attachError = dpCall(function()
+                return S.attachmentPreviewModule.rebuild(preview, sourceEntry.object,
+                    S.previewAttachmentApi, runtime, dpCall)
+            end)
+            if not callOk or not attached then
+                allAttached = false
+                S.attachmentPreviewRestoreError = tostring(attachError or L('attachment_preview_failed'))
+                setStatus(S.attachmentPreviewRestoreError, true)
+            end
+        end
+    end
+    return allAttached
+end
+
 local function applyProject(project)
     if type(project) ~= 'table' then error(L('invalid_project')) end
     local projectVersion = tonumber(project.version)
-    if projectVersion ~= 16 and projectVersion ~= 17 and projectVersion ~= 18 then
+    if projectVersion ~= 16 and projectVersion ~= 17 and projectVersion ~= 18 and projectVersion ~= 19 then
         error(L('invalid_project_version'))
     end
     if project.cameraRig ~= nil and type(project.cameraRig) ~= 'table' then
@@ -2592,6 +2670,20 @@ local function applyProject(project)
         loadSavedActor(item.id, item.saved)
     end
     rebuildActorOrder()
+    if type(project.previewAttachments) == 'table' then
+        for _, savedPreview in ipairs(project.previewAttachments) do
+            if type(savedPreview) == 'table' and actor(savedPreview.sourceActor) and
+                    S.attachmentPreviewModule.validateDefinition(savedPreview.definition) then
+                S.previewAttachments[#S.previewAttachments + 1] = {
+                    sourceActor = savedPreview.sourceActor,
+                    modulePath = type(savedPreview.modulePath) == 'string' and savedPreview.modulePath or '',
+                    definition = cloneTable(savedPreview.definition),
+                    targetMeshes = type(savedPreview.targetMeshes) == 'table'
+                        and cloneTable(savedPreview.targetMeshes) or {},
+                }
+            end
+        end
+    end
     S.timelineDurationExplicit = true
     S.timelineDuration = math.max(0.01, tonumber(project.duration) or 0)
     S.baseReference = cloneTable(project.baseReference) or buildBaseReference()
@@ -2619,6 +2711,7 @@ local function applyProject(project)
     sortEvents()
     S.time = tonumber(project.time) or 0
     seekAll(S.time, false)
+    S.rebuildAttachmentPreviews()
     S.modified = false
 end
 
@@ -3200,20 +3293,54 @@ local function loadProject(path)
     local applied = dpCall(applyProject, interactionProject)
     if applied then
         S.projectPath = path
-        setStatus(string.format(L('loaded_project'), path))
+        if S.attachmentPreviewRestoreError then
+            setStatus(S.attachmentPreviewRestoreError, true)
+        else
+            setStatus(string.format(L('loaded_project'), path))
+        end
     end
 end
 
 local function serializeRuntimeDefinition()
     local definition = serializeProject()
+    definition.version = 18
     definition.language = nil
     definition.baseReference = nil
     definition.time = nil
+    definition.previewAttachments = nil
     for _, actorDefinition in pairs(definition.actors) do
         actorDefinition.path = nil
         actorDefinition.previewSize = nil
     end
     return definition
+end
+
+S.validateAttachmentPreviewSetup = function()
+    for _, preview in ipairs(S.previewAttachments) do
+        local sourceEntry = actor(preview.sourceActor)
+        if not sourceEntry or sourceEntry.kind ~= 'mesh' or not sourceEntry.path or sourceEntry.path == '' then
+            local sourceName = sourceEntry and actorName(preview.sourceActor, sourceEntry) or
+                tostring(preview.sourceActor)
+            setStatus(string.format(L('attachment_actor_requires_mesh'), sourceName), true)
+            return false
+        end
+        for _, targetDefinition in ipairs(preview.definition.targets or {}) do
+            local path = preview.targetMeshes and preview.targetMeshes[targetDefinition.name]
+            if type(path) ~= 'string' or path == '' then
+                setStatus(string.format(L('attachment_target_mesh_missing'), targetDefinition.name), true)
+                return false
+            end
+        end
+    end
+    if #S.previewAttachments > 0 and not S.previewAttachmentApi then
+        local apiLoaded, attachmentApi = dpCall(function() return require 'attachments' end)
+        if not apiLoaded then
+            setStatus(L('attachment_plugin_missing'), true)
+            return false
+        end
+        S.previewAttachmentApi = attachmentApi
+    end
+    return true
 end
 
 local function saveReactionModule(path)
@@ -3263,8 +3390,78 @@ local function previewDriverSource(projectPath, conditionsSource)
     return string.format([[
 %s
 local project = dofile(%q)
+local previewAttachments = project.previewAttachments or {}
+project.previewAttachments = nil
+project.version = 18
 local reactionRuntime = require 'interaction_animation'
+local attachmentApi = #previewAttachments > 0 and require 'attachments' or nil
 local actors = {}
+local attachmentPreviewObjects = {}
+local attachmentPreviewRelations = {}
+
+local function loadAttachmentTarget(path, name)
+    mbm.addPath(tostring(path):gsub('\\', '/'):match('^(.*)/[^/]*$') or '.')
+    local object = mesh:new('3d')
+    assert(object:load(path), 'Could not load attachment preview target ' .. tostring(name) .. ': ' .. tostring(path))
+    object.alwaysRender = true
+    object.visible = true
+    return object
+end
+
+local function attachPreviewAttachments()
+    for previewIndex, preview in ipairs(previewAttachments) do
+        local definition = preview.definition
+        local source = actors[preview.sourceActor]
+        assert(source, 'Could not resolve attachment preview actor: ' .. tostring(preview.sourceActor))
+        local bindings = {[definition.source] = source}
+        local targets = {}
+        for _, targetDefinition in ipairs(definition.targets or {}) do
+            local path = preview.targetMeshes and preview.targetMeshes[targetDefinition.name]
+            assert(type(path) == 'string' and path ~= '',
+                'Missing preview mesh for attachment target: ' .. tostring(targetDefinition.name))
+            local object = loadAttachmentTarget(path, targetDefinition.name)
+            targets[targetDefinition.name] = object
+            bindings[targetDefinition.name] = object
+        end
+        attachmentPreviewObjects[previewIndex] = targets
+        local relations = {}
+        for _, targetDefinition in ipairs(definition.targets or {}) do
+            local sourceName = targetDefinition.source or definition.source
+            local usesOriginalSource = sourceName == definition.source
+            local specification = {
+                source = bindings[sourceName],
+                target = bindings[targetDefinition.name],
+                sourceType = usesOriginalSource and (definition.sourceType or 'root') or 'root',
+                sourceAnimation = usesOriginalSource and definition.frameAnimation or nil,
+                inherit = targetDefinition.inherit,
+                aimAtSource = targetDefinition.aimAtSource == true,
+                aimPoint = targetDefinition.aimPoint,
+                influenceEnabled = definition.influenceEnabled ~= false,
+                initialState = definition.initialState,
+                states = definition.states,
+                aimLimits = targetDefinition.aimLimits,
+                spring = targetDefinition.spring,
+                blend = targetDefinition.blend,
+                offset = targetDefinition.offset,
+                targetPivot = targetDefinition.targetPivot,
+                frameOffsets = usesOriginalSource and targetDefinition.frameOffsets or nil,
+            }
+            if usesOriginalSource and targetDefinition.sourceBone then
+                specification.sourceBone = targetDefinition.sourceBone
+            end
+            if usesOriginalSource and targetDefinition.sourceSocket then
+                specification.sourceSocket = targetDefinition.sourceSocket
+            end
+            if usesOriginalSource and targetDefinition.sourcePart then
+                specification.sourcePart = targetDefinition.sourcePart
+            end
+            local relation, errorMessage = attachmentApi.attach(specification)
+            assert(relation, errorMessage)
+            relations[#relations + 1] = relation
+        end
+        attachmentPreviewRelations[previewIndex] = relations
+    end
+end
 
 local function loadActor(id, definition)
     if definition.kind == 'placeholder' then return end
@@ -3305,6 +3502,7 @@ function onInitScene()
     for _, id in ipairs(project.actorOrder or {}) do
         loadActor(id, project.actors[id])
     end
+    attachPreviewAttachments()
     reactionRuntime.start {
         definition = project,
         conditions = previewConditions,
@@ -3373,6 +3571,7 @@ local function launchPreview(conditions)
         setStatus(L('run_preview_no_actors'), true)
         return
     end
+    if not S.validateAttachmentPreviewSetup() then return end
 
     local projectPath = tUtil.getTemporaryFilePath('_iae_preview_project.lua')
     local driverPath = tUtil.getTemporaryFilePath('_iae_preview_main.lua')
@@ -3401,6 +3600,7 @@ local function runPreview()
         setStatus(L('run_preview_no_actors'), true)
         return
     end
+    if not S.validateAttachmentPreviewSetup() then return end
     S.previewSelection.open = true
     if not selectPreviewTimeline(S.activeTimelinePath[#S.activeTimelinePath] or 'main') then
         selectPreviewTimeline('main')
@@ -3565,6 +3765,7 @@ local function savePreviewAs()
         setStatus(L('run_preview_no_actors'), true)
         return
     end
+    if not S.validateAttachmentPreviewSetup() then return end
     local defaultPath = S.projectPath ~= '' and
         S.projectPath:gsub('%.iae%.lua$', '-preview.lua') or 'interaction-preview.lua'
     local driverPath = mbm.saveFile(defaultPath, 'lua')
@@ -4015,6 +4216,85 @@ local function updatePlayback(delta)
     if not S.playing and not S.continueClipsAfterTimeline then seekAll(S.time, false) end
 end
 
+S.importAttachmentPreview = function(id)
+    local path = mbm.openFile(S.projectPath or '', '*-attachment.lua')
+    if not path then return end
+    local loaded, exported = dpCall(function() return dofile(path) end)
+    if not loaded then return end
+    local valid, errorMessage = S.attachmentPreviewModule.validateExport(exported)
+    if not valid then
+        setStatus(string.format(L('attachment_export_invalid'), tostring(errorMessage)), true)
+        return
+    end
+    local apiLoaded, attachmentApi = dpCall(function() return require 'attachments' end)
+    if not apiLoaded then return end
+    S.previewAttachmentApi = attachmentApi
+    local preview = {
+        sourceActor = id,
+        modulePath = path,
+        definition = cloneTable(exported.definition),
+        targetMeshes = {},
+    }
+    for _, targetDefinition in ipairs(preview.definition.targets) do
+        preview.targetMeshes[targetDefinition.name] = ''
+    end
+    S.previewAttachments[#S.previewAttachments + 1] = preview
+    S.previewAttachmentRuntimes[preview] = {objects = {}, relations = {}}
+    S.modified = true
+    setStatus(L('attachment_export_imported'))
+end
+
+S.showActorAttachmentPreviews = function(id, entry)
+    tImGui.Separator()
+    tImGui.Text(L('preview_attachments'))
+    if entry.object then
+        if tImGui.Button(L('import_attachment') .. '##iae_import_attachment_' .. id) then
+            S.importAttachmentPreview(id)
+        end
+    else
+        tImGui.TextWrapped(L('attachment_source_requires_mesh'))
+    end
+    local removeIndex
+    for previewIndex, preview in ipairs(S.previewAttachments) do
+        if preview.sourceActor == id then
+            tImGui.Text(string.format(L('attachment_export'),
+                tUtil.getShortName(preview.modulePath) or preview.modulePath))
+            for targetIndex, targetDefinition in ipairs(preview.definition.targets) do
+                tImGui.Text(string.format(L('attachment_target_binding'), targetDefinition.name))
+                local targetPath = preview.targetMeshes[targetDefinition.name] or ''
+                local targetLabel = targetPath ~= '' and tUtil.getShortName(targetPath) or
+                    L('attachment_choose_target_mesh')
+                if tImGui.Button(targetLabel .. '##iae_attachment_mesh_' .. id .. '_' ..
+                        previewIndex .. '_' .. targetIndex) then
+                    local path = mbm.openFile(targetPath ~= '' and targetPath or entry.path or '', '*.msh')
+                    if path then
+                        preview.targetMeshes[targetDefinition.name] = path
+                        S.modified = true
+                        if S.attachmentPreviewModule.isComplete(preview) and entry.object then
+                            if S.rebuildAttachmentPreviews(id) then
+                                setStatus(L('attachment_preview_ready'))
+                            end
+                        end
+                    end
+                end
+            end
+            tImGui.SameLine()
+            if tImGui.Button(L('remove_attachment') .. '##iae_remove_attachment_' .. previewIndex) then
+                removeIndex = previewIndex
+            end
+            if not S.attachmentPreviewModule.isComplete(preview) then
+                tImGui.TextWrapped(L('attachment_targets_need_meshes'))
+            end
+        end
+    end
+    if removeIndex then
+        local preview = table.remove(S.previewAttachments, removeIndex)
+        S.attachmentPreviewModule.clear(S.previewAttachmentRuntimes[preview])
+        S.previewAttachmentRuntimes[preview] = nil
+        S.modified = true
+    end
+end
+
 local function actorPanel(id)
     local entry = actor(id)
     if not entry then return end
@@ -4066,7 +4346,7 @@ local function actorPanel(id)
                 if clip.key == entry.clipKey then current = index end
             end
             tImGui.SetNextItemWidth(230)
-            local clipChanged, clipIndex = tImGui.Combo(L('animation') .. '##' .. id, current, names)
+            local clipChanged, clipIndex = tImGui.Combo(L('actor_animation') .. '##' .. id, current, names)
             if clipChanged then
                 entry.clipKey = clips[clipIndex].key
                 S.modified = true
@@ -4093,6 +4373,7 @@ local function actorPanel(id)
                 end
             end
         end
+        S.showActorAttachmentPreviews(id, entry)
         local base = displayBase(entry)
         for _, field in ipairs({
             {'x', 'X'}, {'y', 'Y'}, {'z', 'Z'},
@@ -5476,6 +5757,12 @@ function onTouchUp(key, x, y)
 end
 
 function onFinalizeScene()
+    for _, preview in ipairs(S.previewAttachments) do
+        S.attachmentPreviewModule.clear(S.previewAttachmentRuntimes[preview])
+    end
+    S.previewAttachments = {}
+    S.previewAttachmentRuntimes = {}
+    S.previewAttachmentApi = nil
     hideEventHighlight()
     if S.eventHighlight.shape then S.eventHighlight.shape:destroy(); S.eventHighlight.shape = nil end
     if S.eventHighlight.line then S.eventHighlight.line:destroy(); S.eventHighlight.line = nil end

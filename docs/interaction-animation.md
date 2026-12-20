@@ -19,6 +19,12 @@ adds the optional camera rig and camera events; version 18 adds the optional
 `restoreOnFinish` field to camera effects. The field defaults to `true` when
 omitted. Version 16 remains valid for existing interactions without camera data.
 
+Attachment previews stored by version-19 interaction editor projects are not
+part of this runtime definition. Equipped props remain separate attachments:
+load their `*-attachment.lua` module and bind it to the same live actor mesh
+used by the interaction. The `F5` editor preview applies configured attachments
+with the independent `attachments` plugin.
+
 ## Basic usage
 
 ```lua

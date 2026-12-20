@@ -152,6 +152,16 @@ events and context-menu duplicates are created in the selected flow when one is
 active. Selecting a camera event also selects the camera editing context;
 selecting an actor event returns to actor editing.
 
+Each loaded mesh actor can import one or more `*-attachment.lua` runtime exports
+for visual preview. The editor maps each attachment definition's source to that
+actor and asks for a `.msh` preview asset for every target binding. These
+preview attachments follow the actor while its clips play or the timeline is
+scrubbed. The `F5` preview loads the same target assets and applies the
+attachment definitions through the `attachments` plugin. Saved target meshes
+and relations are recreated when the project is loaded. The actor animation
+selector chooses the interaction actor's clip; it does not control the
+attachment target mesh.
+
 ## `.iae.lua` project
 
 The project is a Lua file assigning a table to `interactionProject`. Main fields
@@ -159,7 +169,7 @@ include:
 
 ```lua
 interactionProject = {
-    version = 18,
+    version = 19,
     language = "pt_br",
     duration = 2.0,
     continueClipsAfterTimeline = false,
@@ -227,6 +237,13 @@ interactionProject = {
 }
 ```
 
+Version 19 adds the optional editor-only `previewAttachments` field. Each entry
+stores `sourceActor`, the imported runtime `definition`, its `modulePath`, and a
+`targetMeshes` map from attachment target names to `.msh` paths. The editor saves
+the attachment definition snapshot so the preview does not depend on re-reading
+the exported module after the project is saved. Target mesh paths remain asset
+references.
+
 `kind` can be `"mesh"` or `"placeholder"`. `path` and
 `clipKey` are used by mesh actors. Placeholders keep only transforms and are not
 rendered by the runtime.
@@ -241,9 +258,10 @@ not use this pose to move the game's camera: `runtime.start` captures the main
 plane as the `initial` snapshot. Set the game's camera before `runtime.start`
 when that initial pose should match the authored base pose. The editor can load
 version 16 projects without camera data and version 17 projects with camera
-events; saving writes version 18. Version 18 adds the optional
-`restoreOnFinish` field to camera effects. When the field is missing, it
-defaults to `true`, preserving the earlier temporary-effect behavior.
+events. Version 18 adds the optional `restoreOnFinish` field to camera effects;
+it defaults to `true` when missing. Saving now writes editor project version 19,
+which adds editor-only attachment previews. Runtime interaction exports remain
+at definition version 18.
 
 For skeletal `play` events, `weightProfile` is optional. When omitted, the
 current profile is preserved. When present, it names the profile selected on
@@ -251,7 +269,9 @@ the target mesh before the clip starts.
 
 The editor may also write `baseReference` to preserve pose references at time
 zero. Runtime objects are not saved; the project stores paths, clips, transforms
-and events.
+and events. `previewAttachments` is only used by the editor and its `F5`
+preview; it is removed from the runtime interaction export. The game can load
+the attachment runtime module separately and bind it to its equipped object.
 
 ## Actors and anchor
 
