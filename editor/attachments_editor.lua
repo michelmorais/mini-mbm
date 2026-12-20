@@ -3696,7 +3696,16 @@ local function showPoseFields(role)
     }
     for _, field in ipairs(fields) do
         tImGui.SetNextItemWidth(105)
-        local changed, nextValue = tImGui.InputFloat(field[2] .. '##att_' .. role .. '_' .. field[1], value[field[1]])
+        local label = field[2] .. '##att_' .. role .. '_' .. field[1]
+        local useFineStep = role == 'target' and
+            (field[1] == 'rx' or field[1] == 'ry' or field[1] == 'rz' or
+             field[1] == 'sx' or field[1] == 'sy' or field[1] == 'sz')
+        local changed, nextValue
+        if useFineStep then
+            changed, nextValue = tImGui.InputFloat(label, value[field[1]], 0.01, 0.01)
+        else
+            changed, nextValue = tImGui.InputFloat(label, value[field[1]])
+        end
         if changed then
             value[field[1]] = nextValue
             if role == 'target' then S.target.manualOverride = true else S.target.manualOverride = false end
