@@ -670,7 +670,9 @@ local function removeTarget()
     local removedState = table.remove(S.targets, index)
     if removedState and removedState.object then removedState.object:destroy() end
     table.remove(S.definition.targets, index)
-    table.remove(S.graphLayout.targets, index)
+    if index <= #S.graphLayout.targets then
+        table.remove(S.graphLayout.targets, index)
+    end
     if index > #S.definition.targets then index = #S.definition.targets end
     S.selectedTargetIndex = index
     activateTargetDefinition(index)
