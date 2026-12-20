@@ -1081,6 +1081,24 @@ local function restoreSourceAnimation()
     S.dirtyPreview = true
 end
 
+local function resumeSourceAnimation()
+    if not S.source.object or S.source.activeAnimation == '' then return end
+    local name = S.source.activeAnimation
+    if sourceUsesFrameAnimation() then
+        local ok = dpCall(function() return S.source.object:setTypeAnim(mbm.GROWING_LOOP) end)
+        if ok then S.source.animationPaused = false; S.dirtyPreview = true end
+        return
+    end
+    local ok, resumed = dpCall(function()
+        return sourceUsesArticulatedAnimation() and S.source.object:resumeArticulatedAnimation(name) or
+            S.source.object:resumeSkeletalAnimation()
+    end)
+    if ok and resumed ~= false then
+        S.source.animationPaused = false
+        S.dirtyPreview = true
+    end
+end
+
 local function playSourceAnimation()
     local source = S.source
     if isSourceSelectionMode() then
@@ -1135,24 +1153,6 @@ local function pauseSourceAnimation()
     end)
     if ok and paused ~= false then
         S.source.animationPaused = true
-        S.dirtyPreview = true
-    end
-end
-
-local function resumeSourceAnimation()
-    if not S.source.object or S.source.activeAnimation == '' then return end
-    local name = S.source.activeAnimation
-    if sourceUsesFrameAnimation() then
-        local ok = dpCall(function() return S.source.object:setTypeAnim(mbm.GROWING_LOOP) end)
-        if ok then S.source.animationPaused = false; S.dirtyPreview = true end
-        return
-    end
-    local ok, resumed = dpCall(function()
-        return sourceUsesArticulatedAnimation() and S.source.object:resumeArticulatedAnimation(name) or
-            S.source.object:resumeSkeletalAnimation()
-    end)
-    if ok and resumed ~= false then
-        S.source.animationPaused = false
         S.dirtyPreview = true
     end
 end
