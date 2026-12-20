@@ -47,6 +47,7 @@ local function newActorState(baseX)
         object = nil,
         previewObject = nil,
         clipKey = '',
+        animationAliases = {},
         runtimeClips = {},
         runtimeSingle = nil,
         runtimeSkeletalLayer = nil,
@@ -2487,7 +2488,7 @@ local function serializeProject()
     local maximumTime = projectDuration()
     for _, event in ipairs(events) do normalizeTransition(event, maximumTime) end
     local project = {
-        version = 19,
+        version = 20,
         language = tLang.getLanguage(),
         cameraRig = serializedCameraRig(),
         baseReference = cloneTable(S.baseReference),
@@ -2507,6 +2508,7 @@ local function serializeProject()
             path = entry.path,
             base = cloneTable(entry.base),
             clipKey = entry.clipKey,
+            animationAliases = cloneTable(entry.animationAliases or {}),
             weightProfile = entry.weightProfile or 'default',
             previewSize = entry.previewSize,
             selectable = entry.selectable ~= false,
@@ -2615,7 +2617,8 @@ end
 local function applyProject(project)
     if type(project) ~= 'table' then error(L('invalid_project')) end
     local projectVersion = tonumber(project.version)
-    if projectVersion ~= 16 and projectVersion ~= 17 and projectVersion ~= 18 and projectVersion ~= 19 then
+    if projectVersion ~= 16 and projectVersion ~= 17 and projectVersion ~= 18 and
+            projectVersion ~= 19 and projectVersion ~= 20 then
         error(L('invalid_project_version'))
     end
     if project.cameraRig ~= nil and type(project.cameraRig) ~= 'table' then
@@ -2648,6 +2651,15 @@ local function applyProject(project)
         entry.base.visible = entry.base.visible ~= false
         entry.selectable = saved.selectable ~= false
         entry.clipKey = saved.clipKey or ''
+        entry.animationAliases = {}
+        if type(saved.animationAliases) == 'table' then
+            for clipKey, alias in pairs(saved.animationAliases) do
+                if type(clipKey) == 'string' and clipKey ~= '' and
+                        type(alias) == 'string' and alias ~= '' then
+                    entry.animationAliases[clipKey] = alias
+                end
+            end
+        end
         entry.weightProfile = saved.weightProfile or 'default'
         S.actors[id] = entry
         if entry.kind == 'mesh' and saved.path and saved.path ~= '' then loadActor(id, saved.path) end
@@ -3308,7 +3320,25 @@ local function serializeRuntimeDefinition()
     definition.baseReference = nil
     definition.time = nil
     definition.previewAttachments = nil
-    for _, actorDefinition in pairs(definition.actors) do
+    for actorId, actorDefinition in pairs(definition.actors) do
+        local usedAnimationKeys = {}
+        if type(actorDefinition.clipKey) == 'string' and actorDefinition.clipKey ~= '' then
+            usedAnimationKeys[actorDefinition.clipKey] = true
+        end
+        for _, event in ipairs(definition.events or {}) do
+            if event.target == actorId and (event.action == 'play' or event.action == 'stop') and
+                    type(event.clipKey) == 'string' and event.clipKey ~= '' then
+                usedAnimationKeys[event.clipKey] = true
+            end
+        end
+        local animationAliases = {}
+        for clipKey, alias in pairs(actorDefinition.animationAliases or {}) do
+            if usedAnimationKeys[clipKey] and type(alias) == 'string' and alias ~= '' then
+                animationAliases[clipKey] = alias
+            end
+        end
+        actorDefinition.alias_animation = animationAliases
+        actorDefinition.animationAliases = nil
         actorDefinition.path = nil
         actorDefinition.previewSize = nil
     end
@@ -4244,6 +4274,26 @@ S.importAttachmentPreview = function(id)
     setStatus(L('attachment_export_imported'))
 end
 
+S.editAnimationAlias = function(entry, clipKey, widgetId)
+    if not entry or type(clipKey) ~= 'string' or clipKey == '' then return end
+    if type(entry.animationAliases) ~= 'table' then entry.animationAliases = {} end
+    local currentAlias = entry.animationAliases[clipKey] or ''
+    tImGui.SetNextItemWidth(210)
+    local changed, nextAlias = tImGui.InputText(
+        L('animation_alias') .. '##iae_animation_alias_' .. tostring(widgetId), currentAlias)
+    tImGui.SameLine()
+    tImGui.HelpMarker(L('animation_alias_help'))
+    if changed then
+        nextAlias = nextAlias:gsub('[%z\1-\31\127]', ''):match('^%s*(.-)%s*$')
+        if nextAlias == '' then
+            entry.animationAliases[clipKey] = nil
+        else
+            entry.animationAliases[clipKey] = nextAlias
+        end
+        S.modified = true
+    end
+end
+
 S.showActorAttachmentPreviews = function(id, entry)
     tImGui.Separator()
     tImGui.Text(L('preview_attachments'))
@@ -4351,6 +4401,10 @@ local function actorPanel(id)
                 entry.clipKey = clips[clipIndex].key
                 S.modified = true
                 seekAll(S.time, false)
+            end
+            local selectedActorClip = clips[clipIndex]
+            if selectedActorClip then
+                S.editAnimationAlias(entry, selectedActorClip.key, 'actor_' .. id)
             end
             local clip = findClip(entry, entry.clipKey)
             tImGui.Text(string.format(L('duration'), clip.duration or 0))
@@ -5336,6 +5390,10 @@ local function showEvents()
                     seekAll(S.time, false)
                 end
                 local selected = clips[clipIndex]
+                if selected then
+                    S.editAnimationAlias(target, selected.key,
+                        'event_' .. tostring(S.selectedEvent))
+                end
                 if selected and selected.kind == 'skeletal' then
                     local mode = clipPlayAs(event, selected)
                     local modeIndex = mode == 'absolute' and 2 or mode == 'additive' and 3 or 1

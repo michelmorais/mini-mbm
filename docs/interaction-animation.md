@@ -19,11 +19,30 @@ adds the optional camera rig and camera events; version 18 adds the optional
 `restoreOnFinish` field to camera effects. The field defaults to `true` when
 omitted. Version 16 remains valid for existing interactions without camera data.
 
-Attachment previews stored by version-19 interaction editor projects are not
+Attachment previews stored by version-20 interaction editor projects are not
 part of this runtime definition. Equipped props remain separate attachments:
 load their `*-attachment.lua` module and bind it to the same live actor mesh
 used by the interaction. The `F5` editor preview applies configured attachments
 with the independent `attachments` plugin.
+
+An interaction export may also include `actors.<actorId>.alias_animation` as
+game-side metadata. It maps authored `clipKey` strings to semantic animation
+aliases for the bound actor's mesh variant. The `interaction_animation` plugin
+ignores this field and continues to play the concrete clip names in `clipKey`;
+the game may resolve aliases on a runtime copy of the definition before calling
+`runtime.start`.
+
+For example, an actor can map an authored skeletal clip to a semantic key:
+
+```lua
+actors = {
+    actor1 = {
+        alias_animation = {
+            ["skeletal:Great Sword Casting"] = "attack_sword",
+        },
+    },
+}
+```
 
 ## Basic usage
 

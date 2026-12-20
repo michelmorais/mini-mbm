@@ -169,7 +169,7 @@ include:
 
 ```lua
 interactionProject = {
-    version = 19,
+    version = 20,
     language = "pt_br",
     duration = 2.0,
     continueClipsAfterTimeline = false,
@@ -242,7 +242,9 @@ stores `sourceActor`, the imported runtime `definition`, its `modulePath`, and a
 `targetMeshes` map from attachment target names to `.msh` paths. The editor saves
 the attachment definition snapshot so the preview does not depend on re-reading
 the exported module after the project is saved. Target mesh paths remain asset
-references.
+references. Version 20 adds an `animationAliases` map to each actor, keyed by
+the exact `clipKey` and valued by a game-defined semantic alias. The editor
+project preserves this authoring map across saves.
 
 `kind` can be `"mesh"` or `"placeholder"`. `path` and
 `clipKey` are used by mesh actors. Placeholders keep only transforms and are not
@@ -259,9 +261,9 @@ plane as the `initial` snapshot. Set the game's camera before `runtime.start`
 when that initial pose should match the authored base pose. The editor can load
 version 16 projects without camera data and version 17 projects with camera
 events. Version 18 adds the optional `restoreOnFinish` field to camera effects;
-it defaults to `true` when missing. Saving now writes editor project version 19,
-which adds editor-only attachment previews. Runtime interaction exports remain
-at definition version 18.
+it defaults to `true` when missing. Saving now writes editor project version 20,
+which adds editor-only attachment previews and per-actor animation aliases.
+Runtime interaction exports remain at definition version 18.
 
 For skeletal `play` events, `weightProfile` is optional. When omitted, the
 current profile is preserved. When present, it names the profile selected on
@@ -270,8 +272,12 @@ the target mesh before the clip starts.
 The editor may also write `baseReference` to preserve pose references at time
 zero. Runtime objects are not saved; the project stores paths, clips, transforms
 and events. `previewAttachments` is only used by the editor and its `F5`
-preview; it is removed from the runtime interaction export. The game can load
-the attachment runtime module separately and bind it to its equipped object.
+preview; it is removed from the runtime interaction export. The project also
+keeps `animationAliases` as authoring data. On runtime export, used aliases are
+written as `actors.<actorId>.alias_animation`, with exact `clipKey` values as
+keys. This field is metadata for game-side mapping and is ignored by the
+`interaction_animation` plugin. The game can load the attachment runtime module
+separately and bind it to its equipped object.
 
 ## Actors and anchor
 

@@ -2357,6 +2357,8 @@ resolved by the engine's embedded `require` loader.
 It consumes the definition exported by the [Interaction Animation Editor](interaction-animation-editor.md)
 and operates on bound `mesh` objects. It does not load mesh files; the game owns the
 mesh instances and supplies them in `actors`.
+An optional `alias_animation` map on an exported actor is game-side metadata;
+the plugin ignores it and plays the concrete clip names in `clipKey`.
 
 The runtime accepts definition versions 16, 17 and 18. Version 17 adds an
 optional `cameraRig` and `action = "camera"` events; version 18 adds the
