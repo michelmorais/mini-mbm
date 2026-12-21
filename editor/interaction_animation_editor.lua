@@ -4450,7 +4450,8 @@ local function transformCaptureNeedsAttention(event)
     return entry and entry.previewBase ~= nil or false
 end
 
-local function addCameraEventAtTime(time, timeline, cameraPoseOverride, referenceActorId)
+local function addCameraEventAtTime(
+    time, timeline, cameraPoseOverride, referenceActorId, transitionStartOverride)
     if not S.cameraRig then
         setStatus(L('camera_rig_missing'), true)
         return
@@ -4484,6 +4485,9 @@ local function addCameraEventAtTime(time, timeline, cameraPoseOverride, referenc
         focusOffset = Camera.inverseRotate(basis, focusDelta)
     end
     local transitionStart, transitionEnd = defaultCameraTransition(eventTimeline, eventTime)
+    if transitionStartOverride then
+        transitionStart = clamp(transitionStartOverride, 0, transitionEnd)
+    end
     local event = {
         id = nextEventId(), timeline = eventTimeline, time = eventTime,
         action = 'camera', operation = 'transform',
@@ -4513,7 +4517,7 @@ local function validateFinishEventEdits()
     return valid
 end
 
-local function addEventAtTime(time, target, timeline)
+local function addEventAtTime(time, target, timeline, transitionStartOverride)
     if S.selectedCamera then
         local eventTime = clamp(time or S.time, 0, projectDuration())
         local eventTimeline = timeline or (S.selectedEventTimeline ~= '*' and S.selectedEventTimeline or
@@ -4523,7 +4527,7 @@ local function addEventAtTime(time, target, timeline)
             setStatus(L('validation_event_after_finish'), true)
             return
         end
-        addCameraEventAtTime(time, timeline, nil, target)
+        addCameraEventAtTime(time, timeline, nil, target, transitionStartOverride)
         return
     end
     local eventTime = clamp(time or S.time, 0, projectDuration())
@@ -4535,6 +4539,9 @@ local function addEventAtTime(time, target, timeline)
         return
     end
     local transitionStart, transitionEnd = defaultSmoothTransition(eventTimeline, eventTime)
+    if transitionStartOverride then
+        transitionStart = clamp(transitionStartOverride, 0, transitionEnd)
+    end
     local event = {
         id = nextEventId(),
         timeline = eventTimeline,
@@ -4560,13 +4567,14 @@ local function addEvent()
     local eventTime = S.time
     local target = actor(S.selectedActor) and S.selectedActor or S.actorOrder[1]
     local timeline
+    local transitionStartOverride
     if selectedEvent then
-        eventTime = tonumber(selectedEvent.time) or S.time
-        if Bezier.isTimed(selectedEvent) then
-            local _, finish = transitionRange(selectedEvent, projectDuration())
-            eventTime = finish
+        eventTime = eventEndTime(selectedEvent)
+        if selectedEvent.action == 'camera' and selectedEvent.operation == 'effect' then
+            eventTime = eventTime + (tonumber(selectedEvent.duration) or 0)
         end
-        eventTime = eventTime + 0.001
+        transitionStartOverride = eventTime + 0.001
+        eventTime = transitionStartOverride + 0.2
         timeline = selectedEvent.timeline or 'main'
 
         local selectedTarget = actor(selectedEvent.target) and selectedEvent.target or nil
@@ -4581,13 +4589,13 @@ local function addEvent()
         (S.activeTimelinePath[#S.activeTimelinePath] or 'main'))
     local finishEvent = finishEventInTimeline(eventTimeline)
     if finishEvent and eventTime >= (tonumber(finishEvent.time) or 0) - 1e-6 then
-        addEventAtTime(eventTime, target, timeline)
+        addEventAtTime(eventTime, target, timeline, transitionStartOverride)
         return
     end
     if eventTime > projectDuration() then
         S.timelineDuration = eventTime
     end
-    addEventAtTime(eventTime, target, timeline)
+    addEventAtTime(eventTime, target, timeline, transitionStartOverride)
 end
 
 S.addInitialDistanceCondition = function()

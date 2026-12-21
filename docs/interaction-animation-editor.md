@@ -609,10 +609,11 @@ time. If the flow has no previous event, it falls back to 0.2 seconds before
 the event time. The transition can still be changed to instant or Bezier.
 
 When an event is selected, `Add event` keeps its actor target when one is
-available and places the new event 0.001 seconds after the selected event. For
-a timed transform, it uses the transition end as the selected event time. The
-timeline duration grows if needed to include the new event. Without a selected
-event, the button uses the current playhead and actor selection.
+available. The new smooth transition starts 0.001 seconds after the selected
+event ends and uses the default 0.2-second transition duration. For a timed
+transform, the selected event ends at its transition end. The timeline duration
+grows if needed to include the new event. Without a selected event, the button
+uses the current playhead and actor selection.
 
 In the event list, right-click opens a context menu to create an event at the
 same instant as the selected event. For smooth or Bezier transforms, it also
