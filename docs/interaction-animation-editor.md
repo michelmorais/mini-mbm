@@ -169,7 +169,7 @@ include:
 
 ```lua
 interactionProject = {
-    version = 20,
+    version = 21,
     language = "pt_br",
     duration = 2.0,
     continueClipsAfterTimeline = false,
@@ -261,9 +261,10 @@ plane as the `initial` snapshot. Set the game's camera before `runtime.start`
 when that initial pose should match the authored base pose. The editor can load
 version 16 projects without camera data and version 17 projects with camera
 events. Version 18 adds the optional `restoreOnFinish` field to camera effects;
-it defaults to `true` when missing. Saving now writes editor project version 20,
-which adds editor-only attachment previews and per-actor animation aliases.
-Runtime interaction exports remain at definition version 18.
+it defaults to `true` when missing. Saving now writes editor project version 21,
+which adds the `finish` event action to project version 20's attachment previews
+and per-actor animation aliases. Runtime interaction exports use definition
+version 19.
 
 For skeletal `play` events, `weightProfile` is optional. When omitted, the
 current profile is preserved. When present, it names the profile selected on
@@ -309,7 +310,7 @@ base pose and defined events.
 All events are scheduled using the one global timeline. The `time` field is
 always an absolute time in that timeline, including events belonging to a
 conditional branch. The actions are `conditional`, `transform`, `play`, `stop`,
-`stop_all`, `notify`, `visibility` and `camera`.
+`stop_all`, `notify`, `finish`, `visibility` and `camera`.
 
 ### `camera`
 
@@ -655,6 +656,18 @@ morph and articulated. This event does not use `clipKey`.
 Has no target actor and does not change a mesh. It only invokes the `onEvent`
 callback at the indicated time, allowing the game to run external logic.
 
+### `finish`
+
+Has no target actor. When the event runs on the selected branch, the runtime
+calls `onEvent` with `event.action = "finish"`, then calls `onFinish` and marks
+the instance finished. This can return control to the game before the global
+timeline duration. Only one finish event is allowed on a timeline, and no event
+in that same timeline may run after it. A finish event on an unselected branch
+does not affect the active interaction. If the selected path has no finish
+event, completion at the global duration still applies. A timeline that makes a
+conditional choice cannot also contain a finish event; put the event in one of
+its terminal branch timelines.
+
 ### `visibility`
 
 Changes the actor `visible` property at the indicated time. The base-pose
@@ -672,7 +685,7 @@ once per execution. `restart()` rearms events.
 
 `continueClipsAfterTimeline` belongs to `Timeline` and defaults to `false`.
 
-- `false`: active clips pause when the timeline ends;
+- `false`: active clips pause when the timeline ends or a `finish` event runs;
 - `true`: the timeline and callbacks finish, but clips continue updating in the
   engine.
 
@@ -836,16 +849,18 @@ events and transforms. It is called only when supplied in the configuration. The
 game owns meshes created by the callback and must release them in `onFinish` when
 appropriate.
 
-`instance:isFinished()` reports whether the timeline ended or `stop()` was
-called. `instance:restart()` restores captured poses, rearms events, restarts
+`instance:isFinished()` reports whether a `finish` event ran, the global
+timeline ended, or `stop()` was called. `instance:restart()` restores captured poses, rearms events, restarts
 clips and calls `onStart` again. `instance:stop()` stops active clips, restores
 captured poses and calls `onFinish`.
 
 Callbacks are not serialized in `.iae.lua`; they belong to game code.
 `onEvent` receives the instance, event table and event index. For a smooth or
 Bezier transform, the callback occurs at the start of the transition.
-`onFinish` is called once per execution, including when `stop()` explicitly ends
-the interaction.
+`onFinish` is called once per execution, including when a `finish` event runs,
+when the global timeline reaches its duration, or when `stop()` explicitly ends
+the interaction. A `finish` event also reaches `onEvent` with
+`event.action == "finish"` before `onFinish` runs.
 
 ## Validation
 
@@ -857,6 +872,7 @@ When saving, the editor validates:
 - uniqueness of populated IDs;
 - supported actions;
 - event times within the timeline;
+- no events after a `finish` event on the same timeline;
 - valid targets;
 - finite event transform values;
 - valid transition types and intervals;

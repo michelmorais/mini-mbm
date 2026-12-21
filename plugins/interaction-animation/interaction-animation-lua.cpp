@@ -92,6 +92,7 @@ enum class ACTION : uint8_t
     STOP,
     STOP_ALL,
     NOTIFY,
+    FINISH,
     VISIBILITY,
     CONDITIONAL,
     CAMERA,
@@ -343,6 +344,21 @@ double eventTriggerTime(const EVENT &event)
     return event.time;
 }
 
+double eventEndTime(const EVENT &event)
+{
+    if (event.action == ACTION::TRANSFORM && event.transition != "instant")
+        return event.transitionEnd;
+    if (event.action == ACTION::CAMERA)
+    {
+        if ((event.cameraOperation == "transform" || event.cameraOperation == "restore") &&
+            event.transition != "instant")
+            return event.transitionEnd;
+        if (event.cameraOperation == "effect")
+            return event.time + event.effectDuration;
+    }
+    return event.time;
+}
+
 const char *actionName(const ACTION action)
 {
     switch (action)
@@ -352,6 +368,7 @@ const char *actionName(const ACTION action)
         case ACTION::STOP: return "stop";
         case ACTION::STOP_ALL: return "stop_all";
         case ACTION::NOTIFY: return "notify";
+        case ACTION::FINISH: return "finish";
         case ACTION::VISIBILITY: return "visibility";
         case ACTION::CONDITIONAL: return "conditional";
         case ACTION::CAMERA: return "camera";
@@ -515,6 +532,7 @@ class INTERACTION_INSTANCE
     double time = 0.0;
     bool finished = false;
     bool running = true;
+    bool deferInitialFinish = false;
     std::vector<bool> fired;
     std::vector<bool> notified;
     std::vector<int8_t> conditionResults;
@@ -1057,6 +1075,7 @@ void INTERACTION_INSTANCE::rebaseToAnchor(const bool applyPosition,
 void INTERACTION_INSTANCE::processEvents(const double previousTime, const double currentTime,
                                          const bool includeInitial)
 {
+    if (!running || finished) return;
     bool repeat = true;
     while (repeat)
     {
@@ -1069,6 +1088,21 @@ void INTERACTION_INSTANCE::processEvents(const double previousTime, const double
             const bool reached = includeInitial ? triggerTime <= currentTime
                 : triggerTime > previousTime && triggerTime <= currentTime;
             if (!reached) continue;
+
+            if (event.action == ACTION::FINISH)
+            {
+                if (fired[index]) continue;
+                if (deferInitialFinish && event.time <= 0.0) continue;
+                fired[index] = true;
+                notified[index] = true;
+                time = event.time;
+                applyTransforms();
+                applyVisibility();
+                applyCamera();
+                callCallback(onEventReference, &event, index);
+                finish();
+                return;
+            }
 
             if (event.action == ACTION::CONDITIONAL)
             {
@@ -1294,7 +1328,9 @@ void INTERACTION_INSTANCE::resetInstance()
         if (!actor.definition.clipKey.empty())
             playClip(actor, actor.definition.clipKey, "base", 1.0, "");
     }
+    deferInitialFinish = true;
     processEvents(-0.0001, 0.0, true);
+    deferInitialFinish = false;
     applyTransforms();
     applyVisibility();
     applyCamera();
@@ -1318,17 +1354,13 @@ void INTERACTION_INSTANCE::update(const double delta)
     const double amount = std::max(0.0, delta);
     time = std::min(definition.duration, previousTime + amount);
     processEvents(previousTime, time, false);
+    if (finished) return;
     applyTransforms();
     applyVisibility();
     callUpdateCallback(amount);
     applyCamera();
     if (time >= definition.duration)
     {
-        if (!definition.continueClipsAfterTimeline)
-        {
-            for (ACTOR_INSTANCE &actor : actors)
-                pauseAllClips(actor);
-        }
         finish();
     }
 }
@@ -1492,6 +1524,11 @@ void INTERACTION_INSTANCE::shutdownForScene()
 void INTERACTION_INSTANCE::finish()
 {
     if (finished) return;
+    if (!definition.continueClipsAfterTimeline)
+    {
+        for (ACTOR_INSTANCE &actor : actors)
+            pauseAllClips(actor);
+    }
     finished = true;
     running = false;
     if (cameraOwnershipActive && runtime)
@@ -1518,6 +1555,7 @@ bool INTERACTION_INSTANCE::restart()
     }
     resetInstance();
     callCallback(onStartReference, nullptr, 0);
+    processEvents(-0.0001, 0.0, true);
     return true;
 }
 
@@ -1654,6 +1692,7 @@ void parseEvent(lua_State *lua, const int table, const double duration, EVENT &e
     else if (action == "stop") event.action = ACTION::STOP;
     else if (action == "stop_all") event.action = ACTION::STOP_ALL;
     else if (action == "notify") event.action = ACTION::NOTIFY;
+    else if (action == "finish") event.action = ACTION::FINISH;
     else if (action == "visibility") event.action = ACTION::VISIBILITY;
     else if (action == "conditional") event.action = ACTION::CONDITIONAL;
     else if (action == "camera") event.action = ACTION::CAMERA;
@@ -1825,7 +1864,7 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
     const int definitionTable = lua_absindex(lua, table);
     luaL_checktype(lua, definitionTable, LUA_TTABLE);
     const double version = numberField(lua, definitionTable, "version", -1.0);
-    if (version != 16.0 && version != 17.0 && version != 18.0)
+    if (version != 16.0 && version != 17.0 && version != 18.0 && version != 19.0)
         luaL_error(lua, "Unsupported interaction definition version: %g", version);
     lua_getfield(lua, definitionTable, "cameraRig");
     if (!lua_isnil(lua, -1))
@@ -1921,6 +1960,40 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
     definition.duration = requestedDuration;
     if (findActor(definition, definition.anchorActor) == std::numeric_limits<std::size_t>::max())
         luaL_error(lua, "Interaction anchor actor does not exist: %s", definition.anchorActor.c_str());
+
+    std::unordered_map<std::string, std::size_t> finishEventByTimeline;
+    for (std::size_t index = 0; index < definition.events.size(); ++index)
+    {
+        const EVENT &event = definition.events[index];
+        if (event.action != ACTION::FINISH) continue;
+        const auto previous = finishEventByTimeline.emplace(event.timeline, index);
+        if (!previous.second)
+            luaL_error(lua, "Timeline '%s' has more than one finish event",
+                       event.timeline.c_str());
+    }
+    for (const auto &finishEntry : finishEventByTimeline)
+    {
+        const std::string &timeline = finishEntry.first;
+        const std::size_t finishIndex = finishEntry.second;
+        const EVENT &finishEvent = definition.events[finishIndex];
+        for (std::size_t index = 0; index < definition.events.size(); ++index)
+        {
+            if (index == finishIndex) continue;
+            const EVENT &event = definition.events[index];
+            if (event.timeline != timeline) continue;
+            if (event.action == ACTION::CONDITIONAL)
+                luaL_error(lua, "Timeline '%s' cannot combine a conditional event with a finish event",
+                           timeline.c_str());
+            const double eventStart = eventTriggerTime(event);
+            const double eventEnd = eventEndTime(event);
+            const double finishTime = finishEvent.time;
+            if (eventStart > finishTime + 1e-6 || eventEnd > finishTime + 1e-6 ||
+                (std::abs(eventStart - finishTime) <= 1e-6 && index > finishIndex))
+                luaL_error(lua, "Interaction event '%s' occurs after the finish event on timeline '%s'",
+                           event.id.c_str(), timeline.c_str());
+        }
+    }
+
     std::unordered_set<std::string> timelines;
     timelines.insert("main");
     for (const EVENT &event : definition.events)
@@ -2472,6 +2545,7 @@ int onStartInteractionLua(lua_State *lua)
     plugin->addInstance(instance);
     instance->resetInstance();
     instance->callCallback(instance->onStartReference, nullptr, 0);
+    instance->processEvents(-0.0001, 0.0, true);
     return 1;
 }
 

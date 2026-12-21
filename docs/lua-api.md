@@ -2360,11 +2360,12 @@ mesh instances and supplies them in `actors`.
 An optional `alias_animation` map on an exported actor is game-side metadata;
 the plugin ignores it and plays the concrete clip names in `clipKey`.
 
-The runtime accepts definition versions 16, 17 and 18. Version 17 adds an
+The runtime accepts definition versions 16, 17, 18 and 19. Version 17 adds an
 optional `cameraRig` and `action = "camera"` events; version 18 adds the
-optional `restoreOnFinish` field to camera effect events. The field defaults to
-`true` for older definitions and when omitted. Version 16 remains supported for
-definitions without camera data. The camera rig is not a mesh actor and does not
+optional `restoreOnFinish` field to camera effect events; version 19 adds
+`action = "finish"` events. The field defaults to `true` for older definitions
+and when omitted. Version 16 remains supported for definitions without camera
+data. The camera rig is not a mesh actor and does not
 need an `actors` binding. At `runtime.start`, the plugin captures the live main
 3D camera as the automatic `initial` snapshot. Camera transforms support
 actor-relative position and focus offsets, optional field of view, `capture`,
@@ -2372,8 +2373,8 @@ actor-relative position and focus offsets, optional field of view, `capture`,
 interaction exclusively owns the main camera until it stops or its timeline
 finishes. A second interaction that requests ownership raises a Lua error.
 `stop()` and `restart()` restore the captured initial state while the instance
-owns the camera; natural timeline completion releases ownership and retains the
-last pose. Camera effects restore their underlying pose when they finish by
+owns the camera; natural timeline completion or a `finish` event releases
+ownership and retains the last pose. Camera effects restore their underlying pose when they finish by
 default; set `restoreOnFinish = false` to hold the effect's terminal pose until
 a later camera transform or restore starts. See the [camera event
 reference](interaction-animation-editor.md#camera) for event fields and examples.
@@ -2413,16 +2414,19 @@ names are rejected so an interaction cannot silently use the wrong deformation.
 | `instance:stop()` | the instance; stops active clips, restores captured transforms and finishes |
 | `instance:setCondition(name, value)` | the instance; stores an instance-local boolean for a future conditional event |
 | `instance:getCondition(name)` | boolean; returns `false` when the condition was not supplied |
-| `instance:isFinished()` | boolean |
+| `instance:isFinished()` | boolean; true after a `finish` event, global duration or `stop()` |
 
 After `runtime.start(config)`, the C++ runtime plugin registers the instance and
 advances it once per engine frame. The game must not call an update method for
-the interaction. Callbacks are optional. `onEvent(instance,event,index)` is called when an event is
-reached; `event` is a table containing the exported event fields plus `timeline`
+the interaction. Callbacks are optional. `onEvent(instance,event,index)` is
+called when an event is reached; `event` is a table containing the exported event fields plus `timeline`
 and the active `branchPath` array. Conditional events also provide `condition`,
 `conditionValue` and `selectedTimeline`. `index` is one-based. The runtime calls
 callbacks only at lifecycle or event boundaries, not
-for every internal interpolation step. The runtime also validates bound mesh
+for every internal interpolation step. A `finish` event first reaches
+`onEvent`, then calls `onFinish` and stops the interaction at that event's time.
+If the active path has no `finish` event, the global duration remains the
+completion point. The runtime also validates bound mesh
 lifetime before each update; if an actor is destroyed, that instance stops
 safely without accessing the destroyed object. While an instance is active, it
 retains Lua references to its bound actor tables so the actor meshes remain

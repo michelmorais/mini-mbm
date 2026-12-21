@@ -14,10 +14,10 @@ The plugin is included whenever the Lua build is enabled. On platforms where
 plugins are embedded, the engine resolves the module through its embedded
 `require` loader.
 
-The runtime accepts interaction definition versions 16, 17 and 18. Version 17
-adds the optional camera rig and camera events; version 18 adds the optional
-`restoreOnFinish` field to camera effects. The field defaults to `true` when
-omitted. Version 16 remains valid for existing interactions without camera data.
+The runtime accepts interaction definition versions 16, 17, 18 and 19. Version
+17 adds the optional camera rig and camera events; version 18 adds the optional
+`restoreOnFinish` field to camera effects; version 19 adds the `finish` event
+action. Older definitions remain valid and still finish at their global duration.
 
 Attachment previews stored by version-20 interaction editor projects are not
 part of this runtime definition. Equipped props remain separate attachments:
@@ -173,12 +173,15 @@ camera and actor poses at that exact timeline time, even if a frame advances
 past it.
 
 An interaction with a camera rig exclusively owns the scene's main 3D camera
-from `runtime.start` until it stops or reaches the end of its timeline. Starting
+from `runtime.start` until it stops, reaches a `finish` event on the selected
+branch, or reaches the end of its global timeline. Starting
 or restarting another camera-enabled interaction during that period raises a
 Lua error. Calling `stop()` while the instance owns the camera restores the
 captured initial state. `restart()` also resets to that state and reacquires
 ownership when available. Natural completion releases ownership and leaves the
-last camera pose in place, so the game's camera code can take over again.
+last camera pose in place, so the game's camera code can take over again. A
+`finish` event can complete the interaction before the global duration; the
+plugin calls `onFinish` and `instance:isFinished()` becomes true at that event.
 
 ## Playback direction
 
@@ -204,6 +207,13 @@ one-based event index. Every event table includes `timeline` and `branchPath`.
 nested branch timelines. A `conditional` event additionally includes
 `condition`, `conditionValue` and `selectedTimeline`. Events are dispatched at
 lifecycle or event boundaries, not once per interpolation step.
+
+A `finish` event has `action = "finish"` and runs only when its timeline is on
+the selected branch. The plugin invokes `onEvent` for that event, then invokes
+`onFinish` and sets `isFinished()` to true. Events later in the same timeline
+are invalid. A finish event in an unselected branch does not end the active
+interaction; if the selected branch has no finish event, the global duration
+remains the fallback.
 
 Camera event callback tables also include `operation`, `snapshot`, actor
 references, offsets, transition values and effect parameters from the definition.

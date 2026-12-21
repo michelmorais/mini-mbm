@@ -38,6 +38,24 @@ local function eventStartTime(event)
     return tonumber(event and event.time) or 0
 end
 
+local function eventEndTime(event)
+    if type(event) ~= 'table' then return 0 end
+    if event.action == 'transform' and
+        (event.transition == 'smooth' or event.transition == 'bezier') then
+        return tonumber(event.transitionEnd) or tonumber(event.time) or 0
+    end
+    if event.action == 'camera' then
+        if (event.operation == 'transform' or event.operation == 'restore') and
+            event.transition == 'smooth' then
+            return tonumber(event.transitionEnd) or tonumber(event.time) or 0
+        end
+        if event.operation == 'effect' then
+            return (tonumber(event.time) or 0) + (tonumber(event.duration) or 0)
+        end
+    end
+    return tonumber(event.time) or 0
+end
+
 local function conditionalPriority(event)
     return event and event.action == 'conditional' and 0 or 1
 end
@@ -181,6 +199,56 @@ function M.pathAt(events, time, conditions)
     return path, pathSet, decisions
 end
 
+function M.validateFinishEvents(events)
+    local finishByTimeline = {}
+    local conditionalByTimeline = {}
+    for index, event in ipairs(events) do
+        local timeline = timelineOf(event)
+        if event.action == 'conditional' then
+            conditionalByTimeline[timeline] = event
+        elseif event.action == 'finish' then
+            local previous = finishByTimeline[timeline]
+            if previous then
+                return false, 'validation_multiple_finish_events', {
+                    eventIndex = index,
+                    relatedEventIndex = previous.index,
+                    event = event,
+                    relatedEvent = previous.event,
+                }
+            end
+            finishByTimeline[timeline] = {event = event, index = index}
+        end
+    end
+
+    for timeline, finish in pairs(finishByTimeline) do
+        local conditional = conditionalByTimeline[timeline]
+        if conditional then
+            return false, 'validation_finish_on_conditional_timeline', {
+                eventIndex = finish.index,
+                event = finish.event,
+                relatedEvent = conditional,
+            }
+        end
+        local finishTime = tonumber(finish.event.time) or 0
+        for index, event in ipairs(events) do
+            if event ~= finish.event and timelineOf(event) == timeline then
+                local startTime = eventStartTime(event)
+                local endTime = eventEndTime(event)
+                if startTime > finishTime + 1e-6 or endTime > finishTime + 1e-6 or
+                    (math.abs(startTime - finishTime) <= 1e-6 and index > finish.index) then
+                    return false, 'validation_event_after_finish', {
+                        eventIndex = index,
+                        finishEventIndex = finish.index,
+                        event = event,
+                        finishEvent = finish.event,
+                    }
+                end
+            end
+        end
+    end
+    return true
+end
+
 function M.validate(events, duration)
     local function failure(key, index, extra)
         local detail = extra or {}
@@ -194,6 +262,9 @@ function M.validate(events, duration)
     if not numericDuration or numericDuration <= 0 then
         return failure('validation_duration')
     end
+
+    local finishValid, finishError, finishDetail = M.validateFinishEvents(events)
+    if not finishValid then return false, finishError, finishDetail end
 
     local names = M.timelineNames(events)
     local known = {}
