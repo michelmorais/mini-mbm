@@ -4284,6 +4284,11 @@ local function captureTransformEvent()
         setStatus(L('base_reference_missing'), true)
         return
     end
+    local selectedProgress = event and transformProgress(event, S.time) or 1
+    if event and selectedProgress <= 1e-6 then
+        setStatus(L('capture_transform_before_transition'), true)
+        return
+    end
     local origin = reference.base
     local current = displayBase(entry)
     local axes = interactionAxes()
@@ -4296,7 +4301,8 @@ local function captureTransformEvent()
         local prefixRotation = identityRotation()
         for index, previous in ipairs(S.events) do
             if index == S.selectedEvent then break end
-            if previous.action == 'transform' and previous.target == id then
+            if previous.action == 'transform' and previous.target == id and
+                eventIsActive(previous) then
                 local progress = transformProgress(previous, S.time)
                 if progress > 0 then
                     prefixRotation = multiplyRotation(prefixRotation, anchorEulerRotation(
@@ -4306,7 +4312,6 @@ local function captureTransformEvent()
                 end
             end
         end
-        local selectedProgress = transformProgress(event, S.time)
         local selectedRotation = anchorEulerRotation(
             (event.rx or 0) * selectedProgress,
             (event.ry or 0) * selectedProgress,
@@ -4330,16 +4335,41 @@ local function captureTransformEvent()
     local ry = capturedRotationAngle(rawRy, rotationReference.ry)
     local rz = capturedRotationAngle(rawRz, rotationReference.rz)
     if rotationIntent then
+        -- The gizmo's axis angles avoid Euler branch changes only when they
+        -- reproduce the complete rotation after the active event prefix.
         local intendedAngles = rotationIntent.angles or {x = 0, y = 0, z = 0}
-        rx = intendedAngles.x or 0
-        ry = intendedAngles.y or 0
-        rz = intendedAngles.z or 0
+        local intendedRx = intendedAngles.x or 0
+        local intendedRy = intendedAngles.y or 0
+        local intendedRz = intendedAngles.z or 0
         if event then
-            local selectedProgress = transformProgress(event, S.time)
-            rx = rx + (event.rx or 0) * selectedProgress
-            ry = ry + (event.ry or 0) * selectedProgress
-            rz = rz + (event.rz or 0) * selectedProgress
+            intendedRx = intendedRx + (event.rx or 0) * selectedProgress
+            intendedRy = intendedRy + (event.ry or 0) * selectedProgress
+            intendedRz = intendedRz + (event.rz or 0) * selectedProgress
         end
+        local intendedRotation = anchorEulerRotation(intendedRx, intendedRy, intendedRz)
+        local intentMatchesPose = true
+        for row = 1, 3 do
+            for column = 1, 3 do
+                if math.abs(eventRotation[row][column] - intendedRotation[row][column]) > 1e-5 then
+                    intentMatchesPose = false
+                    break
+                end
+            end
+            if not intentMatchesPose then break end
+        end
+        if intentMatchesPose then
+            rx = intendedRx / selectedProgress
+            ry = intendedRy / selectedProgress
+            rz = intendedRz / selectedProgress
+        else
+            rx = rx / selectedProgress
+            ry = ry / selectedProgress
+            rz = rz / selectedProgress
+        end
+    elseif event then
+        rx = rx / selectedProgress
+        ry = ry / selectedProgress
+        rz = rz / selectedProgress
     end
     local isNewEvent = not event
     if isNewEvent then

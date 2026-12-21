@@ -631,10 +631,12 @@ event `time` and reorders the list.
 ```
 
 The `Capture transform` button calculates these values from the actor base pose
-and its current visual pose. When the pose was changed with a rotation gizmo,
-the captured value preserves the gizmo axis and angle. This avoids introducing
-unintended X/Z tilt when a base pose is close to an Euler gimbal position; a
-smooth rotation around Y therefore remains a smooth rotation around Y.
+and its current visual pose. It preserves the gizmo axis and angle when that
+rotation produces the same composed pose as the active events. When earlier
+events change the rotation frame, capture stores equivalent anchor-space Euler
+angles so the actor keeps the pose shown in the viewport. Capturing an existing
+transition at its start is rejected because the event has not affected the
+current pose yet.
 
 ### `play`
 
