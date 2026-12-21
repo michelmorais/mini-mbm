@@ -4566,7 +4566,8 @@ local function addEvent()
     local selectedEvent = S.events[S.selectedEvent]
     local eventTime = S.time
     local target = actor(S.selectedActor) and S.selectedActor or S.actorOrder[1]
-    local timeline
+    local timeline = S.selectedEventTimeline ~= '*' and S.selectedEventTimeline or
+        (S.activeTimelinePath[#S.activeTimelinePath] or 'main')
     local transitionStartOverride
     if selectedEvent then
         eventTime = eventEndTime(selectedEvent)
@@ -4583,11 +4584,36 @@ local function addEvent()
                 (actor(selectedEvent.lookAtActor) and selectedEvent.lookAtActor or nil)
         end
         target = selectedTarget or target
+    else
+        local timelineHasEvents = false
+        for _, candidate in ipairs(S.events) do
+            if (candidate.timeline or 'main') == timeline then
+                timelineHasEvents = true
+                break
+            end
+        end
+        if not timelineHasEvents and timeline ~= 'main' then
+            local path = Branches.pathTo(S.events, timeline)
+            local parentTimeline = path and #path > 1 and path[#path - 1] or nil
+            local parentEndTime
+            if parentTimeline then
+                for _, candidate in ipairs(S.events) do
+                    if (candidate.timeline or 'main') == parentTimeline then
+                        local candidateEndTime = eventEndTime(candidate)
+                        if parentEndTime == nil or candidateEndTime > parentEndTime then
+                            parentEndTime = candidateEndTime
+                        end
+                    end
+                end
+            end
+            if parentEndTime ~= nil then
+                transitionStartOverride = parentEndTime + 0.001
+                eventTime = transitionStartOverride + 0.2
+            end
+        end
     end
 
-    local eventTimeline = timeline or (S.selectedEventTimeline ~= '*' and S.selectedEventTimeline or
-        (S.activeTimelinePath[#S.activeTimelinePath] or 'main'))
-    local finishEvent = finishEventInTimeline(eventTimeline)
+    local finishEvent = finishEventInTimeline(timeline)
     if finishEvent and eventTime >= (tonumber(finishEvent.time) or 0) - 1e-6 then
         addEventAtTime(eventTime, target, timeline, transitionStartOverride)
         return
