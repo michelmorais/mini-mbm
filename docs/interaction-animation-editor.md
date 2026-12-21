@@ -170,7 +170,7 @@ include:
 
 ```lua
 interactionProject = {
-    version = 22,
+    version = 23,
     lastExportPath = "interactions/example-interaction.lua",
     language = "pt_br",
     duration = 2.0,
@@ -227,6 +227,16 @@ interactionProject = {
         {
             id = "event_1",
             timeline = "main",
+            time = 0,
+            action = "initial_distance",
+            actorA = "actor1",
+            actorB = "actor2",
+            minDistance = 20,
+            maxDistance = 180
+        },
+        {
+            id = "event_2",
+            timeline = "main",
             time = 0.2,
             action = "play",
             target = "actor2",
@@ -264,13 +274,14 @@ when that initial pose should match the authored base pose. The editor can load
 version 16 projects without camera data and version 17 projects with camera
 events. Version 18 adds the optional `restoreOnFinish` field to camera effects;
 it defaults to `true` when missing. Project version 19 added attachment previews,
-version 20 added per-actor animation aliases, and version 21 added the `finish`
-event action. Version 22 adds `lastExportPath`. After a successful require
+version 20 added per-actor animation aliases, version 21 added the `finish`
+event action, version 22 added `lastExportPath`, and version 23 adds the
+`initial_distance` event. After a successful require
 export, the editor updates this path in the active `.iae.lua` project without
 overwriting other unsaved editor changes. The saved path becomes the next export
 dialog suggestion. If the project does not have a file path yet, the editor keeps
 the value until the project is saved. Runtime interaction exports use definition
-version 19.
+version 20.
 
 For skeletal `play` events, `weightProfile` is optional. When omitted, the
 current profile is preserved. When present, it names the profile selected on
@@ -677,6 +688,27 @@ event, completion at the global duration still applies. A timeline that makes a
 conditional choice cannot also contain a finish event; put the event in one of
 its terminal branch timelines.
 
+### `initial_distance`
+
+This optional event is unique per project and is fixed to the `main` timeline at
+time zero. It names two different actors with `actorA` and `actorB`, plus an
+inclusive `minDistance` / `maxDistance` range in world units. The editor starts
+the suggested range around the actor origins: it subtracts and adds each
+actor's bounding-box half extents projected onto the line between the actors.
+When this event is selected, the main view draws the minimum in yellow and the
+maximum in orange. Each distance has T-shaped endpoint marks that can be dragged
+to edit its value. The Events panel button toggles between adding and removing
+the condition. The runtime checks
+their current 3D positions before starting clips, applying interaction
+transforms, or acquiring the interaction camera. If the distance is outside the
+range, it marks the instance finished and calls `onFinish` immediately without
+changing actor transforms or starting/stopping/seeking animations. Before
+`onFinish`, it calls `onEvent` with `action = "initial_distance"`,
+`conditionMet = false`, actor IDs, the configured range, and `actualDistance`
+when measured. `onStart` is not called in this case. If the distance is inside
+the range, the interaction starts normally without emitting an `onEvent` for
+this internal check.
+
 ### `visibility`
 
 Changes the actor `visible` property at the indicated time. The base-pose
@@ -866,6 +898,10 @@ captured poses and calls `onFinish`.
 Callbacks are not serialized in `.iae.lua`; they belong to game code.
 `onEvent` receives the instance, event table and event index. For a smooth or
 Bezier transform, the callback occurs at the start of the transition.
+When an initial distance condition fails, the callback event contains
+`conditionMet = false`, `actorA`, `actorB`, `minDistance`, `maxDistance`, and
+`actualDistance` when the runtime can measure it. This notification runs before
+`onFinish`; a passing check does not emit an event.
 `onFinish` is called once per execution, including when a `finish` event runs,
 when the global timeline reaches its duration, or when `stop()` explicitly ends
 the interaction. A `finish` event also reaches `onEvent` with

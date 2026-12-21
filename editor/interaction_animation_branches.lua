@@ -56,16 +56,18 @@ local function eventEndTime(event)
     return tonumber(event.time) or 0
 end
 
-local function conditionalPriority(event)
-    return event and event.action == 'conditional' and 0 or 1
+local function eventPriority(event)
+    if event and event.action == 'initial_distance' then return 0 end
+    if event and event.action == 'conditional' then return 1 end
+    return 2
 end
 
 local function eventLess(left, right)
     local leftTime = tonumber(left.event.time) or 0
     local rightTime = tonumber(right.event.time) or 0
     if leftTime ~= rightTime then return leftTime < rightTime end
-    local leftPriority = conditionalPriority(left.event)
-    local rightPriority = conditionalPriority(right.event)
+    local leftPriority = eventPriority(left.event)
+    local rightPriority = eventPriority(right.event)
     if leftPriority ~= rightPriority then return leftPriority < rightPriority end
     return left.index < right.index
 end

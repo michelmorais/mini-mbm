@@ -108,6 +108,7 @@ local S = {
     baseReference = nil,
     transformMode = 'move',
     gizmo = {axes = {}, rings = {}, origin = nil, length = nil, radius = nil, axesWorld = nil, drag = nil},
+    initialDistanceVisual = {objects = {}, dirty = true, visible = false},
     eventHighlight = {actor = nil, remaining = 0, shape = nil, line = nil},
     bezierOverlay = {
         curve = nil,
@@ -780,6 +781,118 @@ function Bezier.meshWidth(entry)
     return actorMeshExtent(entry)
 end
 
+S.updateInitialDistanceVisual = function()
+    local visual = S.initialDistanceVisual
+    local event = S.events[S.selectedEvent]
+    if visual.cameraPerspective ~= S.cameraPerspective then
+        visual.cameraPerspective = S.cameraPerspective
+        visual.dirty = true
+    end
+    if visual.event ~= event then
+        visual.event = event
+        visual.dirty = true
+    end
+    if not visual.dirty then return end
+    visual.dirty = false
+    local first, second = event and actor(event.actorA), event and actor(event.actorB)
+    if S.cameraPerspective or not event or event.action ~= 'initial_distance' or
+        not first or not second then
+        for _, object in pairs(visual.objects) do object.visible = false end
+        visual.visible = false
+        return
+    end
+
+    local origin = {x = first.base.x, y = first.base.y, z = first.base.z}
+    local secondPosition = {x = second.base.x, y = second.base.y, z = second.base.z}
+    local dx, dy, dz = secondPosition.x - origin.x,
+        secondPosition.y - origin.y, secondPosition.z - origin.z
+    local axis = normalizedDirection(dx, dy, dz) or {x = 1, y = 0, z = 0}
+    local function dimensions(entry)
+        local width, height, depth
+        if entry.object then
+            local ok
+            ok, width, height, depth = pcall(function() return entry.object:getAABB(true) end)
+            if not ok or not width or not height or not depth or
+                width <= 0 or height <= 0 or depth <= 0 then
+                ok, width, height, depth = pcall(function() return entry.object:getSize(true) end)
+            end
+            if not ok then width, height, depth = nil, nil, nil end
+        end
+        local fallback = math.max(tonumber(entry.previewSize) or 40, 1)
+        return math.max(width or fallback, 1), math.max(height or fallback, 1),
+            math.max(depth or fallback, 1)
+    end
+    local firstWidth, firstHeight, firstDepth = dimensions(first)
+    local secondWidth, secondHeight, secondDepth = dimensions(second)
+    local capSize = math.max(3, math.min(16,
+        math.max(firstWidth, firstHeight, firstDepth, secondWidth, secondHeight, secondDepth) * 0.08))
+    local perpendicular = normalizedDirection(axis.y, -axis.x, 0)
+    if not perpendicular then perpendicular = normalizedDirection(0, axis.z, -axis.y) end
+    perpendicular = perpendicular or {x = 0, y = 0, z = 1}
+
+    local function pointAt(distance)
+        return {x = origin.x + axis.x * distance,
+            y = origin.y + axis.y * distance, z = origin.z + axis.z * distance}
+    end
+    local function updateLine(name, firstPoint, secondPoint, color)
+        local points = {firstPoint.x, firstPoint.y, firstPoint.z,
+            secondPoint.x, secondPoint.y, secondPoint.z}
+        local object = visual.objects[name]
+        if object then
+            object:set(points, 1)
+        else
+            object = line:new('3d', 0, 0, 0)
+            object:add(points)
+            visual.objects[name] = object
+        end
+        object:setColor(table.unpack(color))
+        object.alwaysOnTop = true
+        object.alwaysOnTopPriority = 12
+        object.alwaysRender = true
+        object.visible = true
+    end
+    local function updateMeasurement(prefix, distance, color)
+        local endpoint = pointAt(distance)
+        updateLine(prefix .. '_line', origin, endpoint, color)
+        for _, cap in ipairs({{origin, prefix .. '_start'}, {endpoint, prefix .. '_end'}}) do
+            local point = cap[1]
+            updateLine(cap[2],
+                {x = point.x - perpendicular.x * capSize,
+                    y = point.y - perpendicular.y * capSize,
+                    z = point.z - perpendicular.z * capSize},
+                {x = point.x + perpendicular.x * capSize,
+                    y = point.y + perpendicular.y * capSize,
+                    z = point.z + perpendicular.z * capSize}, color)
+        end
+        return endpoint
+    end
+    local minimum = math.max(0, tonumber(event.minDistance) or 0)
+    local maximum = math.max(minimum, tonumber(event.maxDistance) or minimum)
+    local minimumEndpoint = updateMeasurement('minimum', minimum, {1, 0.88, 0.12, 1})
+    local maximumEndpoint = updateMeasurement('maximum', maximum, {1, 0.46, 0.08, 1})
+    visual.origin = origin
+    visual.axis = axis
+    visual.minimumEndpoint = minimumEndpoint
+    visual.maximumEndpoint = maximumEndpoint
+    visual.hitRadius = math.max(capSize * 1.8, 8)
+    visual.visible = true
+end
+
+S.pickInitialDistanceHandle = function(x, y)
+    local visual = S.initialDistanceVisual
+    if not visual.visible then return nil end
+    local best, bestDistance
+    for _, handle in ipairs({
+            {'minimum', visual.minimumEndpoint}, {'maximum', visual.maximumEndpoint}}) do
+        local name, endpoint = handle[1], handle[2]
+        local distance = raySphereDistance(x, y, endpoint, visual.hitRadius)
+        if distance and (not bestDistance or distance < bestDistance) then
+            best, bestDistance = name, distance
+        end
+    end
+    return best
+end
+
 local function actorPickRadius(entry, refreshBounds)
     return actorMeshExtent(entry, refreshBounds) * 0.45
 end
@@ -1444,6 +1557,18 @@ local function beginViewportInteraction(key, x, y)
         return
     end
     if key == 0 then
+        local distanceHandle = S.pickInitialDistanceHandle(x, y)
+        if distanceHandle then
+            local visual = S.initialDistanceVisual
+            S.playing = false
+            S.gizmo.drag = {
+                mode = 'initial_distance',
+                distanceKind = distanceHandle,
+                origin = cloneTable(visual.origin),
+                axis = cloneTable(visual.axis),
+            }
+            return
+        end
         local bezierPoint = pickBezierPoint(x, y)
         if bezierPoint ~= nil then
             S.bezierOverlay.selectedPoint = bezierPoint
@@ -1605,6 +1730,22 @@ end
 local function updateViewportInteraction(x, y)
     local drag = S.gizmo.drag
     if drag then
+        if drag.mode == 'initial_distance' then
+            local event = S.events[S.selectedEvent]
+            local parameter = rayAxisParameter(x, y, drag.origin, drag.axis)
+            if event and event.action == 'initial_distance' and parameter then
+                local distance = math.max(0, parameter)
+                if drag.distanceKind == 'minimum' then
+                    event.minDistance = math.min(distance, tonumber(event.maxDistance) or distance)
+                else
+                    event.maxDistance = math.max(distance, tonumber(event.minDistance) or 0)
+                end
+                S.initialDistanceVisual.dirty = true
+                drag.moved = true
+                S.modified = true
+            end
+            return
+        end
         local entry = actor(drag.actor)
         if drag.targetKind == 'camera' and not S.cameraRig then return end
         if drag.targetKind ~= 'camera' and not entry then return end
@@ -1906,6 +2047,7 @@ applyTransform = function(entry)
     object.visible = base.visible ~= false
     refreshBaseReferenceAtZero()
     S.cameraPreviewDirty = true
+    S.initialDistanceVisual.dirty = true
 end
 
 local function stopSingleClip(entry)
@@ -2197,6 +2339,15 @@ end
 local function normalizeEventDefaults(event)
     if type(event) ~= 'table' then return end
     if event.timeline == nil or event.timeline == '' then event.timeline = 'main' end
+    if event.action == 'initial_distance' then
+        event.timeline = 'main'
+        event.time = 0
+        event.actorA = type(event.actorA) == 'string' and event.actorA or ''
+        event.actorB = type(event.actorB) == 'string' and event.actorB or ''
+        event.minDistance = tonumber(event.minDistance) or 0
+        event.maxDistance = tonumber(event.maxDistance) or 100
+        return
+    end
     if event.action == 'camera' then
         if event.operation == nil then event.operation = 'transform' end
         if event.transition == nil then event.transition = 'instant' end
@@ -2370,6 +2521,7 @@ seekAll = function(time, keepPlaying)
     end
     S.lastAppliedTime = S.time
     S.cameraPreviewDirty = true
+    S.initialDistanceVisual.dirty = true
     updateCameraRigPreview()
 end
 
@@ -2514,7 +2666,7 @@ local function serializeProject()
     local maximumTime = projectDuration()
     for _, event in ipairs(events) do normalizeTransition(event, maximumTime) end
     local project = {
-        version = 22,
+        version = 23,
         lastExportPath = S.lastExportPath,
         language = tLang.getLanguage(),
         cameraRig = serializedCameraRig(),
@@ -2647,7 +2799,7 @@ local function applyProject(project)
     local projectVersion = tonumber(project.version)
     if projectVersion ~= 16 and projectVersion ~= 17 and projectVersion ~= 18 and
             projectVersion ~= 19 and projectVersion ~= 20 and projectVersion ~= 21 and
-            projectVersion ~= 22 then
+            projectVersion ~= 22 and projectVersion ~= 23 then
         error(L('invalid_project_version'))
     end
     if project.cameraRig ~= nil and type(project.cameraRig) ~= 'table' then
@@ -2742,7 +2894,8 @@ local function applyProject(project)
             if event.layerWeight == nil then event.layerWeight = 1 end
         end
         if event.action ~= 'notify' and event.action ~= 'finish' and
-            event.action ~= 'conditional' and not actor(event.target) then
+            event.action ~= 'conditional' and event.action ~= 'initial_distance' and
+            not actor(event.target) then
             event.target = S.actorOrder[1]
         end
         if type(event.id) ~= 'string' then event.id = '' end
@@ -2817,6 +2970,13 @@ local function validateProject(forExport)
     if not branchesValid then
         S.eventDiagnosticPending = true
         return fail(branchError or 'validation_branch_graph')
+    end
+    local initialDistanceIndex
+    for index, event in ipairs(S.events) do
+        if event.action == 'initial_distance' then
+            if initialDistanceIndex then return fail('validation_initial_distance_unique') end
+            initialDistanceIndex = index
+        end
     end
 
     local seenActors = {}
@@ -2915,14 +3075,30 @@ local function validateProject(forExport)
                 event.action ~= 'notify' and event.action ~= 'finish' and
                 event.action ~= 'visibility' and
                 event.action ~= 'camera' and
-                event.action ~= 'conditional') then
+                event.action ~= 'conditional' and event.action ~= 'initial_distance') then
             return fail('validation_event_action', label)
         end
         local time = tonumber(event.time)
         if not checkNumber(time, 'validation_event_time', label) or time < 0 or time > duration then
             return fail('validation_event_time', label)
         end
+        if event.action == 'initial_distance' then
+            if (event.timeline or 'main') ~= 'main' or math.abs(time) > 1e-6 then
+                return fail('validation_initial_distance_start', label)
+            end
+            if not actor(event.actorA) or not actor(event.actorB) or event.actorA == event.actorB then
+                return fail('validation_initial_distance_actor', label)
+            end
+            local minimum = tonumber(event.minDistance)
+            local maximum = tonumber(event.maxDistance)
+            if not checkNumber(minimum, 'validation_initial_distance_range', label) or
+                not checkNumber(maximum, 'validation_initial_distance_range', label) or
+                minimum < 0 or maximum < minimum then
+                return fail('validation_initial_distance_range', label)
+            end
+        end
         if event.action ~= 'notify' and event.action ~= 'finish' and event.action ~= 'conditional' and
+            event.action ~= 'initial_distance' and
             event.action ~= 'camera' and not actor(event.target) then
             return fail('validation_event_target', label)
         end
@@ -3349,7 +3525,7 @@ end
 
 local function serializeRuntimeDefinition()
     local definition = serializeProject()
-    definition.version = 19
+    definition.version = 20
     definition.language = nil
     definition.baseReference = nil
     definition.time = nil
@@ -3436,7 +3612,7 @@ local function exportSpec(path)
                 local projectLoaded = dpCall(projectChunk)
                 local savedProject = projectEnvironment.interactionProject
                 if projectLoaded and type(savedProject) == 'table' then
-                    savedProject.version = 22
+                    savedProject.version = 23
                     savedProject.lastExportPath = path
                     lastExportPathSaved = saveLua(
                         S.projectPath, 'interactionProject', savedProject, false)
@@ -3476,7 +3652,7 @@ local project = dofile(%q)
 local previewAttachments = project.previewAttachments or {}
 project.previewAttachments = nil
 project.lastExportPath = nil
-project.version = 19
+project.version = 20
 local reactionRuntime = require 'interaction_animation'
 local attachmentApi = #previewAttachments > 0 and require 'attachments' or nil
 local actors = {}
@@ -3936,6 +4112,15 @@ local function eventLabel(event, index)
         return string.format('%d: %.3fs%s%s %s', index, event.time or 0, identifier,
             timelineLabel, L('finish_interaction'))
     end
+    if event.action == 'initial_distance' then
+        local identifier = event.id and event.id ~= '' and (' [' .. event.id .. ']') or ''
+        local firstEntry = actor(event.actorA)
+        local secondEntry = actor(event.actorB)
+        local firstName = firstEntry and actorName(event.actorA, firstEntry) or tostring(event.actorA or '')
+        local secondName = secondEntry and actorName(event.actorB, secondEntry) or tostring(event.actorB or '')
+        return string.format('%d: 0.000s%s%s %s (%s / %s)', index, identifier,
+            timelineLabel, L('initial_distance_condition'), firstName, secondName)
+    end
     local targetEntry = actor(event.target)
     local target = targetEntry and actorName(event.target, targetEntry) or string.format(L('actor_default'), 0)
     local action = event.action == 'play' and L('play_animation') or
@@ -4258,6 +4443,78 @@ end
 
 local function addEvent()
     addEventAtTime(S.time, S.selectedActor or S.actorOrder[1])
+end
+
+S.addInitialDistanceCondition = function()
+    for index, existing in ipairs(S.events) do
+        if existing.action == 'initial_distance' then
+            table.remove(S.events, index)
+            S.selectedEvent = 0
+            S.selectedEventTimeline = '*'
+            S.playing = false
+            seekAll(0, false)
+            S.initialDistanceVisual.dirty = true
+            S.modified = true
+            setStatus(L('initial_distance_removed'))
+            return
+        end
+    end
+    if #S.actorOrder < 2 then
+        setStatus(L('initial_distance_needs_two_actors'), true)
+        return
+    end
+    S.playing = false
+    seekAll(0, false)
+    local firstId, secondId = S.actorOrder[1], S.actorOrder[2]
+    local first, second = actor(firstId), actor(secondId)
+    local firstBase, secondBase = first.base, second.base
+    local dx = (secondBase.x or 0) - (firstBase.x or 0)
+    local dy = (secondBase.y or 0) - (firstBase.y or 0)
+    local dz = (secondBase.z or 0) - (firstBase.z or 0)
+    local initialDistance = math.sqrt(dx * dx + dy * dy + dz * dz)
+    local axis = initialDistance > 1e-8 and
+        {x = dx / initialDistance, y = dy / initialDistance, z = dz / initialDistance} or
+        {x = 1, y = 0, z = 0}
+    local function projectedRadius(entry)
+        local width, height, depth
+        if entry.object then
+            local ok
+            ok, width, height, depth = pcall(function() return entry.object:getAABB(true) end)
+            if not ok or not width or not height or not depth or
+                width <= 0 or height <= 0 or depth <= 0 then
+                ok, width, height, depth = pcall(function() return entry.object:getSize(true) end)
+            end
+            if not ok then width, height, depth = nil, nil, nil end
+        end
+        local fallback = math.max(tonumber(entry.previewSize) or 40, 1)
+        width, height, depth = math.max(width or fallback, 1),
+            math.max(height or fallback, 1), math.max(depth or fallback, 1)
+        return 0.5 * (math.abs(axis.x) * width + math.abs(axis.y) * height +
+            math.abs(axis.z) * depth)
+    end
+    local boundaryDistance = projectedRadius(first) + projectedRadius(second)
+    local minimumDistance = math.max(0, initialDistance - boundaryDistance)
+    local event = {
+        id = nextEventId(),
+        timeline = 'main',
+        time = 0,
+        action = 'initial_distance',
+        actorA = firstId,
+        actorB = secondId,
+        minDistance = minimumDistance,
+        maxDistance = initialDistance + boundaryDistance,
+    }
+    table.insert(S.events, 1, event)
+    S.selectedEventTimeline = '*'
+    S.selectedEvent = 1
+    S.playing = false
+    sortEvents()
+    S.selectedEvent = 1
+    selectEventContext(event)
+    S.modified = true
+    S.initialDistanceVisual.dirty = true
+    seekAll(0, false)
+    setStatus(L('initial_distance_added'))
 end
 
 local function addEventContextMenu(event, index, pending)
@@ -5285,11 +5542,21 @@ local function showEvents()
         if tImGui.Button(L(S.selectedCamera and 'add_camera_event' or 'add_event')) then addEvent() end
         tImGui.SameLine()
         if tImGui.Button(L('remove_event')) then removeSelectedEvent() end
+        tImGui.SameLine()
+        local initialDistanceButton = 'initial_distance_condition'
+        for _, candidate in ipairs(S.events) do
+            if candidate.action == 'initial_distance' then
+                initialDistanceButton = 'remove_initial_distance_condition'
+                break
+            end
+        end
+        if tImGui.Button(L(initialDistanceButton)) then S.addInitialDistanceCondition() end
         local pendingEvent = {}
         for index, event in ipairs(S.events) do
             if eventBelongsToSelectedTimeline(event) then
                 if tImGui.Selectable(eventLabel(event, index), index == S.selectedEvent) then
                     S.selectedEvent = index
+                    S.initialDistanceVisual.dirty = true
                     selectEventContext(event)
                     if S.selectedEventTimeline == '*' then
                         S.selectedEventTimeline = event.timeline or 'main'
@@ -5322,22 +5589,29 @@ local function showEvents()
                 S.modified = true
                 validateEventIds()
             end
-            local timelineNames = Branches.timelineNames(S.events)
-            local timelineNamesIndex = 1
-            for index, name in ipairs(timelineNames) do
-                if name == (event.timeline or 'main') then timelineNamesIndex = index end
+            if event.action == 'initial_distance' then
+                tImGui.Text(L('initial_distance_at_start'))
+                tImGui.TextWrapped(L('initial_distance_drag_help'))
+            else
+                local timelineNames = Branches.timelineNames(S.events)
+                local timelineNamesIndex = 1
+                for index, name in ipairs(timelineNames) do
+                    if name == (event.timeline or 'main') then timelineNamesIndex = index end
+                end
+                tImGui.SetNextItemWidth(210)
+                local timelineChanged, nextTimeline = tImGui.Combo(
+                    L('event_timeline'), timelineNamesIndex, timelineNames)
+                if timelineChanged then
+                    event.timeline = timelineNames[nextTimeline]
+                    S.selectedEventTimeline = event.timeline
+                    S.modified = true
+                    validateFinishEventEdits()
+                    seekAll(S.time, false)
+                end
             end
-            tImGui.SetNextItemWidth(210)
-            local timelineChanged, nextTimeline = tImGui.Combo(
-                L('event_timeline'), timelineNamesIndex, timelineNames)
-            if timelineChanged then
-                event.timeline = timelineNames[nextTimeline]
-                S.selectedEventTimeline = event.timeline
-                S.modified = true
-                validateFinishEventEdits()
-                seekAll(S.time, false)
-            end
-            if event.action == 'camera' then
+            if event.action == 'initial_distance' then
+                -- This precondition always runs at time zero on the main timeline.
+            elseif event.action == 'camera' then
                 -- Camera events edit their timing with their operation-specific controls below.
             elseif Bezier.isTimed(event) then
                 local _, finish = transitionRange(event, projectDuration())
@@ -5361,6 +5635,7 @@ local function showEvents()
                 end
             end
             if event.action ~= 'notify' and event.action ~= 'finish' and event.action ~= 'conditional' and
+                event.action ~= 'initial_distance' and
                 event.action ~= 'camera' then
                 local targetIds, targetNames, targetIndex = activeActorIds(), {}, 1
                 for index, id in ipairs(targetIds) do
@@ -5378,7 +5653,7 @@ local function showEvents()
                     end
                 end
             end
-            if event.action ~= 'camera' then
+            if event.action ~= 'camera' and event.action ~= 'initial_distance' then
                 tImGui.SetNextItemWidth(210)
                 local actionIndex = event.action == 'play' and 2 or
                     event.action == 'stop' and 3 or event.action == 'stop_all' and 4 or
@@ -5481,7 +5756,68 @@ local function showEvents()
                     showEventHighlight(event)
                 end
             end
-            if event.action == 'camera' then
+            if event.action == 'initial_distance' then
+                tImGui.TextWrapped(L('initial_distance_help'))
+                local actorIds = activeActorIds()
+                local actorNames = {}
+                local firstIndex, secondIds, secondNames, secondIndex = 1, {}, {}, 1
+                for index, id in ipairs(actorIds) do
+                    actorNames[index] = actorName(id, actor(id))
+                    if event.actorA == id then firstIndex = index end
+                end
+                if #actorIds > 0 then
+                    tImGui.SetNextItemWidth(230)
+                    local firstChanged, nextFirst = tImGui.Combo(
+                        L('initial_distance_actor_a'), firstIndex, actorNames)
+                    if firstChanged then
+                        event.actorA = actorIds[nextFirst]
+                        if event.actorB == event.actorA then
+                            for _, id in ipairs(actorIds) do
+                                if id ~= event.actorA then event.actorB = id; break end
+                            end
+                        end
+                        S.initialDistanceVisual.dirty = true
+                        S.modified = true
+                    end
+                end
+                for _, id in ipairs(actorIds) do
+                    if id ~= event.actorA then
+                        secondIds[#secondIds + 1] = id
+                        secondNames[#secondNames + 1] = actorName(id, actor(id))
+                        if event.actorB == id then secondIndex = #secondIds end
+                    end
+                end
+                if #secondIds > 0 then
+                    tImGui.SetNextItemWidth(230)
+                    local secondChanged, nextSecond = tImGui.Combo(
+                        L('initial_distance_actor_b'), secondIndex, secondNames)
+                    if secondChanged then
+                        event.actorB = secondIds[nextSecond]
+                        S.initialDistanceVisual.dirty = true
+                        S.modified = true
+                    end
+                else
+                    tImGui.TextWrapped(L('initial_distance_needs_two_actors'))
+                end
+                tImGui.SetNextItemWidth(170)
+                local minimumChanged, minimumValue = tImGui.InputFloat(
+                    L('initial_distance_min'), event.minDistance or 0, 0.1, 0.1)
+                if minimumChanged then
+                    event.minDistance = math.max(0, minimumValue)
+                    event.maxDistance = math.max(tonumber(event.maxDistance) or 0,
+                        event.minDistance)
+                    S.initialDistanceVisual.dirty = true
+                    S.modified = true
+                end
+                tImGui.SetNextItemWidth(170)
+                local maximumChanged, maximumValue = tImGui.InputFloat(
+                    L('initial_distance_max'), event.maxDistance or 100, 0.1, 0.1)
+                if maximumChanged then
+                    event.maxDistance = math.max(event.minDistance or 0, maximumValue)
+                    S.initialDistanceVisual.dirty = true
+                    S.modified = true
+                end
+            elseif event.action == 'camera' then
                 showCameraEventEditor(event)
             elseif event.action == 'conditional' then
                 tImGui.SetNextItemWidth(210)
@@ -5887,6 +6223,7 @@ function onLoop(delta)
     showPreviewSelectionWindow()
     showTimeline()
     updateBezierOverlay()
+    S.updateInitialDistanceVisual()
     updateGizmo()
     updateEventHighlight(delta)
     updateXZPlane()

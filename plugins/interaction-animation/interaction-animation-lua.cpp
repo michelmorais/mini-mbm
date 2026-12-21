@@ -96,6 +96,7 @@ enum class ACTION : uint8_t
     VISIBILITY,
     CONDITIONAL,
     CAMERA,
+    INITIAL_DISTANCE,
 };
 
 struct EVENT
@@ -111,6 +112,8 @@ struct EVENT
     std::string snapshot;
     std::string positionActor;
     std::string lookAtActor;
+    std::string actorA;
+    std::string actorB;
     std::string offsetSpace = "actor";
     std::string effect;
     std::string effectAxis = "up";
@@ -139,9 +142,14 @@ struct EVENT
     double effectDuration = 0.0;
     double effectAmplitude = 0.0;
     double effectFrequency = 1.0;
+    double minDistance = 0.0;
+    double maxDistance = 100.0;
+    double actualDistance = 0.0;
     bool visible = true;
     bool hasFieldOfView = false;
     bool restoreOnFinish = true;
+    bool hasActualDistance = false;
+    bool conditionMet = false;
 };
 
 struct ACTIVE_CLIP
@@ -372,6 +380,7 @@ const char *actionName(const ACTION action)
         case ACTION::VISIBILITY: return "visibility";
         case ACTION::CONDITIONAL: return "conditional";
         case ACTION::CAMERA: return "camera";
+        case ACTION::INITIAL_DISTANCE: return "initial_distance";
     }
     return "unknown";
 }
@@ -518,6 +527,7 @@ class INTERACTION_INSTANCE
     bool restart();
     void stop();
     bool isFinished() const noexcept { return finished; }
+    bool initialDistanceSatisfied(double *actualDistance = nullptr) const;
 
     lua_State *lua = nullptr;
     int weakInstanceReference = LUA_NOREF;
@@ -567,6 +577,7 @@ class INTERACTION_INSTANCE
     void selectTimeline(const EVENT &event, std::size_t eventIndex);
     void resetInstance();
     void finish();
+    void finishInitialDistanceFailure(double actualDistance);
     void releaseCameraOwnership();
     void callCallback(int reference, const EVENT *event, std::size_t eventIndex);
     void callUpdateCallback(double delta);
@@ -1118,6 +1129,13 @@ void INTERACTION_INSTANCE::processEvents(const double previousTime, const double
                 continue;
             }
 
+            if (event.action == ACTION::INITIAL_DISTANCE)
+            {
+                if (fired[index]) continue;
+                fired[index] = true;
+                continue;
+            }
+
             if (event.action == ACTION::CAMERA && !fired[index])
             {
                 const double evaluationTime = time;
@@ -1230,6 +1248,19 @@ void INTERACTION_INSTANCE::callCallback(const int reference, const EVENT *event,
         pushLuaNumber(lua, event->sy); lua_setfield(lua, -2, "sy");
         pushLuaNumber(lua, event->sz); lua_setfield(lua, -2, "sz");
         lua_pushboolean(lua, event->visible); lua_setfield(lua, -2, "visible");
+        if (event->action == ACTION::INITIAL_DISTANCE)
+        {
+            lua_pushstring(lua, event->actorA.c_str()); lua_setfield(lua, -2, "actorA");
+            lua_pushstring(lua, event->actorB.c_str()); lua_setfield(lua, -2, "actorB");
+            pushLuaNumber(lua, event->minDistance); lua_setfield(lua, -2, "minDistance");
+            pushLuaNumber(lua, event->maxDistance); lua_setfield(lua, -2, "maxDistance");
+            lua_pushboolean(lua, event->conditionMet); lua_setfield(lua, -2, "conditionMet");
+            if (event->hasActualDistance)
+            {
+                pushLuaNumber(lua, event->actualDistance);
+                lua_setfield(lua, -2, "actualDistance");
+            }
+        }
         lua_newtable(lua);
         for (std::size_t pathIndex = 0; pathIndex < activeTimelinePath.size(); ++pathIndex)
         {
@@ -1334,6 +1365,60 @@ void INTERACTION_INSTANCE::resetInstance()
     applyTransforms();
     applyVisibility();
     applyCamera();
+}
+
+bool INTERACTION_INSTANCE::initialDistanceSatisfied(double *actualDistance) const
+{
+    if (actualDistance) *actualDistance = std::numeric_limits<double>::quiet_NaN();
+    for (const EVENT &event : definition.events)
+    {
+        if (event.action != ACTION::INITIAL_DISTANCE) continue;
+        const auto firstFound = actorIndex.find(event.actorA);
+        const auto secondFound = actorIndex.find(event.actorB);
+        if (firstFound == actorIndex.end() || secondFound == actorIndex.end()) return false;
+        const ACTOR_INSTANCE &first = actors[firstFound->second];
+        const ACTOR_INSTANCE &second = actors[secondFound->second];
+        VEC3D firstPosition = first.current.position;
+        VEC3D secondPosition = second.current.position;
+        if (first.mesh)
+        {
+            if (!isLiveMesh(first.mesh)) return false;
+            firstPosition = readTransform(first.mesh).position;
+        }
+        if (second.mesh)
+        {
+            if (!isLiveMesh(second.mesh)) return false;
+            secondPosition = readTransform(second.mesh).position;
+        }
+        const double x = secondPosition.x - firstPosition.x;
+        const double y = secondPosition.y - firstPosition.y;
+        const double z = secondPosition.z - firstPosition.z;
+        const double distance = std::sqrt(x * x + y * y + z * z);
+        if (actualDistance && std::isfinite(distance)) *actualDistance = distance;
+        return std::isfinite(distance) && distance >= event.minDistance &&
+            distance <= event.maxDistance;
+    }
+    return true;
+}
+
+void INTERACTION_INSTANCE::finishInitialDistanceFailure(const double actualDistance)
+{
+    time = 0.0;
+    finished = true;
+    running = false;
+    releaseCameraOwnership();
+    for (std::size_t index = 0; index < definition.events.size(); ++index)
+    {
+        const EVENT &condition = definition.events[index];
+        if (condition.action != ACTION::INITIAL_DISTANCE) continue;
+        EVENT report = condition;
+        report.conditionMet = false;
+        report.hasActualDistance = std::isfinite(actualDistance);
+        report.actualDistance = actualDistance;
+        callCallback(onEventReference, &report, index);
+        break;
+    }
+    callCallback(onFinishReference, nullptr, 0);
 }
 
 void INTERACTION_INSTANCE::update(const double delta)
@@ -1548,6 +1633,12 @@ void INTERACTION_INSTANCE::releaseCameraOwnership()
 
 bool INTERACTION_INSTANCE::restart()
 {
+    double actualDistance = std::numeric_limits<double>::quiet_NaN();
+    if (!initialDistanceSatisfied(&actualDistance))
+    {
+        finishInitialDistanceFailure(actualDistance);
+        return true;
+    }
     if (definition.hasCameraRig && !cameraOwnershipActive)
     {
         if (!runtime || !runtime->acquireCamera(this)) return false;
@@ -1696,6 +1787,7 @@ void parseEvent(lua_State *lua, const int table, const double duration, EVENT &e
     else if (action == "visibility") event.action = ACTION::VISIBILITY;
     else if (action == "conditional") event.action = ACTION::CONDITIONAL;
     else if (action == "camera") event.action = ACTION::CAMERA;
+    else if (action == "initial_distance") event.action = ACTION::INITIAL_DISTANCE;
     else luaL_error(lua, "Unknown interaction event action: %s", action.c_str());
     event.id = stringField(lua, table, "id");
     event.timeline = stringField(lua, table, "timeline", "main");
@@ -1856,6 +1948,13 @@ void parseEvent(lua_State *lua, const int table, const double duration, EVENT &e
         if (event.condition.empty() || event.onTrue.empty() || event.onFalse.empty())
             luaL_error(lua, "Interaction conditional event '%s' is incomplete", event.id.c_str());
     }
+    if (event.action == ACTION::INITIAL_DISTANCE)
+    {
+        event.actorA = stringField(lua, table, "actorA");
+        event.actorB = stringField(lua, table, "actorB");
+        event.minDistance = numberField(lua, table, "minDistance", 0.0);
+        event.maxDistance = numberField(lua, table, "maxDistance", 100.0);
+    }
 }
 
 DEFINITION parseDefinition(lua_State *lua, const int table)
@@ -1864,7 +1963,8 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
     const int definitionTable = lua_absindex(lua, table);
     luaL_checktype(lua, definitionTable, LUA_TTABLE);
     const double version = numberField(lua, definitionTable, "version", -1.0);
-    if (version != 16.0 && version != 17.0 && version != 18.0 && version != 19.0)
+    if (version != 16.0 && version != 17.0 && version != 18.0 && version != 19.0 &&
+        version != 20.0)
         luaL_error(lua, "Unsupported interaction definition version: %g", version);
     lua_getfield(lua, definitionTable, "cameraRig");
     if (!lua_isnil(lua, -1))
@@ -1960,6 +2060,28 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
     definition.duration = requestedDuration;
     if (findActor(definition, definition.anchorActor) == std::numeric_limits<std::size_t>::max())
         luaL_error(lua, "Interaction anchor actor does not exist: %s", definition.anchorActor.c_str());
+
+    const EVENT *initialDistanceCondition = nullptr;
+    for (const EVENT &event : definition.events)
+    {
+        if (event.action != ACTION::INITIAL_DISTANCE) continue;
+        if (version < 20.0)
+            luaL_error(lua, "Initial distance conditions require interaction definition version 20");
+        if (initialDistanceCondition)
+            luaL_error(lua, "Interaction definition can contain only one initial distance condition");
+        if (event.timeline != "main" || std::abs(event.time) > 1e-6)
+            luaL_error(lua, "Initial distance condition '%s' must be on the main timeline at time 0",
+                       event.id.c_str());
+        if (event.actorA.empty() || event.actorB.empty() || event.actorA == event.actorB ||
+            findActor(definition, event.actorA) == std::numeric_limits<std::size_t>::max() ||
+            findActor(definition, event.actorB) == std::numeric_limits<std::size_t>::max())
+            luaL_error(lua, "Initial distance condition '%s' requires two different valid actors",
+                       event.id.c_str());
+        if (event.minDistance < 0.0 || event.maxDistance < event.minDistance)
+            luaL_error(lua, "Initial distance condition '%s' has an invalid distance range",
+                       event.id.c_str());
+        initialDistanceCondition = &event;
+    }
 
     std::unordered_map<std::string, std::size_t> finishEventByTimeline;
     for (std::size_t index = 0; index < definition.events.size(); ++index)
@@ -2197,6 +2319,9 @@ DEFINITION parseDefinition(lua_State *lua, const int table)
                 return leftTrigger < rightTrigger;
             const bool leftConditional = leftEvent.action == ACTION::CONDITIONAL;
             const bool rightConditional = rightEvent.action == ACTION::CONDITIONAL;
+            const bool leftInitialDistance = leftEvent.action == ACTION::INITIAL_DISTANCE;
+            const bool rightInitialDistance = rightEvent.action == ACTION::INITIAL_DISTANCE;
+            if (leftInitialDistance != rightInitialDistance) return leftInitialDistance;
             if (leftConditional != rightConditional) return leftConditional;
             return left < right;
         });
@@ -2462,18 +2587,12 @@ int onStartInteractionLua(lua_State *lua)
             return luaL_error(lua, "Missing interaction actor binding: %s", missingActor.c_str());
         }
         TRANSFORM base = readTransform(mesh);
-        if (!applyWeightProfile(mesh, actorDefinition.weightProfile))
-        {
-            const std::string profile = actorDefinition.weightProfile;
-            delete instance;
-            lua_pop(lua, 1);
-            return luaL_error(lua, "Interaction actor '%s' does not provide skeletal weight profile '%s'",
-                              actorDefinition.id.c_str(), profile.c_str());
-        }
         instance->actors.push_back({actorDefinition, mesh, base, base, base, objectReference, {}});
         instance->actorIndex[actorDefinition.id] = instance->actors.size() - 1;
     }
     lua_pop(lua, 1);
+    double initialDistanceValue = std::numeric_limits<double>::quiet_NaN();
+    const bool initialDistanceAccepted = instance->initialDistanceSatisfied(&initialDistanceValue);
     lua_getfield(lua, config, "callbacks");
     if (!lua_isnil(lua, -1))
     {
@@ -2501,7 +2620,19 @@ int onStartInteractionLua(lua_State *lua)
         else lua_pop(lua, 1);
     }
     lua_pop(lua, 1);
-    if (instance->definition.hasCameraRig)
+    if (initialDistanceAccepted)
+    {
+        for (const ACTOR_INSTANCE &actor : instance->actors)
+        {
+            if (!actor.mesh || applyWeightProfile(actor.mesh, actor.definition.weightProfile)) continue;
+            const std::string actorName = actor.definition.id;
+            const std::string profile = actor.definition.weightProfile;
+            delete instance;
+            return luaL_error(lua, "Interaction actor '%s' does not provide skeletal weight profile '%s'",
+                              actorName.c_str(), profile.c_str());
+        }
+    }
+    if (initialDistanceAccepted && instance->definition.hasCameraRig)
     {
         if (!plugin->acquireCamera(instance))
         {
@@ -2543,6 +2674,11 @@ int onStartInteractionLua(lua_State *lua)
     lua_rawset(lua, -3);
     instance->weakInstanceReference = luaL_ref(lua, LUA_REGISTRYINDEX);
     plugin->addInstance(instance);
+    if (!initialDistanceAccepted)
+    {
+        instance->finishInitialDistanceFailure(initialDistanceValue);
+        return 1;
+    }
     instance->resetInstance();
     instance->callCallback(instance->onStartReference, nullptr, 0);
     instance->processEvents(-0.0001, 0.0, true);

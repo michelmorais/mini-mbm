@@ -14,10 +14,23 @@ The plugin is included whenever the Lua build is enabled. On platforms where
 plugins are embedded, the engine resolves the module through its embedded
 `require` loader.
 
-The runtime accepts interaction definition versions 16, 17, 18 and 19. Version
-17 adds the optional camera rig and camera events; version 18 adds the optional
-`restoreOnFinish` field to camera effects; version 19 adds the `finish` event
-action. Older definitions remain valid and still finish at their global duration.
+The runtime accepts interaction definition versions 16, 17, 18, 19 and 20.
+Version 17 adds the optional camera rig and camera events; version 18 adds the
+optional `restoreOnFinish` field to camera effects; version 19 adds the `finish`
+event action; version 20 adds the optional `initial_distance` event. Older
+definitions remain valid and still finish at their global duration.
+
+An `initial_distance` event is unique, belongs to `main`, and runs at time 0.
+It measures the straight 3D distance between `actorA` and `actorB` before the
+interaction starts or restarts. If the distance is outside its inclusive
+`minDistance` / `maxDistance` range, the instance is marked finished and
+`onFinish` runs immediately; the plugin does not change actor transforms or
+start, stop, or seek their animations, and `onStart` is not called. Before
+`onFinish`, `onEvent` receives the condition with `action = "initial_distance"`,
+`conditionMet = false`, `actorA`, `actorB`, `minDistance`, and `maxDistance`.
+When the runtime could measure the actor positions, the event also includes
+`actualDistance` in world units. A passing condition is evaluated internally
+and does not emit an `onEvent` callback.
 
 Editor-only fields such as `previewAttachments` and `lastExportPath` are not
 part of this runtime definition. Equipped props remain separate attachments:
