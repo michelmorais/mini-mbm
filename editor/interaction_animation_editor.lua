@@ -4450,7 +4450,7 @@ local function transformCaptureNeedsAttention(event)
     return entry and entry.previewBase ~= nil or false
 end
 
-local function addCameraEventAtTime(time, timeline, cameraPoseOverride)
+local function addCameraEventAtTime(time, timeline, cameraPoseOverride, referenceActorId)
     if not S.cameraRig then
         setStatus(L('camera_rig_missing'), true)
         return
@@ -4458,7 +4458,8 @@ local function addCameraEventAtTime(time, timeline, cameraPoseOverride)
     local eventTime = clamp(time or S.time, 0, projectDuration())
     local eventTimeline = timeline or (S.selectedEventTimeline ~= '*' and S.selectedEventTimeline or
         (S.activeTimelinePath[#S.activeTimelinePath] or 'main'))
-    local actorId = actor(S.actorOrder[1]) and S.actorOrder[1] or ''
+    local actorId = actor(referenceActorId) and referenceActorId or
+        (actor(S.actorOrder[1]) and S.actorOrder[1] or '')
     local entry = actor(actorId)
     local cameraPose = cameraPoseOverride or evaluateCameraPose(eventTime) or S.cameraRig.base
     local positionOffset = {x = 0, y = 0, z = 0}
@@ -4522,7 +4523,7 @@ local function addEventAtTime(time, target, timeline)
             setStatus(L('validation_event_after_finish'), true)
             return
         end
-        addCameraEventAtTime(time, timeline)
+        addCameraEventAtTime(time, timeline, nil, target)
         return
     end
     local eventTime = clamp(time or S.time, 0, projectDuration())
@@ -4555,7 +4556,38 @@ local function addEventAtTime(time, target, timeline)
 end
 
 local function addEvent()
-    addEventAtTime(S.time, S.selectedActor or S.actorOrder[1])
+    local selectedEvent = S.events[S.selectedEvent]
+    local eventTime = S.time
+    local target = actor(S.selectedActor) and S.selectedActor or S.actorOrder[1]
+    local timeline
+    if selectedEvent then
+        eventTime = tonumber(selectedEvent.time) or S.time
+        if Bezier.isTimed(selectedEvent) then
+            local _, finish = transitionRange(selectedEvent, projectDuration())
+            eventTime = finish
+        end
+        eventTime = eventTime + 0.001
+        timeline = selectedEvent.timeline or 'main'
+
+        local selectedTarget = actor(selectedEvent.target) and selectedEvent.target or nil
+        if not selectedTarget and S.selectedCamera then
+            selectedTarget = actor(selectedEvent.positionActor) and selectedEvent.positionActor or
+                (actor(selectedEvent.lookAtActor) and selectedEvent.lookAtActor or nil)
+        end
+        target = selectedTarget or target
+    end
+
+    local eventTimeline = timeline or (S.selectedEventTimeline ~= '*' and S.selectedEventTimeline or
+        (S.activeTimelinePath[#S.activeTimelinePath] or 'main'))
+    local finishEvent = finishEventInTimeline(eventTimeline)
+    if finishEvent and eventTime >= (tonumber(finishEvent.time) or 0) - 1e-6 then
+        addEventAtTime(eventTime, target, timeline)
+        return
+    end
+    if eventTime > projectDuration() then
+        S.timelineDuration = eventTime
+    end
+    addEventAtTime(eventTime, target, timeline)
 end
 
 S.addInitialDistanceCondition = function()
