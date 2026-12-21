@@ -88,6 +88,7 @@ local S = {
     eventDiagnostic = nil,
     eventDiagnosticPending = false,
     eventDiagnosticWarning = false,
+    eventDiagnosticRepair = nil,
     modified = false,
     lastAppliedTime = -1,
     camera = nil,
@@ -2768,6 +2769,7 @@ local function clearActorSlots()
     S.eventDiagnostic = nil
     S.eventDiagnosticPending = false
     S.eventDiagnosticWarning = false
+    S.eventDiagnosticRepair = nil
 end
 
 S.rebuildAttachmentPreviews = function(sourceActorId)
@@ -3414,6 +3416,7 @@ end
 local function diagnoseEventFlows()
     S.eventDiagnosticPending = false
     S.eventDiagnosticWarning = false
+    S.eventDiagnosticRepair = nil
     local detail = Branches.diagnose(S.events, projectDuration())
     if not detail then
         local conflict = findCameraOverlapConflict()
@@ -3441,10 +3444,14 @@ local function diagnoseEventFlows()
             end
             seekAll(eventTime, false)
             showEventHighlight(event)
-            return
+            return conflict
         end
         S.eventDiagnostic = L('diagnose_no_issues')
-        return
+        return nil
+    end
+
+    if detail.key == 'validation_parent_after_branch' or detail.key == 'validation_child_time' then
+        S.eventDiagnosticRepair = detail
     end
 
     local event = detail.event
@@ -3483,10 +3490,58 @@ local function diagnoseEventFlows()
             detail.timeline or event.timeline or 'main',
             tonumber(detail.eventStartTime) or tonumber(event.time) or 0,
             parentName, detail.parentTimeline or 'main', tonumber(detail.parentTime) or 0)
+    elseif detail.key == 'validation_parent_after_branch' and event and detail.parentEvent then
+        local eventName = event.id and event.id ~= '' and event.id or
+            string.format('event_%d', eventIndex or 0)
+        local parentName = detail.parentEvent.id and detail.parentEvent.id ~= '' and
+            detail.parentEvent.id or 'conditional'
+        S.eventDiagnostic = string.format(L('diagnose_parent_time'), eventName,
+            detail.timeline or event.timeline or 'main', tonumber(event.time) or 0,
+            parentName, tonumber(detail.parentEvent.time) or 0)
     else
         S.eventDiagnostic = string.format(L('diagnose_generic'),
             L(detail.key or 'validation_branch_graph'))
     end
+    return detail
+end
+
+S.repairEventFlowTimes = function()
+    local detail = Branches.diagnose(S.events, projectDuration())
+    if not detail or (detail.key ~= 'validation_parent_after_branch' and
+        detail.key ~= 'validation_child_time') then
+        diagnoseEventFlows()
+        setStatus(L('repair_event_times_no_changes'))
+        return
+    end
+
+    local previousDuration = projectDuration()
+    local repaired, changedCount, repairedDuration =
+        Branches.repairBranchTimes(S.events, previousDuration)
+    if not repaired or changedCount == 0 then
+        diagnoseEventFlows()
+        setStatus(L('repair_event_times_failed'), true)
+        return
+    end
+
+    if repairedDuration > previousDuration then
+        S.timelineDuration = repairedDuration
+        S.timelineDurationExplicit = true
+    end
+    S.modified = true
+    S.eventDiagnosticPending = false
+    sortEvents()
+    seekAll(S.time, false)
+    local remaining = diagnoseEventFlows()
+    local message = string.format(L('repair_event_times_applied'),
+        changedCount, projectDuration())
+    if remaining then
+        S.eventDiagnostic = message .. '\n' .. S.eventDiagnostic
+        S.eventDiagnosticWarning = true
+    else
+        S.eventDiagnostic = message
+        S.eventDiagnosticWarning = false
+    end
+    setStatus(message)
 end
 
 local function saveLua(path, name, value, returnValue)
@@ -6115,6 +6170,17 @@ local function showEvents()
             end
             tImGui.TextWrapped(S.eventDiagnostic)
             if S.eventDiagnosticWarning then tImGui.PopStyleColor(1) end
+            if S.eventDiagnosticRepair then
+                if tImGui.Button(L('repair_event_times')) then
+                    S.repairEventFlowTimes()
+                end
+                if tImGui.IsItemHovered(0) then
+                    tImGui.SetNextWindowSizeConstraints({x = 280, y = 0}, {x = 460, y = 360})
+                    tImGui.BeginTooltip()
+                    tImGui.TextWrapped(L('repair_event_times_help'))
+                    tImGui.EndTooltip()
+                end
+            end
         end
     end
     tImGui.End()

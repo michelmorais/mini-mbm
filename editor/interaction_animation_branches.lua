@@ -368,6 +368,107 @@ function M.validate(events, duration)
     return true
 end
 
+function M.repairBranchTimes(events, duration)
+    local detail = M.diagnose(events, duration)
+    if not detail or (detail.key ~= 'validation_parent_after_branch' and
+        detail.key ~= 'validation_child_time') then
+        return false, 0, duration
+    end
+
+    local conditionalByTimeline = {}
+    local eventsByTimeline = {}
+    for _, event in ipairs(events) do
+        local timeline = timelineOf(event)
+        local timelineEvents = eventsByTimeline[timeline]
+        if not timelineEvents then
+            timelineEvents = {}
+            eventsByTimeline[timeline] = timelineEvents
+        end
+        timelineEvents[#timelineEvents + 1] = event
+        if event.action == 'conditional' then
+            if conditionalByTimeline[timeline] then return false, 0, duration end
+            conditionalByTimeline[timeline] = event
+        end
+    end
+
+    local changedEvents = {}
+    local visited = {}
+    local visiting = {}
+    local function shiftTimeline(timelineEvents, amount)
+        for _, event in ipairs(timelineEvents) do
+            local previousTime = tonumber(event.time) or 0
+            event.time = previousTime + amount
+            if event.action == 'transform' and
+                (event.transition == 'smooth' or event.transition == 'bezier') then
+                if event.transitionStart ~= nil then
+                    event.transitionStart = (tonumber(event.transitionStart) or 0) + amount
+                end
+                if event.transitionEnd ~= nil then
+                    event.transitionEnd = (tonumber(event.transitionEnd) or previousTime) + amount
+                end
+            elseif event.action == 'camera' and
+                (event.operation == 'transform' or event.operation == 'restore') and
+                event.transition == 'smooth' then
+                if event.transitionStart ~= nil then
+                    event.transitionStart = (tonumber(event.transitionStart) or 0) + amount
+                end
+                if event.transitionEnd ~= nil then
+                    event.transitionEnd = (tonumber(event.transitionEnd) or previousTime) + amount
+                end
+            end
+            changedEvents[event] = true
+        end
+    end
+
+    local function repairTimeline(timeline, parentTime)
+        if visiting[timeline] or visited[timeline] then return false end
+        visiting[timeline] = true
+        local timelineEvents = eventsByTimeline[timeline] or {}
+        local earliestStart = math.huge
+        for _, event in ipairs(timelineEvents) do
+            earliestStart = math.min(earliestStart, eventStartTime(event))
+        end
+        if earliestStart < parentTime then
+            shiftTimeline(timelineEvents, parentTime - earliestStart)
+        end
+
+        local conditional = conditionalByTimeline[timeline]
+        if conditional then
+            local latestOtherEvent = -math.huge
+            for _, event in ipairs(timelineEvents) do
+                if event ~= conditional then
+                    latestOtherEvent = math.max(latestOtherEvent, eventEndTime(event))
+                end
+            end
+            if latestOtherEvent > -math.huge and
+                (tonumber(conditional.time) or 0) <= latestOtherEvent then
+                conditional.time = latestOtherEvent + 0.001
+                changedEvents[conditional] = true
+            end
+            for _, child in ipairs({conditional.onTrue, conditional.onFalse}) do
+                if type(child) == 'string' and child ~= '' and
+                    not repairTimeline(child, tonumber(conditional.time) or 0) then
+                    visiting[timeline] = nil
+                    return false
+                end
+            end
+        end
+        visiting[timeline] = nil
+        visited[timeline] = true
+        return true
+    end
+
+    if not repairTimeline('main', 0) then return false, 0, duration end
+    local repairedDuration = tonumber(duration) or 0
+    for _, event in ipairs(events) do
+        repairedDuration = math.max(repairedDuration, eventEndTime(event),
+            tonumber(event.time) or 0)
+    end
+    local changed = 0
+    for _ in pairs(changedEvents) do changed = changed + 1 end
+    return true, changed, repairedDuration
+end
+
 function M.diagnose(events, duration)
     local valid, key, detail = M.validate(events, duration)
     if valid then return nil end

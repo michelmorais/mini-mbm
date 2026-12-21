@@ -445,6 +445,13 @@ interval. These are warnings and do not block preview or export. A `shake` can
 layer over a camera movement, while an overlapping orbit or spin can replace
 the pose produced by another event.
 
+When `Diagnose events` finds a branch timing conflict, the editor offers
+`Repair branch times`. It moves each conditional after the other events in its
+timeline and shifts child timeline events together so they start at or after
+their parent conditional. Smooth and Bezier transition endpoints move with
+their events. The editor extends the global duration when needed to preserve
+the shifted content, then runs the diagnostic again.
+
 ```lua
 {
     id = "camera_shake",
