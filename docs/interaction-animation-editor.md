@@ -696,9 +696,11 @@ inclusive `minDistance` / `maxDistance` range in world units. The editor starts
 the suggested range around the actor origins: it subtracts and adds each
 actor's bounding-box half extents projected onto the line between the actors.
 When this event is selected, the main view draws the minimum in yellow and the
-maximum in orange. Each distance has T-shaped endpoint marks that can be dragged
-to edit its value. The Events panel button toggles between adding and removing
-the condition. The runtime checks
+maximum in orange, with a small parallel screen-space separation for visibility.
+This offset is visual only; the values remain measured along the actor-to-actor
+axis. Each distance has T-shaped endpoint marks that can be dragged to edit its
+value. The Events panel button toggles between adding and removing the
+condition. The runtime checks
 their current 3D positions before starting clips, applying interaction
 transforms, or acquiring the interaction camera. If the distance is outside the
 range, it marks the instance finished and calls `onFinish` immediately without

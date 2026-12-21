@@ -513,6 +513,7 @@ local function applyCamera()
     S.camera:setFocus(S.cameraOrbit.fx, S.cameraOrbit.fy, S.cameraOrbit.fz)
     S.camera:setUp(0, 1, 0)
     S.camera:setAngleOfView(S.editorCameraFieldOfView)
+    S.initialDistanceVisual.dirty = true
 end
 
 local function applyCameraRigPose(pose)
@@ -826,13 +827,28 @@ S.updateInitialDistanceVisual = function()
     local secondWidth, secondHeight, secondDepth = dimensions(second)
     local capSize = math.max(3, math.min(16,
         math.max(firstWidth, firstHeight, firstDepth, secondWidth, secondHeight, secondDepth) * 0.08))
-    local perpendicular = normalizedDirection(axis.y, -axis.x, 0)
-    if not perpendicular then perpendicular = normalizedDirection(0, axis.z, -axis.y) end
-    perpendicular = perpendicular or {x = 0, y = 0, z = 1}
+    local cameraRight = S.camera and S.camera:getNormal('R') or nil
+    local cameraUp = S.camera and S.camera:getNormal('U') or nil
+    local function projectDirection(direction)
+        if not direction then return nil end
+        local projection = direction.x * axis.x + direction.y * axis.y + direction.z * axis.z
+        return normalizedDirection(direction.x - axis.x * projection,
+            direction.y - axis.y * projection, direction.z - axis.z * projection)
+    end
+    local separationDirection = projectDirection(cameraRight) or projectDirection(cameraUp)
+    if not separationDirection then separationDirection = normalizedDirection(axis.y, -axis.x, 0) end
+    if not separationDirection then separationDirection = normalizedDirection(0, axis.z, -axis.y) end
+    separationDirection = separationDirection or {x = 0, y = 0, z = 1}
+    local capDirection = projectDirection(cameraUp) or projectDirection(cameraRight)
+    if not capDirection then capDirection = normalizedDirection(axis.y, -axis.x, 0) end
+    if not capDirection then capDirection = normalizedDirection(0, axis.z, -axis.y) end
+    capDirection = capDirection or {x = 0, y = 0, z = 1}
+    local lineSeparation = math.max(8, math.min(36, capSize * 2.25))
 
-    local function pointAt(distance)
-        return {x = origin.x + axis.x * distance,
-            y = origin.y + axis.y * distance, z = origin.z + axis.z * distance}
+    local function pointAt(distance, lateralOffset)
+        return {x = origin.x + axis.x * distance + separationDirection.x * lateralOffset,
+            y = origin.y + axis.y * distance + separationDirection.y * lateralOffset,
+            z = origin.z + axis.z * distance + separationDirection.z * lateralOffset}
     end
     local function updateLine(name, firstPoint, secondPoint, color)
         local points = {firstPoint.x, firstPoint.y, firstPoint.z,
@@ -851,29 +867,34 @@ S.updateInitialDistanceVisual = function()
         object.alwaysRender = true
         object.visible = true
     end
-    local function updateMeasurement(prefix, distance, color)
-        local endpoint = pointAt(distance)
-        updateLine(prefix .. '_line', origin, endpoint, color)
-        for _, cap in ipairs({{origin, prefix .. '_start'}, {endpoint, prefix .. '_end'}}) do
+    local function updateMeasurement(prefix, distance, lateralOffset, color)
+        local startPoint = pointAt(0, lateralOffset)
+        local endpoint = pointAt(distance, lateralOffset)
+        updateLine(prefix .. '_line', startPoint, endpoint, color)
+        for _, cap in ipairs({{startPoint, prefix .. '_start'}, {endpoint, prefix .. '_end'}}) do
             local point = cap[1]
             updateLine(cap[2],
-                {x = point.x - perpendicular.x * capSize,
-                    y = point.y - perpendicular.y * capSize,
-                    z = point.z - perpendicular.z * capSize},
-                {x = point.x + perpendicular.x * capSize,
-                    y = point.y + perpendicular.y * capSize,
-                    z = point.z + perpendicular.z * capSize}, color)
+                {x = point.x - capDirection.x * capSize,
+                    y = point.y - capDirection.y * capSize,
+                    z = point.z - capDirection.z * capSize},
+                {x = point.x + capDirection.x * capSize,
+                    y = point.y + capDirection.y * capSize,
+                    z = point.z + capDirection.z * capSize}, color)
         end
         return endpoint
     end
     local minimum = math.max(0, tonumber(event.minDistance) or 0)
     local maximum = math.max(minimum, tonumber(event.maxDistance) or minimum)
-    local minimumEndpoint = updateMeasurement('minimum', minimum, {1, 0.88, 0.12, 1})
-    local maximumEndpoint = updateMeasurement('maximum', maximum, {1, 0.46, 0.08, 1})
+    local minimumOffset = -lineSeparation * 0.5
+    local maximumOffset = lineSeparation * 0.5
+    local minimumEndpoint = updateMeasurement('minimum', minimum, minimumOffset, {1, 0.88, 0.12, 1})
+    local maximumEndpoint = updateMeasurement('maximum', maximum, maximumOffset, {1, 0.46, 0.08, 1})
     visual.origin = origin
     visual.axis = axis
     visual.minimumEndpoint = minimumEndpoint
     visual.maximumEndpoint = maximumEndpoint
+    visual.minimumOffset = minimumOffset
+    visual.maximumOffset = maximumOffset
     visual.hitRadius = math.max(capSize * 1.8, 8)
     visual.visible = true
 end
@@ -1560,14 +1581,21 @@ local function beginViewportInteraction(key, x, y)
         local distanceHandle = S.pickInitialDistanceHandle(x, y)
         if distanceHandle then
             local visual = S.initialDistanceVisual
-            S.playing = false
-            S.gizmo.drag = {
-                mode = 'initial_distance',
-                distanceKind = distanceHandle,
-                origin = cloneTable(visual.origin),
-                axis = cloneTable(visual.axis),
-            }
-            return
+            local event = S.events[S.selectedEvent]
+            local startParameter = rayAxisParameter(x, y, visual.origin, visual.axis)
+            if event and startParameter then
+                S.playing = false
+                S.gizmo.drag = {
+                    mode = 'initial_distance',
+                    distanceKind = distanceHandle,
+                    startDistance = distanceHandle == 'minimum' and
+                        (tonumber(event.minDistance) or 0) or (tonumber(event.maxDistance) or 0),
+                    startParameter = startParameter,
+                    origin = cloneTable(visual.origin),
+                    axis = cloneTable(visual.axis),
+                }
+                return
+            end
         end
         local bezierPoint = pickBezierPoint(x, y)
         if bezierPoint ~= nil then
@@ -1734,7 +1762,8 @@ local function updateViewportInteraction(x, y)
             local event = S.events[S.selectedEvent]
             local parameter = rayAxisParameter(x, y, drag.origin, drag.axis)
             if event and event.action == 'initial_distance' and parameter then
-                local distance = math.max(0, parameter)
+                local distance = math.max(0,
+                    drag.startDistance + parameter - drag.startParameter)
                 if drag.distanceKind == 'minimum' then
                     event.minDistance = math.min(distance, tonumber(event.maxDistance) or distance)
                 else
