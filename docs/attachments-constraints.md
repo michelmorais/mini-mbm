@@ -154,12 +154,20 @@ resulting `frameOffsets` table.
 
 ## Exported `require` module
 
-`File -> Export require` writes a flat Lua module in the same directory as the
-project. For a project named `character.att.lua`, the default output is:
+`File -> Export require` writes a flat Lua module. The first suggested path is
+in the project directory. For a project named `character.att.lua`, the default
+output is:
 
 ```text
 character-attachment.lua
 ```
+
+After a successful export, the editor stores the path in
+`attachmentDefinition.editor.lastExportPath` in the `.att.lua` project. The
+next `Export require` dialog suggests that same path. If the project has not
+been saved yet, the editor remembers the path for the current session and asks
+you to save the project to retain it after closing the editor. This field is
+editor metadata and is omitted from the runtime module.
 
 The game loads the module with:
 

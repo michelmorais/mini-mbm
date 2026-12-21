@@ -19,7 +19,7 @@ The runtime accepts interaction definition versions 16, 17, 18 and 19. Version
 `restoreOnFinish` field to camera effects; version 19 adds the `finish` event
 action. Older definitions remain valid and still finish at their global duration.
 
-Attachment previews stored by version-20 interaction editor projects are not
+Editor-only fields such as `previewAttachments` and `lastExportPath` are not
 part of this runtime definition. Equipped props remain separate attachments:
 load their `*-attachment.lua` module and bind it to the same live actor mesh
 used by the interaction. The `F5` editor preview applies configured attachments

@@ -112,7 +112,8 @@ The `File` menu provides:
 - `Save project`: overwrites the active path;
 - `Save project as...`: chooses another path and makes it active only after a
   successful write;
-- `Export require specification`: generates the executable Lua module.
+- `Export require specification`: generates the executable Lua module and
+  remembers its path in the editor project as the next export suggestion.
 
 The `Run` menu provides `Run interaction preview` (`F5`). It first opens a
 conditional-flow graph. Clicking a flow node selects the path from `main` to
@@ -169,7 +170,8 @@ include:
 
 ```lua
 interactionProject = {
-    version = 21,
+    version = 22,
+    lastExportPath = "interactions/example-interaction.lua",
     language = "pt_br",
     duration = 2.0,
     continueClipsAfterTimeline = false,
@@ -261,14 +263,21 @@ plane as the `initial` snapshot. Set the game's camera before `runtime.start`
 when that initial pose should match the authored base pose. The editor can load
 version 16 projects without camera data and version 17 projects with camera
 events. Version 18 adds the optional `restoreOnFinish` field to camera effects;
-it defaults to `true` when missing. Saving now writes editor project version 21,
-which adds the `finish` event action to project version 20's attachment previews
-and per-actor animation aliases. Runtime interaction exports use definition
+it defaults to `true` when missing. Project version 19 added attachment previews,
+version 20 added per-actor animation aliases, and version 21 added the `finish`
+event action. Version 22 adds `lastExportPath`. After a successful require
+export, the editor updates this path in the active `.iae.lua` project without
+overwriting other unsaved editor changes. The saved path becomes the next export
+dialog suggestion. If the project does not have a file path yet, the editor keeps
+the value until the project is saved. Runtime interaction exports use definition
 version 19.
 
 For skeletal `play` events, `weightProfile` is optional. When omitted, the
 current profile is preserved. When present, it names the profile selected on
 the target mesh before the clip starts.
+
+`lastExportPath` stores the most recently exported require specification path;
+it is authoring metadata and is not included in the runtime definition.
 
 The editor may also write `baseReference` to preserve pose references at time
 zero. Runtime objects are not saved; the project stores paths, clips, transforms

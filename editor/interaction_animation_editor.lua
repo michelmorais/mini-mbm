@@ -83,6 +83,7 @@ local S = {
     selectedEventTimeline = '*',
     selectedEvent = 0,
     projectPath = '',
+    lastExportPath = '',
     status = '',
     eventDiagnostic = nil,
     eventDiagnosticPending = false,
@@ -300,6 +301,7 @@ local function directoryOf(path)
 end
 
 local function exportSuggestion()
+    if S.lastExportPath ~= '' then return S.lastExportPath end
     if not S.projectPath or S.projectPath == '' then return 'interaction.lua' end
     local filename = tUtil.getShortName(S.projectPath) or 'interaction'
     filename = filename:gsub('%.iae%.lua$', ''):gsub('%.lua$', '')
@@ -2512,7 +2514,8 @@ local function serializeProject()
     local maximumTime = projectDuration()
     for _, event in ipairs(events) do normalizeTransition(event, maximumTime) end
     local project = {
-        version = 21,
+        version = 22,
+        lastExportPath = S.lastExportPath,
         language = tLang.getLanguage(),
         cameraRig = serializedCameraRig(),
         baseReference = cloneTable(S.baseReference),
@@ -2570,6 +2573,7 @@ local function clearActorSlots()
     end
     S.cameraPreviewDirty = true
     S.baseReference = nil
+    S.lastExportPath = ''
     S.cameraSnapshotChoices.dirty = true
     S.timelineDuration = 1
     S.timelineDurationExplicit = false
@@ -2642,7 +2646,8 @@ local function applyProject(project)
     if type(project) ~= 'table' then error(L('invalid_project')) end
     local projectVersion = tonumber(project.version)
     if projectVersion ~= 16 and projectVersion ~= 17 and projectVersion ~= 18 and
-            projectVersion ~= 19 and projectVersion ~= 20 and projectVersion ~= 21 then
+            projectVersion ~= 19 and projectVersion ~= 20 and projectVersion ~= 21 and
+            projectVersion ~= 22 then
         error(L('invalid_project_version'))
     end
     if project.cameraRig ~= nil and type(project.cameraRig) ~= 'table' then
@@ -2749,6 +2754,7 @@ local function applyProject(project)
     for _, event in ipairs(S.events) do normalizeTransition(event, maximumTime) end
     sortEvents()
     S.time = tonumber(project.time) or 0
+    S.lastExportPath = type(project.lastExportPath) == 'string' and project.lastExportPath or ''
     seekAll(S.time, false)
     S.rebuildAttachmentPreviews()
     S.modified = false
@@ -3348,6 +3354,7 @@ local function serializeRuntimeDefinition()
     definition.baseReference = nil
     definition.time = nil
     definition.previewAttachments = nil
+    definition.lastExportPath = nil
     for actorId, actorDefinition in pairs(definition.actors) do
         local usedAnimationKeys = {}
         if type(actorDefinition.clipKey) == 'string' and actorDefinition.clipKey ~= '' then
@@ -3420,7 +3427,26 @@ local function exportSpec(path)
     path = path or mbm.saveFile(exportSuggestion(), 'lua')
     if not path then return end
     if saveReactionModule(path) then
-        setStatus(string.format(L('exported'), path))
+        S.lastExportPath = path
+        local lastExportPathSaved = false
+        if S.projectPath ~= '' then
+            local projectEnvironment = {}
+            local projectChunk = tUtil.loadProjectFile(S.projectPath, 't', projectEnvironment)
+            if projectChunk then
+                local projectLoaded = dpCall(projectChunk)
+                local savedProject = projectEnvironment.interactionProject
+                if projectLoaded and type(savedProject) == 'table' then
+                    savedProject.version = 22
+                    savedProject.lastExportPath = path
+                    lastExportPathSaved = saveLua(
+                        S.projectPath, 'interactionProject', savedProject, false)
+                end
+            end
+        end
+        if not lastExportPathSaved then S.modified = true end
+        local status = string.format(L('exported'), path)
+        if not lastExportPathSaved then status = status .. '\n' .. L('export_path_not_saved') end
+        setStatus(status, not lastExportPathSaved)
     end
 end
 
@@ -3434,15 +3460,14 @@ end
 local function previewDriverSource(projectPath, conditionsSource)
     local cameraX, cameraY, cameraZ = cameraPosition()
     local focusX, focusY, focusZ = S.cameraOrbit.fx, S.cameraOrbit.fy, S.cameraOrbit.fz
-    local cameraUpX, cameraUpY, cameraUpZ, cameraFieldOfView = 0, 1, 0, 45
-    if S.cameraRig then
-        cameraX, cameraY, cameraZ = S.cameraRig.base.position.x,
-            S.cameraRig.base.position.y, S.cameraRig.base.position.z
-        focusX, focusY, focusZ = S.cameraRig.base.focus.x,
-            S.cameraRig.base.focus.y, S.cameraRig.base.focus.z
-        cameraUpX, cameraUpY, cameraUpZ = S.cameraRig.base.up.x,
-            S.cameraRig.base.up.y, S.cameraRig.base.up.z
-        cameraFieldOfView = S.cameraRig.base.fieldOfView
+    local cameraUpX, cameraUpY, cameraUpZ = 0, 1, 0
+    local cameraFieldOfView = S.editorCameraFieldOfView
+    if S.cameraPerspective and S.cameraPerspectivePose then
+        local pose = S.cameraPerspectivePose
+        cameraX, cameraY, cameraZ = pose.position.x, pose.position.y, pose.position.z
+        focusX, focusY, focusZ = pose.focus.x, pose.focus.y, pose.focus.z
+        cameraUpX, cameraUpY, cameraUpZ = pose.up.x, pose.up.y, pose.up.z
+        cameraFieldOfView = pose.fieldOfView or cameraFieldOfView
     end
     local poseExampleActor = S.actorOrder[1] or ''
     return string.format([[
@@ -3450,12 +3475,15 @@ local function previewDriverSource(projectPath, conditionsSource)
 local project = dofile(%q)
 local previewAttachments = project.previewAttachments or {}
 project.previewAttachments = nil
-project.version = 18
+project.lastExportPath = nil
+project.version = 19
 local reactionRuntime = require 'interaction_animation'
 local attachmentApi = #previewAttachments > 0 and require 'attachments' or nil
 local actors = {}
 local attachmentPreviewObjects = {}
 local attachmentPreviewRelations = {}
+local pendingAttachmentPreviewIndexes = {}
+local interactionInstance
 
 local function loadAttachmentTarget(path, name)
     mbm.addPath(tostring(path):gsub('\\', '/'):match('^(.*)/[^/]*$') or '.')
@@ -3466,58 +3494,85 @@ local function loadAttachmentTarget(path, name)
     return object
 end
 
+local function sourceBonePoseIsReady(preview)
+    local definition = preview.definition
+    local source = actors[preview.sourceActor]
+    assert(source, 'Could not resolve attachment preview actor: ' .. tostring(preview.sourceActor))
+    if (definition.sourceType or 'root') ~= 'bone' then return true end
+    for _, targetDefinition in ipairs(definition.targets or {}) do
+        local sourceName = targetDefinition.source or definition.source
+        if sourceName == definition.source then
+            local boneName = targetDefinition.sourceBone
+            assert(type(boneName) == 'string' and boneName ~= '',
+                'Missing source bone for attachment target: ' .. tostring(targetDefinition.name))
+            assert(type(source.getSkeletalBoneTransform) == 'function',
+                'Attachment preview source does not support skeletal bone transforms')
+            if not source:getSkeletalBoneTransform(boneName, 'world') then return false end
+        end
+    end
+    return true
+end
+
+local function attachPreviewAttachment(previewIndex, preview)
+    local definition = preview.definition
+    local source = actors[preview.sourceActor]
+    assert(source, 'Could not resolve attachment preview actor: ' .. tostring(preview.sourceActor))
+    local bindings = {[definition.source] = source}
+    local targets = {}
+    for _, targetDefinition in ipairs(definition.targets or {}) do
+        local path = preview.targetMeshes and preview.targetMeshes[targetDefinition.name]
+        assert(type(path) == 'string' and path ~= '',
+            'Missing preview mesh for attachment target: ' .. tostring(targetDefinition.name))
+        local object = loadAttachmentTarget(path, targetDefinition.name)
+        targets[targetDefinition.name] = object
+        bindings[targetDefinition.name] = object
+    end
+    attachmentPreviewObjects[previewIndex] = targets
+    local relations = {}
+    for _, targetDefinition in ipairs(definition.targets or {}) do
+        local sourceName = targetDefinition.source or definition.source
+        local usesOriginalSource = sourceName == definition.source
+        local specification = {
+            source = bindings[sourceName],
+            target = bindings[targetDefinition.name],
+            sourceType = usesOriginalSource and (definition.sourceType or 'root') or 'root',
+            sourceAnimation = usesOriginalSource and definition.frameAnimation or nil,
+            inherit = targetDefinition.inherit,
+            aimAtSource = targetDefinition.aimAtSource == true,
+            aimPoint = targetDefinition.aimPoint,
+            influenceEnabled = definition.influenceEnabled ~= false,
+            initialState = definition.initialState,
+            states = definition.states,
+            aimLimits = targetDefinition.aimLimits,
+            spring = targetDefinition.spring,
+            blend = targetDefinition.blend,
+            offset = targetDefinition.offset,
+            targetPivot = targetDefinition.targetPivot,
+            frameOffsets = usesOriginalSource and targetDefinition.frameOffsets or nil,
+        }
+        if usesOriginalSource and targetDefinition.sourceBone then
+            specification.sourceBone = targetDefinition.sourceBone
+        end
+        if usesOriginalSource and targetDefinition.sourceSocket then
+            specification.sourceSocket = targetDefinition.sourceSocket
+        end
+        if usesOriginalSource and targetDefinition.sourcePart then
+            specification.sourcePart = targetDefinition.sourcePart
+        end
+        local relation, errorMessage = attachmentApi.attach(specification)
+        assert(relation, errorMessage)
+        relations[#relations + 1] = relation
+    end
+    attachmentPreviewRelations[previewIndex] = relations
+end
+
 local function attachPreviewAttachments()
     for previewIndex, preview in ipairs(previewAttachments) do
-        local definition = preview.definition
-        local source = actors[preview.sourceActor]
-        assert(source, 'Could not resolve attachment preview actor: ' .. tostring(preview.sourceActor))
-        local bindings = {[definition.source] = source}
-        local targets = {}
-        for _, targetDefinition in ipairs(definition.targets or {}) do
-            local path = preview.targetMeshes and preview.targetMeshes[targetDefinition.name]
-            assert(type(path) == 'string' and path ~= '',
-                'Missing preview mesh for attachment target: ' .. tostring(targetDefinition.name))
-            local object = loadAttachmentTarget(path, targetDefinition.name)
-            targets[targetDefinition.name] = object
-            bindings[targetDefinition.name] = object
+        if sourceBonePoseIsReady(preview) then
+            attachPreviewAttachment(previewIndex, preview)
+        else
+            pendingAttachmentPreviewIndexes[#pendingAttachmentPreviewIndexes + 1] = previewIndex
         end
-        attachmentPreviewObjects[previewIndex] = targets
-        local relations = {}
-        for _, targetDefinition in ipairs(definition.targets or {}) do
-            local sourceName = targetDefinition.source or definition.source
-            local usesOriginalSource = sourceName == definition.source
-            local specification = {
-                source = bindings[sourceName],
-                target = bindings[targetDefinition.name],
-                sourceType = usesOriginalSource and (definition.sourceType or 'root') or 'root',
-                sourceAnimation = usesOriginalSource and definition.frameAnimation or nil,
-                inherit = targetDefinition.inherit,
-                aimAtSource = targetDefinition.aimAtSource == true,
-                aimPoint = targetDefinition.aimPoint,
-                influenceEnabled = definition.influenceEnabled ~= false,
-                initialState = definition.initialState,
-                states = definition.states,
-                aimLimits = targetDefinition.aimLimits,
-                spring = targetDefinition.spring,
-                blend = targetDefinition.blend,
-                offset = targetDefinition.offset,
-                targetPivot = targetDefinition.targetPivot,
-                frameOffsets = usesOriginalSource and targetDefinition.frameOffsets or nil,
-            }
-            if usesOriginalSource and targetDefinition.sourceBone then
-                specification.sourceBone = targetDefinition.sourceBone
-            end
-            if usesOriginalSource and targetDefinition.sourceSocket then
-                specification.sourceSocket = targetDefinition.sourceSocket
-            end
-            if usesOriginalSource and targetDefinition.sourcePart then
-                specification.sourcePart = targetDefinition.sourcePart
-            end
-            local relation, errorMessage = attachmentApi.attach(specification)
-            assert(relation, errorMessage)
-            relations[#relations + 1] = relation
-        end
-        attachmentPreviewRelations[previewIndex] = relations
     end
 end
 
@@ -3561,7 +3616,7 @@ function onInitScene()
         loadActor(id, project.actors[id])
     end
     attachPreviewAttachments()
-    reactionRuntime.start {
+    interactionInstance = reactionRuntime.start {
         definition = project,
         conditions = previewConditions,
         actors = actors,
@@ -3572,7 +3627,12 @@ function onInitScene()
                 -- Optional: instance:rebaseToAnchor()
             end,
             onEvent = function(_, event) print('Interaction event: ' .. tostring(event.id)) end,
-            onFinish = function() print('Interaction preview finished') end,
+            onFinish = function()
+                print('Interaction preview finished')
+                if #pendingAttachmentPreviewIndexes > 0 then
+                    print('Attachment preview could not find an evaluated source bone pose')
+                end
+            end,
             onUpdate = function(instance, delta)
                 -- Read the final pose after the runtime applies this frame.
                 -- Numeric slots accept both "actor2" and "actor_2".
@@ -3589,6 +3649,17 @@ function onInitScene()
             end,
         },
     }
+end
+
+function onLoop()
+    for pendingIndex = #pendingAttachmentPreviewIndexes, 1, -1 do
+        local previewIndex = pendingAttachmentPreviewIndexes[pendingIndex]
+        local preview = previewAttachments[previewIndex]
+        if sourceBonePoseIsReady(preview) then
+            attachPreviewAttachment(previewIndex, preview)
+            table.remove(pendingAttachmentPreviewIndexes, pendingIndex)
+        end
+    end
 end
 
 function onKeyDown(key)

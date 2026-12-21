@@ -125,6 +125,7 @@ local function newDefinition()
             sourceAnimation = '',
             sourceAnimationPaused = false,
             carryFrameTransform = true,
+            lastExportPath = '',
         },
     }
 end
@@ -132,6 +133,7 @@ end
 local S = {
     definition = newDefinition(),
     projectPath = '',
+    lastExportPath = '',
     status = '',
     modified = false,
     dirtyPreview = true,
@@ -3054,6 +3056,7 @@ local function syncEditorDefinition()
         sourceAnimationPaused = S.source.animationPaused == true,
         sourceAnimationFrame = sourceUsesFrameAnimation() and sourceCurrentFrame() or nil,
         carryFrameTransform = S.carryFrameTransform == true,
+        lastExportPath = S.lastExportPath,
     }
 end
 
@@ -3081,10 +3084,36 @@ local function saveDefinitionAs()
 end
 
 local function runtimeExportDefaultPath()
+    if S.lastExportPath ~= '' then return S.lastExportPath end
     if not S.projectPath or S.projectPath == '' then return '' end
     local base = S.projectPath:gsub('%.att%.lua$', '')
     if base == S.projectPath then base = S.projectPath:gsub('%.lua$', '') end
     return base .. '-attachment.lua'
+end
+
+local function persistLastExportPath(path)
+    if not S.projectPath or S.projectPath == '' then return false end
+
+    local projectEnvironment = setmetatable({}, {__index = _G})
+    local projectChunk = tUtil.loadProjectFile(S.projectPath, 't', projectEnvironment)
+    if not projectChunk or not dpCall(projectChunk) then return false end
+
+    local savedDefinition = projectEnvironment.attachmentDefinition
+    if type(savedDefinition) ~= 'table' then return false end
+    savedDefinition.editor = type(savedDefinition.editor) == 'table' and savedDefinition.editor or {}
+    savedDefinition.editor.lastExportPath = path
+
+    local output = {'attachmentDefinition = {}'}
+    local serialized = pcall(tUtil.withNumericLocale, function()
+        tUtil.save('attachmentDefinition', savedDefinition, output)
+    end)
+    if not serialized then return false end
+
+    local projectFile = io.open(S.projectPath, 'w')
+    if not projectFile then return false end
+    for _, line in ipairs(output) do projectFile:write(line .. '\n') end
+    projectFile:close()
+    return true
 end
 
 local function exportRuntimeDefinition()
@@ -3101,7 +3130,13 @@ local function exportRuntimeDefinition()
         setStatus(errorMessage or L('runtime_export_failed'), true)
         return
     end
-    setStatus(string.format(L('runtime_exported'), path))
+    S.lastExportPath = path
+    S.definition.editor.lastExportPath = path
+    local lastExportPathSaved = persistLastExportPath(path)
+    if not lastExportPathSaved then S.modified = true end
+    local status = string.format(L('runtime_exported'), path)
+    if not lastExportPathSaved then status = status .. '\n' .. L('export_path_not_saved') end
+    setStatus(status, not lastExportPathSaved)
 end
 
 local function previewDefaultPath()
@@ -3447,6 +3482,7 @@ local function normalizeDefinition(value)
         result.editor.sourceAnimationPaused = editor.sourceAnimationPaused == true
         result.editor.sourceAnimationFrame = tonumber(editor.sourceAnimationFrame)
         result.editor.carryFrameTransform = editor.carryFrameTransform ~= false
+        result.editor.lastExportPath = type(editor.lastExportPath) == 'string' and editor.lastExportPath or ''
     end
     local function targetRecordFromValue(raw, fallbackName)
         local record = {
@@ -3592,6 +3628,7 @@ local function loadDefinition(path)
     S.targets = {}
     S.selectedTargetIndex = 1
     S.definition = definition
+    S.lastExportPath = definition.editor.lastExportPath or ''
     S.carryFrameTransform = definition.editor.carryFrameTransform ~= false
     S.graphLayout = {root = nil, targets = {}}
     S.stateDraft = definition.initialState
