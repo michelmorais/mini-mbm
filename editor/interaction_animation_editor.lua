@@ -2195,10 +2195,9 @@ local function startClip(entry, clip, time, playing, startTime, playAs, layerWei
         entry.runtimeSingle = {clip = clip, playAs = 'base', startTime = startTime or S.time}
     end
     local targetTime = math.max(0, time or 0)
-    if (clip.kind == 'frame' or clip.kind == 'morph') and clip.loop and (clip.duration or 0) > 0 then
-        -- Looping static modes must wrap their sampled time. Clamping them to
-        -- the duration would keep the preview on one frame after the first
-        -- cycle, even though the asset metadata says the clip loops.
+    if clip.loop and (clip.duration or 0) > 0 then
+        -- Looping clips wrap their sampled time so timeline seeks keep showing
+        -- each cycle instead of sticking at the final pose.
         targetTime = targetTime % clip.duration
     else
         targetTime = math.min(targetTime, clip.duration or 0)
@@ -2248,7 +2247,7 @@ local function seekClip(entry, clip, time, playing, playAs)
         clip.kind == 'morph' and entry.runtimeMorph or entry.runtimeSingle
     if not active or active.clip.key ~= clip.key then return end
     local targetTime = math.max(0, time or 0)
-    if (clip.kind == 'frame' or clip.kind == 'morph') and clip.loop and (clip.duration or 0) > 0 then
+    if clip.loop and (clip.duration or 0) > 0 then
         targetTime = targetTime % clip.duration
     else
         targetTime = math.min(targetTime, clip.duration or 0)

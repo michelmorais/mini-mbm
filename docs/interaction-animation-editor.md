@@ -667,6 +667,10 @@ growing, decreasing, looping or recursive. During editing, the frame is
 calculated directly from master time; at runtime, the original mode is applied
 again when `continueClipsAfterTimeline` is enabled.
 
+When an animation clip is marked as looping, the editor wraps its local seek
+time by the clip duration. This applies to static, skeletal, morph and
+articulated clips, so seeking past one cycle continues from the beginning.
+
 ### `stop`
 
 Explicitly stops the indicated clip on the actor. For articulated clips, only
