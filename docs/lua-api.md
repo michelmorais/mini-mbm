@@ -2360,12 +2360,20 @@ mesh instances and supplies them in `actors`.
 An optional `alias_animation` map on an exported actor is game-side metadata;
 the plugin ignores it and plays the concrete clip names in `clipKey`.
 
-The runtime accepts definition versions 16, 17, 18 and 19. Version 17 adds an
-optional `cameraRig` and `action = "camera"` events; version 18 adds the
+The runtime accepts definition versions 16, 17, 18, 19 and 20. Version 17 adds
+an optional `cameraRig` and `action = "camera"` events; version 18 adds the
 optional `restoreOnFinish` field to camera effect events; version 19 adds
-`action = "finish"` events. The field defaults to `true` for older definitions
-and when omitted. Version 16 remains supported for definitions without camera
-data. The camera rig is not a mesh actor and does not
+`action = "finish"` events; version 20 adds the optional
+`action = "initial_distance"` event. It must be unique, run on `main` at time
+0, reference two distinct defined actors, and satisfy
+`0 <= minDistance <= maxDistance`. At start or restart, the plugin checks the
+actors' straight-line 3D distance before starting the interaction. If it is
+outside the inclusive range, `onEvent` receives the failed condition and
+`onFinish` runs immediately without `onStart`. See the
+[interaction definition reference](interaction-animation.md) for the event
+fields and callback details. The `restoreOnFinish` field defaults to `true`
+for older definitions and when omitted. Version 16 remains supported for
+definitions without camera data. The camera rig is not a mesh actor and does not
 need an `actors` binding. At `runtime.start`, the plugin captures the live main
 3D camera as the automatic `initial` snapshot. Camera transforms support
 actor-relative position and focus offsets, optional field of view, `capture`,
