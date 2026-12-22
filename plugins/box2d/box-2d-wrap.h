@@ -207,6 +207,8 @@ struct VEC3;
         bool setRigColliderFilter(RENDERIZABLE *owner, const char *colliderId,
                                   const b2Filter &filter,
                                   char *errorOut, int errorOutLen) noexcept;
+        bool getRigColliderDebugLines(RENDERIZABLE *owner, const char *colliderId,
+                                      std::vector<std::vector<b2Vec2>> &lines) const;
 #if defined(MBM_BOX2D_PARTICLES) && MBM_BOX2D_PARTICLES
         INFO_FLUID* createRenderizableFluid(const PHYSICS_COLLIDERS* const physics,
                                         const VEC3 &position,

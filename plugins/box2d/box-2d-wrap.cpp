@@ -657,6 +657,82 @@ namespace mbm
         return rigError(errorOut, errorOutLen, "mesh has no attached rig physics");
     }
 
+    bool PHYSICS_BOX2D::getRigColliderDebugLines(
+        RENDERIZABLE *owner, const char *colliderId,
+        std::vector<std::vector<b2Vec2>> &lines) const
+    {
+        lines.clear();
+        if (!this->world || !owner || !colliderId || !colliderId[0])
+            return false;
+
+        constexpr int circleSegments = 24;
+        constexpr float pi = 3.14159265358979323846f;
+        for (const RIG_PHYSICS_INSTANCE *instance : this->lsRigPhysics)
+        {
+            if (instance->owner != owner)
+                continue;
+            for (const RIG_PHYSICS_COLLIDER *collider : instance->colliders)
+            {
+                if (collider->definition.id != colliderId || !collider->body)
+                    continue;
+                for (const b2Fixture *fixture = collider->body->GetFixtureList(); fixture;
+                     fixture = fixture->GetNext())
+                {
+                    const b2Shape *shape = fixture->GetShape();
+                    if (!shape)
+                        continue;
+                    if (shape->GetType() == b2Shape::e_polygon)
+                    {
+                        const auto *polygon = static_cast<const b2PolygonShape *>(shape);
+                        std::vector<b2Vec2> points;
+                        points.reserve(static_cast<size_t>(polygon->m_count) + 1);
+                        for (int32 pointIndex = 0; pointIndex < polygon->m_count; ++pointIndex)
+                        {
+                            b2Vec2 point = collider->body->GetWorldPoint(polygon->m_vertices[pointIndex]);
+                            point *= this->scale;
+                            points.push_back(point);
+                        }
+                        if (!points.empty())
+                        {
+                            points.push_back(points.front());
+                            lines.push_back(std::move(points));
+                        }
+                    }
+                    else if (shape->GetType() == b2Shape::e_circle)
+                    {
+                        const auto *circle = static_cast<const b2CircleShape *>(shape);
+                        const b2Vec2 center = collider->body->GetWorldPoint(circle->m_p);
+                        const float radius = circle->m_radius * this->scale;
+                        if (radius <= 0.0f)
+                            continue;
+                        std::vector<b2Vec2> points;
+                        points.reserve(circleSegments + 1);
+                        for (int pointIndex = 0; pointIndex <= circleSegments; ++pointIndex)
+                        {
+                            const float angle = 2.0f * pi * static_cast<float>(pointIndex) /
+                                static_cast<float>(circleSegments);
+                            points.emplace_back((center.x + std::cos(angle) * circle->m_radius) * this->scale,
+                                                (center.y + std::sin(angle) * circle->m_radius) * this->scale);
+                        }
+                        lines.push_back(std::move(points));
+                    }
+                    else if (shape->GetType() == b2Shape::e_edge)
+                    {
+                        const auto *edge = static_cast<const b2EdgeShape *>(shape);
+                        b2Vec2 start = collider->body->GetWorldPoint(edge->m_vertex1);
+                        b2Vec2 end = collider->body->GetWorldPoint(edge->m_vertex2);
+                        start *= this->scale;
+                        end *= this->scale;
+                        lines.push_back({start, end});
+                    }
+                }
+                return !lines.empty();
+            }
+            return false;
+        }
+        return false;
+    }
+
     bool PHYSICS_BOX2D::attachRigPhysics(RENDERIZABLE *owner,
                                          const RIG_PHYSICS_OPTIONS &options,
                                          uint64_t *rigId, uint32_t *colliderCount,

@@ -2179,6 +2179,30 @@ namespace mbm
         return 0;
     }
 
+    int onGetRigColliderDebugLinesBox2d(lua_State *lua)
+    {
+        PHYSICS_BOX2D *box2d = getBox2dFromRawTable(lua, 1, 1);
+        RENDERIZABLE *owner = getRenderizableFromRawTable(lua, 1, 2);
+        const char *colliderId = luaL_checkstring(lua, 3);
+        std::vector<std::vector<b2Vec2>> lines;
+        box2d->getRigColliderDebugLines(owner, colliderId, lines);
+        lua_createtable(lua, static_cast<int>(lines.size()), 0);
+        for (size_t lineIndex = 0; lineIndex < lines.size(); ++lineIndex)
+        {
+            const std::vector<b2Vec2> &points = lines[lineIndex];
+            lua_createtable(lua, static_cast<int>(points.size() * 2), 0);
+            for (size_t pointIndex = 0; pointIndex < points.size(); ++pointIndex)
+            {
+                lua_pushnumber(lua, points[pointIndex].x);
+                lua_rawseti(lua, -2, static_cast<lua_Integer>(pointIndex * 2 + 1));
+                lua_pushnumber(lua, points[pointIndex].y);
+                lua_rawseti(lua, -2, static_cast<lua_Integer>(pointIndex * 2 + 2));
+            }
+            lua_rawseti(lua, -2, static_cast<lua_Integer>(lineIndex + 1));
+        }
+        return 1;
+    }
+
     static int newBox2dLua(lua_State *lua, bool legacyApi)
     {
         const int  top = lua_gettop(lua);
@@ -2200,6 +2224,7 @@ namespace mbm
                                         {"setRigColliderTransform", onSetRigColliderTransformBox2d},
                                         {"setRigColliderLinearVelocity", onSetRigColliderLinearVelocityBox2d},
                                         {"setRigColliderFilter", onSetRigColliderFilterBox2d},
+                                        {"getRigColliderDebugLines", onGetRigColliderDebugLinesBox2d},
                                         {"addDynamicBody", onAddDynamicBodyBox2d },
                                         {"addKinematicBody", onAddKinematicBodyBox2d },
                                         {"addBody", onAddBodyBox2d },

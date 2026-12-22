@@ -1525,6 +1525,7 @@ syntax. Omit trailing arguments to use defaults; most numeric options do not acc
 | `world:setRigColliderTransform(meshOrSprite, colliderId, x, y, angle)` | none; moves an externally controlled kinematic rig collider using render coordinates and radians |
 | `world:setRigColliderLinearVelocity(meshOrSprite, colliderId, vx, vy)` | none; sets an externally controlled kinematic rig collider velocity in physics units per second |
 | `world:setRigColliderFilter(meshOrSprite, colliderId, filter)` | none; replaces the Box2D filter on every fixture belonging to the attached rig collider |
+| `world:getRigColliderDebugLines(meshOrSprite, colliderId)` | Table of fixture outlines in render-space coordinates; each fixture is a flat `{x1,y1,...}` point array, and circles use 24 segments |
 
 `attachRigPhysics` resolves bone, articulated-part and socket targets in the plugin's native
 update loop. It uses direct XY mapping, applies the mesh position/scale and supported Y-facing/Z
