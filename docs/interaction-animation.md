@@ -75,7 +75,9 @@ local interaction = runtime.start {
     callbacks = {
         onStart = function(instance) end,
         onEvent = function(instance, event, index) end,
-        onFinish = function(instance) end,
+        onFinish = function(instance)
+            local flow = instance:getFlow()
+        end,
         onUpdate = function(instance, delta)
             -- Optional synchronization of objects outside the actor list.
         end,
@@ -210,9 +212,14 @@ interaction:stop()          -- stop, restore the base state and finish
 interaction:setCondition("defended", true)
 local defended = interaction:getCondition("defended")
 local done = interaction:isFinished()
+local flow = interaction:getFlow() -- e.g. "main:attack_false:counter_attack_2_true"
 local pose = interaction:getActorPose("actor1")
 interaction:rebaseToAnchor() -- optional transform rebasing
 ```
+
+`instance:getFlow()` returns the timelines selected so far, joined by `:`.
+The value is available inside `onFinish`, including when an `initial_distance`
+condition fails; in that case it is `"main"` because no branch has run.
 
 The `onEvent` callback receives the instance, the exported event table and its
 one-based event index. Every event table includes `timeline` and `branchPath`.

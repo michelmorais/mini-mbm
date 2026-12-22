@@ -931,7 +931,10 @@ When an initial distance condition fails, the callback event contains
 `onFinish`; a passing check does not emit an event.
 `onFinish` is called once per execution, including when a `finish` event runs,
 when the global timeline reaches its duration, or when `stop()` explicitly ends
-the interaction. A `finish` event also reaches `onEvent` with
+the interaction. During `onFinish`, `instance:getFlow()` returns the selected
+timeline path as a colon-separated string, such as
+`"main:attack_false:counter_attack_2_true"`. A failed `initial_distance`
+condition returns `"main"`. A `finish` event also reaches `onEvent` with
 `event.action == "finish"` before `onFinish` runs.
 
 ## Validation

@@ -2412,7 +2412,9 @@ local instance = runtime.start {
     callbacks = {
         onStart = function(instance) end,
         onEvent = function(instance, event, index) end,
-        onFinish = function(instance) end,
+        onFinish = function(instance)
+            local flow = instance:getFlow()
+        end,
     },
 }
 
@@ -2434,6 +2436,7 @@ names are rejected so an interaction cannot silently use the wrong deformation.
 | `instance:setCondition(name, value)` | the instance; stores an instance-local boolean for a future conditional event |
 | `instance:getCondition(name)` | boolean; returns `false` when the condition was not supplied |
 | `instance:isFinished()` | boolean; true after a `finish` event, global duration or `stop()` |
+| `instance:getFlow()` | string; active timeline path joined with `:`, e.g. `main:attack_false:counter_attack_2_true` |
 
 After `runtime.start(config)`, the C++ runtime plugin registers the instance and
 advances it once per engine frame. The game must not call an update method for

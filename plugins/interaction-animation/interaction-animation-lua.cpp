@@ -547,7 +547,7 @@ class INTERACTION_INSTANCE
     std::vector<bool> notified;
     std::vector<int8_t> conditionResults;
     std::unordered_map<std::string, bool> conditions;
-    std::vector<std::string> activeTimelinePath;
+    std::vector<std::string> activeTimelinePath{"main"};
     CAMERA_STATE initialCamera;
     std::vector<CAMERA_STATE> cameraEventStartStates;
     std::vector<bool> cameraEventStartCaptured;
@@ -1406,6 +1406,7 @@ void INTERACTION_INSTANCE::finishInitialDistanceFailure(const double actualDista
     time = 0.0;
     finished = true;
     running = false;
+    activeTimelinePath.assign(1, "main");
     releaseCameraOwnership();
     for (std::size_t index = 0; index < definition.events.size(); ++index)
     {
@@ -2475,6 +2476,19 @@ int onInstanceIsFinished(lua_State *lua)
     return 1;
 }
 
+int onInstanceGetFlowLua(lua_State *lua)
+{
+    const INTERACTION_INSTANCE *instance = getInstance(lua);
+    std::string flow;
+    for (std::size_t index = 0; index < instance->activeTimelinePath.size(); ++index)
+    {
+        if (index > 0) flow.push_back(':');
+        flow += instance->activeTimelinePath[index];
+    }
+    lua_pushlstring(lua, flow.data(), flow.size());
+    return 1;
+}
+
 int onInstanceGetActorPoseLua(lua_State *lua)
 {
     INTERACTION_INSTANCE *instance = getInstance(lua);
@@ -2652,6 +2666,7 @@ int onStartInteractionLua(lua_State *lua)
     lua_pushcfunction(lua, onInstanceSetConditionLua); lua_setfield(lua, -2, "setCondition");
     lua_pushcfunction(lua, onInstanceGetConditionLua); lua_setfield(lua, -2, "getCondition");
     lua_pushcfunction(lua, onInstanceIsFinished); lua_setfield(lua, -2, "isFinished");
+    lua_pushcfunction(lua, onInstanceGetFlowLua); lua_setfield(lua, -2, "getFlow");
     lua_pushcfunction(lua, onInstanceGetActorPoseLua); lua_setfield(lua, -2, "getActorPose");
     lua_pushcfunction(lua, onInstanceRebaseToAnchorLua); lua_setfield(lua, -2, "rebaseToAnchor");
     const int instanceTable = lua_absindex(lua, -1);
