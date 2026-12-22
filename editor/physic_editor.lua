@@ -4939,6 +4939,7 @@ function restoreArticulatedRigPhysicsSnapshot(snapshot)
     if not snapshot or not snapshot.data then return false end
     tRigPhysicsAuthoring.data = tRigPhysicsModel.copy(snapshot.data)
     tRigPhysics = tRigPhysicsAuthoring.data
+    if snapshot.hasSelectedId then tRigPhysicsAuthoring.selectedId = snapshot.selectedId end
     tRigPhysicsAuthoring.draftSignature = nil
     tRigPhysicsAuthoring.dirty = true
     tRigPhysicsAuthoring.visualsDirty = true
@@ -4950,7 +4951,8 @@ function undoArticulatedRigPhysics()
     local entry = authoring and table.remove(authoring.undo) or nil
     if not entry then return false end
     authoring.redo[#authoring.redo + 1] = {
-        data=tRigPhysicsModel.copy(authoring.data),descriptionKey=entry.descriptionKey}
+        data=tRigPhysicsModel.copy(authoring.data),descriptionKey=entry.descriptionKey,
+        hasSelectedId=true,selectedId=authoring.selectedId}
     restoreArticulatedRigPhysicsSnapshot(entry)
     return true
 end
@@ -4960,7 +4962,8 @@ function redoArticulatedRigPhysics()
     local entry = authoring and table.remove(authoring.redo) or nil
     if not entry then return false end
     authoring.undo[#authoring.undo + 1] = {
-        data=tRigPhysicsModel.copy(authoring.data),descriptionKey=entry.descriptionKey}
+        data=tRigPhysicsModel.copy(authoring.data),descriptionKey=entry.descriptionKey,
+        hasSelectedId=true,selectedId=authoring.selectedId}
     restoreArticulatedRigPhysicsSnapshot(entry)
     return true
 end

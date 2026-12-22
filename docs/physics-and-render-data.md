@@ -71,6 +71,10 @@ enabled flags, and motion/authority/body-type settings. Supported target kinds a
 part, and socket. Authoring shapes are cube, sphere, capsule, cylinder, convex polyhedron, and
 triangle. The format does not persist an XY/XZ/ZY projection choice.
 
+The shared Rig Physics authoring UI in the Physics Editor and Skeletal Animation Editor can rename
+a collider's ID. Renaming changes the ID stored in `PHYSICS_RIG`; update Lua/game references to that
+collider, including values passed as `colliderId` to Box2D rig methods.
+
 The editor-side model in [`rig_physics_model.lua`](../editor/rig_physics_model.lua) is
 backend-neutral. The Skeletal Animation Editor and Physics Editor share the authoring UI for bones
 and sockets. The Physics Editor also supports authoring articulated mesh parts and articulated

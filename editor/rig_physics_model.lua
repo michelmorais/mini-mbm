@@ -36,6 +36,7 @@ local SHAPES = {cube = true, sphere = true, capsule = true, cylinder = true,
 local MOTION_MODES = {follow_pose = true, kinematic = true, dynamic = true}
 local AUTHORITIES = {pose = true, external = true, solver = true}
 local BODY_TYPES = {kinematic = true, dynamic = true}
+local MAX_COLLIDER_ID_BYTES = 0xFFFF
 
 local function copy(value)
     if type(value) ~= 'table' then return value end
@@ -145,8 +146,21 @@ end
 
 local function nextColliderId(rig)
     local id = rig.nextColliderId or 1
-    rig.nextColliderId = id + 1
-    return 'collider_' .. tostring(id)
+    while true do
+        local candidate = 'collider_' .. tostring(id)
+        id = id + 1
+        local alreadyUsed = false
+        for _, collider in ipairs(rig.colliders or {}) do
+            if collider.id == candidate then
+                alreadyUsed = true
+                break
+            end
+        end
+        if not alreadyUsed then
+            rig.nextColliderId = id
+            return candidate
+        end
+    end
 end
 
 function M.new()
@@ -180,7 +194,8 @@ end
 
 function M.validateCollider(collider)
     assert(type(collider) == 'table', 'rig_physics_invalid_collider')
-    assert(type(collider.id) == 'string' and collider.id ~= '', 'rig_physics_invalid_collider_id')
+    assert(type(collider.id) == 'string' and collider.id ~= '' and
+        #collider.id <= MAX_COLLIDER_ID_BYTES, 'rig_physics_invalid_collider_id')
     validateTarget(collider.target, 'rig_physics_invalid')
     if collider.targetEnd ~= nil then
         validateTarget(collider.targetEnd, 'rig_physics_invalid')
@@ -220,6 +235,19 @@ function M.findCollider(rig, id)
         if collider.id == id then return collider, index end
     end
     return nil
+end
+
+function M.renameCollider(rig, id, newId)
+    assert(type(rig) == 'table' and type(rig.colliders) == 'table', 'rig_physics_invalid_rig')
+    assert(type(newId) == 'string', 'rig_physics_invalid_collider_id')
+    newId = newId:gsub('^%s+', ''):gsub('%s+$', '')
+    assert(newId ~= '' and #newId <= MAX_COLLIDER_ID_BYTES, 'rig_physics_invalid_collider_id')
+    local collider = M.findCollider(rig, id)
+    assert(collider ~= nil, 'rig_physics_missing_collider')
+    local existing = M.findCollider(rig, newId)
+    assert(existing == nil or existing == collider, 'rig_physics_duplicate_collider_id')
+    collider.id = newId
+    return collider
 end
 
 function M.updateCollider(rig, id, definition)

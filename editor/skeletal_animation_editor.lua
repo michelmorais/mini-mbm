@@ -431,6 +431,7 @@ end
 function swlRestoreRigPhysicsSnapshot(snapshot)
     if not snapshot or not snapshot.data then return false end
     state.rigPhysics.data = tRigPhysics.copy(snapshot.data)
+    if snapshot.hasSelectedId then state.rigPhysics.selectedId = snapshot.selectedId end
     state.rigPhysics.draftSignature = nil
     state.rigPhysics.dirty = true
     state.rigPhysics.visualsDirty = true
@@ -442,7 +443,7 @@ function swlUndoRigPhysics()
     local entry = table.remove(authoring.undo)
     if not entry then return false end
     authoring.redo[#authoring.redo + 1] = {data=tRigPhysics.copy(authoring.data),
-        descriptionKey=entry.descriptionKey}
+        descriptionKey=entry.descriptionKey,hasSelectedId=true,selectedId=authoring.selectedId}
     swlRestoreRigPhysicsSnapshot(entry)
     showHistoryFeedback(tLang.L('swl_rig_physics_undo'))
     return true
@@ -453,7 +454,7 @@ function swlRedoRigPhysics()
     local entry = table.remove(authoring.redo)
     if not entry then return false end
     authoring.undo[#authoring.undo + 1] = {data=tRigPhysics.copy(authoring.data),
-        descriptionKey=entry.descriptionKey}
+        descriptionKey=entry.descriptionKey,hasSelectedId=true,selectedId=authoring.selectedId}
     swlRestoreRigPhysicsSnapshot(entry)
     showHistoryFeedback(tLang.L('swl_rig_physics_redo'))
     return true

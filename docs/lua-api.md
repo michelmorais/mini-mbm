@@ -1557,6 +1557,8 @@ colliders raises an error. `setRigColliderTransform` receives render-space `x` a
 `setRigColliderFilter` accepts `{categoryBits=0x0001, maskBits=0xFFFF, groupIndex=0}` and applies
 the filter to all fixtures of that collider, including the three fixtures used by a capsule.
 Filters are runtime state and are not saved in `PHYSICS_RIG`.
+The Rig Physics authoring UI can rename collider IDs; after renaming, pass the new ID to these
+methods and compare contact `colliderId` values against the new ID.
 
 `scale` is render units per physics unit. Body creation and `setTransform`, `testPoint`,
 `queryAABB`, and `rayCast` convert render coordinates. Ray hit positions are converted

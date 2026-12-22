@@ -247,6 +247,7 @@ end
 
 function M.newState()
     return {data=model.new(), selectedId=nil, draft=nil, draftSignature=nil,
+        renameInputId=nil, renameDraft='', renameErrorKey=nil,
         meshPath=nil, dirty=false, undo={}, redo={}, viewportBoneIndex=1,
         viewportEndpoint='start', visuals={}, visualsDirty=false, alwaysOnTop=true,
         highlightTarget=true, useAuthoringPose=false, visualCoordinateSystem='3d',
@@ -260,6 +261,9 @@ function M.reset(authoring, data, meshPath)
     authoring.selectedId = nil
     authoring.draft = nil
     authoring.draftSignature = nil
+    authoring.renameInputId = nil
+    authoring.renameDraft = ''
+    authoring.renameErrorKey = nil
     authoring.dirty = false
     authoring.undo = {}
     authoring.redo = {}
@@ -411,6 +415,63 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
         syncDraft(authoring, targets, allowedTargetKinds)
         authoring.viewportBoneIndex = authoring.draft.targetIndex
         authoring.viewportEndpoint = 'start'
+    end
+
+    if authoring.renameInputId ~= authoring.selectedId then
+        authoring.renameInputId = authoring.selectedId
+        authoring.renameDraft = authoring.selectedId or ''
+        authoring.renameErrorKey = nil
+    end
+    if authoring.selectedId then
+        imgui.PushItemWidth(comboWidth)
+        local nameChanged, newName = imgui.InputText(lang.L('swl_rig_physics_name') ..
+            '##rigPhysicsColliderName', authoring.renameDraft)
+        imgui.PopItemWidth()
+        if nameChanged then
+            authoring.renameDraft = newName
+            authoring.renameErrorKey = nil
+        end
+        imgui.TextDisabled(lang.L('swl_rig_physics_name_hint'))
+        if imgui.Button(lang.L('swl_rig_physics_rename') .. '##rigPhysicsRename') then
+            local newId = (authoring.renameDraft or ''):gsub('^%s+', ''):gsub('%s+$', '')
+            if newId == '' then
+                authoring.renameErrorKey = 'swl_rig_physics_name_empty'
+            elseif #newId > 0xFFFF then
+                authoring.renameErrorKey = 'swl_rig_physics_name_too_long'
+            elseif newId == authoring.selectedId then
+                authoring.renameDraft = newId
+                authoring.renameErrorKey = nil
+            elseif model.findCollider(authoring.data, newId) then
+                authoring.renameErrorKey = 'swl_rig_physics_name_duplicate'
+            else
+                finishLiveEdit(authoring, callbacks)
+                local previousId = authoring.selectedId
+                local previousUndoCount = authoring.undo and #authoring.undo or 0
+                local renamedOk, renamed = mutate(callbacks, 'swl_history_rig_physics_update', function()
+                    return model.renameCollider(authoring.data, previousId, newId)
+                end)
+                if renamedOk and renamed then
+                    if authoring.undo and #authoring.undo > previousUndoCount then
+                        local undoEntry = authoring.undo[#authoring.undo]
+                        undoEntry.hasSelectedId = true
+                        undoEntry.selectedId = previousId
+                    end
+                    authoring.selectedId = renamed.id
+                    authoring.draft.id = renamed.id
+                    authoring.draftSignature = nil
+                    authoring.renameInputId = renamed.id
+                    authoring.renameDraft = renamed.id
+                    authoring.renameErrorKey = nil
+                    authoring.dirty = true
+                    if callbacks.changed then callbacks.changed() end
+                else
+                    authoring.renameErrorKey = 'swl_rig_physics_rename_failed'
+                end
+            end
+        end
+        if authoring.renameErrorKey then
+            imgui.TextColored({r=1,g=0.35,b=0.25,a=1}, lang.L(authoring.renameErrorKey))
+        end
     end
 
     local draft = authoring.draft
