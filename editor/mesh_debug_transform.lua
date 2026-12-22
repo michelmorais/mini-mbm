@@ -422,12 +422,14 @@ function M.apply(meshD, operation, xf)
         local tolerance = math.max(1, scaleX, scaleY, scaleZ) * 0.000001
         uniformScale = math.abs(scaleX-scaleY) <= tolerance and math.abs(scaleX-scaleZ) <= tolerance
     end
-    -- A whole uniform resize may include the offset required by the editor's
-    -- current pivot. The scale operation updates the root bind/animation data;
-    -- translation by itself and rotations remain unsafe for skeletal assets.
-    local allowScaleTranslation = xf.allowSkeletalScaleTranslation == true and
-        positiveScale and uniformScale
-    if skeletal and (rotate or centralize or (translate and not allowScaleTranslation)) then
+    -- The Frame Mesh Editor consolidates a whole-asset translation, or a positive
+    -- uniform scale optionally combined with translation, before applying it. Root
+    -- bind transforms and root translation keys can follow that coordinate change
+    -- without changing the animated pose. Rotation and centralization remain
+    -- unsupported here.
+    local allowWholeSkeletalTransform = xf.allowSkeletalWholeTransform == true and
+        not rotate and not centralize and not reflection and (not positiveScale or uniformScale)
+    if skeletal and (rotate or centralize or (translate and not allowWholeSkeletalTransform)) then
         error('mesh_debug_skeletal_transform_blocked', 0)
     end
     if morph and (rotate or translate) then
@@ -447,19 +449,22 @@ function M.apply(meshD, operation, xf)
     if positiveScale then
         if skeletal or morph then meshD:scaleSkeletalAsset(scaleX)
         else meshD:scaleFrame(frame, scaleX, scaleY, scaleZ, subset) end
-        if whole then
-            scaleArticulatedData(meshD, scaleX, scaleY, scaleZ, xf.dx or 0, xf.dy or 0, xf.dz or 0)
-            scalePhysicsRig(meshD, scaleX, scaleY, scaleZ)
-            if skeletal then
-                translateCanonicalRoots(meshD, xf.dx or 0, xf.dy or 0, xf.dz or 0)
-                translatePhysicsColliders(meshD, xf.dx or 0, xf.dy or 0, xf.dz or 0)
-            elseif not morph then
-                if type(meshD.getPhysicsColliders) == 'function' and type(meshD.setPhysicsColliders) == 'function' then
-                    local physics = transformPhysicsColliders(meshD:getPhysicsColliders(),
-                        scaleX, scaleY, scaleZ, xf.dx or 0, xf.dy or 0, xf.dz or 0)
-                    if #physics > 0 then meshD:setPhysicsColliders(physics) end
-                end
-            end
+    end
+    if whole and (positiveScale or translate) then
+        local wholeScaleX = positiveScale and scaleX or 1
+        local wholeScaleY = positiveScale and scaleY or 1
+        local wholeScaleZ = positiveScale and scaleZ or 1
+        scaleArticulatedData(meshD, wholeScaleX, wholeScaleY, wholeScaleZ,
+            xf.dx or 0, xf.dy or 0, xf.dz or 0)
+        if positiveScale then scalePhysicsRig(meshD, wholeScaleX, wholeScaleY, wholeScaleZ) end
+        if skeletal then
+            translateCanonicalRoots(meshD, xf.dx or 0, xf.dy or 0, xf.dz or 0)
+            translatePhysicsColliders(meshD, xf.dx or 0, xf.dy or 0, xf.dz or 0)
+        elseif not morph and type(meshD.getPhysicsColliders) == 'function' and
+                type(meshD.setPhysicsColliders) == 'function' then
+            local physics = transformPhysicsColliders(meshD:getPhysicsColliders(),
+                wholeScaleX, wholeScaleY, wholeScaleZ, xf.dx or 0, xf.dy or 0, xf.dz or 0)
+            if #physics > 0 then meshD:setPhysicsColliders(physics) end
         end
     end
     if reflection then
@@ -468,13 +473,6 @@ function M.apply(meshD, operation, xf)
         }, invertTargets)
     end
     if translate then
-        if whole and not positiveScale then
-            if type(meshD.getPhysicsColliders) == 'function' and type(meshD.setPhysicsColliders) == 'function' then
-                local physics = transformPhysicsColliders(meshD:getPhysicsColliders(),
-                    1, 1, 1, xf.dx or 0, xf.dy or 0, xf.dz or 0)
-                if #physics > 0 then meshD:setPhysicsColliders(physics) end
-            end
-        end
         meshD:translateFrame(frame, xf.dx, xf.dy, xf.dz, subset)
     end
     if centralize then meshD[operation](meshD, frame, subset) end

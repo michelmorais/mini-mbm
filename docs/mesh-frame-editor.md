@@ -200,6 +200,12 @@ When all frames are edited, the group rotates or scales around the pivot of the
 viewed frame while preserving the relative positions of its subsets. An
 isolated subset rotates around its own center.
 
+For a canonical skeletal mesh, a common translation applied to every frame and
+subset is baked together with the geometry. The editor moves root bind
+translations, root animation translation keys, and physics colliders by the
+same offset. A positive uniform whole-asset scale can also include translation.
+Whole-asset rotation and non-uniform scale do not use this skeletal-safe path.
+
 ## Frame worktree
 
 The Frame worktree displays a table with:

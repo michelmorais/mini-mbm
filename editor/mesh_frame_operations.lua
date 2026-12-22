@@ -113,7 +113,7 @@ function M.wholeAssetUniformScale(asset, instances, sourcePath, frameOf, subsetO
                 not finite(dx) or not finite(dy) or not finite(dz) or
                 sx <= 0 or sy <= 0 or sz <= 0 or
                 not close(sx, sy) or not close(sx, sz) or
-                close(sx, 1) then
+                (sx == 1 and sy == 1 and sz == 1 and dx == 0 and dy == 0 and dz == 0) then
             return nil
         end
 
@@ -128,7 +128,7 @@ function M.wholeAssetUniformScale(asset, instances, sourcePath, frameOf, subsetO
 
     if next(slots) ~= nil then return nil end
     common.frame, common.subset = 0, 0
-    common.allowSkeletalScaleTranslation = true
+    common.allowSkeletalWholeTransform = true
     return common
 end
 
