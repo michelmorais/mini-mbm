@@ -1524,6 +1524,7 @@ syntax. Omit trailing arguments to use defaults; most numeric options do not acc
 | `world:detachRigPhysics(meshOrSprite)` | boolean; destroys the native rig bodies attached to the renderable |
 | `world:setRigColliderTransform(meshOrSprite, colliderId, x, y, angle)` | none; moves an externally controlled kinematic rig collider using render coordinates and radians |
 | `world:setRigColliderLinearVelocity(meshOrSprite, colliderId, vx, vy)` | none; sets an externally controlled kinematic rig collider velocity in physics units per second |
+| `world:setRigColliderFilter(meshOrSprite, colliderId, filter)` | none; replaces the Box2D filter on every fixture belonging to the attached rig collider |
 
 `attachRigPhysics` resolves bone, articulated-part and socket targets in the plugin's native
 update loop. It uses direct XY mapping, applies the mesh position/scale and supported Y-facing/Z
@@ -1553,6 +1554,9 @@ the stable `colliderId` stored in `PHYSICS_RIG`. They are intended for colliders
 colliders raises an error. `setRigColliderTransform` receives render-space `x` and `y`, while
 `angle` is in radians. Linear velocity uses Box2D physics units per second, matching
 `world:setLinearVelocity`. Pose updates do not overwrite externally controlled colliders.
+`setRigColliderFilter` accepts `{categoryBits=0x0001, maskBits=0xFFFF, groupIndex=0}` and applies
+the filter to all fixtures of that collider, including the three fixtures used by a capsule.
+Filters are runtime state and are not saved in `PHYSICS_RIG`.
 
 `scale` is render units per physics unit. Body creation and `setTransform`, `testPoint`,
 `queryAABB`, and `rayCast` convert render coordinates. Ray hit positions are converted
@@ -1624,9 +1628,16 @@ Calling it with no arguments raises an error. Callback arguments are:
 
 | Callback | Arguments |
 |---|---|
-| Begin / end | `bodyA, bodyB` (no manifold argument) |
-| Pre-solve | `bodyA, bodyB, oldManifold` |
-| Post-solve | `bodyA, bodyB, impulse` |
+| Begin / end | `bodyA, bodyB, infoA?, infoB?` (no manifold argument) |
+| Pre-solve | `bodyA, bodyB, oldManifold, infoA?, infoB?` |
+| Post-solve | `bodyA, bodyB, impulse, infoA?, infoB?` |
+
+`infoA` and `infoB` are `nil` for ordinary Box2D bodies. For a body created by
+`attachRigPhysics`, the corresponding value is
+`{source="rig", rigId=integer, colliderId=string, sensor=boolean}`. This identifies
+the collider that produced each side of a contact while `bodyA` and `bodyB` remain
+the owning renderizable tables. These optional trailing arguments preserve callbacks
+that accept only the existing body and manifold/impulse arguments.
 
 `oldManifold` has `type` (`circles`, `face_a`, `face_b`, or `unknown`), `pointCount`,
 `localNormal={x,y}`, `localPoint={x,y}`, and `points`, a 1-based array of two records

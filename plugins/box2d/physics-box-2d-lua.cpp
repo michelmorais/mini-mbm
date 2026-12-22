@@ -2162,6 +2162,23 @@ namespace mbm
         return 0;
     }
 
+    int onSetRigColliderFilterBox2d(lua_State *lua)
+    {
+        PHYSICS_BOX2D *box2d = getBox2dFromRawTable(lua, 1, 1);
+        RENDERIZABLE *owner = getRenderizableFromRawTable(lua, 1, 2);
+        const char *colliderId = luaL_checkstring(lua, 3);
+        luaL_checktype(lua, 4, LUA_TTABLE);
+        b2Filter filter;
+        getFieldUnsignedShortFromTable(lua, 4, "categoryBits", &filter.categoryBits);
+        getFieldUnsignedShortFromTable(lua, 4, "maskBits", &filter.maskBits);
+        getFieldSignedShortFromTable(lua, 4, "groupIndex", &filter.groupIndex);
+        char errorOut[255] = "";
+        if (!box2d->setRigColliderFilter(owner, colliderId, filter,
+                                         errorOut, static_cast<int>(sizeof(errorOut))))
+            return lua_error_debug(lua, errorOut);
+        return 0;
+    }
+
     static int newBox2dLua(lua_State *lua, bool legacyApi)
     {
         const int  top = lua_gettop(lua);
@@ -2182,6 +2199,7 @@ namespace mbm
                                         {"detachRigPhysics", onDetachRigPhysicsBox2d},
                                         {"setRigColliderTransform", onSetRigColliderTransformBox2d},
                                         {"setRigColliderLinearVelocity", onSetRigColliderLinearVelocityBox2d},
+                                        {"setRigColliderFilter", onSetRigColliderFilterBox2d},
                                         {"addDynamicBody", onAddDynamicBodyBox2d },
                                         {"addKinematicBody", onAddKinematicBodyBox2d },
                                         {"addBody", onAddBodyBox2d },
@@ -2302,6 +2320,24 @@ namespace mbm
         T_B2_PostSolve    = 3,
     };
 
+    static void pushRigContactInfo(lua_State *lua, const SHAPE_INFO *info)
+    {
+        if (!info || !info->rigColliderId)
+        {
+            lua_pushnil(lua);
+            return;
+        }
+        lua_createtable(lua, 0, 4);
+        lua_pushstring(lua, "rig");
+        lua_setfield(lua, -2, "source");
+        lua_pushinteger(lua, static_cast<lua_Integer>(info->rigId));
+        lua_setfield(lua, -2, "rigId");
+        lua_pushstring(lua, info->rigColliderId);
+        lua_setfield(lua, -2, "colliderId");
+        lua_pushboolean(lua, info->rigSensor ? 1 : 0);
+        lua_setfield(lua, -2, "sensor");
+    }
+
     void lua_box2d_EventContact(PHYSICS_BOX2D *box2d, SHAPE_INFO *info1, SHAPE_INFO *info2, EVENT_CONTACT_B2 idEvent,
                                        const b2Manifold *oldManifold, const b2ContactImpulse *impulse)
     {
@@ -2322,7 +2358,9 @@ namespace mbm
                         lua_rawgeti(lua, LUA_REGISTRYINDEX, uData->ref_BeginContact);
                         if (lua_isfunction(lua, -1) && pushWeakRenderTables(lua, userData1, userData2))
                         {
-                            if (lua_pcall(lua, 2, 0, 0))
+                            pushRigContactInfo(lua, info1);
+                            pushRigContactInfo(lua, info2);
+                            if (lua_pcall(lua, 4, 0, 0))
                                 lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
                         }
                         else
@@ -2337,7 +2375,9 @@ namespace mbm
                         lua_rawgeti(lua, LUA_REGISTRYINDEX, uData->ref_EndContact);
                         if (lua_isfunction(lua, -1) && pushWeakRenderTables(lua, userData1, userData2))
                         {
-                            if (lua_pcall(lua, 2, 0, 0))
+                            pushRigContactInfo(lua, info1);
+                            pushRigContactInfo(lua, info2);
+                            if (lua_pcall(lua, 4, 0, 0))
                                 lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
                         }
                         else
@@ -2372,17 +2412,9 @@ namespace mbm
                                         }
                           */
                             push_manifold(lua,oldManifold);
-                            /*
-                            **********************************
-                            State of stack at
-                            	-4| function |1
-                            	-3|    table |2
-                            	-2|    table |3
-                            	-1|    table |4
-                            **********************************
-                            */
-
-                            if (lua_pcall(lua, 3, 0, 0))
+                            pushRigContactInfo(lua, info1);
+                            pushRigContactInfo(lua, info2);
+                            if (lua_pcall(lua, 5, 0, 0))
                                 lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
                         }
                         else
@@ -2422,7 +2454,9 @@ namespace mbm
                             lua_rawseti(lua, -2, 2);
 
                             lua_setfield(lua, -2, "tangentImpulses");
-                            if (lua_pcall(lua, 3, 0, 0))
+                            pushRigContactInfo(lua, info1);
+                            pushRigContactInfo(lua, info2);
+                            if (lua_pcall(lua, 5, 0, 0))
                                 lua_error_debug(lua, "\n%s", luaL_checkstring(lua, -1));
                         }
                         else

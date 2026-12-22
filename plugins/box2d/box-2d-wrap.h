@@ -50,6 +50,9 @@ struct VEC3;
         const b2BodyType typePhysics;
         RENDERIZABLE *   ptr;
         b2Body *         body;
+        uint64_t         rigId = 0;
+        const char *     rigColliderId = nullptr;
+        bool             rigSensor = false;
         SHAPE_INFO(RENDERIZABLE *ptrMesh, const b2BodyType newType) noexcept;
         virtual ~SHAPE_INFO() noexcept;
     };
@@ -201,6 +204,9 @@ struct VEC3;
         bool setRigColliderLinearVelocity(RENDERIZABLE *owner, const char *colliderId,
                                           float velocityX, float velocityY,
                                           char *errorOut, int errorOutLen) noexcept;
+        bool setRigColliderFilter(RENDERIZABLE *owner, const char *colliderId,
+                                  const b2Filter &filter,
+                                  char *errorOut, int errorOutLen) noexcept;
 #if defined(MBM_BOX2D_PARTICLES) && MBM_BOX2D_PARTICLES
         INFO_FLUID* createRenderizableFluid(const PHYSICS_COLLIDERS* const physics,
                                         const VEC3 &position,

@@ -90,11 +90,17 @@ The plugin also exposes `detachRigPhysics`, `setRigColliderTransform`, and
 kinematic colliders. Solver-authoritative dynamic colliders remain under Box2D control after their
 initial transform; their simulated transforms are not written back to the full mesh pose.
 
+The existing Box2D contact listener identifies RigPhysics contacts with optional trailing
+`infoA` and `infoB` tables. A rig side reports `source="rig"`, `rigId`, `colliderId`, and
+`sensor`; an ordinary body side reports `nil`. The owning renderizable arguments remain
+`bodyA` and `bodyB`, so existing callbacks that accept only those arguments continue to work.
+
 Native Box2D accepts cube/rectangle, sphere/circle, triangle, capsule, and cylinder rig colliders.
 Convex-polyhedron colliders are rejected. The articulated sprite editor exposes rectangle, circle,
 triangle, and capsule. Global attach options include density, friction, restitution, facing,
 rotation, replacement behavior, and a transient rig override used by editor previews. Per-collider
-collision filters and material settings are not part of the current rig definition.
+collision filters and material settings are not stored in the rig definition. Runtime filters can be
+set on an attached collider with `world:setRigColliderFilter(meshOrSprite, colliderId, filter)`.
 
 The Physics Editor has native Box2D simulation worktrees for skeletal or articulated 3D assets using
 the 2.5D mapping, and for articulated sprites. Its native preview launches a separate mini-mbm

@@ -121,9 +121,12 @@ namespace mbm
 
         RIG_PHYSICS_COLLIDER(RENDERIZABLE *owner,
                              const util::PHYSICS_RIG_COLLIDER_V11 &source,
-                             const b2BodyType bodyType) :
+                             const b2BodyType bodyType, const uint64_t rigId) :
             definition(source), info(owner, bodyType)
         {
+            info.rigId = rigId;
+            info.rigColliderId = definition.id.c_str();
+            info.rigSensor = definition.sensor;
         }
     };
 
@@ -626,6 +629,34 @@ namespace mbm
         return rigError(errorOut, errorOutLen, "mesh has no attached rig physics");
     }
 
+    bool PHYSICS_BOX2D::setRigColliderFilter(RENDERIZABLE *owner, const char *colliderId,
+                                             const b2Filter &filter,
+                                             char *errorOut, const int errorOutLen) noexcept
+    {
+        if (!this->world || !owner || !colliderId || !colliderId[0])
+            return rigError(errorOut, errorOutLen, "invalid Box2D rig collider filter target");
+        for (RIG_PHYSICS_INSTANCE *instance : this->lsRigPhysics)
+        {
+            if (instance->owner != owner)
+                continue;
+            for (RIG_PHYSICS_COLLIDER *collider : instance->colliders)
+            {
+                if (collider->definition.id != colliderId)
+                    continue;
+                if (!collider->body)
+                    return rigError(errorOut, errorOutLen, "rig collider has no Box2D body");
+                for (b2Fixture *fixture = collider->body->GetFixtureList(); fixture;
+                     fixture = fixture->GetNext())
+                    fixture->SetFilterData(filter);
+                if (errorOut && errorOutLen > 0)
+                    errorOut[0] = '\0';
+                return true;
+            }
+            return rigError(errorOut, errorOutLen, "rig collider id not found");
+        }
+        return rigError(errorOut, errorOutLen, "mesh has no attached rig physics");
+    }
+
     bool PHYSICS_BOX2D::attachRigPhysics(RENDERIZABLE *owner,
                                          const RIG_PHYSICS_OPTIONS &options,
                                          uint64_t *rigId, uint32_t *colliderCount,
@@ -693,7 +724,7 @@ namespace mbm
                 return rigError(errorOut, errorOutLen, message);
             }
             const b2BodyType bodyType = rigBodyType(definition);
-            auto *collider = new RIG_PHYSICS_COLLIDER(owner, definition, bodyType);
+            auto *collider = new RIG_PHYSICS_COLLIDER(owner, definition, bodyType, instance->id);
             const VEC3 &ownerScale = owner->getScale();
             const float scaleX = std::fabs(ownerScale.x);
             const float scaleY = std::fabs(ownerScale.y);

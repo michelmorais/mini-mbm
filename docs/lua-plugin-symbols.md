@@ -49,6 +49,7 @@ Source: [plugins/box2d/physics-box-2d-lua.cpp](../plugins/box2d/physics-box-2d-l
 | `detachRigPhysics` | [`onDetachRigPhysicsBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
 | `setRigColliderTransform` | [`onSetRigColliderTransformBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
 | `setRigColliderLinearVelocity` | [`onSetRigColliderLinearVelocityBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
+| `setRigColliderFilter` | [`onSetRigColliderFilterBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
 | `addDynamicBody` | [`onAddDynamicBodyBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
 | `addKinematicBody` | [`onAddKinematicBodyBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
 | `addBody` | [`onAddBodyBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
