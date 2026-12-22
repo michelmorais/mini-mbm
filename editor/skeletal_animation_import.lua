@@ -171,7 +171,7 @@ local function normalizedQuaternion(q)
     return {x=q.x/length,y=q.y/length,z=q.z/length,w=q.w/length}
 end
 
-local function retargetKey(key,item)
+local function retargetKey(key,item,subtractBindPoseRotationOffset)
     local sourceBind=item.source.localTranslation
     local sourceRotation=item.source.localRotation
     local sourceScale=item.source.localScale
@@ -190,10 +190,15 @@ local function retargetKey(key,item)
     local sourceBindRotation=normalizedQuaternion(sourceRotation)
     local targetBindRotation=normalizedQuaternion(targetRotation)
     if not sourceKeyRotation or not sourceBindRotation or not targetBindRotation then return nil end
-    local delta=normalizedQuaternion(multiplyQuaternion(
-        {x=-sourceBindRotation.x,y=-sourceBindRotation.y,z=-sourceBindRotation.z,
-            w=sourceBindRotation.w},sourceKeyRotation))
-    local rotation=delta and normalizedQuaternion(multiplyQuaternion(targetBindRotation,delta)) or nil
+    local rotation
+    if subtractBindPoseRotationOffset then
+        rotation=sourceKeyRotation
+    else
+        local delta=normalizedQuaternion(multiplyQuaternion(
+            {x=-sourceBindRotation.x,y=-sourceBindRotation.y,z=-sourceBindRotation.z,
+                w=sourceBindRotation.w},sourceKeyRotation))
+        rotation=delta and normalizedQuaternion(multiplyQuaternion(targetBindRotation,delta)) or nil
+    end
     if not rotation or math.abs(sourceScale.x)<1e-12 or math.abs(sourceScale.y)<1e-12 or
             math.abs(sourceScale.z)<1e-12 then return nil end
     return {targetBind.x+(key.translation.x-sourceBind.x)*ratio,
@@ -205,14 +210,14 @@ local function retargetKey(key,item)
         targetScale.z*(key.scale.z/sourceScale.z)}
 end
 
-local function buildPayload(analysis,clip)
+local function buildPayload(analysis,clip,subtractBindPoseRotationOffset)
     if not analysis or not clip or type(clip.tracks)~='table' then return nil,'invalid_clip' end
     local payload={}
     for _,track in ipairs(clip.tracks) do
         local item=analysis.mapping[track.boneIndex or 0]
         if item then
             for _,key in ipairs(track.keys or {}) do
-                local values=retargetKey(key,item)
+                local values=retargetKey(key,item,subtractBindPoseRotationOffset==true)
                 if not values then return nil,'invalid_key',track.boneName end
                 local bezier=key.bezier or {}
                 payload[#payload+1]={item.target.boneId,track.channelMask,key.time,
@@ -229,13 +234,48 @@ local function buildPayload(analysis,clip)
 end
 
 local function defaultClipName(path,clipName)
+    local sourceName=type(clipName)=='string' and clipName:match('^%s*(.-)%s*$') or ''
+    if sourceName~='' then return sourceName end
     local base=(path or ''):match('([^/\\]+)$') or ''
     base=base:gsub('%.[^%.]+$','')
     local candidate=base:match('([^_]+)$') or base
-    if candidate=='' then candidate=clipName or 'Imported Clip' end
+    if candidate=='' then candidate='Imported Clip' end
     return candidate:sub(1,1):upper()..candidate:sub(2)
+end
+
+local function cleanSourceClipName(name,index)
+    local clean=type(name)=='string' and name:match('^%s*(.-)%s*$') or ''
+    return clean~='' and clean or ('Clip '..tostring(index))
+end
+
+local function buildBulkPlan(analysis,clips,targetClips,subtractBindPoseRotationOffset)
+    if type(clips)~='table' or #clips==0 then return nil,'no_clips' end
+    local existingNames={}
+    for _,clip in ipairs(targetClips or {}) do
+        if type(clip.name)=='string' then existingNames[clip.name]=true end
+    end
+    local plannedNames,items={},{}
+    local skipped=0
+    for index,clip in ipairs(clips) do
+        if type(clip)~='table' then return nil,'invalid_clip','Clip '..index,'invalid_clip' end
+        local payload,payloadError=buildPayload(analysis,clip,subtractBindPoseRotationOffset)
+        if payload then
+            local name=cleanSourceClipName(clip.name,index)
+            if existingNames[name] then return nil,'duplicate_target_clip',name end
+            if plannedNames[name] then return nil,'duplicate_source_clip',name end
+            plannedNames[name]=true
+            items[#items+1]={name=name,duration=clip.duration or 0,loop=clip.loop==true,
+                payload=payload}
+        elseif payloadError=='no_mapped_tracks' then
+            skipped=skipped+1
+        else
+            return nil,'invalid_clip',cleanSourceClipName(clip.name,index),payloadError or 'invalid_clip'
+        end
+    end
+    if #items==0 then return nil,'no_mapped_tracks',nil,skipped end
+    return {clips=items,skippedNoMappedTracks=skipped},nil
 end
 
 return {analyze=analyze,analyzeMapped=analyzeMapped,buildPayload=buildPayload,
     defaultClipName=defaultClipName,
-    commonPrefix=commonPrefix}
+    buildBulkPlan=buildBulkPlan,commonPrefix=commonPrefix}

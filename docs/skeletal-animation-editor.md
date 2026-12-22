@@ -808,8 +808,8 @@ green. Unmapped bones remain available for inspection. The editor can suggest pa
 bone names, and mapping files save source and target hierarchy paths so stale maps are rejected.
 
 **Import Animation from MSH...**, located before the clip selector, opens a separate adjustment
-window. It loads one animated source MSH, lets the user select a source clip and assign a unique
-destination name. Automatic mapping still detects common prefixes generically and requires the same
+window. It loads one animated source MSH and pre-fills the destination name from the selected source
+clip; the name remains editable. Automatic mapping still detects common prefixes generically and requires the same
 bone count, unique normalized names, and identical mapped parent relationships. Alternatively, a
 saved Map Bones file permits a partial one-to-one mapping between different skeletons. Source tracks
 without pairs are skipped, and target bones without tracks stay at their bind pose. Manual maps are
@@ -819,14 +819,23 @@ materials, skeleton identities, and vertex weights remain unchanged.
 For each mapped bone, keys are adapted offline from source bind-local TRS to target bind-local TRS.
 Translation deltas use the corresponding bone-length ratio, root translation uses the measured
 skeleton-height ratio, rotation preserves the source bind-relative quaternion delta, and scale
-preserves its bind-relative ratio. Key times, channel masks, easing, Bezier controls, duration, and
-looping policy are retained. Manual maps report mapped-ancestor-chain differences that can alter the
-result, so the imported clip should be reviewed in the target preview. Import creates one destination
-clip and pastes mapped keys through the canonical batch API. The editor's whole-asset snapshot
+preserves its bind-relative ratio. An optional **Subtract bind-pose rotation difference** setting
+uses the source local rotation for mapped bones instead of the target bind rotation; this can retain
+an A-Pose source's arm angle on a T-Pose target, and can move the target away from its bind pose.
+Translation and scale still retarget to the target. Key times, channel masks, easing, Bezier controls,
+duration, and looping policy are retained. Manual maps report mapped-ancestor-chain differences that
+can alter the result, so the imported clip should be reviewed in the target preview. Import creates
+one destination clip and pastes mapped keys through the canonical batch API. The editor's whole-asset snapshot
 restores the original target if either stage fails, and a successful import participates in Undo/Redo.
 After commit, the editor rebuilds the runtime preview once from the updated in-memory canonical MSH,
 so the imported clip is available in Runtime Skeletal Preview without requiring a persistent Save
 first. This remains offline bind-relative retargeting, not runtime retargeting.
+
+When the source has multiple clips, **Import all clips** adds every clip with mapped keys using its
+source name. Clips with no keys on mapped bones are skipped. A duplicate source name or a name that
+already exists in the target stops the batch before mutation; users can import those clips
+individually and edit their destination names. The batch commits as one Undo/Redo operation and
+restores the target if any clip fails.
 
 The same node can create an empty clip and update the selected clip's name, duration, and loop
 policy. Clip IDs remain unchanged when properties are edited. A duration reduction that would

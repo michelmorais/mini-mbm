@@ -111,7 +111,7 @@ local state = {
     articulatedConversion = {report=nil,clipSelected=1,clipName='',confirmReplace=false},
     animationImport = {open=false,path='',sourceMesh=nil,sourceBind=nil,sourceClips={},
         sourceClip=1,newName='',analysis=nil,error=nil,keyCount=0,confirmed=false,
-        mappingPath='',mappingDefinition=nil},
+        mappingPath='',mappingDefinition=nil,subtractBindPoseRotationOffset=false},
     mapBones = tBoneMapper.newState(),
     runtimePreviewFromMemory = false,
     runtimePreviewMemoryDirty = false,
@@ -4084,7 +4084,7 @@ local function loadMesh(path)
     destroyObject(state.animationImport.sourceMesh)
     state.animationImport={open=false,path='',sourceMesh=nil,sourceBind=nil,sourceClips={},
         sourceClip=1,newName='',analysis=nil,error=nil,keyCount=0,confirmed=false,
-        mappingPath='',mappingDefinition=nil}
+        mappingPath='',mappingDefinition=nil,subtractBindPoseRotationOffset=false}
     state.animationKeyClipboard=nil
     state.animationBonePoseClipboard=nil
     state.animationSkeletonPoseClipboard=nil
@@ -10477,10 +10477,81 @@ function swlRefreshAnimationImportAnalysis()
     import.confirmed=false
 end
 
+function swlImportAllAnimationClips()
+    local import=state.animationImport
+    local plan,planError,detail,innerError=tAnimationImport.buildBulkPlan(
+        import.analysis,import.sourceClips,state.animationReport,
+        import.subtractBindPoseRotationOffset)
+    if not plan then
+        if planError=='duplicate_target_clip' then
+            setStatus(string.format(tLang.L('swl_animation_import_bulk_target_name_conflict_fmt'),
+                tostring(detail)),true)
+        elseif planError=='duplicate_source_clip' then
+            setStatus(string.format(tLang.L('swl_animation_import_bulk_source_name_conflict_fmt'),
+                tostring(detail)),true)
+        elseif planError=='invalid_clip' then
+            setStatus(string.format(tLang.L('swl_animation_import_bulk_invalid_clip_fmt'),
+                tostring(detail),tostring(innerError)),true)
+        elseif planError=='no_clips' then
+            setStatus(tLang.L('swl_animation_import_bulk_no_clips'),true)
+        else
+            setStatus(tLang.L('swl_animation_import_bulk_no_mapped_clips'),true)
+        end
+        return false
+    end
+    local snapshot=stageRollbackSnapshot('swl_animation_import_bulk_history')
+    if not snapshot then
+        setStatus(tLang.L('swl_snapshot_failed'),true)
+        return false
+    end
+    local statusBeforeImport=state.status
+    local imported,lastIndex=safeCall(function()
+        local finalIndex=nil
+        for _,item in ipairs(plan.clips) do
+            local index=state.meshD:addSkeletalClip(item.name,item.duration,item.loop)
+            if type(index)~='number' or index<1 then
+                error('destination clip creation failed')
+            end
+            if not state.meshD:pasteSkeletalKeys(index,item.payload,0,0) then
+                error('destination key paste failed')
+            end
+            finalIndex=index
+        end
+        return finalIndex
+    end)
+    if not imported or type(lastIndex)~='number' then
+        local failureMessage=state.status~=statusBeforeImport and tostring(state.status) or
+            'unknown error'
+        local restored=restoreHistoryEntry(snapshot)
+        discardRollbackSnapshot(snapshot)
+        if restored then
+            setStatus(string.format(tLang.L('swl_animation_import_bulk_failed_fmt'),
+                failureMessage),true)
+        end
+        return false
+    end
+    commitRollbackSnapshot(snapshot,'swl_animation_import_bulk_history')
+    state.modified=true
+    refreshBindReport()
+    state.animationClipSelected=lastIndex
+    state.animationEditClipId=nil
+    state.animationTimelineClip=nil
+    state.authoringTime=0
+    clearAuthoringOverride()
+    import.confirmed=false
+    import.open=false
+    local previewRefreshed=rebuildRuntimePreviewFromMemory()
+    local statusKey=previewRefreshed and 'swl_animation_import_bulk_done_fmt' or
+        'swl_animation_import_bulk_preview_failed_fmt'
+    setStatus(string.format(tLang.L(statusKey),#plan.clips,plan.skippedNoMappedTracks),
+        not previewRefreshed)
+    return true
+end
+
 function swlShowAnimationImportWindow()
     local import=state.animationImport
     if not import.open or not state.meshD then return end
-    tImGui.SetNextWindowSize({x=610,y=430},tImGui.Flags('ImGuiCond_Once'))
+    tImGui.SetNextWindowSize({x=610,y=540},tImGui.Flags('ImGuiCond_Once'))
     local flags=tImGui.Flags('ImGuiWindowFlags_NoCollapse')
     local opened=tImGui.Begin(tLang.L('swl_animation_import_window')..'##swlAnimationImportWindow',
         false,flags)
@@ -10570,6 +10641,15 @@ function swlShowAnimationImportWindow()
                 tImGui.TextWrapped(string.format(tLang.L('swl_animation_import_mapping_fmt'),
                     import.analysis.boneCount,sourcePrefix,targetPrefix,import.analysis.heightRatio or 1))
             end
+            local compensateBindPose=tImGui.Checkbox(
+                tLang.L('swl_animation_import_subtract_bind_pose_offset')..
+                    '##swlAnimationImportSubtractBindPoseOffset',
+                import.subtractBindPoseRotationOffset==true)
+            if compensateBindPose~=import.subtractBindPoseRotationOffset then
+                import.subtractBindPoseRotationOffset=compensateBindPose
+                import.confirmed=false
+            end
+            tImGui.TextWrapped(tLang.L('swl_animation_import_subtract_bind_pose_offset_help'))
             local names={}
             for index,clip in ipairs(import.sourceClips) do names[index]=clip.name or ('Clip '..index) end
             tImGui.PushItemWidth(330)
@@ -10606,7 +10686,8 @@ function swlShowAnimationImportWindow()
                 tLang.L('swl_animation_import_duplicate')) end
             tImGui.BeginDisabled(not clip or trimmed=='' or duplicate or not import.confirmed)
             if tImGui.Button(tLang.L('swl_animation_import_apply')..'##swlAnimationImportApply') then
-                local payload,payloadError=tAnimationImport.buildPayload(import.analysis,clip)
+                local payload,payloadError=tAnimationImport.buildPayload(import.analysis,clip,
+                    import.subtractBindPoseRotationOffset)
                 if not payload then
                     if payloadError=='no_mapped_tracks' then
                         setStatus(tLang.L('swl_animation_import_no_mapped_tracks'),true)
@@ -10640,6 +10721,16 @@ function swlShowAnimationImportWindow()
                 end
             end
             tImGui.EndDisabled()
+            if #import.sourceClips>1 then
+                tImGui.SameLine()
+                tImGui.BeginDisabled(not import.confirmed)
+                if tImGui.Button(tLang.L('swl_animation_import_bulk_all')..
+                        '##swlAnimationImportBulkAll') then
+                    swlImportAllAnimationClips()
+                end
+                tImGui.EndDisabled()
+                tImGui.TextWrapped(tLang.L('swl_animation_import_bulk_help'))
+            end
         elseif import.error then
             tImGui.TextColored({r=1,g=0.4,b=0.3,a=1},string.format(
                 tLang.L('swl_animation_import_incompatible_fmt'),tostring(import.error)))
