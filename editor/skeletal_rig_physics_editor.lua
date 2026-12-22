@@ -587,7 +587,14 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     else
         imgui.TextDisabled(lang.L('swl_rig_physics_motion_help_dynamic'))
     end
-    draft.sensor = imgui.Checkbox(lang.L('swl_rig_physics_sensor') .. '##rigPhysicsSensor', draft.sensor)
+    local sensor = imgui.Checkbox(lang.L('swl_rig_physics_sensor') .. '##rigPhysicsSensor', draft.sensor)
+    if sensor ~= draft.sensor then
+        draft.sensor = sensor
+        if authoring.selectedId then
+            applyLiveDefinition(authoring, targets, callbacks)
+            finishLiveEdit(authoring, callbacks)
+        end
+    end
     local definition, definitionError = makeDefinition(draft, targets)
     if definition then
         local editing = authoring.selectedId ~= nil
