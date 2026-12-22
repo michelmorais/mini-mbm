@@ -26,6 +26,7 @@ tWearable = require "skeletal_runtime_wearable_helpers"
 tMaskTopology = require "skeletal_mask_topology"
 tArmatureTemplates = require "skeletal_armature_templates"
 tAnimationImport = require "skeletal_animation_import"
+tKeyPropagation = require "skeletal_animation_key_propagation"
 tBoneMapper = require "skeletal_bone_mapper"
 tTutorials = require "skeletal_animation_tutorials"
 tTutorialAssets = require "skeletal_animation_tutorial_assets"
@@ -84,6 +85,8 @@ local state = {
     authoringActiveClip = nil,
     animationTransformTool = 1,
     animationAutoKey = false,
+    animationPropagateLaterKeys = false,
+    animationPropagateChannels = {translation=true,rotation=true,scale=true},
     animationTimelineTrackIndex = nil,
     animationTimelineKeyIndex = nil,
     animationTimelineDrag = nil,
@@ -4198,29 +4201,70 @@ end
 local function commitAuthoringOverride()
     local value=state.authoringOverride
     if not value or not state.authoringActiveClip then return false end
+    local propagationUpdates={}
+    if state.animationAutoKey and state.animationPropagateLaterKeys and
+            state.animationTimelineClip and
+            state.animationTimelineClip.clipId==state.authoringActiveClip.clipId then
+        propagationUpdates=tKeyPropagation.buildLaterKeyUpdates(state.animationTimelineClip,
+            value.boneIndex,state.authoringTime,value.propagationBefore,
+            {translation=value.translation,rotation=value.rotation,scale=value.scale},
+            state.animationPropagateChannels)
+    end
     local snapshot=stageRollbackSnapshot()
     if not snapshot then return false end
     local t,q,s=value.translation,value.rotation,value.scale
+    for _,update in ipairs(propagationUpdates) do
+        local updateOk,updated=safeCall(function()
+            local translation,rotation,scale=update.translation,update.rotation,update.scale
+            return state.meshD:updateSkeletalKey(state.animationClipSelected,
+                update.trackIndex,update.keyIndex,update.time,
+                translation.x,translation.y,translation.z,
+                rotation.x,rotation.y,rotation.z,rotation.w,
+                scale.x,scale.y,scale.z,update.easing,
+                update.bezierX1,update.bezierY1,update.bezierX2,update.bezierY2)
+        end)
+        if not updateOk or updated~=true then
+            local restored=state.restoreHistoryEntry and state.restoreHistoryEntry(snapshot)
+            discardRollbackSnapshot(snapshot)
+            if restored then setStatus(tLang.L('swl_animation_propagation_failed'),true) end
+            return false
+        end
+    end
     local ok,created=safeCall(function()
         return state.meshD:commitSkeletalAuthoringKey(state.animationClipSelected,
             value.boneIndex,state.authoringTime,value.channelMask or 1,t.x,t.y,t.z,
             q.x,q.y,q.z,q.w,s.x,s.y,s.z)
     end)
-    if not ok then discardRollbackSnapshot(snapshot); return false end
+    if not ok then
+        if #propagationUpdates>0 then
+            local restored=state.restoreHistoryEntry and state.restoreHistoryEntry(snapshot)
+            discardRollbackSnapshot(snapshot)
+            if restored then setStatus(tLang.L('swl_animation_propagation_failed'),true) end
+        else
+            discardRollbackSnapshot(snapshot)
+        end
+        return false
+    end
     local rotation=value.channelMask==2
     local scaling=value.channelMask==4
-    commitRollbackSnapshot(snapshot,scaling and 'swl_history_scale_key' or
+    commitRollbackSnapshot(snapshot,#propagationUpdates>0 and 'swl_history_auto_key_propagation' or
+        scaling and 'swl_history_scale_key' or
         rotation and 'swl_history_rotation_key' or 'swl_history_translation_key')
     state.modified=true
     clearAuthoringOverride()
     refreshBindReport()
     refreshAuthoringPose(state.authoringActiveClip)
-    setStatus(tLang.L(scaling and (created and 'swl_animation_scale_key_created' or
+    local message=tLang.L(scaling and (created and 'swl_animation_scale_key_created' or
         'swl_animation_scale_key_updated') or rotation and
         (created and 'swl_animation_rotation_key_created' or
         'swl_animation_rotation_key_updated') or (created and
         'swl_animation_translation_key_created' or
-        'swl_animation_translation_key_updated')),false)
+        'swl_animation_translation_key_updated'))
+    if #propagationUpdates>0 then
+        message=string.format(tLang.L('swl_animation_propagation_done_fmt'),
+            message,#propagationUpdates)
+    end
+    setStatus(message,false)
     return true
 end
 
@@ -6685,6 +6729,8 @@ local function restoreHistoryEntry(entry)
     applyWorkspaceVisibility()
     return true
 end
+
+state.restoreHistoryEntry=restoreHistoryEntry
 
 local function undoHistory()
     if #state.undoStack==0 then return end
@@ -10121,6 +10167,26 @@ local function showSkeletalAnimationInspection()
         state.animationAutoKey=tImGui.Checkbox(
             tLang.L('swl_animation_auto_key')..'##swlAnimationAutoKey',state.animationAutoKey)
         showItemTooltip(tLang.L('swl_animation_auto_key_help'))
+        if state.animationAutoKey then
+            state.animationPropagateLaterKeys=tImGui.Checkbox(
+                tLang.L('swl_animation_propagate_correction')..
+                    '##swlAnimationPropagateCorrection',state.animationPropagateLaterKeys)
+            showItemTooltip(tLang.L('swl_animation_propagate_correction_help'))
+            if state.animationPropagateLaterKeys then
+                tImGui.TextDisabled(tLang.L('swl_animation_propagate_channels'))
+                state.animationPropagateChannels.translation=tImGui.Checkbox(
+                    tLang.L('swl_animation_translation')..'##swlPropagateTranslation',
+                    state.animationPropagateChannels.translation)
+                tImGui.SameLine()
+                state.animationPropagateChannels.rotation=tImGui.Checkbox(
+                    tLang.L('swl_animation_rotation')..'##swlPropagateRotation',
+                    state.animationPropagateChannels.rotation)
+                tImGui.SameLine()
+                state.animationPropagateChannels.scale=tImGui.Checkbox(
+                    tLang.L('swl_animation_scale')..'##swlPropagateScale',
+                    state.animationPropagateChannels.scale)
+            end
+        end
         if state.authoringOverride then
             local rotationOverride=state.authoringOverride.channelMask==2
             local scaleOverride=state.authoringOverride.channelMask==4
@@ -13131,7 +13197,9 @@ function onTouchMove(key, x, y)
                     state.authoringOverride={clipIndex=state.animationClipSelected,
                         time=state.authoringTime,boneIndex=state.boneIndex,channelMask=2,
                         translation=rotationDrag.baseTranslation,rotation=q,
-                        scale=rotationDrag.scale}
+                        scale=rotationDrag.scale,propagationBefore={
+                            translation=rotationDrag.baseTranslation,
+                            rotation=rotationDrag.baseRotation,scale=rotationDrag.scale}}
                     invalidateAuthoringPose()
                     if refreshAuthoringPose(state.authoringActiveClip) then
                         rotationDrag.moved=true
@@ -13155,7 +13223,9 @@ function onTouchMove(key, x, y)
             end
             state.authoringOverride={clipIndex=state.animationClipSelected,
                 time=state.authoringTime,boneIndex=state.boneIndex,channelMask=4,
-                translation=scaleDrag.translation,rotation=scaleDrag.rotation,scale=scale}
+                translation=scaleDrag.translation,rotation=scaleDrag.rotation,scale=scale,
+                propagationBefore={translation=scaleDrag.translation,
+                    rotation=scaleDrag.rotation,scale=scaleDrag.baseScale}}
             invalidateAuthoringPose()
             if refreshAuthoringPose(state.authoringActiveClip) then scaleDrag.moved=true end
         end
@@ -13174,7 +13244,9 @@ function onTouchMove(key, x, y)
                 state.authoringOverride={clipIndex=state.animationClipSelected,
                     time=state.authoringTime,boneIndex=state.boneIndex,channelMask=1,
                     translation={x=drag.baseTranslation.x+lx,y=drag.baseTranslation.y+ly,
-                        z=drag.baseTranslation.z+lz},rotation=drag.rotation,scale=drag.scale}
+                        z=drag.baseTranslation.z+lz},rotation=drag.rotation,scale=drag.scale,
+                    propagationBefore={translation=drag.baseTranslation,
+                        rotation=drag.rotation,scale=drag.scale}}
                 invalidateAuthoringPose()
                 if refreshAuthoringPose(state.authoringActiveClip) then drag.moved=true end
             end
