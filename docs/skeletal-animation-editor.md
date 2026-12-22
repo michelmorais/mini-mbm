@@ -811,9 +811,10 @@ bone names, and mapping files save source and target hierarchy paths so stale ma
 window. It loads one animated source MSH and pre-fills the destination name from the selected source
 clip; the name remains editable. Automatic mapping still detects common prefixes generically and requires the same
 bone count, unique normalized names, and identical mapped parent relationships. Alternatively, a
-saved Map Bones file permits a partial one-to-one mapping between different skeletons. Source tracks
-without pairs are skipped, and target bones without tracks stay at their bind pose. Manual maps are
-validated against the ordered source and target hierarchy paths before import. The target geometry,
+saved Map Bones file or a temporary name-suggested map permits a partial one-to-one mapping between
+different skeletons. Source tracks without pairs are skipped, and target bones without tracks stay at
+their bind pose. Manual maps are validated against the ordered source and target hierarchy paths
+before import. The target geometry,
 materials, skeleton identities, and vertex weights remain unchanged.
 
 For each mapped bone, keys are adapted offline from source bind-local TRS to target bind-local TRS.

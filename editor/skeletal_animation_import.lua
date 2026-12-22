@@ -276,6 +276,30 @@ local function buildBulkPlan(analysis,clips,targetClips,subtractBindPoseRotation
     return {clips=items,skippedNoMappedTracks=skipped},nil
 end
 
+local function suggestMapByName(targetReport,sourceReport,targetPath,sourcePath,tempPath)
+    if not tempPath or tempPath=='' then return nil,0,'temporary_path_missing' end
+    local mapper=require 'skeletal_bone_mapper'
+    local map=mapper.newState()
+    map.targetPath=targetPath or ''
+    map.targetReport=targetReport
+    map.sourcePath=sourcePath or ''
+    map.sourceReport=sourceReport
+    local count=mapper.suggestByName(map)
+    if count==0 then return nil,0,'no_pairs' end
+    local definition,definitionError=mapper.makeDefinition(map)
+    if not definition then return nil,0,definitionError or 'invalid_map' end
+    local saved,saveError=mapper.saveDefinition(tempPath,definition)
+    if not saved then
+        pcall(os.remove,tempPath)
+        return nil,0,saveError or 'map_write_failed'
+    end
+    local loaded,loadError=mapper.loadDefinition(tempPath)
+    pcall(os.remove,tempPath)
+    if not loaded then return nil,0,loadError or 'map_read_failed' end
+    return loaded,count,nil
+end
+
 return {analyze=analyze,analyzeMapped=analyzeMapped,buildPayload=buildPayload,
     defaultClipName=defaultClipName,
-    buildBulkPlan=buildBulkPlan,commonPrefix=commonPrefix}
+    buildBulkPlan=buildBulkPlan,suggestMapByName=suggestMapByName,
+    commonPrefix=commonPrefix}

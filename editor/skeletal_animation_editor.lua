@@ -10617,9 +10617,33 @@ function swlShowAnimationImportWindow()
             import.mappingDefinition=nil
             swlRefreshAnimationImportAnalysis()
         end
+        tImGui.SameLine()
+        tImGui.BeginDisabled(not import.sourceBind or not state.bindReport)
+        if tImGui.Button(tLang.L('swl_bone_map_suggest')..
+                '##swlAnimationImportSuggestByName') then
+            local tempPath=tUtil.getTemporaryFilePath('_skeletal_bone_map.lua')
+            local definition,count,suggestError=tAnimationImport.suggestMapByName(
+                state.bindReport,import.sourceBind,state.fileName,import.path,tempPath)
+            if definition then
+                import.mappingPath=''
+                import.mappingDefinition=definition
+                swlRefreshAnimationImportAnalysis()
+                setStatus(string.format(tLang.L('swl_bone_map_suggested_fmt'),count),false,true)
+            elseif suggestError=='no_pairs' then
+                setStatus(tLang.L('swl_animation_import_suggest_no_pairs'),true)
+            else
+                setStatus(string.format(tLang.L('swl_animation_import_suggest_failed_fmt'),
+                    tostring(suggestError or 'invalid map')),true)
+            end
+        end
+        tImGui.EndDisabled()
         if import.mappingPath~='' then
             tImGui.TextDisabled(string.format(tLang.L('swl_animation_import_map_path_fmt'),
                 shortName(import.mappingPath)))
+        elseif import.mappingDefinition then
+            tImGui.TextDisabled(string.format(
+                tLang.L('swl_animation_import_suggested_map_fmt'),
+                #(import.mappingDefinition.pairs or {})))
         end
         if import.analysis then
             if import.analysis.manual then
