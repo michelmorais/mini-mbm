@@ -267,7 +267,7 @@ The detailed coordinate, bind, skin-cluster, and interchange contracts are docum
 
 ## 9. Skeletal Animation Editor
 
-The standalone editor contains seven mutually exclusive worktrees:
+The standalone editor contains eight mutually exclusive worktrees:
 
 | Worktree | Capabilities |
 |---|---|
@@ -275,7 +275,8 @@ The standalone editor contains seven mutually exclusive worktrees:
 | Bone Editor | Create and edit joints/bones, hierarchy, head/tail/connectivity, bind transforms, chains, mirroring where compatible, referenced removal, and transactional Undo/Redo |
 | Bind Pose Contract | Inspect canonical hierarchy, stable IDs, local/global/inverse-bind transforms, validation findings, and bind skeleton selection |
 | Runtime Skeletal Preview | Run the actual backend player, select LBS/DQS and GPU/CPU policies, compare LBS against DQS or GPU against CPU, inspect evaluated skeleton/masks, root motion, and transient wearable followers |
-| Create / Edit Animations | Create/edit clips, tracks and T/R/S keys; import and bind-relative-retarget clips offline from compatible same-topology MSH skeletons with generic prefix detection; manipulate poses; use easing, timeline selection/drag/duplicate/ripple/time editing, proportional selected-key redistribution and clip-duration retiming, playback, clipboards, and Undo/Redo |
+| Map Bones | Load a source MSH beside the current target mesh, select paired bones in the View or a table, keep partial one-to-one maps, and save/reload a skeleton-identified Lua map |
+| Create / Edit Animations | Create/edit clips, tracks and T/R/S keys; import clips with automatic same-topology mapping or a saved partial bone map; manipulate poses; use easing, timeline selection/drag/duplicate/ripple/time editing, proportional selected-key redistribution and clip-duration retiming, playback, clipboards, and Undo/Redo |
 | Articulated to Skeletal | Sample one articulated clip through the runtime evaluator, create proxy child bones only for moving Parts when weights already exist (dropping weak moving-Part influences below 5%), or auxiliary roots and rigid subset weights for an unweighted mesh, and write a canonical skeletal clip while retaining the original articulated sections; requires unique part names, one part per subset, and frame 1 geometry |
 | Paint Weights | Paint/add/replace/rigid brushes, masks and regional tools, smoothing, influence limiting/cleanup, seam and normal diagnostics/repair, pose-safety checks, heatmaps, and persistent canonical type-42 output |
 

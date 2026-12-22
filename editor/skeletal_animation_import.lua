@@ -17,7 +17,7 @@
 | OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
 |------------------------------------------------------------------------------------------------------------------------|
 
-   Offline skeletal-animation import and strict same-topology retarget helpers.
+   Offline skeletal-animation import and bind-relative retarget helpers.
 ]]--
 
 local function commonPrefix(names)
@@ -72,8 +72,8 @@ local function analyze(targetReport,sourceReport)
     end
     local targetMin,targetMax,sourceMin,sourceMax=nil,nil,nil,nil
     for _,item in ipairs(mapping) do
-        local targetY=item.target.y or (item.target.globalMatrix and item.target.globalMatrix[14])
-        local sourceY=item.source.y or (item.source.globalMatrix and item.source.globalMatrix[14])
+        local targetY=item.target.y or (item.target.globalBindMatrix and item.target.globalBindMatrix[14])
+        local sourceY=item.source.y or (item.source.globalBindMatrix and item.source.globalBindMatrix[14])
         if targetY and sourceY then
             targetMin=targetMin and math.min(targetMin,targetY) or targetY
             targetMax=targetMax and math.max(targetMax,targetY) or targetY
@@ -86,7 +86,76 @@ local function analyze(targetReport,sourceReport)
     local heightRatio=sourceHeight>1e-8 and targetHeight/sourceHeight or 1
     for _,item in ipairs(mapping) do item.heightRatio=heightRatio end
     return {mapping=mapping,targetPrefix=targetPrefix,sourcePrefix=sourcePrefix,
-        boneCount=#mapping,heightRatio=heightRatio},nil
+        boneCount=#mapping,mappedBoneCount=#mapping,unmappedSourceBoneCount=0,
+        unmappedTargetBoneCount=0,hierarchyMismatchCount=0,heightRatio=heightRatio},nil
+end
+
+local function hierarchyMismatchCount(targetReport,sourceReport,mapping)
+    local targetBySourceAncestor={}
+    for sourceIndex,targetIndex in pairs(mapping) do targetBySourceAncestor[targetIndex]=sourceIndex end
+    local function nearestMappedSource(index)
+        local parent=sourceReport.bones[index].parentIndex or 0
+        while parent>0 do
+            if mapping[parent] then return parent end
+            parent=sourceReport.bones[parent] and sourceReport.bones[parent].parentIndex or 0
+        end
+        return nil
+    end
+    local function nearestMappedTarget(index)
+        local parent=targetReport.bones[index].parentIndex or 0
+        while parent>0 do
+            if targetBySourceAncestor[parent] then return targetBySourceAncestor[parent] end
+            parent=targetReport.bones[parent] and targetReport.bones[parent].parentIndex or 0
+        end
+        return nil
+    end
+    local count=0
+    for sourceIndex,targetIndex in pairs(mapping) do
+        if nearestMappedSource(sourceIndex)~=nearestMappedTarget(targetIndex) then count=count+1 end
+    end
+    return count
+end
+
+local function verticalSpan(report)
+    local minimum,maximum=nil,nil
+    for _,bone in ipairs(report.bones or {}) do
+        local y=bone.y or (bone.globalBindMatrix and bone.globalBindMatrix[14])
+        if y then
+            minimum=minimum and math.min(minimum,y) or y
+            maximum=maximum and math.max(maximum,y) or y
+        end
+    end
+    return minimum and maximum and maximum-minimum or 0
+end
+
+local function analyzeMapped(targetReport,sourceReport,definition)
+    if not targetReport or not sourceReport or targetReport.valid~=true or sourceReport.valid~=true or
+            type(targetReport.bones)~='table' or type(sourceReport.bones)~='table' then
+        return nil,'invalid_skeleton'
+    end
+    local sourceToTarget,resolveError=require('skeletal_bone_mapper').resolveDefinition(
+        definition,targetReport,sourceReport)
+    if not sourceToTarget then return nil,resolveError end
+    local mapping={}
+    local mappedCount=0
+    for sourceIndex,targetIndex in pairs(sourceToTarget) do
+        local sourceBone=sourceReport.bones[sourceIndex]
+        local targetBone=targetReport.bones[targetIndex]
+        mapping[sourceIndex]={sourceIndex=sourceIndex,targetIndex=targetIndex,
+            source=sourceBone,target=targetBone,normalized=sourceBone.name:lower()}
+        mappedCount=mappedCount+1
+    end
+    if mappedCount==0 then return nil,'empty_mapping' end
+    local targetHeight=verticalSpan(targetReport)
+    local sourceHeight=verticalSpan(sourceReport)
+    local heightRatio=sourceHeight>1e-8 and targetHeight/sourceHeight or 1
+    for _,item in pairs(mapping) do item.heightRatio=heightRatio end
+    return {mapping=mapping,sourcePrefix='',targetPrefix='',boneCount=mappedCount,
+        mappedBoneCount=mappedCount,
+        unmappedSourceBoneCount=#sourceReport.bones-mappedCount,
+        unmappedTargetBoneCount=#targetReport.bones-mappedCount,
+        hierarchyMismatchCount=hierarchyMismatchCount(targetReport,sourceReport,sourceToTarget),
+        heightRatio=heightRatio,manual=true},nil
 end
 
 local function multiplyQuaternion(a,b)
@@ -141,17 +210,21 @@ local function buildPayload(analysis,clip)
     local payload={}
     for _,track in ipairs(clip.tracks) do
         local item=analysis.mapping[track.boneIndex or 0]
-        if not item then return nil,'unmapped_track',track.boneName end
-        for _,key in ipairs(track.keys or {}) do
-            local values=retargetKey(key,item)
-            if not values then return nil,'invalid_key',track.boneName end
-            local bezier=key.bezier or {}
-            payload[#payload+1]={item.target.boneId,track.channelMask,key.time,
-                values[1],values[2],values[3],values[4],values[5],values[6],values[7],
-                values[8],values[9],values[10],key.easing or 0,bezier[1] or 0,
-                bezier[2] or 0,bezier[3] or 1,bezier[4] or 1}
+        if item then
+            for _,key in ipairs(track.keys or {}) do
+                local values=retargetKey(key,item)
+                if not values then return nil,'invalid_key',track.boneName end
+                local bezier=key.bezier or {}
+                payload[#payload+1]={item.target.boneId,track.channelMask,key.time,
+                    values[1],values[2],values[3],values[4],values[5],values[6],values[7],
+                    values[8],values[9],values[10],key.easing or 0,bezier[1] or 0,
+                    bezier[2] or 0,bezier[3] or 1,bezier[4] or 1}
+            end
+        elseif not analysis.manual then
+            return nil,'unmapped_track',track.boneName
         end
     end
+    if #payload==0 then return nil,'no_mapped_tracks' end
     return payload,nil
 end
 
@@ -163,5 +236,6 @@ local function defaultClipName(path,clipName)
     return candidate:sub(1,1):upper()..candidate:sub(2)
 end
 
-return {analyze=analyze,buildPayload=buildPayload,defaultClipName=defaultClipName,
+return {analyze=analyze,analyzeMapped=analyzeMapped,buildPayload=buildPayload,
+    defaultClipName=defaultClipName,
     commonPrefix=commonPrefix}

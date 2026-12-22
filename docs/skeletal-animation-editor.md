@@ -1,13 +1,14 @@
 # Skeletal Animation Editor
 
-Status: **Armature Templates, Bind, Bone Editor, canonical weight repair, sockets, OpenGL ES/DirectX 9/Metal GPU runtime preview, explicit CPU LBS/DQS preview, local animation and offline same-topology clip import, articulated-to-skeletal conversion, Paint Weights, transient composition, per-bone layer masks, and multiple wearable follower previews implemented**
-Last updated: **2026-11-29**
+Status: **Armature Templates, Bind, Bone Editor, canonical weight repair, sockets, OpenGL ES/DirectX 9/Metal GPU runtime preview, explicit CPU LBS/DQS preview, local animation and offline mapped clip import, Map Bones, articulated-to-skeletal conversion, Paint Weights, transient composition, per-bone layer masks, and multiple wearable follower previews implemented**
+Last updated: **2026-12-22**
 
 ## 1. Purpose
 
 The Skeletal Animation Editor is the standalone Mini MBM tool for inspecting and editing skeletal
-mesh data. Its implemented worktrees cover reusable armature application, bind diagnostics, direct bone editing, canonical type-42
-weight repair, runtime LBS/DQS preview, and local clip/track/key/timeline authoring without expanding
+mesh data. Its implemented worktrees cover reusable armature application, bind diagnostics, direct
+bone editing, canonical type-42 weight repair, runtime LBS/DQS preview, visual source-to-target bone
+mapping, and local clip/track/key/timeline authoring with offline animation import without expanding
 Mesh Debug into a general animation editor.
 
 For canonical skeletal meshes within the active backend's measured palette limit, the preview can
@@ -19,9 +20,9 @@ boundaries are documented in
 Paint Weights uses backend-native heatmap and brush shaders on all three delivered backends;
 Metal keeps generated skeletal deformation active when a fragment-only editor shader is applied.
 
-The editor is organized into seven mutually exclusive worktrees: **Armature Template**, **Bone Editor**, **Bind Pose Contract**,
-**Runtime Skeletal Preview**, **Create / Edit Animations**, **Articulated to Skeletal**, and **Paint Weights**. Create / Edit
-Animations and direct brush-based weight authoring are active.
+The editor is organized into eight mutually exclusive worktrees: **Armature Template**, **Bone Editor**, **Bind Pose Contract**,
+**Runtime Skeletal Preview**, **Map Bones**, **Create / Edit Animations**, **Articulated to Skeletal**, and **Paint Weights**. Map Bones,
+Create / Edit Animations, and direct brush-based weight authoring are active.
 No worktree is selected initially. Loading or replacing an asset returns to this neutral state,
 enables the ordinary textured mesh, and keeps skeletons, heatmaps, cursors, capture volumes, and
 diagnostic overlays hidden until the user explicitly opens a worktree.
@@ -799,26 +800,33 @@ Cubic-Bezier controls. Selecting a track synchronizes the editor's selected bone
 tracks, keys, poses, and timeline operations are editable through the transaction model described
 below.
 
+The **Map Bones** worktree loads a source MSH alongside the current target mesh and draws both bind
+skeletons over their mesh previews in the View. Clicking either rig selects its bone. Clicking one
+source bone and then one target bone creates a one-to-one pair; the source table and target choice
+stay synchronized with View selection. The selected bone is yellow and its mapped counterpart is
+green. Unmapped bones remain available for inspection. The editor can suggest pairs by normalized
+bone names, and mapping files save source and target hierarchy paths so stale maps are rejected.
+
 **Import Animation from MSH...**, located before the clip selector, opens a separate adjustment
 window. It loads one animated source MSH, lets the user select a source clip and assign a unique
-destination name, and imports only canonical type-43 animation data. The target geometry,
-materials, skeleton identities, and vertex weights remain unchanged. Common bone-name prefixes are
-detected generically from delimiters such as `:`, `|`, `_`, and `-`; the operation does not contain
-RenderPeople- or Mixamo-specific prefixes. After prefix removal, every normalized bone name must be
-unique and present on both sides, the bone counts must match, and mapped parent relationships must
-be identical. Incompatible sources are rejected before target mutation.
+destination name. Automatic mapping still detects common prefixes generically and requires the same
+bone count, unique normalized names, and identical mapped parent relationships. Alternatively, a
+saved Map Bones file permits a partial one-to-one mapping between different skeletons. Source tracks
+without pairs are skipped, and target bones without tracks stay at their bind pose. Manual maps are
+validated against the ordered source and target hierarchy paths before import. The target geometry,
+materials, skeleton identities, and vertex weights remain unchanged.
 
-For a compatible skeleton, keys are adapted offline from the source bind-local TRS to the target
-bind-local TRS. Translation deltas use the corresponding bone-length ratio, root translation uses
-the measured skeleton-height ratio, rotation preserves the source bind-relative quaternion delta,
-and scale preserves its bind-relative ratio. Key times, channel masks, easing, Bezier controls,
-duration, and looping policy are retained. Import creates one destination clip and pastes all keys
-through the canonical batch API. The editor's whole-asset snapshot restores the original target if
-either stage fails, and a successful import participates in Undo/Redo. After commit, the editor
-rebuilds the runtime preview once from the updated in-memory canonical MSH, so the imported clip is
-available in Runtime Skeletal Preview without requiring a persistent Save first. This is deliberately a
-narrow offline same-topology retarget workflow for combining separately exported animations; it is
-not runtime retargeting or arbitrary humanoid semantic mapping.
+For each mapped bone, keys are adapted offline from source bind-local TRS to target bind-local TRS.
+Translation deltas use the corresponding bone-length ratio, root translation uses the measured
+skeleton-height ratio, rotation preserves the source bind-relative quaternion delta, and scale
+preserves its bind-relative ratio. Key times, channel masks, easing, Bezier controls, duration, and
+looping policy are retained. Manual maps report mapped-ancestor-chain differences that can alter the
+result, so the imported clip should be reviewed in the target preview. Import creates one destination
+clip and pastes mapped keys through the canonical batch API. The editor's whole-asset snapshot
+restores the original target if either stage fails, and a successful import participates in Undo/Redo.
+After commit, the editor rebuilds the runtime preview once from the updated in-memory canonical MSH,
+so the imported clip is available in Runtime Skeletal Preview without requiring a persistent Save
+first. This remains offline bind-relative retargeting, not runtime retargeting.
 
 The same node can create an empty clip and update the selected clip's name, duration, and loop
 policy. Clip IDs remain unchanged when properties are edited. A duration reduction that would

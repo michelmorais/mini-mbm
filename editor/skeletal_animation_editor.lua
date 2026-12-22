@@ -26,6 +26,7 @@ tWearable = require "skeletal_runtime_wearable_helpers"
 tMaskTopology = require "skeletal_mask_topology"
 tArmatureTemplates = require "skeletal_armature_templates"
 tAnimationImport = require "skeletal_animation_import"
+tBoneMapper = require "skeletal_bone_mapper"
 tTutorials = require "skeletal_animation_tutorials"
 tTutorialAssets = require "skeletal_animation_tutorial_assets"
 tSkeletalVisual = require "skeletal_animation_visual"
@@ -109,7 +110,9 @@ local state = {
     animationReport = nil,
     articulatedConversion = {report=nil,clipSelected=1,clipName='',confirmReplace=false},
     animationImport = {open=false,path='',sourceMesh=nil,sourceBind=nil,sourceClips={},
-        sourceClip=1,newName='',analysis=nil,error=nil,keyCount=0,confirmed=false},
+        sourceClip=1,newName='',analysis=nil,error=nil,keyCount=0,confirmed=false,
+        mappingPath='',mappingDefinition=nil},
+    mapBones = tBoneMapper.newState(),
     runtimePreviewFromMemory = false,
     runtimePreviewMemoryDirty = false,
     animationPlayback = {playing=false,paused=false,speed=1},
@@ -1299,6 +1302,7 @@ end
 function applyWorkspaceVisibility()
     local paintWorkspace=state.workspace=='paint'
     local runtimeWorkspace=state.workspace=='runtime'
+    local mapWorkspace=state.workspace=='map_bones'
     rebuildBoneEditorOrientationIndicator()
     rebuildBoneEditorAxisGizmo()
     state.rebuildSocketGizmo()
@@ -1318,15 +1322,18 @@ function applyWorkspaceVisibility()
         state.preview.alwaysRender=previewVisible==true
         state.preview.visible=previewVisible
         pcall(function()
-            local x=0
-            if runtimeWorkspace and
+            local x,y,z=0,0,0
+            if mapWorkspace then
+                local offset=state.mapBones.targetOffset or {}
+                x,y,z=offset.x or 0,offset.y or 0,offset.z or 0
+            elseif runtimeWorkspace and
                     (state.skeletalPreview.poseStress or state.skeletalPreview.gpuCpuCompare) then
                 local bounds=state.meshBounds
                 local extent=bounds and math.max(bounds.maxX-bounds.minX,bounds.maxY-bounds.minY,
                     bounds.maxZ-bounds.minZ) or 1
                 x=-extent*0.65
             end
-            state.preview:setPos(x,0,0)
+            state.preview:setPos(x,y,z)
         end)
     end
     if state.comparisonPreview then
@@ -1335,6 +1342,7 @@ function applyWorkspaceVisibility()
         state.comparisonPreview.alwaysRender=comparisonVisible==true
         state.comparisonPreview.visible=comparisonVisible
     end
+    tBoneMapper.setVisible(state.mapBones,mapWorkspace,state.meshVisible)
     for _,entry in ipairs(state.wearableFollowers) do
         if entry.preview then
             local wearableVisible=state.meshVisible and entry.visible and runtimeWorkspace
@@ -1535,11 +1543,17 @@ local function setWorkspace(workspace)
         state.animationPlayback.paused=false
     end
     state.workspace=workspace
+    if workspace=='map_bones' then
+        tBoneMapper.attachTarget(state.mapBones,state.fileName,state.bindReport,state.meshBounds)
+    end
     applyRuntimeLighting()
     if rebuildSkeletonVisuals then rebuildSkeletonVisuals() end
     if workspace=='paint' and state.paint.heatmapDirty then rebuildPaintHeatmap() end
     applyWorkspaceVisibility()
-    if state.meshBounds then
+    local mapBounds=workspace=='map_bones' and tBoneMapper.getVisualBounds(state.mapBones) or nil
+    if mapBounds then
+        frameCamera(mapBounds)
+    elseif state.meshBounds then
         local bounds={}
         for key,value in pairs(state.meshBounds) do bounds[key]=value end
         if workspace=='runtime' and
@@ -4023,6 +4037,7 @@ local function loadMesh(path)
     state.paint.maskEditMode=0
     state.paint.maskRestrictBrush=false
     destroySkeletonVisuals()
+    tBoneMapper.reset(state.mapBones,destroyObject)
     state.fileName, state.meshD = path, meshD
     local okMorph,totalMorph=safeCall(function() return meshD:getTotalMorphTargets() end)
     state.morphTargetCount=okMorph and (tonumber(totalMorph) or 0) or 0
@@ -4068,7 +4083,8 @@ local function loadMesh(path)
     state.animationKeyEdits={}
     destroyObject(state.animationImport.sourceMesh)
     state.animationImport={open=false,path='',sourceMesh=nil,sourceBind=nil,sourceClips={},
-        sourceClip=1,newName='',analysis=nil,error=nil,keyCount=0,confirmed=false}
+        sourceClip=1,newName='',analysis=nil,error=nil,keyCount=0,confirmed=false,
+        mappingPath='',mappingDefinition=nil}
     state.animationKeyClipboard=nil
     state.animationBonePoseClipboard=nil
     state.animationSkeletonPoseClipboard=nil
@@ -7658,6 +7674,16 @@ local function openWorkspaceNode(key,label,id)
     return open
 end
 
+function swlShowBoneMapWorkspace()
+    local context=state.mapBones.context
+    if not context then return end
+    context.targetPath=state.fileName or ''
+    context.targetReport=state.bindReport
+    context.targetBounds=state.meshBounds
+    context.meshVisible=state.meshVisible
+    tBoneMapper.drawWorkspace(state,context)
+end
+
 local function showSharedVisualization()
     showSectionTitle('swl_shared_visualization')
     local meshVisible=tImGui.Checkbox(tLang.L('swl_show_mesh'),state.meshVisible)
@@ -10435,6 +10461,22 @@ local function showSkeletalAnimationInspection()
 end
 
 -- Deliberately global: the main editor chunk is at Lua 5.4's 200-local compilation ceiling.
+function swlRefreshAnimationImportAnalysis()
+    local import=state.animationImport
+    if not import.sourceBind then
+        import.analysis=nil
+        import.error=nil
+        return
+    end
+    if import.mappingDefinition then
+        import.analysis,import.error=tAnimationImport.analyzeMapped(state.bindReport,
+            import.sourceBind,import.mappingDefinition)
+    else
+        import.analysis,import.error=tAnimationImport.analyze(state.bindReport,import.sourceBind)
+    end
+    import.confirmed=false
+end
+
 function swlShowAnimationImportWindow()
     local import=state.animationImport
     if not import.open or not state.meshD then return end
@@ -10448,7 +10490,8 @@ function swlShowAnimationImportWindow()
             local path=mbm.openFile(import.path~='' and import.path or state.fileName or '','msh')
             if path then
                 destroyObject(import.sourceMesh)
-                import.sourceMesh=nil; import.path=path; import.sourceClips={}; import.analysis=nil
+                import.sourceMesh=nil; import.path=path; import.sourceBind=nil
+                import.sourceClips={}; import.analysis=nil
                 import.error=nil; import.sourceClip=1; import.keyCount=0; import.confirmed=false
                 local source=meshDebug:new()
                 local loaded,loadResult=safeCall(function() return source:load(path) end)
@@ -10462,7 +10505,7 @@ function swlShowAnimationImportWindow()
                     end)
                     if bindOk and clipsOk and type(sourceClips)=='table' and #sourceClips>0 then
                         import.sourceBind=sourceBind; import.sourceClips=sourceClips
-                        import.analysis,import.error=tAnimationImport.analyze(state.bindReport,sourceBind)
+                        swlRefreshAnimationImportAnalysis()
                         local clip=sourceClips[1]
                         import.newName=tAnimationImport.defaultClipName(path,clip.name)
                         for _,track in ipairs(clip.tracks or {}) do
@@ -10480,13 +10523,53 @@ function swlShowAnimationImportWindow()
         tImGui.SameLine()
         tImGui.TextDisabled(import.path~='' and shortName(import.path) or
             tLang.L('swl_animation_import_no_source'))
+        if tImGui.Button(tLang.L('swl_animation_import_load_map')..
+                '##swlAnimationImportLoadMap') then
+            local mapPath=mbm.openFile(import.mappingPath~='' and import.mappingPath or
+                state.fileName or '','lua')
+            if mapPath then
+                local definition,loadError=tBoneMapper.loadDefinition(mapPath)
+                if definition then
+                    import.mappingPath=mapPath
+                    import.mappingDefinition=definition
+                    swlRefreshAnimationImportAnalysis()
+                else
+                    import.error=loadError or 'invalid_map'
+                    import.analysis=nil
+                end
+            end
+        end
+        tImGui.SameLine()
+        if tImGui.Button(tLang.L('swl_animation_import_auto_map')..
+                '##swlAnimationImportAutoMap') then
+            import.mappingPath=''
+            import.mappingDefinition=nil
+            swlRefreshAnimationImportAnalysis()
+        end
+        if import.mappingPath~='' then
+            tImGui.TextDisabled(string.format(tLang.L('swl_animation_import_map_path_fmt'),
+                shortName(import.mappingPath)))
+        end
         if import.analysis then
-            local sourcePrefix=import.analysis.sourcePrefix~='' and import.analysis.sourcePrefix or
-                tLang.L('swl_animation_import_no_prefix')
-            local targetPrefix=import.analysis.targetPrefix~='' and import.analysis.targetPrefix or
-                tLang.L('swl_animation_import_no_prefix')
-            tImGui.TextWrapped(string.format(tLang.L('swl_animation_import_mapping_fmt'),
-                import.analysis.boneCount,sourcePrefix,targetPrefix,import.analysis.heightRatio or 1))
+            if import.analysis.manual then
+                tImGui.TextWrapped(string.format(tLang.L('swl_animation_import_manual_mapping_fmt'),
+                    import.analysis.mappedBoneCount or import.analysis.boneCount,
+                    import.analysis.unmappedSourceBoneCount or 0,
+                    import.analysis.unmappedTargetBoneCount or 0,
+                    import.analysis.heightRatio or 1))
+                if (import.analysis.hierarchyMismatchCount or 0)>0 then
+                    tImGui.TextColored({r=1,g=0.55,b=0.15,a=1},string.format(
+                        tLang.L('swl_animation_import_hierarchy_warning_fmt'),
+                        import.analysis.hierarchyMismatchCount))
+                end
+            else
+                local sourcePrefix=import.analysis.sourcePrefix~='' and import.analysis.sourcePrefix or
+                    tLang.L('swl_animation_import_no_prefix')
+                local targetPrefix=import.analysis.targetPrefix~='' and import.analysis.targetPrefix or
+                    tLang.L('swl_animation_import_no_prefix')
+                tImGui.TextWrapped(string.format(tLang.L('swl_animation_import_mapping_fmt'),
+                    import.analysis.boneCount,sourcePrefix,targetPrefix,import.analysis.heightRatio or 1))
+            end
             local names={}
             for index,clip in ipairs(import.sourceClips) do names[index]=clip.name or ('Clip '..index) end
             tImGui.PushItemWidth(330)
@@ -10525,8 +10608,12 @@ function swlShowAnimationImportWindow()
             if tImGui.Button(tLang.L('swl_animation_import_apply')..'##swlAnimationImportApply') then
                 local payload,payloadError=tAnimationImport.buildPayload(import.analysis,clip)
                 if not payload then
-                    setStatus(string.format(tLang.L('swl_animation_import_failed_fmt'),
-                        tostring(payloadError)),true)
+                    if payloadError=='no_mapped_tracks' then
+                        setStatus(tLang.L('swl_animation_import_no_mapped_tracks'),true)
+                    else
+                        setStatus(string.format(tLang.L('swl_animation_import_failed_fmt'),
+                            tostring(payloadError)),true)
+                    end
                 else
                     local snapshot=stageRollbackSnapshot('swl_animation_import_history')
                     local imported,newIndex=false,nil
@@ -11934,6 +12021,11 @@ local function showPanel()
                 showSkeletalPreviewControls()
                 tImGui.TreePop()
             end
+            if openWorkspaceNode('map_bones',tLang.L('swl_bone_map_workspace'),
+                    '##swlBoneMapWorkspace') then
+                swlShowBoneMapWorkspace()
+                tImGui.TreePop()
+            end
             if openWorkspaceNode('animation',tLang.L('swl_animation_workspace'),
                     '##swlAnimationWorkspace') then
                 showSkeletalAnimationInspection()
@@ -11994,7 +12086,11 @@ local function showCameraPanel()
         if fyChanged then state.cam.fy=nfy end
         if fzChanged then state.cam.fz=nfz end
         if fxChanged or fyChanged or fzChanged then applyCamera() end
-        if tImGui.Button(tLang.L('reset_camera')) then frameCamera(state.meshBounds) end
+        if tImGui.Button(tLang.L('reset_camera')) then
+            local bounds=state.workspace=='map_bones' and
+                tBoneMapper.getVisualBounds(state.mapBones) or state.meshBounds
+            frameCamera(bounds)
+        end
         tImGui.TextDisabled(tLang.L('cam_hint_3d'))
         tImGui.TextDisabled(tLang.L('cam_hint_keyboard'))
         tImGui.TextDisabled('Scroll: zoom  |  Drag AABB: move')
@@ -12072,6 +12168,29 @@ local function showRuntimeLightWindow()
 end
 
 function onInitScene()
+    local mapContext=state.mapBones.context or {}
+    mapContext.imGui=tImGui
+    mapContext.lang=tLang
+    mapContext.safeCall=safeCall
+    mapContext.destroyObject=destroyObject
+    mapContext.createMeshDebug=function() return meshDebug:new() end
+    mapContext.computeBounds=computeAABB
+    mapContext.addPath=function(path) if path and path~='' then mbm.addPath(path) end end
+    mapContext.openFile=function(path,extension) return mbm.openFile(path,extension) end
+    mapContext.saveFile=function(path,extension) return mbm.saveFile(path,extension) end
+    mapContext.shortName=shortName
+    mapContext.frameCamera=frameCamera
+    mapContext.setStatus=setStatus
+    mapContext.setPreviewOffsets=function(targetOffset,sourceOffset)
+        if state.preview and targetOffset then
+            state.preview:setPos(targetOffset.x or 0,targetOffset.y or 0,targetOffset.z or 0)
+        end
+        if state.mapBones.sourcePreview and sourceOffset then
+            state.mapBones.sourcePreview:setPos(sourceOffset.x or 0,sourceOffset.y or 0,
+                sourceOffset.z or 0)
+        end
+    end
+    state.mapBones.context=mapContext
     local conversion=state.articulatedConversion
     conversion.refresh=function()
         if not state.meshD then
@@ -12228,6 +12347,7 @@ function onEndScene()
     destroyObject(state.preview)
     destroyObject(state.comparisonPreview)
     destroyObject(state.animationImport.sourceMesh)
+    tBoneMapper.reset(state.mapBones,destroyObject)
     clearPaintVisuals()
     destroySkeletonVisuals()
     tRigPhysicsEditor.destroyVisuals(state.rigPhysics)
@@ -12265,10 +12385,18 @@ function onTouchDown(key, x, y)
         if hit then beginPaintStroke(hit) end
         return
     end
+    if key==0 and state.workspace=='map_bones' and not tImGui.GetWantCaptureMouse() then
+        local hit=tBoneMapper.hitTest(state.mapBones,x,y,mbm)
+        if hit then
+            tBoneMapper.selectBone(state.mapBones,hit.side,hit.index)
+            tBoneMapper.updateColors(state.mapBones)
+            return
+        end
+    end
     if key == 1 and not tImGui.GetWantCaptureMouse() and
             (state.workspace=='bind' or state.workspace=='bone_editor' or
              state.workspace=='armature_template' or state.workspace=='animation' or
-             state.workspace=='articulated_conversion' or
+             state.workspace=='articulated_conversion' or state.workspace=='map_bones' or
              state.workspace=='runtime' or state.workspace=='rig_physics') then
         state.cameraMousePan.active = true
         state.cameraMousePan.x, state.cameraMousePan.y = x, y
