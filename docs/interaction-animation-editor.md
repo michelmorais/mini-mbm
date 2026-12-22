@@ -741,6 +741,9 @@ visibility is restored by `restart()` and `stop()`.
 Every event has a `timeline` field. The root timeline is named `main`; branch
 names are introduced by `onTrue` and `onFalse`. The editor displays the active
 path while previewing and includes the timeline in each event row.
+When a conditional event uses the automatic `<condition>_true` and
+`<condition>_false` branch names, changing its condition also renames those
+timelines and their events. Custom branch names are preserved.
 
 Filled events receive suggested IDs such as `event_1`. Non-empty IDs must be
 unique; the editor prevents saving and exporting duplicates. Each event fires

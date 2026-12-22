@@ -6005,13 +6005,72 @@ local function showEvents()
                 if conditionChanged then
                     local nextCondition = conditionName:gsub('[%z\1-\31\127]', '')
                     local autoState = conditionalBranchAutoState(event)
+                    local previousCondition = event.condition or ''
+                    local previousTrue = event.onTrue or ''
+                    local previousFalse = event.onFalse or ''
+                    local nextTrue = previousTrue
+                    local nextFalse = previousFalse
+
+                    local function renameAutomaticTimeline(previousTimeline, nextTimeline)
+                        if previousTimeline == '' or nextTimeline == '' or
+                            previousTimeline == nextTimeline then
+                            return
+                        end
+                        for _, candidate in ipairs(S.events) do
+                            if (candidate.timeline or 'main') == previousTimeline then
+                                candidate.timeline = nextTimeline
+                            end
+                        end
+                        if S.selectedEventTimeline == previousTimeline then
+                            S.selectedEventTimeline = nextTimeline
+                        end
+                        for index, activeTimeline in ipairs(S.activeTimelinePath) do
+                            if activeTimeline == previousTimeline then
+                                S.activeTimelinePath[index] = nextTimeline
+                            end
+                        end
+                        if S.activeTimelineSet[previousTimeline] then
+                            S.activeTimelineSet[nextTimeline] = true
+                            S.activeTimelineSet[previousTimeline] = nil
+                        end
+                        local selection = S.previewSelection
+                        if selection.timeline == previousTimeline then
+                            selection.timeline = nextTimeline
+                        end
+                        for index, selectedTimeline in ipairs(selection.path) do
+                            if selectedTimeline == previousTimeline then
+                                selection.path[index] = nextTimeline
+                            end
+                        end
+                        local layout = selection.layout
+                        if layout[previousTimeline] then
+                            layout[nextTimeline] = layout[nextTimeline] or layout[previousTimeline]
+                            layout[previousTimeline] = nil
+                        end
+                    end
+
                     if autoState.trueBranch then
-                        event.onTrue = conditionalTimelineName(event, nextCondition, '_true')
+                        nextTrue = conditionalTimelineName(event, nextCondition, '_true')
+                        renameAutomaticTimeline(previousTrue, nextTrue)
                     end
                     if autoState.falseBranch then
-                        event.onFalse = conditionalTimelineName(event, nextCondition, '_false')
+                        nextFalse = conditionalTimelineName(event, nextCondition, '_false')
+                        renameAutomaticTimeline(previousFalse, nextFalse)
+                    end
+                    if previousCondition ~= nextCondition and previousCondition ~= '' and
+                        nextCondition ~= '' then
+                        if S.conditions[nextCondition] == nil and S.conditions[previousCondition] ~= nil then
+                            S.conditions[nextCondition] = S.conditions[previousCondition]
+                        end
+                        local previewConditions = S.previewSelection.conditions
+                        if previewConditions[nextCondition] == nil and
+                            previewConditions[previousCondition] ~= nil then
+                            previewConditions[nextCondition] = previewConditions[previousCondition]
+                        end
                     end
                     event.condition = nextCondition
+                    event.onTrue = nextTrue
+                    event.onFalse = nextFalse
                     S.modified = true
                     seekAll(S.time, false)
                 end
