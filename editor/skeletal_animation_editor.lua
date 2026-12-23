@@ -10815,6 +10815,16 @@ function swlShowAnimationImportWindow()
                 tImGui.TextWrapped(string.format(tLang.L('swl_animation_import_clip_fmt'),
                     clip.duration or 0,#(clip.tracks or {}),import.keyCount))
             end
+            if tImGui.Button(tLang.L('swl_animation_import_use_source_file_name')..
+                    '##swlAnimationImportUseSourceFileName') then
+                local fileName=shortName(import.path or '')
+                local suggestedName=fileName:gsub('%.[^%.]+$',''):match('^%s*(.-)%s*$') or ''
+                if suggestedName~='' then
+                    import.newName=suggestedName
+                    import.confirmed=false
+                end
+            end
+            showItemTooltip(tLang.L('swl_animation_import_use_source_file_name_help'),true,400)
             tImGui.PushItemWidth(330)
             local nameChanged,newName=tImGui.InputText(
                 tLang.L('swl_animation_import_name')..'##swlAnimationImportName',import.newName,
