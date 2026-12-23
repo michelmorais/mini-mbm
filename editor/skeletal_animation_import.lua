@@ -171,6 +171,17 @@ local function normalizedQuaternion(q)
     return {x=q.x/length,y=q.y/length,z=q.z/length,w=q.w/length}
 end
 
+local function eulerDegreesQuaternion(rotation)
+    local radians=math.pi/180
+    local halfX=(tonumber(rotation and rotation.x) or 0)*radians*0.5
+    local halfY=(tonumber(rotation and rotation.y) or 0)*radians*0.5
+    local halfZ=(tonumber(rotation and rotation.z) or 0)*radians*0.5
+    local qx={x=math.sin(halfX),y=0,z=0,w=math.cos(halfX)}
+    local qy={x=0,y=math.sin(halfY),z=0,w=math.cos(halfY)}
+    local qz={x=0,y=0,z=math.sin(halfZ),w=math.cos(halfZ)}
+    return normalizedQuaternion(multiplyQuaternion(qz,multiplyQuaternion(qy,qx)))
+end
+
 local function retargetKey(key,item,subtractBindPoseRotationOffset)
     local sourceBind=item.source.localTranslation
     local sourceRotation=item.source.localRotation
@@ -210,15 +221,30 @@ local function retargetKey(key,item,subtractBindPoseRotationOffset)
         targetScale.z*(key.scale.z/sourceScale.z)}
 end
 
-local function buildPayload(analysis,clip,subtractBindPoseRotationOffset)
+local function buildPayload(analysis,clip,subtractBindPoseRotationOffset,orientationCorrection)
     if not analysis or not clip or type(clip.tracks)~='table' then return nil,'invalid_clip' end
     local payload={}
+    local correction=eulerDegreesQuaternion(orientationCorrection)
+    local hasCorrection=correction and (math.abs(correction.x)>1e-8 or
+        math.abs(correction.y)>1e-8 or math.abs(correction.z)>1e-8)
+    local correctedRoot=false
     for _,track in ipairs(clip.tracks) do
         local item=analysis.mapping[track.boneIndex or 0]
         if item then
             for _,key in ipairs(track.keys or {}) do
                 local values=retargetKey(key,item,subtractBindPoseRotationOffset==true)
                 if not values then return nil,'invalid_key',track.boneName end
+                local channelMask=tonumber(track.channelMask) or 0
+                local hasRotationChannel=math.floor(channelMask/2)%2==1
+                if hasCorrection and (item.target.parentIndex or 0)==0 and hasRotationChannel then
+                    -- Root rotation is global relative to the character; leave its translation alone.
+                    local adjusted=normalizedQuaternion(multiplyQuaternion(correction,
+                        {x=values[4],y=values[5],z=values[6],w=values[7]}))
+                    if not adjusted then return nil,'invalid_key',track.boneName end
+                    values[4],values[5],values[6],values[7]=adjusted.x,adjusted.y,
+                        adjusted.z,adjusted.w
+                    correctedRoot=true
+                end
                 local bezier=key.bezier or {}
                 payload[#payload+1]={item.target.boneId,track.channelMask,key.time,
                     values[1],values[2],values[3],values[4],values[5],values[6],values[7],
@@ -229,6 +255,7 @@ local function buildPayload(analysis,clip,subtractBindPoseRotationOffset)
             return nil,'unmapped_track',track.boneName
         end
     end
+    if hasCorrection and not correctedRoot then return nil,'no_mapped_root_rotation_track' end
     if #payload==0 then return nil,'no_mapped_tracks' end
     return payload,nil
 end
@@ -248,7 +275,8 @@ local function cleanSourceClipName(name,index)
     return clean~='' and clean or ('Clip '..tostring(index))
 end
 
-local function buildBulkPlan(analysis,clips,targetClips,subtractBindPoseRotationOffset)
+local function buildBulkPlan(analysis,clips,targetClips,subtractBindPoseRotationOffset,
+        orientationCorrection)
     if type(clips)~='table' or #clips==0 then return nil,'no_clips' end
     local existingNames={}
     for _,clip in ipairs(targetClips or {}) do
@@ -258,7 +286,8 @@ local function buildBulkPlan(analysis,clips,targetClips,subtractBindPoseRotation
     local skipped=0
     for index,clip in ipairs(clips) do
         if type(clip)~='table' then return nil,'invalid_clip','Clip '..index,'invalid_clip' end
-        local payload,payloadError=buildPayload(analysis,clip,subtractBindPoseRotationOffset)
+        local payload,payloadError=buildPayload(analysis,clip,subtractBindPoseRotationOffset,
+            orientationCorrection)
         if payload then
             local name=cleanSourceClipName(clip.name,index)
             if existingNames[name] then return nil,'duplicate_target_clip',name end

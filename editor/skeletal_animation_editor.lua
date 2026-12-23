@@ -112,11 +112,14 @@ local state = {
     animationTimelinePan = nil,
     animationTimelineSnapEnabled = false,
     animationTimelineSnapStep = 1/30,
+    animationGlobalOrientation = {enabled=false,pending={x=0,y=0,z=0},
+        changed=false,previewKey=nil,rootBoneIndex=nil,clipId=nil},
     animationReport = nil,
     articulatedConversion = {report=nil,clipSelected=1,clipName='',confirmReplace=false},
     animationImport = {open=false,path='',sourceMesh=nil,sourceBind=nil,sourceClips={},
         sourceClip=1,newName='',analysis=nil,error=nil,keyCount=0,confirmed=false,
         mappingPath='',mappingDefinition=nil,subtractBindPoseRotationOffset=false,
+        orientationCorrection={x=0,y=0,z=0},
         external={openRequested=false,path='',status='idle',error='',scanOutput='',scanLog='',
             scanStarted=0,scanData=nil,sources={},sourceSelected=1,job=nil,outputPath='',
             blenderPath='',postProcess=true,angleX=-90,angleY=0,angleZ=0,
@@ -1100,7 +1103,8 @@ end
 
 local function rebuildTranslationGizmo()
     local gizmo=state.translationGizmo
-    if state.workspace~='animation' or not state.authoringPose then
+    if state.workspace~='animation' or not state.authoringPose or
+            state.animationGlobalOrientation and state.animationGlobalOrientation.enabled then
         for _,object in pairs(gizmo.axes) do object.visible=false end
         gizmo.boneIndex=nil; gizmo.poseKey=nil; gizmo.origin=nil; gizmo.length=nil
         gizmo.drag=nil
@@ -1148,7 +1152,10 @@ end
 
 local function rebuildRotationGizmo()
     local gizmo=state.rotationGizmo
-    local animationMode=state.workspace=='animation' and state.authoringPose and
+    local globalOrientationMode=state.workspace=='animation' and
+        state.animationGlobalOrientation and state.animationGlobalOrientation.enabled and
+        state.authoringPose
+    local animationMode=not globalOrientationMode and state.workspace=='animation' and state.authoringPose and
         state.animationTransformTool==2
     local boneEditorMode=state.workspace=='bone_editor' and not state.socketEditMode and
         state.boneEditorSegmentTool==2 and state.boneEditorSelection and
@@ -1156,14 +1163,22 @@ local function rebuildRotationGizmo()
     local socketMode=state.workspace=='bone_editor' and state.socketEditMode and
         (state.socketGizmo.selectedIndex or state.socketAuthoring and
             state.socketAuthoring.selected or nil)
-    if not animationMode and not boneEditorMode and not socketMode then
+    if not globalOrientationMode and not animationMode and not boneEditorMode and not socketMode then
         for _,object in pairs(gizmo.rings) do object.visible=false end
         gizmo.origin=nil; gizmo.radius=nil; gizmo.axes=nil; gizmo.drag=nil
         return
     end
     local bone=nil
     local origin=nil
-    if animationMode then
+    if globalOrientationMode then
+        local bounds=state.meshBounds
+        if bounds then
+            origin={x=(bounds.minX+bounds.maxX)*0.5,
+                y=(bounds.minY+bounds.maxY)*0.5,z=(bounds.minZ+bounds.maxZ)*0.5}
+        else
+            origin={x=0,y=0,z=0}
+        end
+    elseif animationMode then
         bone=getVisualBones()[state.boneIndex]
         origin=bone and {x=bone.x,y=bone.y,z=bone.z} or nil
     elseif boneEditorMode then
@@ -1183,17 +1198,22 @@ local function rebuildRotationGizmo()
             origin={x=position.x,y=position.y,z=position.z}
         end
     end
-    if not bone or not origin then
+    if (not globalOrientationMode and not bone) or not origin then
         for _,object in pairs(gizmo.rings) do object.visible=false end
         gizmo.origin=nil; gizmo.radius=nil; gizmo.axes=nil
         return
     end
-    local matrix=bone.globalMatrix or {}
-    local axes={
-        x=normalizedDirection(matrix[1] or 1,matrix[2] or 0,matrix[3] or 0),
-        y=normalizedDirection(matrix[5] or 0,matrix[6] or 1,matrix[7] or 0),
-        z=normalizedDirection(matrix[9] or 0,matrix[10] or 0,matrix[11] or 1),
-    }
+    local axes
+    if globalOrientationMode then
+        axes={x={x=1,y=0,z=0},y={x=0,y=1,z=0},z={x=0,y=0,z=1}}
+    else
+        local matrix=bone.globalMatrix or {}
+        axes={
+            x=normalizedDirection(matrix[1] or 1,matrix[2] or 0,matrix[3] or 0),
+            y=normalizedDirection(matrix[5] or 0,matrix[6] or 1,matrix[7] or 0),
+            z=normalizedDirection(matrix[9] or 0,matrix[10] or 0,matrix[11] or 1),
+        }
+    end
     if not axes.x or not axes.y or not axes.z then return end
     local bounds=state.meshBounds
     local extent=bounds and math.max(bounds.maxX-bounds.minX,bounds.maxY-bounds.minY,
@@ -1219,7 +1239,11 @@ local function rebuildRotationGizmo()
         end
         object:setColor(table.unpack(definition.color))
         object:setPos(origin.x,origin.y,origin.z)
-        object.visible=shouldShowSkeleton()
+        if globalOrientationMode then
+            object.visible=state.meshVisible==true
+        else
+            object.visible=shouldShowSkeleton()
+        end
     end
     gizmo.origin=origin
     gizmo.radius=radius
@@ -1228,7 +1252,8 @@ end
 
 local function rebuildScaleGizmo()
     local gizmo=state.scaleGizmo
-    if state.workspace~='animation' or not state.authoringPose then
+    if state.workspace~='animation' or not state.authoringPose or
+            state.animationGlobalOrientation and state.animationGlobalOrientation.enabled then
         for _,object in pairs(gizmo.axes) do object.visible=false end
         gizmo.origin=nil; gizmo.length=nil; gizmo.axesLocal=nil; gizmo.drag=nil
         return
@@ -1812,6 +1837,7 @@ end
 
 local function clearAuthoringOverride()
     state.authoringOverride=nil
+    if state.animationGlobalOrientation then state.animationGlobalOrientation.previewKey=nil end
     state.translationGizmo.drag=nil
     state.rotationGizmo.drag=nil
     state.scaleGizmo.drag=nil
@@ -2037,11 +2063,16 @@ end
 
 local function hitTestRotationRing(sx,sy)
     local gizmo=state.rotationGizmo
-    local animationMode=state.workspace=='animation' and state.animationTransformTool==2
+    local globalOrientationMode=state.workspace=='animation' and
+        state.animationGlobalOrientation and state.animationGlobalOrientation.enabled
+    local animationMode=not globalOrientationMode and state.workspace=='animation' and
+        state.animationTransformTool==2
     local boneEditorMode=state.workspace=='bone_editor' and not state.socketEditMode and
         state.boneEditorSegmentTool==2
     local socketMode=state.workspace=='bone_editor' and state.socketEditMode
-    if not animationMode and not boneEditorMode and not socketMode then return nil end
+    if not globalOrientationMode and not animationMode and not boneEditorMode and not socketMode then
+        return nil
+    end
     if not gizmo.origin or not gizmo.radius or not gizmo.axes then return nil end
     local tolerance=math.max(gizmo.radius*0.12,0.003)
     local best,bestDistance=nil,math.huge
@@ -2097,6 +2128,17 @@ local function normalizedQuaternion(q)
     local length=math.sqrt(q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w)
     if length<=1e-8 then return nil end
     return {x=q.x/length,y=q.y/length,z=q.z/length,w=q.w/length}
+end
+
+function swlGlobalOrientationQuaternion(rotation)
+    local radians=math.pi/180
+    local halfX=(tonumber(rotation and rotation.x) or 0)*radians*0.5
+    local halfY=(tonumber(rotation and rotation.y) or 0)*radians*0.5
+    local halfZ=(tonumber(rotation and rotation.z) or 0)*radians*0.5
+    local qx={x=math.sin(halfX),y=0,z=0,w=math.cos(halfX)}
+    local qy={x=0,y=math.sin(halfY),z=0,w=math.cos(halfY)}
+    local qz={x=0,y=0,z=math.sin(halfZ),w=math.cos(halfZ)}
+    return normalizedQuaternion(quaternionMultiply(qz,quaternionMultiply(qy,qx)))
 end
 
 local function hitTestBoneEditorAxis(sx,sy)
@@ -4095,6 +4137,7 @@ local function loadMesh(path)
     state.animationImport={open=false,path='',sourceMesh=nil,sourceBind=nil,sourceClips={},
         sourceClip=1,newName='',analysis=nil,error=nil,keyCount=0,confirmed=false,
         mappingPath='',mappingDefinition=nil,subtractBindPoseRotationOffset=false,
+        orientationCorrection={x=0,y=0,z=0},
         external=swlNewExternalAnimationImportState()}
     state.animationKeyClipboard=nil
     state.animationBonePoseClipboard=nil
@@ -4204,6 +4247,161 @@ end
 
 local function discardRollbackSnapshot(snapshot)
     if snapshot and snapshot.path then pcall(os.remove,snapshot.path) end
+end
+
+function swlRefreshGlobalOrientationPreview(clip)
+    local orientation=state.animationGlobalOrientation
+    if not orientation then return false end
+    if not orientation.enabled or not orientation.changed then
+        if state.authoringOverride and state.authoringOverride.kind=='global_orientation' then
+            state.authoringOverride=nil
+            orientation.previewKey=nil
+            invalidateAuthoringPose()
+            return refreshAuthoringPose(clip)
+        end
+        return false
+    end
+    if not state.meshD or not clip or not state.bindReport or
+            type(state.bindReport.bones)~='table' then return false end
+    local okMethod,method=safeCall(function()
+        return state.preview:getResolvedSkeletalSkinningMethod()
+    end)
+    if not okMethod or (method~='lbs' and method~='dqs') then return false end
+    local pending=orientation.pending or {x=0,y=0,z=0}
+    local previewKey=string.format('%s:%d:%.9g:%s:%.6f:%.6f:%.6f',
+        clip.clipId or '?',state.animationClipSelected,state.authoringTime or 0,method,
+        pending.x or 0,pending.y or 0,pending.z or 0)
+    if orientation.previewKey==previewKey and state.authoringOverride and
+            state.authoringOverride.kind=='global_orientation' then return true end
+
+    local rootIndex=nil
+    for boneIndex,bone in ipairs(state.bindReport.bones) do
+        if (bone.parentIndex or 0)==0 then
+            for _,track in ipairs(clip.tracks or {}) do
+                if track.boneId==bone.boneId and ((track.channelMask or 0)&2)~=0 and
+                        #(track.keys or {})>0 then
+                    rootIndex=boneIndex
+                    break
+                end
+            end
+            if rootIndex then break end
+        end
+    end
+    if not rootIndex then return false end
+    local okPose,pose=safeCall(function()
+        return state.meshD:evaluateSkeletalAuthoringPose(state.animationClipSelected,
+            state.authoringTime or 0,method)
+    end)
+    local rootPose=okPose and type(pose)=='table' and pose.bones and pose.bones[rootIndex] or nil
+    if not rootPose or not rootPose.localRotation then return false end
+    local correction=swlGlobalOrientationQuaternion(pending)
+    local rotation=normalizedQuaternion(quaternionMultiply(correction,rootPose.localRotation))
+    if not rotation then return false end
+    local translation=rootPose.localTranslation or {x=0,y=0,z=0}
+    local scale=rootPose.localScale or {x=1,y=1,z=1}
+    state.authoringOverride={kind='global_orientation',clipIndex=state.animationClipSelected,
+        time=state.authoringTime or 0,boneIndex=rootIndex,channelMask=2,
+        translation={x=translation.x or 0,y=translation.y or 0,z=translation.z or 0},
+        rotation=rotation,scale={x=scale.x or 1,y=scale.y or 1,z=scale.z or 1}}
+    orientation.rootBoneIndex=rootIndex
+    orientation.previewKey=nil
+    invalidateAuthoringPose()
+    if not refreshAuthoringPose(clip) then
+        state.authoringOverride=nil
+        invalidateAuthoringPose()
+        return false
+    end
+    orientation.previewKey=previewKey
+    return true
+end
+
+function swlApplyGlobalOrientationToClip()
+    local orientation=state.animationGlobalOrientation
+    if not orientation or not orientation.changed or not state.meshD then return false end
+    local okReport,clips=safeCall(function() return state.meshD:getSkeletalAnimationReport() end)
+    if not okReport or type(clips)~='table' then
+        setStatus(tLang.L('swl_animation_global_orientation_failed'),true)
+        return false
+    end
+    local clip=clips[state.animationClipSelected]
+    if not clip then
+        setStatus(tLang.L('swl_animation_global_orientation_failed'),true)
+        return false
+    end
+    local rootIds={}
+    for _,bone in ipairs(getBones()) do
+        if (bone.parentIndex or 0)==0 then rootIds[bone.boneId]=true end
+    end
+    local correction=swlGlobalOrientationQuaternion(orientation.pending)
+    local updates={}
+    for trackIndex,track in ipairs(clip.tracks or {}) do
+        if rootIds[track.boneId] and ((track.channelMask or 0)&2)~=0 then
+            for keyIndex,key in ipairs(track.keys or {}) do
+                local oldRotation=key.rotation or {x=0,y=0,z=0,w=1}
+                local rotation=normalizedQuaternion(quaternionMultiply(correction,oldRotation))
+                if rotation then
+                    updates[#updates+1]={trackIndex=trackIndex,keyIndex=keyIndex,
+                        time=key.time or 0,translation=key.translation or {x=0,y=0,z=0},
+                        rotation=rotation,scale=key.scale or {x=1,y=1,z=1},
+                        easing=key.easing or 0,bezier=key.bezier or {x1=0,y1=0,x2=1,y2=1}}
+                end
+            end
+        end
+    end
+    if #updates==0 then
+        setStatus(tLang.L('swl_animation_global_orientation_no_root_track'),true)
+        return false
+    end
+    local snapshot=stageRollbackSnapshot('swl_history_global_orientation')
+    if not snapshot then
+        setStatus(tLang.L('swl_snapshot_failed'),true)
+        return false
+    end
+    local applied=true
+    for _,edit in ipairs(updates) do
+        local translation,rotation,scale,bezier=edit.translation,edit.rotation,
+            edit.scale,edit.bezier
+        local ok,updated=safeCall(function()
+            return state.meshD:updateSkeletalKey(state.animationClipSelected,
+                edit.trackIndex,edit.keyIndex,edit.time,
+                translation.x or 0,translation.y or 0,translation.z or 0,
+                rotation.x,rotation.y,rotation.z,rotation.w,
+                scale.x or 1,scale.y or 1,scale.z or 1,edit.easing,
+                bezier.x1 or 0,bezier.y1 or 0,bezier.x2 or 1,bezier.y2 or 1)
+        end)
+        if not ok or updated~=true then applied=false; break end
+    end
+    if not applied then
+        if state.restoreHistoryEntry and state.restoreHistoryEntry(snapshot) then
+            discardRollbackSnapshot(snapshot)
+        else
+            commitRollbackSnapshot(snapshot,'swl_history_global_orientation')
+            state.modified=true
+        end
+        setStatus(tLang.L('swl_animation_global_orientation_failed'),true)
+        return false
+    end
+    commitRollbackSnapshot(snapshot,'swl_history_global_orientation')
+    state.modified=true
+    state.authoringOverride=nil
+    orientation.pending={x=0,y=0,z=0}
+    orientation.changed=false
+    orientation.previewKey=nil
+    orientation.rootBoneIndex=nil
+    state.authoringPoseKey=nil
+    refreshBindReport()
+    local okUpdatedReport,updatedClips=safeCall(function()
+        return state.meshD:getSkeletalAnimationReport()
+    end)
+    if okUpdatedReport and type(updatedClips)=='table' then
+        state.animationReport=updatedClips
+        local updatedClip=updatedClips[state.animationClipSelected]
+        state.animationTimelineClip=updatedClip
+        state.authoringActiveClip=updatedClip
+        if updatedClip then refreshAuthoringPose(updatedClip) end
+    end
+    setStatus(string.format(tLang.L('swl_animation_global_orientation_applied_fmt'),#updates),false)
+    return true
 end
 
 local function commitAuthoringOverride()
@@ -10067,11 +10265,26 @@ local function showSkeletalAnimationInspection()
             state.animationTimelineBox=nil
             state.animationPlayback.playing=false
             state.animationPlayback.paused=false
+            state.animationGlobalOrientation.enabled=false
+            state.animationGlobalOrientation.pending={x=0,y=0,z=0}
+            state.animationGlobalOrientation.changed=false
+            state.animationGlobalOrientation.previewKey=nil
+            state.animationGlobalOrientation.rootBoneIndex=nil
             clearAuthoringOverride()
         end
         local clip=clips[state.animationClipSelected]
         state.animationTimelineClip=clip
         state.authoringActiveClip=clip
+        local globalOrientation=state.animationGlobalOrientation
+        if globalOrientation.clipId~=clip.clipId then
+            globalOrientation.clipId=clip.clipId
+            globalOrientation.enabled=false
+            globalOrientation.pending={x=0,y=0,z=0}
+            globalOrientation.changed=false
+            globalOrientation.previewKey=nil
+            globalOrientation.rootBoneIndex=nil
+            clearAuthoringOverride()
+        end
         swlShowAnimationInPlaceControls(clip)
         local autoplay=state.meshD:isAutoplayAnimation('skeletal',clip.name)
         local newAutoplay=tImGui.Checkbox(tLang.L('autoplay_animation_on_load')..
@@ -10140,6 +10353,36 @@ local function showSkeletalAnimationInspection()
         if state.animationBonePoseClipboard then
             tImGui.TextDisabled(string.format(tLang.L('swl_animation_bone_pose_clipboard_fmt'),
                 state.animationBonePoseClipboard.boneName or '?'))
+        end
+        local globalOrientationEnabled=tImGui.Checkbox(
+            tLang.L('swl_animation_global_orientation')..'##swlGlobalOrientation',
+            globalOrientation.enabled==true)
+        showItemTooltip(tLang.L('swl_animation_global_orientation_help'),true,420)
+        if globalOrientationEnabled~=globalOrientation.enabled then
+            globalOrientation.enabled=globalOrientationEnabled
+            globalOrientation.pending={x=0,y=0,z=0}
+            globalOrientation.changed=false
+            globalOrientation.previewKey=nil
+            globalOrientation.rootBoneIndex=nil
+            state.rotationGizmo.drag=nil
+            clearAuthoringOverride()
+            if globalOrientation.enabled and state.animationPlayback.playing then
+                state.animationPlayback.paused=true
+            end
+            refreshAuthoringPose(clip)
+        end
+        if globalOrientation.enabled then
+            swlRefreshGlobalOrientationPreview(clip)
+            local pending=globalOrientation.pending
+            tImGui.BeginDisabled(not globalOrientation.changed)
+            if tImGui.Button(tLang.L('swl_animation_global_orientation_apply')..
+                    '##swlApplyGlobalOrientation') then
+                swlApplyGlobalOrientationToClip()
+            end
+            showItemTooltip(tLang.L('swl_animation_global_orientation_apply_help'),true,420)
+            tImGui.EndDisabled()
+            tImGui.TextDisabled(string.format(tLang.L('swl_animation_global_orientation_value_fmt'),
+                pending.x or 0,pending.y or 0,pending.z or 0))
         end
         tImGui.Separator()
         tImGui.BeginDisabled(not state.authoringPose)
@@ -10881,6 +11124,7 @@ function swlOpenExternalAnimationSource(path)
     import.sourceClip=1
     import.keyCount=0
     import.confirmed=false
+    import.orientationCorrection={x=0,y=0,z=0}
     swlCleanupExternalAnimationImport()
     local external=import.external
     external.path=path or ''
@@ -11027,7 +11271,7 @@ function swlImportAllAnimationClips()
     local import=state.animationImport
     local plan,planError,detail,innerError=tAnimationImport.buildBulkPlan(
         import.analysis,import.sourceClips,state.animationReport,
-        import.subtractBindPoseRotationOffset)
+        import.subtractBindPoseRotationOffset,import.orientationCorrection)
     if not plan then
         if planError=='duplicate_target_clip' then
             setStatus(string.format(tLang.L('swl_animation_import_bulk_target_name_conflict_fmt'),
@@ -11036,8 +11280,12 @@ function swlImportAllAnimationClips()
             setStatus(string.format(tLang.L('swl_animation_import_bulk_source_name_conflict_fmt'),
                 tostring(detail)),true)
         elseif planError=='invalid_clip' then
-            setStatus(string.format(tLang.L('swl_animation_import_bulk_invalid_clip_fmt'),
-                tostring(detail),tostring(innerError)),true)
+            if innerError=='no_mapped_root_rotation_track' then
+                setStatus(tLang.L('swl_animation_import_global_orientation_root_missing'),true)
+            else
+                setStatus(string.format(tLang.L('swl_animation_import_bulk_invalid_clip_fmt'),
+                    tostring(detail),tostring(innerError)),true)
+            end
         elseif planError=='no_clips' then
             setStatus(tLang.L('swl_animation_import_bulk_no_clips'),true)
         else
@@ -11109,6 +11357,7 @@ function swlShowAnimationImportWindow()
                 destroyObject(import.sourceMesh)
                 import.sourceMesh=nil
                 swlCleanupExternalAnimationImport()
+                import.orientationCorrection={x=0,y=0,z=0}
                 swlLoadAnimationImportSource(path,path)
             end
         end
@@ -11210,6 +11459,7 @@ function swlShowAnimationImportWindow()
             tImGui.PopItemWidth()
             if clipChanged then
                 import.sourceClip=sourceClip; import.confirmed=false; import.keyCount=0
+                import.orientationCorrection={x=0,y=0,z=0}
                 local clip=import.sourceClips[sourceClip]
                 import.newName=tAnimationImport.defaultClipName(import.path,clip and clip.name)
                 for _,track in ipairs(clip and clip.tracks or {}) do
@@ -11221,6 +11471,29 @@ function swlShowAnimationImportWindow()
                 tImGui.TextWrapped(string.format(tLang.L('swl_animation_import_clip_fmt'),
                     clip.duration or 0,#(clip.tracks or {}),import.keyCount))
             end
+            local correction=import.orientationCorrection or {x=0,y=0,z=0}
+            import.orientationCorrection=correction
+            tImGui.Text(tLang.L('swl_animation_import_global_orientation'))
+            tImGui.PushItemWidth(130)
+            local correctionXChanged,correctionX=tImGui.InputFloat(
+                tLang.L('blender_import_rotation_x')..'##swlAnimationImportOrientationX',
+                correction.x or 0,1,10,'%.2f')
+            tImGui.SameLine()
+            local correctionYChanged,correctionY=tImGui.InputFloat(
+                tLang.L('blender_import_rotation_y')..'##swlAnimationImportOrientationY',
+                correction.y or 0,1,10,'%.2f')
+            tImGui.SameLine()
+            local correctionZChanged,correctionZ=tImGui.InputFloat(
+                tLang.L('blender_import_rotation_z')..'##swlAnimationImportOrientationZ',
+                correction.z or 0,1,10,'%.2f')
+            tImGui.PopItemWidth()
+            if correctionXChanged then correction.x=correctionX end
+            if correctionYChanged then correction.y=correctionY end
+            if correctionZChanged then correction.z=correctionZ end
+            local correctionActive=math.abs(correction.x or 0)>1e-8 or
+                math.abs(correction.y or 0)>1e-8 or math.abs(correction.z or 0)>1e-8
+            if correctionXChanged or correctionYChanged or correctionZChanged then import.confirmed=false end
+            tImGui.TextWrapped(tLang.L('swl_animation_import_global_orientation_help'))
             if tImGui.Button(tLang.L('swl_animation_import_use_source_file_name')..
                     '##swlAnimationImportUseSourceFileName') then
                 local fileName=shortName(import.path or '')
@@ -11249,10 +11522,12 @@ function swlShowAnimationImportWindow()
             tImGui.BeginDisabled(not clip or trimmed=='' or duplicate or not import.confirmed)
             if tImGui.Button(tLang.L('swl_animation_import_apply')..'##swlAnimationImportApply') then
                 local payload,payloadError=tAnimationImport.buildPayload(import.analysis,clip,
-                    import.subtractBindPoseRotationOffset)
+                    import.subtractBindPoseRotationOffset,import.orientationCorrection)
                 if not payload then
                     if payloadError=='no_mapped_tracks' then
                         setStatus(tLang.L('swl_animation_import_no_mapped_tracks'),true)
+                    elseif payloadError=='no_mapped_root_rotation_track' then
+                        setStatus(tLang.L('swl_animation_import_global_orientation_root_missing'),true)
                     else
                         setStatus(string.format(tLang.L('swl_animation_import_failed_fmt'),
                             tostring(payloadError)),true)
@@ -11285,13 +11560,15 @@ function swlShowAnimationImportWindow()
             tImGui.EndDisabled()
             if #import.sourceClips>1 then
                 tImGui.SameLine()
-                tImGui.BeginDisabled(not import.confirmed)
+                tImGui.BeginDisabled(not import.confirmed or correctionActive)
                 if tImGui.Button(tLang.L('swl_animation_import_bulk_all')..
                         '##swlAnimationImportBulkAll') then
                     swlImportAllAnimationClips()
                 end
                 tImGui.EndDisabled()
-                tImGui.TextWrapped(tLang.L('swl_animation_import_bulk_help'))
+                tImGui.TextWrapped(tLang.L(correctionActive and
+                    'swl_animation_import_global_orientation_single_clip_help' or
+                    'swl_animation_import_bulk_help'))
             end
         elseif import.error then
             tImGui.TextColored({r=1,g=0.4,b=0.3,a=1},string.format(
@@ -13263,6 +13540,18 @@ function onTouchDown(key, x, y)
             end
         end
         local ring=hitTestRotationRing(x,y)
+        if ring and state.workspace=='animation' and state.animationGlobalOrientation and
+                state.animationGlobalOrientation.enabled then
+            if state.animationPlayback.playing then state.animationPlayback.paused=true end
+            local pending=state.animationGlobalOrientation.pending
+            state.rotationGizmo.drag={kind='global_orientation',axisName=ring.name,
+                axis=ring.axis,startDirection=ring.direction,
+                origin={x=state.rotationGizmo.origin.x,y=state.rotationGizmo.origin.y,
+                    z=state.rotationGizmo.origin.z},
+                baseDegrees={x=pending.x or 0,y=pending.y or 0,z=pending.z or 0},
+                moved=false}
+            return
+        end
         if ring and state.authoringPose and state.authoringPose.bones[state.boneIndex] then
             if state.animationPlayback.playing then state.animationPlayback.paused=true end
             local posed=state.authoringPose.bones[state.boneIndex]
@@ -13647,6 +13936,35 @@ function onTouchMove(key, x, y)
                 end
             end
         end
+    elseif state.workspace=='animation' and rotationDrag and
+            rotationDrag.kind=='global_orientation' then
+        local wx,wy,wz=rayPlaneHit(x,y,rotationDrag.origin,rotationDrag.axis)
+        if wx then
+            local current=normalizedDirection(wx-rotationDrag.origin.x,
+                wy-rotationDrag.origin.y,wz-rotationDrag.origin.z)
+            if current then
+                local start=rotationDrag.startDirection
+                local cx=start.y*current.z-start.z*current.y
+                local cy=start.z*current.x-start.x*current.z
+                local cz=start.x*current.y-start.y*current.x
+                local sinAngle=rotationDrag.axis.x*cx+rotationDrag.axis.y*cy+
+                    rotationDrag.axis.z*cz
+                local cosAngle=math.max(-1,math.min(1,start.x*current.x+
+                    start.y*current.y+start.z*current.z))
+                local angle=math.deg(math.atan(sinAngle,cosAngle))
+                local pending={x=rotationDrag.baseDegrees.x,
+                    y=rotationDrag.baseDegrees.y,z=rotationDrag.baseDegrees.z}
+                local value=(pending[rotationDrag.axisName] or 0)+angle
+                pending[rotationDrag.axisName]=((value+180)%360)-180
+                local orientation=state.animationGlobalOrientation
+                orientation.pending=pending
+                orientation.changed=math.abs(pending.x)>0.001 or
+                    math.abs(pending.y)>0.001 or math.abs(pending.z)>0.001
+                orientation.previewKey=nil
+                rotationDrag.moved=orientation.changed
+                swlRefreshGlobalOrientationPreview(state.authoringActiveClip)
+            end
+        end
     elseif state.workspace=='animation' and rotationDrag then
         local wx,wy,wz=rayPlaneHit(x,y,rotationDrag.origin,rotationDrag.axis)
         if wx then
@@ -13790,11 +14108,13 @@ function onTouchUp(key, x, y)
         state.paint.inspectorClick=nil
         local socketRotationDrag=state.rotationGizmo.drag and
             state.rotationGizmo.drag.kind=='socket' and state.rotationGizmo.drag or nil
+        local animationRotationDrag=state.rotationGizmo.drag and
+            state.rotationGizmo.drag.kind~='global_orientation' and state.rotationGizmo.drag or nil
         local socketDrag=state.socketGizmo.drag
         local boneDrag=state.boneEditorDrag
         local completedAuthoringDrag=(state.translationGizmo.drag and
-            state.translationGizmo.drag.moved) or (state.rotationGizmo.drag and
-            state.rotationGizmo.drag.moved) or (state.scaleGizmo.drag and
+            state.translationGizmo.drag.moved) or (animationRotationDrag and
+            animationRotationDrag.moved) or (state.scaleGizmo.drag and
             state.scaleGizmo.drag.moved)
         local completedBoneDrag=boneDrag and boneDrag.moved
         if socketRotationDrag then

@@ -839,6 +839,12 @@ After commit, the editor rebuilds the runtime preview once from the updated in-m
 so the imported clip is available in Runtime Skeletal Preview without requiring a persistent Save
 first. This remains offline bind-relative retargeting, not runtime retargeting.
 
+**Global orientation correction** applies a constant X/Y/Z rotation to the mapped root's rotation
+keys for the selected clip. It leaves root translation, the target bind pose, and mesh geometry
+unchanged, so an animation can face a different direction without rotating its movement path. The
+correction requires a mapped root with rotation keys. It is stored in the imported clip keys, and
+bulk import is disabled while the correction is non-zero so it cannot affect unrelated clips.
+
 When the source has multiple clips, **Import all clips** adds every clip with mapped keys using its
 source name. Clips with no keys on mapped bones are skipped. A duplicate source name or a name that
 already exists in the target stops the batch before mutation; users can import those clips
@@ -901,6 +907,14 @@ clipboard is distinct from the timeline multi-key clipboard, so their controls a
 compete for Ctrl+C/Ctrl+V. The copy and paste actions occupy separate GUI lines for readability,
 and each exposes a tooltip describing the one-bone scope, temporary-pose capture, T+R+S key commit,
 indirect descendant motion, and Undo boundary.
+
+Immediately after **Paste bone pose at playhead**, **Orientação Global Rotation Deg** enables a
+global-axis rotation gizmo centered on the mesh bounds. Dragging an X/Y/Z ring previews a constant
+orientation correction at the current playhead without editing the clip. **Apply global orientation**
+is disabled until the preview has a non-zero rotation. Applying it premultiplies the same correction
+onto every rotation key on each root-bone track in the selected clip and creates one Undo entry.
+Root translation and scale values, key times, and interpolation stay unchanged. Switching clips
+clears the pending preview so it cannot be applied to a different clip accidentally.
 
 A second, explicitly labeled clipboard handles the **complete skeleton pose**. Copy captures the
 evaluated local T/R/S of every bone at the current playhead, including the current temporary gizmo
