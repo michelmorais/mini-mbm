@@ -9532,6 +9532,62 @@ local function showSkeletalTimelineWindow()
             pasteTimelineClipboardAtPlayhead()
         end
         tImGui.EndDisabled()
+        tImGui.SameLine()
+        if tImGui.Button(tLang.L('swl_animation_timeline_snap_closest_bone_key')..
+                '##swlTimelineSnapClosestBoneKey') then
+            local closestTrackIndex,closestKeyIndex=nil,nil
+            local closestDistance,closestTime=math.huge,math.huge
+            local currentTime=state.authoringTime or 0
+            for trackIndex,track in ipairs(state.animationTimelineClip.tracks or {}) do
+                if track.boneIndex==state.boneIndex then
+                    for keyIndex,key in ipairs(track.keys or {}) do
+                        local keyTime=key.time or 0
+                        local distance=math.abs(keyTime-currentTime)
+                        if distance<closestDistance-1e-9 or
+                                (math.abs(distance-closestDistance)<=1e-9 and keyTime<closestTime) then
+                            closestTrackIndex,closestKeyIndex=trackIndex,keyIndex
+                            closestDistance,closestTime=distance,keyTime
+                        end
+                    end
+                end
+            end
+            if closestTrackIndex and closestKeyIndex then
+                if playback.playing then playback.paused=true end
+                local track=state.animationTimelineClip.tracks[closestTrackIndex]
+                local key=track.keys[closestKeyIndex]
+                state.animationTimelineSelection={
+                    [timelineSelectionId(closestTrackIndex,closestKeyIndex)]=true}
+                state.animationTimelineTrackIndex=closestTrackIndex
+                state.animationTimelineKeyIndex=closestKeyIndex
+                state.animationTimelineDrag=nil
+                state.animationTimelineBox=nil
+                state.animationTimelineSelectedRemovalConfirmed=false
+                state.animationTimelineSelectedRemovalSignature=nil
+                state.authoringTime=key.time or 0
+                if track.boneIndex then state.boneIndex=track.boneIndex end
+                local clipDuration=math.max(state.animationTimelineClip.duration or 0,0.0001)
+                local viewStart=math.max(0,state.animationTimelineViewStart or 0)
+                local viewEnd=math.min(clipDuration,
+                    state.animationTimelineViewEnd or clipDuration)
+                local viewDuration=math.max(0.0001,viewEnd-viewStart)
+                if viewDuration<clipDuration-1e-6 and
+                        (state.authoringTime<viewStart or state.authoringTime>viewEnd) then
+                    viewStart=math.max(0,math.min(clipDuration-viewDuration,
+                        state.authoringTime-viewDuration*0.5))
+                    state.animationTimelineViewStart=viewStart
+                    state.animationTimelineViewEnd=viewStart+viewDuration
+                    state.animationTimelinePan=nil
+                end
+                clearAuthoringOverride()
+                refreshAuthoringPose(state.animationTimelineClip)
+                setStatus(string.format(tLang.L(
+                    'swl_animation_timeline_snap_closest_bone_key_done_fmt'),
+                    track.boneName or '?',state.authoringTime),false)
+            else
+                setStatus(tLang.L('swl_animation_timeline_snap_closest_bone_key_missing'),true)
+            end
+        end
+        showItemTooltip(tLang.L('swl_animation_timeline_snap_closest_bone_key_help'),true,400)
         if clipboard then
             tImGui.SameLine()
             tImGui.TextDisabled(string.format(tLang.L(
