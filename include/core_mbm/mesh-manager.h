@@ -598,7 +598,7 @@ namespace mbm
                                         const SKELETAL_KEY_INFO *keys, const uint32_t keyCount,
                                         const float sourceMinimumTime, const float insertionTime,
                                         char *errorOut, const int errorOutLen);
-        // reverseTemporalOrder maps the maximum selected time to insertionTime and keeps key payloads.
+        // Reverses inserted key times; at the selection end, preserves the turnaround key in place.
         API_IMPL bool insertSkeletalKeysRipple(const uint32_t clipIndex,
                                                const uint32_t *trackIndices,
                                                const uint32_t *keyIndices,

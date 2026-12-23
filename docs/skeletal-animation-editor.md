@@ -1135,12 +1135,13 @@ The row after **Snap to closest bone key** has **Start (s)** and **End (s)** fie
 with every matching key across all bone tracks, avoiding viewport-by-viewport selection when the rig
 has many bones.
 **Insert at playhead (ripple)** opens space equal to the selected group's time span across every
-track, shifts all keys at or after the playhead by that span, and inserts a copy aligned by its
-earliest key. **Reverse temporal order** keeps each copied key's T/R/S and interpolation values while
-placing the selected keys in reverse chronological order, so the inserted segment plays the selected
-poses back in reverse. The clip duration grows with the inserted space; endpoint keys receive only
-the canonical numerical separation required to remain distinct. Invalid candidates are rejected
-atomically.
+track, shifts later keys, and inserts a copy aligned by its earliest key. **Reverse temporal order**
+keeps each copied key's T/R/S and interpolation values while placing the selected keys in reverse
+chronological order, so the inserted segment plays the selected poses back in reverse. When the
+playhead matches the selected interval's final key time, that key stays at the playhead as the
+turnaround and is not copied a second time. The clip duration grows with the inserted space;
+endpoint keys receive only the canonical numerical separation required to remain distinct. Invalid
+candidates are rejected atomically.
 **Insert empty time at playhead** creates a gap of the requested duration without copying or creating
 keys. Every key at or after the playhead moves by the same amount across all tracks, and the clip
 duration grows equally. The operation produces one rollback entry.

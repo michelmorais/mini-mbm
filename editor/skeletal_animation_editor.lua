@@ -9970,11 +9970,23 @@ local function showSkeletalTimelineWindow()
             tImGui.BeginDisabled(rippleBlocked)
             if tImGui.Button(tLang.L('swl_animation_timeline_insert_ripple')..
                     '##swlTimelineRipple') then
+                local reverseTemporalOrder=state.animationTimelineReverseInsert==true
+                local insertionTime=state.authoringTime or 0
+                local insertedCount=selectedCount
+                if reverseTemporalOrder and math.abs(maximumTime-insertionTime)<=1e-6 then
+                    for referenceIndex=1,#references,2 do
+                        local trackIndex,keyIndex=references[referenceIndex],
+                            references[referenceIndex+1]
+                        local key=state.animationTimelineClip.tracks[trackIndex].keys[keyIndex]
+                        if key and math.abs((key.time or 0)-maximumTime)<=1e-6 then
+                            insertedCount=insertedCount-1
+                        end
+                    end
+                end
                 local snapshot=stageRollbackSnapshot()
                 local inserted=snapshot and select(1,safeCall(function()
                     return state.meshD:insertSkeletalKeysRipple(state.animationClipSelected,
-                        references,state.authoringTime,
-                        state.animationTimelineReverseInsert==true)
+                        references,insertionTime,reverseTemporalOrder)
                 end)) or false
                 if inserted then
                     commitRollbackSnapshot(snapshot,'swl_animation_timeline_insert_ripple')
@@ -9984,10 +9996,10 @@ local function showSkeletalTimelineWindow()
                     state.animationTimelineSelectedRemovalConfirmed=false
                     state.animationTimelineSelectedRemovalSignature=nil
                     clearAuthoringOverride()
-                    local messageKey=state.animationTimelineReverseInsert and
+                    local messageKey=reverseTemporalOrder and
                         'swl_animation_timeline_keys_inserted_reversed_fmt' or
                         'swl_animation_timeline_keys_inserted_fmt'
-                    setStatus(string.format(tLang.L(messageKey),selectedCount,selectionSpan),false)
+                    setStatus(string.format(tLang.L(messageKey),insertedCount,selectionSpan),false)
                 elseif snapshot then discardRollbackSnapshot(snapshot) end
             end
             tImGui.EndDisabled()

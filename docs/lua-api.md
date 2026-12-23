@@ -3393,7 +3393,9 @@ The method returns `true` on one atomic commit.
 space across every track by shifting keys at or after `insertionTime`, then copies the selected keys
 with their earliest time aligned to the insertion point. Optional `reverseTemporalOrder` defaults to
 `false`; when `true`, the copied keys keep their transform and interpolation payloads while their
-relative times are reversed across the selected time span. The clip duration grows by the opened
+relative times are reversed across the selected time span. If the insertion time matches the
+selection's latest key time, that endpoint stays at the playhead as the turnaround and is not copied
+again; keys after it move to make room for the return segment. The clip duration grows by the opened
 span (plus the canonical numerical separation needed between endpoint keys). Duplicate references,
 invalid results, and collisions reject the entire candidate atomically.
 `insertSkeletalEmptyTime` creates no keys. It grows the clip by the positive finite `duration` and

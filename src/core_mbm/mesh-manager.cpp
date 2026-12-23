@@ -9296,6 +9296,8 @@ namespace mbm
         if (!std::isfinite(span) || span<=skeletal::KEY_TIME_TOLERANCE)
             return fail("canonical ripple selection must span a positive duration");
         const float shift=span+skeletal::KEY_TIME_TOLERANCE*2.0f;
+        const bool preserveTurnaroundKey=reverseTemporalOrder &&
+            std::fabs(maximumTime-insertionTime)<=skeletal::KEY_TIME_TOLERANCE;
 
         skeletal::CANONICAL_ANIMATIONS candidate=impl->canonicalAnimations;
         skeletal::SKELETAL_CLIP &clip=candidate.clips[clipIndex];
@@ -9306,7 +9308,10 @@ namespace mbm
         {
             for (skeletal::SKELETAL_KEY &key:track.keys)
             {
-                if (key.time+skeletal::KEY_TIME_TOLERANCE>=insertionTime)
+                const bool afterInsertion=preserveTurnaroundKey ?
+                    key.time>insertionTime+skeletal::KEY_TIME_TOLERANCE :
+                    key.time+skeletal::KEY_TIME_TOLERANCE>=insertionTime;
+                if (afterInsertion)
                 {
                     key.time+=shift;
                     if (!std::isfinite(key.time))
@@ -9317,6 +9322,9 @@ namespace mbm
         for (uint32_t index=0;index<keyCount;++index)
         {
             skeletal::SKELETAL_KEY copy=sourceClip.tracks[trackIndices[index]].keys[keyIndices[index]];
+            if (preserveTurnaroundKey &&
+                    std::fabs(copy.time-maximumTime)<=skeletal::KEY_TIME_TOLERANCE)
+                continue;
             const float relativeTime=reverseTemporalOrder ? maximumTime-copy.time :
                 copy.time-minimumTime;
             copy.time=insertionTime+relativeTime;
