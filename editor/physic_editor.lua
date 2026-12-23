@@ -2168,6 +2168,34 @@ function showRigSimulationAnimationControls()
     if tImGui.Button(tLang.L('rig_simulation_animation_reset') .. '##rigSimulationAnimationReset') then
         resetRigSimulationAnimation()
     end
+    local clipDuration
+    local clipTime
+    if animationKind == 'articulated' then
+        clipDuration = tonumber(tMesh:getArticulatedAnimationDuration(tRigSimulation.clipName))
+        clipTime = tonumber(tMesh:getArticulatedAnimationTime(tRigSimulation.clipName))
+    else
+        clipDuration = tonumber(tMesh:getSkeletalAnimationDuration(tRigSimulationOptions.clipIndex))
+        clipTime = tonumber(tMesh:getSkeletalAnimationTime())
+    end
+    if clipDuration and clipDuration > 0 and clipTime then
+        clipTime = math.max(0, math.min(clipDuration, clipTime))
+        tImGui.BeginDisabled(not tRigSimulation.animationPaused)
+        local timeChanged, nextTime = tImGui.SliderFloat(
+            tLang.L('rig_simulation_animation_time') .. '##rigSimulationAnimationTime',
+            clipTime, 0, clipDuration, '%.3f s')
+        tImGui.EndDisabled()
+        if timeChanged and tRigSimulation.animationPaused then
+            local seekOk, seeked = dpCall(function()
+                if animationKind == 'articulated' then
+                    return tMesh:seekArticulatedAnimation(tRigSimulation.clipName, nextTime)
+                end
+                return tMesh:seekSkeletalAnimation(nextTime)
+            end)
+            if not seekOk or not seeked then
+                tUtil.showMessageWarn(tLang.L('rig_simulation_animation_failed'))
+            end
+        end
+    end
 end
 
 function setRigSimulationFacing(facingMode)
