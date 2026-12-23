@@ -288,6 +288,14 @@ namespace mbm
             return std::sqrt(dx * dx + dy * dy);
         }
 
+        float rigLength3d(const VEC3 &start, const VEC3 &finish) noexcept
+        {
+            const float dx = finish.x - start.x;
+            const float dy = finish.y - start.y;
+            const float dz = finish.z - start.z;
+            return std::sqrt(dx * dx + dy * dy + dz * dz);
+        }
+
         bool resolveRigEndpoints(const RIG_PHYSICS_INSTANCE &instance,
                                  const util::PHYSICS_RIG_COLLIDER_V11 &definition,
                                  VEC3 &start, VEC3 &finish,
@@ -807,7 +815,19 @@ namespace mbm
             const float radius = definition.radius * std::max(scaleX, scaleY) * this->scalePercentage;
             const float width = definition.dimensions.x * scaleX * this->scalePercentage;
             const float height = definition.dimensions.y * scaleY * this->scalePercentage;
-            const float segmentLength = rigProjectedLength(start, finish) * this->scalePercentage;
+            const float projectedAxisLength = rigProjectedLength(start, finish);
+            const float localAxisLength = rigLength3d(unprojectedStart, unprojectedFinish);
+            const float axisProjection = localAxisLength > 0.000001f
+                ? projectedAxisLength / localAxisLength : 1.0f;
+            float segmentLength = projectedAxisLength * this->scalePercentage;
+            if (definition.shape == util::PHYSICS_RIG_SHAPE_CAPSULE ||
+                definition.shape == util::PHYSICS_RIG_SHAPE_CYLINDER)
+            {
+                // Keep the authored collider length independent from the distance
+                // between its target anchors, then project it onto the Box2D XY plane.
+                segmentLength = definition.length * std::fabs(definition.scale.y) *
+                    axisProjection * this->scalePercentage;
+            }
             const VEC3 center((start.x + finish.x) * 0.5f,
                               (start.y + finish.y) * 0.5f,
                               (start.z + finish.z) * 0.5f);

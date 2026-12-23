@@ -1859,13 +1859,9 @@ function rigSimulationVisualSpec(definition, state)
         local halfHeight=math.max((tonumber(dimensions.y) or 1) * scaleY * 0.5,0.001)
         return {kind='points',points={-halfWidth,-halfHeight,halfWidth,-halfHeight,0,halfHeight}}
     end
-    local start,stateFinish = state.start or {},state.finish or {}
-    local dx=(stateFinish.x or 0)-(start.x or 0)
-    local dy=(stateFinish.y or 0)-(start.y or 0)
-    local length=math.sqrt(dx*dx+dy*dy)
-    if length <= 0.00001 then
-        length=math.max((tonumber(dimensions.length) or 1) * scaleY,0.001)
-    end
+    local axisProjection=math.max(tonumber(state.axisProjection) or 1,0)
+    local length=math.max((tonumber(dimensions.length) or 1) *
+        math.abs(tonumber((definition.scale or {}).y) or 1) * axisProjection,0.001)
     local diameter=math.max((tonumber(dimensions.radius) or 0.5)*2*math.max(scaleX,scaleY),0.001)
     if definition.shape == 'capsule' then
         return {kind='capsule',length=math.max(length,0.001),diameter=diameter}

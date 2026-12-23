@@ -466,6 +466,13 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
     finish = add(finish.position, offsetVector)
     local startProjected = facingPoint(runtime, start)
     local finishProjected = facingPoint(runtime, finish)
+    local axisX,axisY,axisZ = finish.x-start.x,finish.y-start.y,finish.z-start.z
+    local projectedAxisX = finishProjected.x-startProjected.x
+    local projectedAxisY = finishProjected.y-startProjected.y
+    local axisLength = math.sqrt(axisX*axisX+axisY*axisY+axisZ*axisZ)
+    local projectedAxisLength = math.sqrt(projectedAxisX*projectedAxisX+
+        projectedAxisY*projectedAxisY)
+    local axisProjection = axisLength > 0.000001 and projectedAxisLength/axisLength or 1
     local dimensions = definition.dimensions or {}
     local motion, authority, bodyType = motionProfile(definition)
     local state = {
@@ -480,6 +487,7 @@ local function resolveCollider(runtime, definition, bones, parts, sockets)
         sensor=definition.sensor ~= false,
         start=startProjected,
         finish=finishProjected,
+        axisProjection=axisProjection,
         center=midpoint(startProjected, finishProjected),
         dimensions=dimensions,
         offset=offset,
@@ -551,10 +559,11 @@ local function signature(states)
             physicsPosition.x or 0, physicsPosition.y or 0,
             renderPosition.x or 0, renderPosition.y or 0, renderPosition.z or 0,
             state.angle or 0)
-        local dimensions, rotation, scaleValue = state.dimensions or {}, state.rotation or {}, state.scale or {}
-        values[#values+1] = string.format('%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g',
+        values[#values+1] = string.format('%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g',
             state.start.x, state.start.y, state.start.z,
-            state.finish.x, state.finish.y, state.finish.z,
+            state.finish.x, state.finish.y, state.finish.z, state.axisProjection or 1)
+        local dimensions, rotation, scaleValue = state.dimensions or {}, state.rotation or {}, state.scale or {}
+        values[#values+1] = string.format('%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g',
             dimensions.x or dimensions.radius or 0, dimensions.y or dimensions.length or 0,
             dimensions.z or 0, rotation.x or 0, rotation.y or 0, rotation.z or 0,
             scaleValue.x or 1, scaleValue.y or 1, scaleValue.z or 1)
