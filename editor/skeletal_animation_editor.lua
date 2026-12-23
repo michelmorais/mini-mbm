@@ -9983,6 +9983,11 @@ local function showSkeletalTimelineWindow()
                         end
                     end
                 end
+                local previousDuration=state.animationTimelineClip.duration or 0
+                local viewStart=state.animationTimelineViewStart or 0
+                local viewEnd=state.animationTimelineViewEnd or previousDuration
+                local timelineWasFit=viewStart<=1e-6 and
+                    math.abs(viewEnd-previousDuration)<=1e-6
                 local snapshot=stageRollbackSnapshot()
                 local inserted=snapshot and select(1,safeCall(function()
                     return state.meshD:insertSkeletalKeysRipple(state.animationClipSelected,
@@ -9996,6 +10001,27 @@ local function showSkeletalTimelineWindow()
                     state.animationTimelineSelectedRemovalConfirmed=false
                     state.animationTimelineSelectedRemovalSignature=nil
                     clearAuthoringOverride()
+                    local okReport,updatedClips=safeCall(function()
+                        return state.meshD:getSkeletalAnimationReport()
+                    end)
+                    local updatedClip=okReport and type(updatedClips)=='table' and
+                        updatedClips[state.animationClipSelected] or nil
+                    if updatedClip then
+                        state.animationReport=updatedClips
+                        state.animationTimelineClip=updatedClip
+                        state.authoringActiveClip=updatedClip
+                        local updatedDuration=updatedClip.duration or previousDuration
+                        state.animationClipDuration=updatedDuration
+                        if math.abs((state.animationClipResizeDuration or previousDuration)-
+                                previousDuration)<=1e-6 then
+                            state.animationClipResizeDuration=updatedDuration
+                        end
+                        if timelineWasFit then
+                            state.animationTimelineViewStart=0
+                            state.animationTimelineViewEnd=updatedDuration
+                            state.animationTimelinePan=nil
+                        end
+                    end
                     local messageKey=reverseTemporalOrder and
                         'swl_animation_timeline_keys_inserted_reversed_fmt' or
                         'swl_animation_timeline_keys_inserted_fmt'
