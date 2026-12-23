@@ -972,6 +972,8 @@ function onInitScene()
     tBox2dSimulation     = nil
     tBox2dSimulationOptions = {
         kindIndex = 1,
+        clipIndex = 1,
+        facingMode = 'front',
         rectangle = {width=100,height=100},
         circle = {width=100,height=100},
         triangle = {width=100,height=100},
@@ -1275,6 +1277,169 @@ function box2dSimulationScreenToWorld(screenX,screenY)
     return ox + dx * distance,oy + dy * distance
 end
 
+function box2dSimulationAnimationClips()
+    local cache = tBox2dSimulationOptions.animationClipCache
+    local clips = cache and cache.mesh == tMesh and cache.clips or nil
+    if not clips then
+        clips = {}
+        if not tMesh then return clips,{} end
+
+        if not bSpriteBackedObject and type(tMesh.getTotalSkeletalAnimations) == 'function' and
+            type(tMesh.getSkeletalAnimationName) == 'function' then
+            local total = tonumber(tMesh:getTotalSkeletalAnimations()) or 0
+            for index=1,total do
+                local name = tMesh:getSkeletalAnimationName(index) or ('Clip ' .. tostring(index))
+                clips[#clips + 1] = {kind='skeletal',name=name}
+            end
+        end
+        if type(tMesh.getTotalArticulatedAnimations) == 'function' and
+            type(tMesh.getArticulatedAnimationName) == 'function' then
+            local total = tonumber(tMesh:getTotalArticulatedAnimations()) or 0
+            for index=1,total do
+                local name = tMesh:getArticulatedAnimationName(index) or ('Clip ' .. tostring(index))
+                clips[#clips + 1] = {kind='articulated',name=name}
+            end
+        end
+        tBox2dSimulationOptions.animationClipCache = {mesh=tMesh,clips=clips}
+    end
+    local labels = {}
+    for index,clip in ipairs(clips) do
+        local typeKey = clip.kind == 'skeletal' and 'mesh_debug_skeletal_animation'
+            or 'articulated_animation'
+        labels[index] = tLang.L(typeKey) .. ': ' .. clip.name
+    end
+    return clips,labels
+end
+
+function box2dSimulationSelectedClip(clips)
+    if not clips then clips = box2dSimulationAnimationClips() end
+    local clipCount = #clips
+    if clipCount == 0 then
+        tBox2dSimulationOptions.clipIndex = 1
+        return nil
+    end
+    local clipIndex = math.tointeger(tonumber(tBox2dSimulationOptions.clipIndex) or 1) or 1
+    if clipIndex < 1 or clipIndex > clipCount then clipIndex = 1 end
+    tBox2dSimulationOptions.clipIndex = clipIndex
+    return clips[clipIndex]
+end
+
+function box2dSimulationPlayClipOnObject(object,clip)
+    if not object or not clip then return false end
+    if clip.kind == 'articulated' then
+        if type(object.playArticulatedAnimation) ~= 'function' then return false end
+        return object:playArticulatedAnimation(clip.name)
+    end
+    if clip.kind == 'skeletal' then
+        if type(object.playSkeletalAnimation) ~= 'function' then return false end
+        return object:playSkeletalAnimation(clip.name)
+    end
+    return false
+end
+
+function box2dSimulationStartSelectedClip(object)
+    local clip = box2dSimulationSelectedClip()
+    if not clip then return nil end
+    local ok,started = dpCall(function()
+        return box2dSimulationPlayClipOnObject(object,clip)
+    end)
+    if not ok or not started then
+        tUtil.showMessageWarn(tLang.L('box2d_simulation_animation_failed'))
+        return nil
+    end
+    return clip
+end
+
+function changeBox2dSimulationAnimation(clip)
+    local simulation = tBox2dSimulation
+    if not simulation or not simulation.object or not clip then return false end
+    local object = simulation.object
+    if simulation.clipKind == 'articulated' and simulation.clipName and
+        (clip.kind ~= simulation.clipKind or clip.name ~= simulation.clipName) then
+        dpCall(function() return object:disableArticulatedAnimation(simulation.clipName) end)
+    elseif simulation.clipKind == 'skeletal' and clip.kind ~= simulation.clipKind then
+        dpCall(function() return object:stopSkeletalAnimation() end)
+    end
+    local ok,started = dpCall(function()
+        return box2dSimulationPlayClipOnObject(object,clip)
+    end)
+    if not ok or not started then
+        tUtil.showMessageWarn(tLang.L('box2d_simulation_animation_failed'))
+        return false
+    end
+    simulation.clipKind = clip.kind
+    simulation.clipName = clip.name
+    simulation.animationPaused = false
+    return true
+end
+
+function playBox2dSimulationAnimation()
+    local simulation = tBox2dSimulation
+    local clip = box2dSimulationSelectedClip()
+    if not simulation or not simulation.object or not clip then return false end
+    if simulation.animationPaused and simulation.clipKind == clip.kind and
+        simulation.clipName == clip.name then
+        local ok,resumed = dpCall(function()
+            if clip.kind == 'articulated' then
+                return simulation.object:resumeArticulatedAnimation(clip.name)
+            end
+            return simulation.object:resumeSkeletalAnimation()
+        end)
+        if ok and resumed then
+            simulation.animationPaused = false
+            return true
+        end
+    end
+    return changeBox2dSimulationAnimation(clip)
+end
+
+function pauseBox2dSimulationAnimation()
+    local simulation = tBox2dSimulation
+    if not simulation or not simulation.object or not simulation.clipKind or not simulation.clipName then
+        return false
+    end
+    local ok,paused = dpCall(function()
+        if simulation.clipKind == 'articulated' then
+            return simulation.object:pauseArticulatedAnimation(simulation.clipName)
+        end
+        return simulation.object:pauseSkeletalAnimation()
+    end)
+    if not ok or not paused then
+        tUtil.showMessageWarn(tLang.L('box2d_simulation_animation_failed'))
+        return false
+    end
+    simulation.animationPaused = true
+    return true
+end
+
+function resetBox2dSimulationAnimation()
+    local clip = box2dSimulationSelectedClip()
+    if not clip or not changeBox2dSimulationAnimation(clip) then return false end
+    return pauseBox2dSimulationAnimation()
+end
+
+function setBox2dSimulationFacing(facingMode)
+    if facingMode ~= 'front' and facingMode ~= 'left' and facingMode ~= 'right' and
+        facingMode ~= 'back' then return false end
+    tBox2dSimulationOptions.facingMode = facingMode
+    local simulation = tBox2dSimulation
+    if not simulation or not simulation.is3d or not simulation.object then return true end
+    local angle = simulation.object:getAngle() or {}
+    local x,y,z = rigSimulationMeshEuler(facingMode,angle.z or 0)
+    simulation.object:setAngle(x,y,z)
+    simulation.facingMode = facingMode
+    local position = simulation.object:getPos() or {}
+    local ok = dpCall(function()
+        return tPhysicSimulate:setTransform(simulation.object,position.x or 0,
+            position.y or 0,z)
+    end)
+    if not ok then
+        tUtil.showMessageWarn(tLang.L('box2d_simulation_world_failed'))
+        return false
+    end
+    return true
+end
+
 function createBox2dSimulationSprite(x,y,initialScale)
     local meshDebugObject = meshDebug:new()
     if not meshDebugObject:load(sLastEditorFileName) then return nil end
@@ -1310,7 +1475,9 @@ function createBox2dSimulationMesh(x,y,z,initialScale)
     simulationMesh:setPos(x,y,z)
     -- Box2D uses XY colliders. Z depth and X/Y rotation stay out of the 2D simulation;
     -- rotation around Z maps to Box2D's angle.
-    simulationMesh:setAngle(0,0,sourceAngle.z or 0)
+    local angleX,angleY,angleZ = rigSimulationMeshEuler(
+        tBox2dSimulationOptions.facingMode or 'front',sourceAngle.z or 0)
+    simulationMesh:setAngle(angleX,angleY,angleZ)
     simulationMesh:setScale((sourceScale.x or 1) * factor,
         (sourceScale.y or 1) * factor,(sourceScale.z or 1) * factor)
     simulationMesh.alwaysRender = true
@@ -1351,6 +1518,7 @@ function startBox2dSimulation()
     local camera3dBefore = is3d and box2dSimulationCameraState() or nil
     tBox2dSimulation = {
         assetPath=sLastEditorFileName,is3d=is3d,camera3d=camera3dBefore,cameraX=simulationX,
+        facingMode=tBox2dSimulationOptions.facingMode or 'front',
         camera2d=is3d and {x=camera2d.x,y=camera2d.y} or nil,
     }
     tSimulate = {}
@@ -1406,6 +1574,10 @@ function startBox2dSimulation()
         tUtil.showMessageWarn(tLang.L('box2d_simulation_asset_failed'))
         return false
     end
+    local initialClip = box2dSimulationStartSelectedClip(simulationObject)
+    tBox2dSimulation.clipKind = initialClip and initialClip.kind or nil
+    tBox2dSimulation.clipName = initialClip and initialClip.name or nil
+    tBox2dSimulation.animationPaused = false
     if not world:addStaticBody(ground) then
         ground:destroy()
         simulationObject:destroy()
@@ -1443,6 +1615,9 @@ function addBox2dSimulationPrimitive(kind,worldX,worldY)
     if kind == 'asset' then
         local object = createBox2dSimulationAsset(x,y,z,options and options.scale or 1)
         if not object then return false end
+        if box2dSimulationSelectedClip() then
+            box2dSimulationStartSelectedClip(object)
+        end
         if not tPhysicSimulate:addDynamicBody(object) then
             object:destroy()
             return false
@@ -1471,11 +1646,66 @@ function addBox2dSimulationPrimitive(kind,worldX,worldY)
     return true
 end
 
+function showBox2dSimulationAnimationControls()
+    local clips,clipLabels = box2dSimulationAnimationClips()
+    if #clips == 0 then return end
+    box2dSimulationSelectedClip(clips)
+    local clipIndex = tBox2dSimulationOptions.clipIndex
+    tImGui.Separator()
+    tImGui.Text(tLang.L('box2d_simulation_animation'))
+    local changed,nextClipIndex = tImGui.Combo(
+        tLang.L('box2d_simulation_clip') .. '##box2dSimulationAnimationClip',
+        clipIndex,clipLabels,-1)
+    if changed then
+        tBox2dSimulationOptions.clipIndex = nextClipIndex
+        local selectedClip = clips[nextClipIndex]
+        if tBox2dSimulation then changeBox2dSimulationAnimation(selectedClip) end
+    end
+    if not tBox2dSimulation then return end
+    if tImGui.Button(tLang.L('box2d_simulation_animation_play') ..
+        '##box2dSimulationAnimationPlay') then
+        playBox2dSimulationAnimation()
+    end
+    tImGui.SameLine()
+    if tImGui.Button(tLang.L('box2d_simulation_animation_pause') ..
+        '##box2dSimulationAnimationPause') then
+        pauseBox2dSimulationAnimation()
+    end
+    tImGui.SameLine()
+    if tImGui.Button(tLang.L('box2d_simulation_animation_reset') ..
+        '##box2dSimulationAnimationReset') then
+        resetBox2dSimulationAnimation()
+    end
+end
+
+function showBox2dSimulationFacingControls()
+    if bSpriteBackedObject then return end
+    local facingMode = tBox2dSimulation and tBox2dSimulation.facingMode or
+        tBox2dSimulationOptions.facingMode or 'front'
+    local selectedFacing = facingMode == 'left' and 2 or facingMode == 'right' and 3
+        or facingMode == 'back' and 4 or 1
+    tImGui.Separator()
+    tImGui.Text(tLang.L('box2d_simulation_facing'))
+    selectedFacing = tImGui.RadioButton(tLang.L('facing_front') ..
+        '##box2dSimulationFacingFront',selectedFacing,1)
+    selectedFacing = tImGui.RadioButton(tLang.L('facing_left') ..
+        '##box2dSimulationFacingLeft',selectedFacing,2)
+    selectedFacing = tImGui.RadioButton(tLang.L('facing_right') ..
+        '##box2dSimulationFacingRight',selectedFacing,3)
+    selectedFacing = tImGui.RadioButton(tLang.L('facing_back') ..
+        '##box2dSimulationFacingBack',selectedFacing,4)
+    local selectedMode = selectedFacing == 2 and 'left' or selectedFacing == 3 and 'right'
+        or selectedFacing == 4 and 'back' or 'front'
+    if selectedMode ~= facingMode then setBox2dSimulationFacing(selectedMode) end
+end
+
 function showBox2dSimulationWorktree()
     tImGui.Text(tLang.L('box2d_simulation_title'))
     tImGui.TextDisabled(tLang.L('box2d_simulation_changes'))
     if not tBox2dSimulation then
         tImGui.TextDisabled(tLang.L('box2d_simulation_stopped'))
+        showBox2dSimulationAnimationControls()
+        showBox2dSimulationFacingControls()
         if tImGui.Button(tLang.L('box2d_simulation_start') .. '##box2dSimulationStart') then
             startBox2dSimulation()
         end
@@ -1492,6 +1722,8 @@ function showBox2dSimulationWorktree()
         return
     end
     tImGui.TextDisabled(string.format(tLang.L('box2d_simulation_status_fmt'),#tSimulate))
+    showBox2dSimulationAnimationControls()
+    showBox2dSimulationFacingControls()
     tImGui.Separator()
     tImGui.Text(tLang.L('box2d_simulation_add_type'))
     local kindIndex = tBox2dSimulationOptions.kindIndex
@@ -4538,6 +4770,7 @@ end
 function onLoadMesh()
     local file_name = mbm.openFile(sLastEditorFileName,'*.spt','*.msh')
     if file_name then
+        tBox2dSimulationOptions.animationClipCache = nil
         destroyArticulatedMeshPartHighlight()
         destroyRigPhysicsSkeletonVisuals()
         tRigPhysicsSkeletonVisualsDirty = true
