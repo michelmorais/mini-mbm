@@ -54,6 +54,9 @@ local state = {
         poseStress=false, gpuCpuCompare=false, comparisonReady=false, absoluteLayerSelected=1,
         absoluteLayerDuration=0, absoluteLayerWeight=0.5, absoluteLayerActive=false,
         absoluteLayerFadeDuration=0.25, absoluteLayerMode=1, absoluteLayerPaused=false, speed=1,
+        combinationPlaybackMode=1,combinationFadeTarget=1,combinationTests={},
+        combinationTestSelected=1,combinationSequenceRunning=false,
+        combinationSequenceIndex=0,combinationSequenceElapsed=0,combinationSequenceDuration=0,
         layerMaskWeights={},layerMaskSelected=1,layerMaskDescendants=true,
         layerMaskShowSkeleton=false,runtimePose=nil,previewX=0,
         weightProfiles={},weightProfileSelected=1},
@@ -1565,6 +1568,7 @@ local function setWorkspace(workspace)
         playback.paused=false
         playback.absoluteLayerActive=false
         playback.absoluteLayerPaused=false
+        playback.combinationSequenceRunning=false
         playback.runtimePose=nil
         playback.comparisonReady=false
     end
@@ -3354,6 +3358,12 @@ local function rebuildPreview(sourcePath)
     playback.absoluteLayerDuration=0
     playback.absoluteLayerActive=false
     playback.absoluteLayerPaused=false
+    playback.combinationTests={}
+    playback.combinationTestSelected=1
+    playback.combinationSequenceRunning=false
+    playback.combinationSequenceIndex=0
+    playback.combinationSequenceElapsed=0
+    playback.combinationSequenceDuration=0
     playback.runtimePose=nil
     playback.weightProfiles={}
     playback.weightProfileSelected=1
@@ -3453,18 +3463,18 @@ end
 local function playSelectedSkeletalClip()
     local playback=state.skeletalPreview
     local name=playback.clips[playback.selected]
-    if not state.preview or not name then return end
-    if state.preview:playSkeletalAnimation(name) then
-        playback.duration=state.preview:getSkeletalAnimationDuration(playback.selected) or 0
-        playback.playing=true
-        playback.paused=false
-        if state.comparisonPreview then
-            playback.comparisonReady=state.comparisonPreview:playSkeletalAnimation(name)
-            if playback.comparisonReady then state.comparisonPreview:seekSkeletalAnimation(0) end
-        end
-        rebuildSkeletonVisuals()
-        applyWorkspaceVisibility()
+    if not state.preview or not name then return false end
+    if not state.preview:playSkeletalAnimation(name) then return false end
+    playback.duration=state.preview:getSkeletalAnimationDuration(playback.selected) or 0
+    playback.playing=true
+    playback.paused=false
+    if state.comparisonPreview then
+        playback.comparisonReady=state.comparisonPreview:playSkeletalAnimation(name)
+        if playback.comparisonReady then state.comparisonPreview:seekSkeletalAnimation(0) end
     end
+    rebuildSkeletonVisuals()
+    applyWorkspaceVisibility()
+    return true
 end
 
 local function playSelectedAbsoluteLayer()
@@ -3501,6 +3511,61 @@ local function playSelectedAbsoluteLayer()
     rebuildSkeletonVisuals()
     applyWorkspaceVisibility()
     return true
+end
+
+state.startRuntimeCombination=function(scenario)
+    local playback=state.skeletalPreview
+    if not state.preview or type(scenario)~='table' then return false end
+    local baseIndex=tonumber(scenario.baseIndex)
+    local layerIndex=tonumber(scenario.layerIndex)
+    if not baseIndex or not layerIndex or
+            not playback.clips[baseIndex] or not playback.clips[layerIndex] then
+        return false
+    end
+    playback.selected=baseIndex
+    playback.absoluteLayerSelected=layerIndex
+    playback.absoluteLayerMode=scenario.layerMode==2 and 2 or 1
+    playback.absoluteLayerWeight=math.max(0,math.min(1,tonumber(scenario.weight) or 0.5))
+    playback.absoluteLayerFadeDuration=
+        math.max(0,math.min(10,tonumber(scenario.fadeDuration) or 0))
+    if not playSelectedSkeletalClip() or not playSelectedAbsoluteLayer() then return false end
+    if scenario.fadeTarget==2 or scenario.fadeTarget==3 then
+        local targetWeight=scenario.fadeTarget==2 and 0 or 1
+        if not state.preview:fadeSkeletalAnimationAbsoluteLayer(
+                targetWeight,playback.absoluteLayerFadeDuration) then
+            return false
+        end
+        if state.comparisonPreview then
+            state.comparisonPreview:fadeSkeletalAnimationAbsoluteLayer(
+                targetWeight,playback.absoluteLayerFadeDuration)
+        end
+    end
+    playback.combinationSequenceElapsed=0
+    playback.combinationSequenceDuration=math.max(playback.duration or 0,
+        playback.absoluteLayerDuration or 0,0.0001)
+    return true
+end
+
+state.updateRuntimeCombinationSequence=function(delta)
+    local playback=state.skeletalPreview
+    if state.workspace~='runtime' or not playback.combinationSequenceRunning or
+            playback.paused then
+        return
+    end
+    playback.combinationSequenceElapsed=playback.combinationSequenceElapsed+
+        math.max(0,tonumber(delta) or 0)*math.max(0.05,playback.speed or 1)
+    if playback.combinationSequenceElapsed<playback.combinationSequenceDuration then return end
+    local nextIndex=playback.combinationSequenceIndex+1
+    if nextIndex>#playback.combinationTests then
+        playback.combinationSequenceRunning=false
+        setStatus(tLang.L('swl_combination_sequence_finished'),false)
+        return
+    end
+    playback.combinationSequenceIndex=nextIndex
+    if not state.startRuntimeCombination(playback.combinationTests[nextIndex]) then
+        playback.combinationSequenceRunning=false
+        setStatus(tLang.L('swl_combination_start_failed'),true)
+    end
 end
 
 local function applyRuntimeLayerMaskEdits(edits)
@@ -3912,6 +3977,7 @@ local function showSkeletalPreviewControls()
         tImGui.TextDisabled(tLang.L('swl_no_skeletal_clips'))
         return
     end
+    tImGui.BeginDisabled(playback.combinationSequenceRunning)
     tImGui.PushItemWidth(190)
     local changed,selected=tImGui.Combo(tLang.L('swl_skeletal_clip'),playback.selected,
         playback.clips,-1)
@@ -3921,11 +3987,13 @@ local function showSkeletalPreviewControls()
         playSelectedSkeletalClip()
     end
     if tImGui.Button(tLang.L('swl_play_restart')) then playSelectedSkeletalClip() end
+    tImGui.EndDisabled()
     tImGui.SameLine()
     tImGui.BeginDisabled(not playback.playing)
     if tImGui.Button(tLang.L('swl_restore_bind_pose')) then
         if state.preview:stopSkeletalAnimation() then
             if state.comparisonPreview then state.comparisonPreview:stopSkeletalAnimation() end
+            playback.combinationSequenceRunning=false
             playback.playing=false
             playback.paused=false
             playback.absoluteLayerActive=false
@@ -3986,7 +4054,7 @@ local function showSkeletalPreviewControls()
         playback.absoluteLayerWeight=runtimeLayerWeight
         playback.absoluteLayerPaused=state.preview:isSkeletalAnimationLayerPaused()
     end
-    tImGui.BeginDisabled(not playback.playing)
+    tImGui.BeginDisabled(playback.combinationSequenceRunning)
     local layerModes={tLang.L('swl_layer_mode_absolute'),tLang.L('swl_layer_mode_additive')}
     tImGui.PushItemWidth(190)
     local layerModeChanged,layerMode=tImGui.Combo(tLang.L('swl_layer_mode'),
@@ -4005,11 +4073,36 @@ local function showSkeletalPreviewControls()
         playback.absoluteLayerSelected=layerClip
         if playback.absoluteLayerActive then playSelectedAbsoluteLayer() end
     end
+    tImGui.EndDisabled()
+    tImGui.BeginDisabled(not playback.playing or playback.combinationSequenceRunning)
     local layerEnabled=tImGui.Checkbox(tLang.L('swl_absolute_layer_enabled'),
         playback.absoluteLayerActive)
     if layerEnabled~=playback.absoluteLayerActive then
         if layerEnabled then playSelectedAbsoluteLayer() else stopAbsoluteLayer() end
     end
+    tImGui.EndDisabled()
+    tImGui.BeginDisabled(playback.combinationSequenceRunning)
+    tImGui.PushItemWidth(190)
+    local weightChanged,layerWeight=tImGui.SliderFloat(tLang.L('swl_absolute_layer_weight'),
+        playback.absoluteLayerWeight,0,1,'%.3f')
+    tImGui.PopItemWidth()
+    if weightChanged then
+        playback.absoluteLayerWeight=layerWeight
+        if playback.absoluteLayerActive and
+                state.preview:setSkeletalAnimationAbsoluteLayerWeight(layerWeight) and
+                state.comparisonPreview then
+            state.comparisonPreview:setSkeletalAnimationAbsoluteLayerWeight(layerWeight)
+        end
+    end
+    tImGui.PushItemWidth(190)
+    local fadeDurationChanged,fadeDuration=tImGui.DragFloat(
+        tLang.L('swl_absolute_layer_fade_duration'),playback.absoluteLayerFadeDuration,
+        0.01,0,10,'%.3f s')
+    tImGui.PopItemWidth()
+    if fadeDurationChanged then
+        playback.absoluteLayerFadeDuration=math.max(0,math.min(10,fadeDuration))
+    end
+    tImGui.EndDisabled()
     tImGui.BeginDisabled(not playback.absoluteLayerActive)
     if tImGui.Button(playback.absoluteLayerPaused and
             tLang.L('swl_resume_layer') or tLang.L('swl_pause_layer')) then
@@ -4026,16 +4119,6 @@ local function showSkeletalPreviewControls()
         end
     end
     showItemTooltip(tLang.L('swl_layer_pause_help'))
-    tImGui.PushItemWidth(190)
-    local weightChanged,layerWeight=tImGui.SliderFloat(tLang.L('swl_absolute_layer_weight'),
-        playback.absoluteLayerWeight,0,1,'%.3f')
-    tImGui.PopItemWidth()
-    if weightChanged and state.preview:setSkeletalAnimationAbsoluteLayerWeight(layerWeight) then
-        playback.absoluteLayerWeight=layerWeight
-        if state.comparisonPreview then
-            state.comparisonPreview:setSkeletalAnimationAbsoluteLayerWeight(layerWeight)
-        end
-    end
     local layerTime=state.preview:getSkeletalAnimationAbsoluteLayerTime() or 0
     tImGui.PushItemWidth(240)
     local layerSeekChanged,layerSeek=tImGui.SliderFloat(tLang.L('swl_absolute_layer_time'),
@@ -4047,14 +4130,8 @@ local function showSkeletalPreviewControls()
             state.comparisonPreview:seekSkeletalAnimationAbsoluteLayer(layerSeek)
         end
     end
-    tImGui.PushItemWidth(190)
-    local fadeDurationChanged,fadeDuration=tImGui.DragFloat(
-        tLang.L('swl_absolute_layer_fade_duration'),playback.absoluteLayerFadeDuration,
-        0.01,0,10,'%.3f s')
-    tImGui.PopItemWidth()
-    if fadeDurationChanged then
-        playback.absoluteLayerFadeDuration=math.max(0,math.min(10,fadeDuration))
-    end
+    tImGui.EndDisabled()
+    tImGui.BeginDisabled(not playback.absoluteLayerActive or playback.combinationSequenceRunning)
     if tImGui.Button(tLang.L('swl_absolute_layer_fade_base')) then
         if state.preview:fadeSkeletalAnimationAbsoluteLayer(
                 0,playback.absoluteLayerFadeDuration) and state.comparisonPreview then
@@ -4071,9 +4148,117 @@ local function showSkeletalPreviewControls()
         end
     end
     showItemTooltip(tLang.L('swl_absolute_layer_fade_help'))
+    tImGui.EndDisabled()
     showRuntimeLayerMask()
+
+    tImGui.Separator()
+    tImGui.Text(tLang.L('swl_combination_playback'))
+    showItemTooltip(tLang.L('swl_combination_playback_help'))
+    tImGui.BeginDisabled(playback.combinationSequenceRunning)
+    local combinationMode=tImGui.RadioButton(tLang.L('swl_combination_mode_pair'),
+        playback.combinationPlaybackMode,1)
+    if combinationMode~=playback.combinationPlaybackMode then
+        playback.combinationPlaybackMode=combinationMode
+    end
+    tImGui.SameLine()
+    combinationMode=tImGui.RadioButton(tLang.L('swl_combination_mode_sequence'),
+        playback.combinationPlaybackMode,2)
+    if combinationMode~=playback.combinationPlaybackMode then
+        playback.combinationPlaybackMode=combinationMode
+    end
+    local combinationFadeModes={tLang.L('swl_combination_fade_none'),
+        tLang.L('swl_absolute_layer_fade_base'),tLang.L('swl_absolute_layer_fade_layer')}
+    tImGui.PushItemWidth(190)
+    local combinationFadeChanged,combinationFade=tImGui.Combo(
+        tLang.L('swl_combination_fade_target'),playback.combinationFadeTarget,
+        combinationFadeModes,-1)
+    tImGui.PopItemWidth()
+    if combinationFadeChanged then playback.combinationFadeTarget=combinationFade end
+    tImGui.EndDisabled()
+
+    if not playback.combinationSequenceRunning then
+        if playback.combinationPlaybackMode==1 then
+            if tImGui.Button(tLang.L('swl_combination_play_pair')) then
+                local scenario={baseIndex=playback.selected,
+                    layerIndex=playback.absoluteLayerSelected,
+                    layerMode=playback.absoluteLayerMode,
+                    weight=playback.absoluteLayerWeight,
+                    fadeTarget=playback.combinationFadeTarget,
+                    fadeDuration=playback.absoluteLayerFadeDuration}
+                if not state.startRuntimeCombination(scenario) then
+                    setStatus(tLang.L('swl_combination_start_failed'),true)
+                end
+            end
+        else
+            tImGui.BeginDisabled(#playback.combinationTests==0)
+            if tImGui.Button(tLang.L('swl_combination_play_sequence')) then
+                playback.combinationSequenceIndex=1
+                if state.startRuntimeCombination(playback.combinationTests[1]) then
+                    playback.combinationSequenceRunning=true
+                else
+                    playback.combinationSequenceRunning=false
+                    setStatus(tLang.L('swl_combination_start_failed'),true)
+                end
+            end
+            tImGui.EndDisabled()
+        end
+    else
+        if tImGui.Button(tLang.L('swl_combination_stop_sequence')) then
+            playback.combinationSequenceRunning=false
+        end
+        tImGui.Text(string.format(tLang.L('swl_combination_progress_fmt'),
+            playback.combinationSequenceIndex,#playback.combinationTests))
+    end
+
+    tImGui.BeginDisabled(playback.combinationSequenceRunning)
+    if tImGui.Button(tLang.L('swl_combination_add')) then
+        local baseName=playback.clips[playback.selected]
+        local layerName=playback.clips[playback.absoluteLayerSelected]
+        if baseName and layerName then
+            playback.combinationTests[#playback.combinationTests+1]={
+                baseIndex=playback.selected,baseName=baseName,
+                layerIndex=playback.absoluteLayerSelected,layerName=layerName,
+                layerMode=playback.absoluteLayerMode,weight=playback.absoluteLayerWeight,
+                fadeTarget=playback.combinationFadeTarget,
+                fadeDuration=playback.absoluteLayerFadeDuration}
+            playback.combinationTestSelected=#playback.combinationTests
+        end
+    end
+    tImGui.BeginDisabled(#playback.combinationTests==0)
+    tImGui.SameLine()
+    if tImGui.Button(tLang.L('swl_combination_remove')) then
+        table.remove(playback.combinationTests,playback.combinationTestSelected)
+        playback.combinationTestSelected=math.max(1,
+            math.min(playback.combinationTestSelected,#playback.combinationTests))
+    end
+    tImGui.SameLine()
+    if tImGui.Button(tLang.L('swl_combination_clear')) then
+        playback.combinationTests={}
+        playback.combinationTestSelected=1
+    end
     tImGui.EndDisabled()
     tImGui.EndDisabled()
+    if #playback.combinationTests==0 then
+        tImGui.TextDisabled(tLang.L('swl_combination_list_empty'))
+    else
+        for index,scenario in ipairs(playback.combinationTests) do
+            local modeKey=scenario.layerMode==2 and 'swl_layer_mode_additive' or
+                'swl_layer_mode_absolute'
+            local fadeKey=scenario.fadeTarget==2 and 'swl_absolute_layer_fade_base' or
+                scenario.fadeTarget==3 and 'swl_absolute_layer_fade_layer' or
+                'swl_combination_fade_none'
+            local fadeLabel=tLang.L(fadeKey)
+            if scenario.fadeTarget==2 or scenario.fadeTarget==3 then
+                fadeLabel=string.format('%s (%.2f s)',fadeLabel,scenario.fadeDuration)
+            end
+            local label=string.format(tLang.L('swl_combination_row_fmt'),
+                scenario.baseName,scenario.layerName,tLang.L(modeKey),scenario.weight,
+                fadeLabel)..'##swlCombination'..index
+            if tImGui.Selectable(label,index==playback.combinationTestSelected) then
+                playback.combinationTestSelected=index
+            end
+        end
+    end
 end
 
 local function loadMesh(path)
@@ -13387,6 +13572,7 @@ function onLoop(delta)
     updateCameraKeyboard(delta)
     updatePaintCursorHover()
     updateAuthoringPlayback(delta)
+    state.updateRuntimeCombinationSequence(delta)
     showMenu()
     showPanel()
     local tutorialNavigation=tTutorials.renderWindow(tImGui,tLang,state.leftPanelRight,
