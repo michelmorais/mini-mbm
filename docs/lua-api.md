@@ -3356,7 +3356,8 @@ meshD:pasteSkeletalKeys(oneBasedDestinationClipIndex, {
     ...
 }, sourceMinimumTime, insertionTime)
 meshD:insertSkeletalKeysRipple(oneBasedClipIndex,
-    {trackIndex1, keyIndex1, trackIndex2, keyIndex2, ...}, insertionTime)
+    {trackIndex1, keyIndex1, trackIndex2, keyIndex2, ...}, insertionTime,
+    reverseTemporalOrder)
 meshD:insertSkeletalEmptyTime(oneBasedClipIndex, insertionTime, duration)
 local removedKeyCount = meshD:removeSkeletalTimeRange(
     oneBasedClipIndex, startTime, duration)
@@ -3390,8 +3391,10 @@ or any invalid complete animation candidate raise a Lua error and leave the dest
 The method returns `true` on one atomic commit.
 `insertSkeletalKeysRipple` requires a selection with a positive time span. It opens that amount of
 space across every track by shifting keys at or after `insertionTime`, then copies the selected keys
-with their earliest time aligned to the insertion point. The clip duration grows by the opened span
-(plus the canonical numerical separation needed between endpoint keys). Duplicate references,
+with their earliest time aligned to the insertion point. Optional `reverseTemporalOrder` defaults to
+`false`; when `true`, the copied keys keep their transform and interpolation payloads while their
+relative times are reversed across the selected time span. The clip duration grows by the opened
+span (plus the canonical numerical separation needed between endpoint keys). Duplicate references,
 invalid results, and collisions reject the entire candidate atomically.
 `insertSkeletalEmptyTime` creates no keys. It grows the clip by the positive finite `duration` and
 shifts every existing key at or after `insertionTime` by exactly that duration across every track.

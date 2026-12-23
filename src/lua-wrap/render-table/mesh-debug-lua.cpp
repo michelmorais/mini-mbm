@@ -4531,10 +4531,11 @@ namespace mbm
             keys.push_back(static_cast<uint32_t>(key-1));
         }
         const float insertionTime=static_cast<float>(luaL_checknumber(lua,4));
+        const bool reverseTemporalOrder=lua_gettop(lua)>=5 && lua_toboolean(lua,5)!=0;
         char errorOut[255]="";
         if (!meshDebug->mesh.insertSkeletalKeysRipple(static_cast<uint32_t>(clip-1),tracks.data(),
                 keys.data(),static_cast<uint32_t>(tracks.size()),insertionTime,errorOut,
-                static_cast<int>(sizeof(errorOut))))
+                static_cast<int>(sizeof(errorOut)),reverseTemporalOrder))
             return lua_error_debug(lua,errorOut);
         lua_pushboolean(lua,true);
         return 1;

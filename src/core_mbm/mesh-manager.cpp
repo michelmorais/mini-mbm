@@ -9259,7 +9259,8 @@ namespace mbm
                                                    const uint32_t *keyIndices,
                                                    const uint32_t keyCount,
                                                    const float insertionTime,
-                                                   char *errorOut, const int errorOutLen)
+                                                   char *errorOut, const int errorOutLen,
+                                                   const bool reverseTemporalOrder)
     {
         const auto fail=[errorOut,errorOutLen](const char *message)
         {
@@ -9316,7 +9317,9 @@ namespace mbm
         for (uint32_t index=0;index<keyCount;++index)
         {
             skeletal::SKELETAL_KEY copy=sourceClip.tracks[trackIndices[index]].keys[keyIndices[index]];
-            copy.time=insertionTime+(copy.time-minimumTime);
+            const float relativeTime=reverseTemporalOrder ? maximumTime-copy.time :
+                copy.time-minimumTime;
+            copy.time=insertionTime+relativeTime;
             clip.tracks[trackIndices[index]].keys.push_back(copy);
         }
         for (skeletal::SKELETAL_TRACK &track:clip.tracks)

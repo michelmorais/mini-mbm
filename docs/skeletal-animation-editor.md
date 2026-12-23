@@ -1130,10 +1130,17 @@ An existing destination track must have the same T/R/S mask; missing tracks are 
 copied mask. Unknown bones, incompatible masks, an out-of-range destination, or a collision reject
 the complete paste without modifying the asset. Keyboard shortcuts do not intercept an active ImGui
 control, and the timeline identifies the clipboard's source clip.
+The row after **Snap to closest bone key** has **Start (s)** and **End (s)** fields plus
+**Select keys in range**. The interval includes both endpoints and replaces the current selection
+with every matching key across all bone tracks, avoiding viewport-by-viewport selection when the rig
+has many bones.
 **Insert at playhead (ripple)** opens space equal to the selected group's time span across every
 track, shifts all keys at or after the playhead by that span, and inserts a copy aligned by its
-earliest key. The clip duration grows with the inserted space; endpoint keys receive only the
-canonical numerical separation required to remain distinct. Invalid candidates are rejected atomically.
+earliest key. **Reverse temporal order** keeps each copied key's T/R/S and interpolation values while
+placing the selected keys in reverse chronological order, so the inserted segment plays the selected
+poses back in reverse. The clip duration grows with the inserted space; endpoint keys receive only
+the canonical numerical separation required to remain distinct. Invalid candidates are rejected
+atomically.
 **Insert empty time at playhead** creates a gap of the requested duration without copying or creating
 keys. Every key at or after the playhead moves by the same amount across all tracks, and the clip
 duration grows equally. The operation produces one rollback entry.

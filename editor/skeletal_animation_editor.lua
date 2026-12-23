@@ -106,6 +106,10 @@ local state = {
     animationTimelineRemovalConfirmed = false,
     animationTimelineRemovalConfirmedStart = nil,
     animationTimelineRemovalConfirmedDuration = nil,
+    animationTimelineRangeClipId = nil,
+    animationTimelineRangeStart = 0,
+    animationTimelineRangeEnd = nil,
+    animationTimelineReverseInsert = false,
     animationTimelineViewStart = 0,
     animationTimelineViewEnd = nil,
     animationTimelineViewClipId = nil,
@@ -4129,6 +4133,9 @@ local function loadMesh(path)
     state.articulatedConversion.confirmReplace=false
     state.animationEditClipId=nil
     state.animationRemoveConfirmed=false
+    state.animationTimelineRangeClipId=nil
+    state.animationTimelineRangeStart=0
+    state.animationTimelineRangeEnd=nil
     state.animationTrackEdits={}
     state.animationNewKeyTimes={}
     state.animationKeyEdits={}
@@ -9013,6 +9020,46 @@ local function timelineSelectionId(trackIndex,keyIndex)
     return tostring(trackIndex)..':'..tostring(keyIndex)
 end
 
+function swlSelectTimelineKeysInRange(startTime,endTime)
+    local clip=state.animationTimelineClip
+    if state.workspace~='animation' or not clip then return 0 end
+    local duration=math.max(0,clip.duration or 0)
+    startTime=math.max(0,math.min(duration,tonumber(startTime) or 0))
+    endTime=math.max(0,math.min(duration,tonumber(endTime) or duration))
+    if startTime>endTime then
+        setStatus(tLang.L('swl_animation_timeline_range_invalid'),true)
+        return 0
+    end
+    local selection={}
+    local count=0
+    local firstTrackIndex,firstKeyIndex=nil,nil
+    for trackIndex,track in ipairs(clip.tracks or {}) do
+        for keyIndex,key in ipairs(track.keys or {}) do
+            local keyTime=key.time or 0
+            if keyTime>=startTime-1e-6 and keyTime<=endTime+1e-6 then
+                selection[timelineSelectionId(trackIndex,keyIndex)]=true
+                count=count+1
+                if not firstTrackIndex then firstTrackIndex,firstKeyIndex=trackIndex,keyIndex end
+            end
+        end
+    end
+    state.animationTimelineSelection=selection
+    state.animationTimelineTrackIndex=firstTrackIndex
+    state.animationTimelineKeyIndex=firstKeyIndex
+    state.animationTimelineDrag=nil
+    state.animationTimelineBox=nil
+    state.animationTimelineSelectedRemovalConfirmed=false
+    state.animationTimelineSelectedRemovalSignature=nil
+    if count>0 then
+        if state.animationPlayback.playing then state.animationPlayback.paused=true end
+        setStatus(string.format(tLang.L('swl_animation_timeline_range_selected_fmt'),
+            count,startTime,endTime),false)
+    else
+        setStatus(tLang.L('swl_animation_timeline_range_empty'),false)
+    end
+    return count
+end
+
 local function timelineSelectionCount()
     local count=0
     for _,selected in pairs(state.animationTimelineSelection) do
@@ -9800,6 +9847,49 @@ local function showSkeletalTimelineWindow()
                 'swl_animation_timeline_clipboard_fmt'),#(clipboard.items or {}),
                 clipboard.clipName or '?'))
         end
+        tImGui.NewLine()
+        do
+            local rangeClip=state.animationTimelineClip
+            local rangeDuration=math.max(rangeClip.duration or 0,0)
+            if state.animationTimelineRangeClipId~=rangeClip.clipId then
+                state.animationTimelineRangeClipId=rangeClip.clipId
+                state.animationTimelineRangeStart=0
+                state.animationTimelineRangeEnd=rangeDuration
+            end
+            state.animationTimelineRangeStart=math.max(0,math.min(rangeDuration,
+                state.animationTimelineRangeStart or 0))
+            state.animationTimelineRangeEnd=math.max(0,math.min(rangeDuration,
+                state.animationTimelineRangeEnd or rangeDuration))
+            tImGui.PushItemWidth(105)
+            local startChanged,startValue=tImGui.InputFloat(
+                tLang.L('swl_animation_timeline_range_start')..'##swlTimelineRangeStart',
+                state.animationTimelineRangeStart or 0,0,0,'%.3f',0)
+            tImGui.PopItemWidth()
+            if startChanged then
+                state.animationTimelineRangeStart=math.max(0,
+                    math.min(rangeDuration,startValue))
+            end
+            tImGui.SameLine()
+            tImGui.PushItemWidth(105)
+            local endChanged,endValue=tImGui.InputFloat(
+                tLang.L('swl_animation_timeline_range_end')..'##swlTimelineRangeEnd',
+                state.animationTimelineRangeEnd or rangeDuration,0,0,'%.3f',0)
+            tImGui.PopItemWidth()
+            if endChanged then
+                state.animationTimelineRangeEnd=math.max(0,
+                    math.min(rangeDuration,endValue))
+            end
+            tImGui.SameLine()
+            local rangeStart=state.animationTimelineRangeStart or 0
+            local rangeEnd=state.animationTimelineRangeEnd or rangeDuration
+            tImGui.BeginDisabled(rangeStart>rangeEnd)
+            if tImGui.Button(tLang.L('swl_animation_timeline_select_range')..
+                    '##swlTimelineSelectRange') then
+                selectedCount=swlSelectTimelineKeysInRange(rangeStart,rangeEnd)
+            end
+            showItemTooltip(tLang.L('swl_animation_timeline_select_range_help'),true,420)
+            tImGui.EndDisabled()
+        end
         if selectedCount>0 then
             tImGui.NewLine()
             if tImGui.Button(tLang.L('swl_animation_timeline_clear_selection')..
@@ -9871,6 +9961,11 @@ local function showSkeletalTimelineWindow()
             showItemTooltip(tLang.L('swl_animation_timeline_redistribute_selected_help'),true,400)
             local selectionSpan=maximumTime-minimumTime
             local rippleBlocked=selectionSpan<=1e-6
+            tImGui.NewLine()
+            state.animationTimelineReverseInsert=tImGui.Checkbox(
+                tLang.L('swl_animation_timeline_reverse_ripple'),
+                state.animationTimelineReverseInsert==true)
+            showItemTooltip(tLang.L('swl_animation_timeline_reverse_ripple_help'),true,420)
             tImGui.SameLine()
             tImGui.BeginDisabled(rippleBlocked)
             if tImGui.Button(tLang.L('swl_animation_timeline_insert_ripple')..
@@ -9878,14 +9973,21 @@ local function showSkeletalTimelineWindow()
                 local snapshot=stageRollbackSnapshot()
                 local inserted=snapshot and select(1,safeCall(function()
                     return state.meshD:insertSkeletalKeysRipple(state.animationClipSelected,
-                        references,state.authoringTime)
+                        references,state.authoringTime,
+                        state.animationTimelineReverseInsert==true)
                 end)) or false
                 if inserted then
                     commitRollbackSnapshot(snapshot,'swl_animation_timeline_insert_ripple')
                     state.modified=true
+                    state.animationTimelineTrackIndex=nil
+                    state.animationTimelineKeyIndex=nil
+                    state.animationTimelineSelectedRemovalConfirmed=false
+                    state.animationTimelineSelectedRemovalSignature=nil
                     clearAuthoringOverride()
-                    setStatus(string.format(tLang.L(
-                        'swl_animation_timeline_keys_inserted_fmt'),selectedCount,selectionSpan),false)
+                    local messageKey=state.animationTimelineReverseInsert and
+                        'swl_animation_timeline_keys_inserted_reversed_fmt' or
+                        'swl_animation_timeline_keys_inserted_fmt'
+                    setStatus(string.format(tLang.L(messageKey),selectedCount,selectionSpan),false)
                 elseif snapshot then discardRollbackSnapshot(snapshot) end
             end
             tImGui.EndDisabled()
