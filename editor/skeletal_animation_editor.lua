@@ -27,6 +27,8 @@ tMaskTopology = require "skeletal_mask_topology"
 tArmatureTemplates = require "skeletal_armature_templates"
 tAnimationImport = require "skeletal_animation_import"
 tKeyPropagation = require "skeletal_animation_key_propagation"
+tBlenderCli = require "blender_cli_wrapper"
+tBlenderMeshImporter = require "blender_mesh_importer"
 tBoneMapper = require "skeletal_bone_mapper"
 tTutorials = require "skeletal_animation_tutorials"
 tTutorialAssets = require "skeletal_animation_tutorial_assets"
@@ -114,7 +116,11 @@ local state = {
     articulatedConversion = {report=nil,clipSelected=1,clipName='',confirmReplace=false},
     animationImport = {open=false,path='',sourceMesh=nil,sourceBind=nil,sourceClips={},
         sourceClip=1,newName='',analysis=nil,error=nil,keyCount=0,confirmed=false,
-        mappingPath='',mappingDefinition=nil,subtractBindPoseRotationOffset=false},
+        mappingPath='',mappingDefinition=nil,subtractBindPoseRotationOffset=false,
+        external={openRequested=false,path='',status='idle',error='',scanOutput='',scanLog='',
+            scanStarted=0,scanData=nil,sources={},sourceSelected=1,job=nil,outputPath='',
+            blenderPath='',postProcess=true,angleX=-90,angleY=0,angleZ=0,
+            uniformScaleIfSmall=true,uniformScale=25,sampleStep=1,timeout=600}},
     mapBones = tBoneMapper.newState(),
     runtimePreviewFromMemory = false,
     runtimePreviewMemoryDirty = false,
@@ -4085,9 +4091,11 @@ local function loadMesh(path)
     state.animationNewKeyTimes={}
     state.animationKeyEdits={}
     destroyObject(state.animationImport.sourceMesh)
+    swlCleanupExternalAnimationImport()
     state.animationImport={open=false,path='',sourceMesh=nil,sourceBind=nil,sourceClips={},
         sourceClip=1,newName='',analysis=nil,error=nil,keyCount=0,confirmed=false,
-        mappingPath='',mappingDefinition=nil,subtractBindPoseRotationOffset=false}
+        mappingPath='',mappingDefinition=nil,subtractBindPoseRotationOffset=false,
+        external=swlNewExternalAnimationImportState()}
     state.animationKeyClipboard=nil
     state.animationBonePoseClipboard=nil
     state.animationSkeletonPoseClipboard=nil
@@ -10599,6 +10607,422 @@ function swlRefreshAnimationImportAnalysis()
     import.confirmed=false
 end
 
+-- Keep external-import callbacks global: this editor is near Lua 5.4's top-level local limit.
+function swlNewExternalAnimationImportState()
+    return {openRequested=false,path='',status='idle',error='',scanOutput='',scanLog='',scanStarted=0,
+        scanData=nil,sources={},sourceSelected=1,job=nil,outputPath='',blenderPath='',
+        postProcess=true,angleX=-90,angleY=0,angleZ=0,uniformScaleIfSmall=true,uniformScale=25,
+        sampleStep=1,timeout=600}
+end
+
+function swlExternalAnimationExporterPath()
+    local source=debug.getinfo(1,'S').source or ''
+    if source:sub(1,1)=='@' then source=source:sub(2) end
+    source=source:gsub('\\','/')
+    return (source:match('^(.*)/[^/]+$') or '.')..'/blender_mesh_export.py'
+end
+
+function swlCleanupExternalAnimationImport()
+    local import=state.animationImport
+    local external=import and import.external
+    if not external then return end
+    local job=external.job
+    if job and job.status=='running' then
+        pcall(function() job:cancel() end)
+    elseif job and job.status=='canceled' then
+        if job.output then pcall(os.remove,job.output) end
+        if job.log then pcall(os.remove,job.log) end
+    elseif job then
+        if job.output then pcall(os.remove,job.output) end
+        if job.log then pcall(os.remove,job.log) end
+        if job.cancelFile then pcall(os.remove,job.cancelFile) end
+    end
+    if external.scanOutput and external.scanOutput~='' then pcall(os.remove,external.scanOutput) end
+    if external.scanLog and external.scanLog~='' then pcall(os.remove,external.scanLog) end
+    if external.outputPath and external.outputPath~='' then pcall(os.remove,external.outputPath) end
+    import.external=swlNewExternalAnimationImportState()
+end
+
+function swlLoadAnimationImportSource(path,displayPath)
+    local import=state.animationImport
+    destroyObject(import.sourceMesh)
+    import.sourceMesh=nil
+    import.path=displayPath or path or ''
+    import.sourceBind=nil
+    import.sourceClips={}
+    import.analysis=nil
+    import.error=nil
+    import.sourceClip=1
+    import.keyCount=0
+    import.confirmed=false
+    local source=meshDebug:new()
+    local loaded,loadResult=safeCall(function() return source:load(path) end)
+    if not loaded or not loadResult then
+        destroyObject(source)
+        import.error='load_failed'
+        return false
+    end
+    local bindOk,sourceBind=safeCall(function() return source:getSkeletonBindReport(false) end)
+    local clipsOk,sourceClips=safeCall(function() return source:getSkeletalAnimationReport() end)
+    if not bindOk or not clipsOk or type(sourceBind)~='table' or
+            type(sourceClips)~='table' or #sourceClips==0 then
+        destroyObject(source)
+        import.error='invalid_source_animation'
+        return false
+    end
+    import.sourceMesh=source
+    import.sourceBind=sourceBind
+    import.sourceClips=sourceClips
+    swlRefreshAnimationImportAnalysis()
+    local clip=sourceClips[1]
+    import.newName=tAnimationImport.defaultClipName(import.path,clip.name)
+    for _,track in ipairs(clip.tracks or {}) do
+        import.keyCount=import.keyCount+#(track.keys or {})
+    end
+    return true
+end
+
+function swlStartExternalAnimationScan(path)
+    local external=state.animationImport.external
+    external.path=path or external.path or ''
+    external.error=''
+    external.scanData=nil
+    external.sources={}
+    external.sourceSelected=1
+    if external.job then
+        if external.job.status=='running' then
+            pcall(function() external.job:cancel() end)
+        elseif external.job.status=='canceled' then
+            if external.job.output then pcall(os.remove,external.job.output) end
+            if external.job.log then pcall(os.remove,external.job.log) end
+        else
+            if external.job.output then pcall(os.remove,external.job.output) end
+            if external.job.log then pcall(os.remove,external.job.log) end
+            if external.job.cancelFile then pcall(os.remove,external.job.cancelFile) end
+        end
+    end
+    if external.outputPath and external.outputPath~='' then pcall(os.remove,external.outputPath) end
+    if external.scanOutput and external.scanOutput~='' then pcall(os.remove,external.scanOutput) end
+    if external.scanLog and external.scanLog~='' then pcall(os.remove,external.scanLog) end
+    external.job=nil
+    external.outputPath=''
+    local blender=tBlenderCli.detectBlender()
+    if not blender or not blender.found then
+        external.status='missing_blender'
+        return false
+    end
+    external.scanOutput=tUtil.getTemporaryFilePath('_skeletal_animation_scan.lua')
+    external.scanLog=tUtil.getTemporaryFilePath('_skeletal_animation_scan.log')
+    pcall(os.remove,external.scanOutput)
+    pcall(os.remove,external.scanLog)
+    local command=tBlenderCli.buildScanCmd(external.path,external.scanOutput,
+        swlExternalAnimationExporterPath())
+    if not command then
+        external.status='failed'
+        external.error=tLang.L('swl_animation_import_external_scan_command_failed')
+        return false
+    end
+    local launched=tBlenderCli.launchCmdAsync(command,external.scanLog)
+    if launched==nil or launched==false then
+        external.status='failed'
+        external.error=tLang.L('swl_animation_import_external_scan_launch_failed')
+        return false
+    end
+    external.status='scanning'
+    external.scanStarted=os.time()
+    return true
+end
+
+function swlPollExternalAnimationScan()
+    local external=state.animationImport.external
+    if external.status~='scanning' then return end
+    if tBlenderCli.fileExists(external.scanOutput) then
+        local chunk,loadError=tUtil.loadProjectFile(external.scanOutput,'t',_G)
+        if not chunk then
+            external.status='failed'
+            external.error=tostring(loadError or tLang.L('swl_animation_import_external_scan_invalid'))
+            return
+        end
+        local ran,scanData=safeCall(chunk)
+        if not ran or type(scanData)~='table' or type(scanData.scene)~='table' then
+            external.status='failed'
+            external.error=ran and tLang.L('swl_animation_import_external_scan_invalid') or
+                tostring(scanData)
+            return
+        end
+        local sources={}
+        local scanSources=type(scanData.sources)=='table' and scanData.sources or {}
+        for _,source in ipairs(scanSources) do
+            if type(source)=='table' and (source.hasSkeletalAnimation==true or
+                    source.hasArmatureAnimation==true or source.objectType=='ARMATURE') then
+                source.name=tostring(source.name or 'Animation')
+                source.kind=tostring(source.kind or '')
+                source.object=tostring(source.object or '')
+                source.frameStart=math.max(1,math.floor(tonumber(source.frameStart or 1) or 1))
+                source.frameEnd=math.max(source.frameStart,
+                    math.floor(tonumber(source.frameEnd or source.frameStart) or source.frameStart))
+                sources[#sources+1]=source
+            end
+        end
+        external.scanData=scanData
+        external.sources=sources
+        external.sourceSelected=1
+        if #sources==0 then
+            external.status='no_animation'
+            return
+        end
+        local source=sources[1]
+        local frameCount=source.frameEnd-source.frameStart+1
+        external.sampleStep=frameCount>800 and 10 or (frameCount>300 and 5 or 1)
+        external.status='ready'
+        return
+    end
+    if tBlenderCli.fileExists(external.scanLog) then
+        local file=io.open(external.scanLog,'rb')
+        local content=file and file:read('*a') or ''
+        if file then file:close() end
+        local scanError=content:match('([%a_][%w_]*Error:%s*[^\r\n]+)') or
+            content:match('(Traceback%s*%([^\r\n]+)')
+        if scanError then
+            external.status='failed'
+            external.error=scanError
+            return
+        end
+    end
+    if os.time()-(external.scanStarted or 0)>external.timeout then
+        external.status='failed'
+        external.error=tLang.L('swl_animation_import_external_scan_timeout')
+    end
+end
+
+function swlStartExternalAnimationConversion()
+    local import=state.animationImport
+    local external=import.external
+    local source=external.sources[external.sourceSelected]
+    if not source then return false end
+    local scale=tonumber(external.uniformScale)
+    if not scale or scale<=0 then
+        external.status='failed'
+        external.error=tLang.L('swl_animation_import_external_invalid_scale')
+        return false
+    end
+    local frameStart=source.frameStart or 1
+    local frameEnd=source.frameEnd or frameStart
+    local sampleStep=math.max(1,math.floor(tonumber(external.sampleStep or 1) or 1))
+    local clip={name=source.name,frameStart=frameStart,frameEnd=frameEnd,sampleStep=sampleStep}
+    if source.kind~='' and source.kind~='scene_range' and source.object~='' then
+        clip.sourceKind=source.kind
+        clip.sourceObject=source.object
+        clip.sourceAction=tostring(source.action or source.name or '')
+    end
+    external.outputPath=tUtil.getTemporaryFilePath('_skeletal_external_animation.msh')
+    local options={includeBones=true,includeMorph=false,unweightedMeshMode='skip',
+        uniformScale=scale,uniformScaleIfSmall=external.uniformScaleIfSmall==true,
+        includeTextureDiffuse=false,includeTextureNormal=false,includeTextureSpecular=false,
+        includeTextureEmissive=false,includeTextureMask=false,normalizeTextures=false,
+        largeMeshMode='fail',importPostProcess=external.postProcess==true,
+        importAngleX=external.angleX or 0,importAngleY=external.angleY or 0,
+        importAngleZ=external.angleZ or 0,bakeAnimation=true,animationClips={clip}}
+    local expectedFrames=math.max(1,math.floor((frameEnd-frameStart)/sampleStep)+1)
+    local job,jobError=tBlenderMeshImporter.start({wrapper=tBlenderCli,input=external.path,
+        output=external.outputPath,expectedFrames=expectedFrames,timeout=external.timeout,options=options})
+    if not job then
+        external.status='failed'
+        external.error=tostring(jobError or tLang.L('swl_animation_import_external_conversion_failed'))
+        return false
+    end
+    external.job=job
+    external.status='converting'
+    external.error=''
+    return true
+end
+
+function swlFinishExternalAnimationConversion()
+    local import=state.animationImport
+    local external=import.external
+    local loaded=swlLoadAnimationImportSource(external.outputPath,external.path)
+    if not loaded then
+        external.status='failed'
+        external.error=tLang.L('swl_animation_import_external_output_invalid')
+        return false
+    end
+    external.status='prepared'
+    external.error=''
+    return true
+end
+
+function swlUpdateExternalAnimationImport()
+    local external=state.animationImport.external
+    if external.status=='scanning' then
+        swlPollExternalAnimationScan()
+        return
+    end
+    if external.status=='converting' and external.job then
+        local status=external.job:update()
+        if status=='completed' then
+            swlFinishExternalAnimationConversion()
+        elseif status=='failed' or status=='canceled' then
+            external.status='failed'
+            external.error=external.job.message or
+                tLang.L('swl_animation_import_external_conversion_failed')
+        end
+    end
+end
+
+function swlOpenExternalAnimationSource(path)
+    local import=state.animationImport
+    destroyObject(import.sourceMesh)
+    import.sourceMesh=nil
+    import.path=path or ''
+    import.sourceBind=nil
+    import.sourceClips={}
+    import.analysis=nil
+    import.error=nil
+    import.sourceClip=1
+    import.keyCount=0
+    import.confirmed=false
+    swlCleanupExternalAnimationImport()
+    local external=import.external
+    external.path=path or ''
+    external.openRequested=true
+    swlStartExternalAnimationScan(external.path)
+end
+
+function swlShowExternalAnimationImportPopup()
+    local external=state.animationImport.external
+    if external.openRequested then
+        tImGui.OpenPopup('swlExternalAnimationImport')
+        external.openRequested=false
+    end
+    local flags=tImGui.Flags('ImGuiWindowFlags_AlwaysAutoResize','ImGuiWindowFlags_NoCollapse')
+    local opened=tImGui.BeginPopupModal(tLang.L('swl_animation_import_external_title')..
+        '###swlExternalAnimationImport',false,flags)
+    if not opened then return end
+    tImGui.TextWrapped(tLang.L('swl_animation_import_external_help'))
+    tImGui.TextDisabled(shortName(external.path))
+    if external.status=='missing_blender' then
+        tImGui.TextWrapped(tLang.L('swl_animation_import_external_blender_missing'))
+        if tImGui.Button(tLang.L('blender_import_browse_blender')..
+                '##swlExternalAnimationBrowseBlender') then
+            local osName=tBlenderCli.getOS()
+            local filter=osName=='windows' and '*.exe' or '*'
+            local picked=mbm.openFile(external.blenderPath or '',filter)
+            if picked and picked~='' then
+                external.blenderPath=picked
+                tBlenderCli.setCustomPath(picked)
+                swlStartExternalAnimationScan(external.path)
+            end
+        end
+    elseif external.status=='scanning' then
+        tImGui.Text(tLang.L('swl_animation_import_external_scanning'))
+    elseif external.status=='no_animation' then
+        tImGui.TextWrapped(tLang.L('swl_animation_import_external_no_animation'))
+        if tImGui.Button(tLang.L('blender_anim_rescan')..'##swlExternalAnimationRescan') then
+            swlStartExternalAnimationScan(external.path)
+        end
+    elseif external.status=='ready' then
+        local names={}
+        for index,source in ipairs(external.sources) do
+            names[index]=source.name
+            if source.object~='' then names[index]=names[index]..' ['..source.object..']' end
+            if source.kind~='' then names[index]=names[index]..' ('..source.kind..')' end
+        end
+        tImGui.PushItemWidth(420)
+        local changed,selected=tImGui.Combo(tLang.L('swl_animation_import_external_clip'),
+            external.sourceSelected,names,-1)
+        tImGui.PopItemWidth()
+        if changed then
+            external.sourceSelected=selected
+            local selectedSource=external.sources[selected]
+            if selectedSource then
+                local frameCount=(selectedSource.frameEnd or selectedSource.frameStart or 1)-
+                    (selectedSource.frameStart or 1)+1
+                external.sampleStep=frameCount>800 and 10 or (frameCount>300 and 5 or 1)
+            end
+        end
+        local source=external.sources[external.sourceSelected]
+        if source then
+            tImGui.Text(string.format(tLang.L('swl_animation_import_external_range_fmt'),
+                source.frameStart or 1,source.frameEnd or source.frameStart or 1,
+                tonumber((external.scanData and external.scanData.scene and
+                    external.scanData.scene.fps) or source.fps or 0) or 0))
+        end
+        local stepChanged,newStep=tImGui.InputInt(
+            tLang.L('swl_animation_import_external_sample_step')..
+                '##swlExternalAnimationSampleStep',external.sampleStep,1,5)
+        if stepChanged then external.sampleStep=math.max(1,newStep) end
+        external.postProcess=tImGui.Checkbox(
+            tLang.L('blender_import_postprocess')..'##swlExternalAnimationPostProcess',
+            external.postProcess)
+        if external.postProcess then
+            tImGui.PushItemWidth(140)
+            local changedX,valueX=tImGui.InputFloat(
+                tLang.L('blender_import_rotation_x')..'##swlExternalAnimationAngleX',
+                external.angleX,1,10,'%.2f')
+            tImGui.SameLine()
+            local changedY,valueY=tImGui.InputFloat(
+                tLang.L('blender_import_rotation_y')..'##swlExternalAnimationAngleY',
+                external.angleY,1,10,'%.2f')
+            tImGui.SameLine()
+            local changedZ,valueZ=tImGui.InputFloat(
+                tLang.L('blender_import_rotation_z')..'##swlExternalAnimationAngleZ',
+                external.angleZ,1,10,'%.2f')
+            tImGui.PopItemWidth()
+            if changedX then external.angleX=valueX end
+            if changedY then external.angleY=valueY end
+            if changedZ then external.angleZ=valueZ end
+        end
+        external.uniformScaleIfSmall=tImGui.Checkbox(
+            tLang.L('blender_import_scale_if_small')..'##swlExternalAnimationScaleIfSmall',
+            external.uniformScaleIfSmall)
+        tImGui.PushItemWidth(180)
+        local scaleChanged,newScale=tImGui.InputFloat(
+            tLang.L('blender_import_scale_xyz')..'##swlExternalAnimationScale',
+            external.uniformScale,0.1,1,'%.3f')
+        tImGui.PopItemWidth()
+        if scaleChanged then external.uniformScale=newScale end
+        tImGui.TextWrapped(tLang.L('swl_animation_import_external_postprocess_help'))
+        if tImGui.Button(tLang.L('swl_animation_import_external_prepare')..
+                '##swlExternalAnimationPrepare') then
+            swlStartExternalAnimationConversion()
+        end
+    elseif external.status=='converting' then
+        tImGui.TextWrapped(tLang.L('swl_animation_import_external_converting'))
+        local job=external.job
+        tImGui.ProgressBar(job and job.progress or 0)
+        if job and job.detail and job.detail~='' then tImGui.TextDisabled(job.detail) end
+        if tImGui.Button(tLang.L('blender_import_btn_abort')..
+                '##swlExternalAnimationCancel') and job then
+            job:cancel()
+            external.status='failed'
+            external.error=tLang.L('swl_animation_import_external_cancelled')
+        end
+    elseif external.status=='prepared' then
+        tImGui.TextWrapped(tLang.L('swl_animation_import_external_prepared'))
+        if tImGui.Button(tLang.L('swl_animation_import_external_continue')..
+                '##swlExternalAnimationContinue') then
+            tImGui.CloseCurrentPopup()
+        end
+    elseif external.status=='failed' then
+        tImGui.PushStyleColor('ImGuiCol_Text',{r=1,g=0.35,b=0.3,a=1})
+        tImGui.TextWrapped(external.error~='' and external.error or
+            tLang.L('swl_animation_import_external_conversion_failed'))
+        tImGui.PopStyleColor()
+        if external.scanOutput~='' and tImGui.Button(tLang.L('blender_anim_rescan')..
+                '##swlExternalAnimationRetryScan') then
+            swlStartExternalAnimationScan(external.path)
+        end
+    end
+    if external.status~='prepared' then
+        tImGui.Separator()
+        if tImGui.Button(tLang.L('swl_animation_import_close')..
+                '##swlExternalAnimationClose') then
+            tImGui.CloseCurrentPopup()
+        end
+    end
+    tImGui.EndPopup()
+end
+
 function swlImportAllAnimationClips()
     local import=state.animationImport
     local plan,planError,detail,innerError=tAnimationImport.buildBulkPlan(
@@ -10683,35 +11107,17 @@ function swlShowAnimationImportWindow()
             local path=mbm.openFile(import.path~='' and import.path or state.fileName or '','msh')
             if path then
                 destroyObject(import.sourceMesh)
-                import.sourceMesh=nil; import.path=path; import.sourceBind=nil
-                import.sourceClips={}; import.analysis=nil
-                import.error=nil; import.sourceClip=1; import.keyCount=0; import.confirmed=false
-                local source=meshDebug:new()
-                local loaded,loadResult=safeCall(function() return source:load(path) end)
-                if loaded and loadResult then
-                    import.sourceMesh=source
-                    local bindOk,sourceBind=safeCall(function()
-                        return source:getSkeletonBindReport(false)
-                    end)
-                    local clipsOk,sourceClips=safeCall(function()
-                        return source:getSkeletalAnimationReport()
-                    end)
-                    if bindOk and clipsOk and type(sourceClips)=='table' and #sourceClips>0 then
-                        import.sourceBind=sourceBind; import.sourceClips=sourceClips
-                        swlRefreshAnimationImportAnalysis()
-                        local clip=sourceClips[1]
-                        import.newName=tAnimationImport.defaultClipName(path,clip.name)
-                        for _,track in ipairs(clip.tracks or {}) do
-                            import.keyCount=import.keyCount+#(track.keys or {})
-                        end
-                    else
-                        import.error='invalid_source_animation'
-                    end
-                else
-                    destroyObject(source)
-                    import.error='load_failed'
-                end
+                import.sourceMesh=nil
+                swlCleanupExternalAnimationImport()
+                swlLoadAnimationImportSource(path,path)
             end
+        end
+        tImGui.SameLine()
+        if tImGui.Button(tLang.L('swl_animation_import_external_choose')..
+                '##swlAnimationImportChooseExternal') then
+            local path=mbm.openFile(import.path~='' and import.path or state.fileName or '',
+                '*.fbx','*.glb','*.blend')
+            if path and path~='' then swlOpenExternalAnimationSource(path) end
         end
         tImGui.SameLine()
         tImGui.TextDisabled(import.path~='' and shortName(import.path) or
@@ -12575,7 +12981,9 @@ function onLoop(delta)
     end
     showCameraPanel()
     showRuntimeLightWindow()
+    swlUpdateExternalAnimationImport()
     swlShowAnimationImportWindow()
+    swlShowExternalAnimationImportPopup()
     showSkeletalTimelineWindow()
     syncRuntimeComparisonPreview()
     if state.workspace=='runtime' and state.skeletalPreview.playing and
@@ -12594,6 +13002,7 @@ function onEndScene()
     destroyObject(state.preview)
     destroyObject(state.comparisonPreview)
     destroyObject(state.animationImport.sourceMesh)
+    swlCleanupExternalAnimationImport()
     tBoneMapper.reset(state.mapBones,destroyObject)
     clearPaintVisuals()
     destroySkeletonVisuals()

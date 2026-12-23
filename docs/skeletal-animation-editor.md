@@ -817,6 +817,13 @@ their bind pose. Manual maps are validated against the ordered source and target
 before import. The target geometry,
 materials, skeleton identities, and vertex weights remain unchanged.
 
+The same window can scan an FBX, GLB, or Blend file through Blender. Select one scanned skeletal
+animation, choose its frame sampling step, and prepare a temporary MSH that contains the source
+bind skeleton and that animation. Its post-process rotation and optional uniform scale are applied
+to both bind and animation data before the same bone mapping workflow begins. The temporary MSH
+omits textures because this path imports animation only; texture UV inversion therefore has no
+effect. Blender must be installed or selected with **Browse for Blender executable...**.
+
 For each mapped bone, keys are adapted offline from source bind-local TRS to target bind-local TRS.
 Translation deltas use the corresponding bone-length ratio, root translation uses the measured
 skeleton-height ratio, rotation preserves the source bind-relative quaternion delta, and scale
