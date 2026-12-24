@@ -766,12 +766,18 @@ non-rigid DQS content reports an unavailable reason rather than changing method 
 fallback.
 Bind restoration stops
 the active player; it does not assume that time zero of an authored clip is the bind pose.
-The Clip Layer controls can be prepared before playback. **Combination Playback** can start the
-selected base and one selected layer together from time zero, with the chosen composition mode,
-weight, and optional fade. It can also save those settings as temporary entries and run the list
-sequentially. Each entry runs for the longer of its base and layer durations, so a looping clip
-that is shorter than the other clip can repeat; global pause also pauses the sequence. The list is
-editor-only and is cleared when the runtime preview is rebuilt.
+The Clip Layer controls can be prepared before playback. **Combination Playback** can compose the
+selected target as one transient layer over the base, or replace the base with a cross-fade to the
+target clip. It can play one selected combination or save entries and run them sequentially. Each
+sequence entry starts its base at time zero, then starts the layer or base cross-fade after its
+delay. The target clip starts at its own time zero; for a base cross-fade, it becomes the new base
+after the transition. The sequence waits for the active clips to finish, so shorter looping clips
+can repeat; global pause also pauses the sequence. The list is editor-only and is cleared when the
+runtime preview is rebuilt. Selecting a saved entry enables **Show snippet code**, which displays
+Lua example code for that entry's layer or base cross-fade settings. The code assumes a loaded mesh
+variable named `character`; call its generated update function from the game's existing `onLoop()`.
+Selecting an entry also restores its base, target, layer mode, weight, fade, and timing settings in
+the editor controls without starting playback.
 The slider is a lightweight playback scrubber, not the future Animation-node
 timeline: it does not expose tracks or edit keys. The mesh deformation uses the runtime player and
 matching active-backend LBS or DQS palette. When a clip layer is active, the optional mask skeleton
@@ -1489,9 +1495,10 @@ The following are current editor limitations rather than regressions caused by r
   base clip. Lua and Runtime Skeletal Preview expose layer clip, independent time/seek, and weight
   before one final LBS/DQS palette. A linear timed fade can target base or layer; reaching zero
   removes the layer. Global pause freezes everything, while Pause Layer independently freezes the
-  layer time and fade. The layer is not serialized. Runtime Skeletal Preview can queue saved test
-  combinations and play them sequentially, but still runs only one layer over the base at a time;
-  transition curves and priority remain pending. Absolute and bind-relative Additive modes are explicit in Lua
+  layer time and fade. The layer is not serialized. Runtime Skeletal Preview can queue test
+  combinations and play them sequentially, but still runs only one layer over the base at a time.
+  Its base cross-fade option uses the existing single-target cross-fade and promotes that target to
+  the base clip. Transition curves and priority remain pending. Absolute and bind-relative Additive modes are explicit in Lua
   and Runtime Skeletal Preview; both share time, weight, speed, and fade controls;
 - per-bone animation-layer masks multiply layer weight per stable bone identity and default to all
   ones when absent. Runtime Skeletal Preview exposes the canonical hierarchy, selected-bone weight,
