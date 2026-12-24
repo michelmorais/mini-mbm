@@ -2206,6 +2206,8 @@ namespace mbm
 
     bool SKELETAL_ANIMATION_PLAYER::hasEnded() const noexcept
     {
+        if (impl->crossFadeActive)
+            return impl->layerCompletionNotified;
         return impl->baseCompletionNotified || impl->layerCompletionNotified;
     }
 
