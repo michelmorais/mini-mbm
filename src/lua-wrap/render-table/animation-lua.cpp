@@ -133,11 +133,7 @@ namespace mbm
     int onIsEndedAnimationsManagerLua(lua_State *lua)
     {
         ANIMATION_MANAGER *animations = getAnimationManagerFromRawTable(lua, 1, 1, nullptr);
-        ANIMATION *        anim       = animations->getAnimation(); //-V522
-        if (anim)
-            lua_pushboolean(lua, anim->isEnded());
-        else
-            lua_pushboolean(lua, 0);
+        lua_pushboolean(lua, animations->isEndedAnimation());
         return 1;
     }
 

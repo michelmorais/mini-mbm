@@ -139,6 +139,7 @@ namespace mbm
     class ARTICULATED_ANIMATION_PLAYER
     {
         friend class MESH_MBM;
+        friend class ANIMATION_MANAGER;
       public:
         API_IMPL ARTICULATED_ANIMATION_PLAYER();
         API_IMPL ~ARTICULATED_ANIMATION_PLAYER();
@@ -146,6 +147,7 @@ namespace mbm
         ARTICULATED_ANIMATION_PLAYER(const ARTICULATED_ANIMATION_PLAYER &) = delete;
         ARTICULATED_ANIMATION_PLAYER &operator=(const ARTICULATED_ANIMATION_PLAYER &) = delete;
       private:
+        bool hasEnded() const noexcept;
         struct Impl;
         std::unique_ptr<Impl> impl;
     };
@@ -153,6 +155,7 @@ namespace mbm
     class SKELETAL_ANIMATION_PLAYER
     {
         friend class MESH_MBM;
+        friend class ANIMATION_MANAGER;
       public:
         API_IMPL SKELETAL_ANIMATION_PLAYER();
         API_IMPL ~SKELETAL_ANIMATION_PLAYER();
@@ -164,6 +167,7 @@ namespace mbm
         SKELETAL_ANIMATION_PLAYER(const SKELETAL_ANIMATION_PLAYER &) = delete;
         SKELETAL_ANIMATION_PLAYER &operator=(const SKELETAL_ANIMATION_PLAYER &) = delete;
       private:
+        bool hasEnded() const noexcept;
         struct Impl;
         std::unique_ptr<Impl> impl;
     };

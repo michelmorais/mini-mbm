@@ -2181,6 +2181,16 @@ namespace mbm
 
     ARTICULATED_ANIMATION_PLAYER::~ARTICULATED_ANIMATION_PLAYER() = default;
 
+    bool ARTICULATED_ANIMATION_PLAYER::hasEnded() const noexcept
+    {
+        for (const auto &active : impl->activeClips)
+        {
+            if (active.ended)
+                return true;
+        }
+        return false;
+    }
+
     void ARTICULATED_ANIMATION_PLAYER::reset() noexcept
     {
         impl->activeClips.clear();
@@ -2193,6 +2203,11 @@ namespace mbm
     }
 
     SKELETAL_ANIMATION_PLAYER::~SKELETAL_ANIMATION_PLAYER() = default;
+
+    bool SKELETAL_ANIMATION_PLAYER::hasEnded() const noexcept
+    {
+        return impl->baseCompletionNotified || impl->layerCompletionNotified;
+    }
 
     void SKELETAL_ANIMATION_PLAYER::reset() noexcept
     {

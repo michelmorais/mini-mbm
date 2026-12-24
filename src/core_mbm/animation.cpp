@@ -1411,11 +1411,9 @@ namespace mbm
     bool ANIMATION_MANAGER::isEndedAnimation() const noexcept
     {
         mbm::ANIMATION *anim = this->getAnimation();
-        if (anim)
-        {
-            return anim->isEnded();
-        }
-        return false;
+        if (anim && anim->isEnded())
+            return true;
+        return impl->articulatedPlayer->hasEnded() || impl->skeletalPlayer->hasEnded();
     }
 
     void ANIMATION_MANAGER::releaseAnimation()

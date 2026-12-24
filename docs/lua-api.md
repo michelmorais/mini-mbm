@@ -648,7 +648,7 @@ Runtime renderables do not expose a collider setter.
 | `obj:getIndexFrame` | `()` | int | Current frame index (1-based) |
 | `obj:setIndexFrame` | `(frame: int)` | — | Select an absolute 1-based frame inside the current static animation interval and pause that frame animation. Raises an error outside the interval. Does not pause or seek articulated/skeletal players, nor shader FX. |
 | `obj:restartAnim` | `()` | — | Restart animation from frame 1 |
-| `obj:isEndedAnim` | `()` | bool | Whether a non-looping animation has finished |
+| `obj:isEndedAnim` | `()` | bool | Whether a non-looping frame animation, articulated clip, skeletal base clip, or skeletal layer clip has finished through normal playback. Looping clips never report completion; a pause or isolated seek by itself does not set completion. |
 | `obj:onEndAnim` | `(callback)` | — | Call `callback(obj, animationName)` once when a non-looping frame, articulated, skeletal base, or skeletal layer clip ends through normal playback. Looping clips, pause, and an isolated seek do not emit completion. |
 | `obj:onEndFx` | `(callback)` | — | Call `callback()` when shader effect ends |
 | `obj:setTypeAnim` | `(type: int)` | — | Set animation loop type using `mbm.*` constants |
