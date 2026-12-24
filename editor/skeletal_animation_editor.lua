@@ -4311,7 +4311,7 @@ local function showSkeletalPreviewControls()
 
     tImGui.Separator()
     tImGui.Text(tLang.L('swl_combination_playback'))
-    showItemTooltip(tLang.L('swl_combination_playback_help'))
+    showItemTooltip(tLang.L('swl_combination_playback_help'),false,420)
     tImGui.BeginDisabled(playback.combinationSequenceRunning)
     tImGui.Text(tLang.L('swl_combination_strategy'))
     local strategy=tImGui.RadioButton(tLang.L('swl_combination_strategy_layer'),
@@ -4321,7 +4321,7 @@ local function showSkeletalPreviewControls()
     strategy=tImGui.RadioButton(tLang.L('swl_combination_strategy_crossfade'),
         playback.combinationStrategy,2)
     if strategy~=playback.combinationStrategy then playback.combinationStrategy=strategy end
-    showItemTooltip(tLang.L('swl_combination_strategy_help'))
+    showItemTooltip(tLang.L('swl_combination_strategy_help'),false,420)
     local combinationMode=tImGui.RadioButton(tLang.L('swl_combination_mode_single'),
         playback.combinationPlaybackMode,1)
     if combinationMode~=playback.combinationPlaybackMode then
@@ -4358,7 +4358,7 @@ local function showSkeletalPreviewControls()
         0.01,0,60,'%.3f s')
     tImGui.PopItemWidth()
     if layerDelayChanged then playback.combinationLayerDelay=math.max(0,math.min(60,layerDelay)) end
-    showItemTooltip(tLang.L('swl_combination_layer_delay_help'))
+    showItemTooltip(tLang.L('swl_combination_layer_delay_help'),false,420)
     tImGui.EndDisabled()
 
     if not playback.combinationSequenceRunning then
