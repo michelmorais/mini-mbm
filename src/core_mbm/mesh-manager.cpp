@@ -12443,12 +12443,45 @@ namespace mbm
                 const bool previousPaused = player.impl->paused;
                 const bool previousCompletionNotified = player.impl->baseCompletionNotified;
                 const bool previousAuthoringPose = player.impl->authoringPose;
+                const bool previousCrossFadeActive = player.impl->crossFadeActive;
+                const uint32_t previousLayerClipIndex = player.impl->absoluteLayerClipIndex;
+                const float previousLayerTime = player.impl->absoluteLayerTime;
+                const float previousLayerWeight = player.impl->absoluteLayerWeight;
+                const float previousLayerFadeStart = player.impl->absoluteLayerFadeStartWeight;
+                const float previousLayerFadeTarget = player.impl->absoluteLayerFadeTargetWeight;
+                const float previousLayerFadeDuration = player.impl->absoluteLayerFadeDuration;
+                const float previousLayerFadeElapsed = player.impl->absoluteLayerFadeElapsed;
+                const bool previousLayerFadeActive = player.impl->absoluteLayerFadeActive;
+                const bool previousLayerActive = player.impl->absoluteLayerActive;
+                const bool previousAdditiveLayer = player.impl->additiveLayer;
+                const bool previousLayerPaused = player.impl->layerPaused;
+                const bool previousLayerCompletionNotified = player.impl->layerCompletionNotified;
+                decltype(player.impl->layerBoneMask) previousLayerBoneMask;
+                if (previousCrossFadeActive)
+                    previousLayerBoneMask = player.impl->layerBoneMask;
                 player.impl->clipIndex = i;
                 player.impl->time = 0.0f;
                 player.impl->active = true;
                 player.impl->paused = false;
                 player.impl->baseCompletionNotified = false;
                 player.impl->authoringPose = false;
+                if (previousCrossFadeActive)
+                {
+                    player.impl->absoluteLayerClipIndex = UINT32_MAX;
+                    player.impl->absoluteLayerTime = 0.0f;
+                    player.impl->absoluteLayerWeight = 0.0f;
+                    player.impl->absoluteLayerFadeStartWeight = 0.0f;
+                    player.impl->absoluteLayerFadeTargetWeight = 0.0f;
+                    player.impl->absoluteLayerFadeDuration = 0.0f;
+                    player.impl->absoluteLayerFadeElapsed = 0.0f;
+                    player.impl->absoluteLayerFadeActive = false;
+                    player.impl->absoluteLayerActive = false;
+                    player.impl->additiveLayer = false;
+                    player.impl->crossFadeActive = false;
+                    player.impl->layerPaused = false;
+                    player.impl->layerCompletionNotified = false;
+                    player.impl->layerBoneMask.clear();
+                }
                 if (updateSkeletalAnimation(player, 0.0f))
                     return true;
                 player.impl->clipIndex = previousClipIndex;
@@ -12457,6 +12490,23 @@ namespace mbm
                 player.impl->paused = previousPaused;
                 player.impl->baseCompletionNotified = previousCompletionNotified;
                 player.impl->authoringPose = previousAuthoringPose;
+                if (previousCrossFadeActive)
+                {
+                    player.impl->absoluteLayerClipIndex = previousLayerClipIndex;
+                    player.impl->absoluteLayerTime = previousLayerTime;
+                    player.impl->absoluteLayerWeight = previousLayerWeight;
+                    player.impl->absoluteLayerFadeStartWeight = previousLayerFadeStart;
+                    player.impl->absoluteLayerFadeTargetWeight = previousLayerFadeTarget;
+                    player.impl->absoluteLayerFadeDuration = previousLayerFadeDuration;
+                    player.impl->absoluteLayerFadeElapsed = previousLayerFadeElapsed;
+                    player.impl->absoluteLayerFadeActive = previousLayerFadeActive;
+                    player.impl->absoluteLayerActive = previousLayerActive;
+                    player.impl->additiveLayer = previousAdditiveLayer;
+                    player.impl->crossFadeActive = previousCrossFadeActive;
+                    player.impl->layerPaused = previousLayerPaused;
+                    player.impl->layerCompletionNotified = previousLayerCompletionNotified;
+                    player.impl->layerBoneMask = std::move(previousLayerBoneMask);
+                }
 #if defined _DEBUG || defined DEBUG || defined _DEBUG_
                 const BUFFER_GL *buffer = impl->buffer && impl->totalFramesMesh > 0
                     ? impl->buffer[0].pBufferGL : nullptr;

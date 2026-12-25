@@ -806,7 +806,7 @@ silently switching to LBS.
 | `obj:getSkeletalExecutionPath` | `()` | string | Requested execution policy: `"gpu"`, `"cpu"`, or `"auto"` |
 | `obj:getResolvedSkeletalExecutionPath` | `()` | string | Actual immutable execution path after load: `"gpu"` or `"cpu"` |
 | `obj:getSkeletalSkinningReport` | `()` | table | `requestedMethod`, `resolvedMethod`, `resolutionReason`, preparation `status`, required bones, resolved-method maximum bones per draw, legacy `executionPath`, `requestedExecutionPath`, `resolvedExecutionPath`, `executionStatus`, and `executionReason`. Before load, default reports `requestedExecutionPath = "auto"`, provisional `resolvedExecutionPath = "gpu"`, `executionStatus = "not-loaded"`, and `executionReason = "not-loaded"`. After load, `executionPath` is always the actual resolved `"gpu"` or `"cpu"` path |
-| `obj:playSkeletalAnimation` | `(name)` | bool | Start or restart one clip at time zero |
+| `obj:playSkeletalAnimation` | `(name)` | bool | Start or restart one clip at time zero; cancel a pending cross-fade so its target cannot replace this clip later. An ordinary transient layer remains active. |
 | `obj:crossFadeSkeletalAnimation` | `(name, duration)` | bool | Linearly transition from the active base pose to `name` starting at target time zero, then promote the target to the sole base clip. Duration must be finite and non-negative; zero is immediate play. A positive transition replaces any ordinary transient layer and uses an unmasked Absolute blend; requesting another cross-fade before promotion returns `false`. |
 | `obj:pauseSkeletalAnimation` | `()` | bool | Freeze the active clip and palette |
 | `obj:resumeSkeletalAnimation` | `()` | bool | Resume the active clip |
