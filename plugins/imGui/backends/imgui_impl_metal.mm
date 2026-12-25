@@ -369,11 +369,10 @@ void ImGui_ImplMetal_UpdateTexture(ImTextureData* tex)
                                                                                                     height:(NSUInteger)tex->Height
                                                                                                  mipmapped:NO];
         textureDescriptor.usage = MTLTextureUsageShaderRead;
-    #if TARGET_OS_OSX || TARGET_OS_MACCATALYST
-        textureDescriptor.storageMode = MTLStorageModeManaged;
-    #else
+        // Managed storage has no effect on Apple Silicon and is deprecated in
+        // macOS 27. Shared storage is sufficient for these CPU-uploaded ImGui
+        // textures on every supported Metal target.
         textureDescriptor.storageMode = MTLStorageModeShared;
-    #endif
         id <MTLTexture> texture = [bd->SharedMetalContext.device newTextureWithDescriptor:textureDescriptor];
         [texture replaceRegion:MTLRegionMake2D(0, 0, (NSUInteger)tex->Width, (NSUInteger)tex->Height) mipmapLevel:0 withBytes:tex->Pixels bytesPerRow:(NSUInteger)tex->Width * 4];
         MetalTexture* backend_tex = [[MetalTexture alloc] initWithTexture:texture];

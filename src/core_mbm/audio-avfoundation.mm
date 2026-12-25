@@ -63,6 +63,44 @@ extern "C" {
 // ---------------------------------------------------------------------------
 static AVAudioEngine *g_avf_engine = nil;
 
+static bool avfoundation_connect(AVAudioEngine *engine,
+                                 AVAudioNode *source,
+                                 AVAudioNode *destination,
+                                 AVAudioFormat *format,
+                                 NSError **error)
+{
+#if defined(__MAC_27_0)
+    if (@available(macOS 27.0, iOS 27.0, *)) {
+        return [engine connect:source to:destination format:format error:error];
+    }
+#endif
+
+    // The error-returning overload was introduced in macOS/iOS 27. Keep the
+    // original overload for older deployment targets.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [engine connect:source to:destination format:format];
+#pragma clang diagnostic pop
+    return true;
+}
+
+static bool avfoundation_play(AVAudioPlayerNode *node, NSError **error)
+{
+#if defined(__MAC_27_0)
+    if (@available(macOS 27.0, iOS 27.0, *)) {
+        return [node playAndReturnError:error];
+    }
+#endif
+
+    // The error-returning overload was introduced in macOS/iOS 27. Keep the
+    // original overload for older deployment targets.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [node play];
+#pragma clang diagnostic pop
+    return true;
+}
+
 extern "C" void avfoundation_audio_init(void)
 {
     if (g_avf_engine == nil) {
@@ -299,9 +337,20 @@ bool AUDIO::load(const char *filenameSound, const bool /*loop*/, const bool /*in
 
     @try {
         [g_avf_engine attachNode:backend->node];
-        [g_avf_engine connect:backend->node
-                           to:g_avf_engine.mainMixerNode
-                       format:format];
+        NSError *connectError = nil;
+        if (!avfoundation_connect(g_avf_engine,
+                                  backend->node,
+                                  g_avf_engine.mainMixerNode,
+                                  format,
+                                  &connectError)) {
+            const char *description = connectError.localizedDescription.UTF8String;
+            ERROR_LOG("AVAudioEngine failed to connect nodes: %s",
+                      description ? description : "unknown error");
+            [g_avf_engine detachNode:backend->node];
+            backend->node = nil;
+            backend->buffer = nil;
+            return false;
+        }
 
         // Start (or restart) the engine if it is not already running.
         // This covers the first load() call and also audio-route changes
@@ -372,7 +421,14 @@ bool AUDIO::play(const bool loop)
         }];
     }
 
-    [backend->node play];
+    NSError *playError = nil;
+    if (!avfoundation_play(backend->node, &playError)) {
+        const char *description = playError.localizedDescription.UTF8String;
+        ERROR_LOG("AVAudioPlayerNode failed to play: %s",
+                  description ? description : "unknown error");
+        state = AUDIO_STOPPED;
+        return false;
+    }
     state = AUDIO_PLAYING;
     return true;
 }
@@ -392,7 +448,14 @@ bool AUDIO::pause()
 bool AUDIO::resume()
 {
     if (backend && backend->node && state == AUDIO_PLAYING) {
-        [backend->node play];
+        NSError *playError = nil;
+        if (!avfoundation_play(backend->node, &playError)) {
+            const char *description = playError.localizedDescription.UTF8String;
+            ERROR_LOG("AVAudioPlayerNode failed to resume: %s",
+                      description ? description : "unknown error");
+            state = AUDIO_STOPPED;
+            return false;
+        }
         return true;
     }
     return false;
