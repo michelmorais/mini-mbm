@@ -38,11 +38,6 @@ namespace mbm
         speed = 1.0f;
         memset(&realLastTime, 0, sizeof(sys_time_t));
         system_time(&realLastTime);
-#if defined ANDROID || (!defined(_WIN32) && !defined(_WIN64))
-        realLastTime.tv_sec += 2;
-#else
-        realLastTime.time += 2;
-#endif
     }
 
     uint32_t TIME_CONTROL::addTimer(const float value) // time in seconds
@@ -77,12 +72,6 @@ namespace mbm
         {
             memset(&realLastTime, 0, sizeof(sys_time_t));
             system_time(&realLastTime);
-#if defined ANDROID || (!defined(_WIN32) && !defined(_WIN64))
-            realLastTime.tv_sec += 2;
-#else
-            realLastTime.time += 2;
-#endif
-            this->getTimeTick();
         }
         this->speed = 1.0f;
     }
