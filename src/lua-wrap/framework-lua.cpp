@@ -34,6 +34,7 @@
 #include <lua-wrap/audio-lua.h>
 #include <core_mbm/log-util.h>
 #include <core_mbm/device.h>
+#include <core_mbm/mesh-manager.h>
 #include <core_mbm/light.h>
 #include <core_mbm/util-interface.h>
 #include <core_mbm/renderizable.h>
@@ -3373,6 +3374,30 @@ namespace mbm
         return onNewTextureInfoLua(lua, tex);
     }
 
+    static int onPreloadAssetLua(lua_State *lua)
+    {
+        const char *fileName = luaL_checkstring(lua, 1);
+        const bool hasAlpha = lua_isnoneornil(lua, 2) || lua_toboolean(lua, 2) != 0;
+
+        MESH_MBM_DEBUG assetType;
+        const util::TYPE_MESH type = assetType.getType(fileName);
+        if (type == util::TYPE_MESH_TEXTURE)
+        {
+            const bool loaded = TEXTURE_MANAGER::getInstance()->load(fileName, hasAlpha) != nullptr;
+            lua_pushboolean(lua, loaded);
+            return 1;
+        }
+        if (type != util::TYPE_MESH_UNKNOWN)
+        {
+            const bool loaded = MESH_MANAGER::getInstance()->load(fileName) != nullptr;
+            lua_pushboolean(lua, loaded);
+            return 1;
+        }
+
+        lua_pushboolean(lua, false);
+        return 1;
+    }
+
     inline void addFolderToMap(const char * path, std::map<std::string,std::vector<std::string>> & folderAndFiles)
     {
         std::string str(path);
@@ -3626,6 +3651,7 @@ namespace mbm
             {"getSplash", OnGetSplash },
             {"doSubscribe", doSubscribePlugin},
             {"loadTexture", onLoadDetailedTexture},
+            {"preloadAsset", onPreloadAssetLua},
             {"readImagePixels", onReadImagePixelsLua},
             {"writeImagePixels", onWriteImagePixelsLua},
             {"createDirectories", onCreateDirectoriesLua},

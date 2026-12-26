@@ -209,6 +209,21 @@ clamp or saturate rather than raising an error.
 | `mbm.getFullPath` | `(file: string)` | string\|nil | Resolve `file` against all search paths |
 | `mbm.getAllPaths` | `()` | table | Array of all registered search-path strings |
 | `mbm.include` | `(script: string)` | — | Execute another Lua file (searched via paths) |
+| `mbm.preloadAsset` | `(file: string, alpha?: bool)` | bool | Synchronously load a supported image or mesh asset into the shared manager cache without creating a renderable object |
+
+`mbm.preloadAsset` accepts the engine's supported image formats and mesh asset formats such as
+`.spt` and `.msh` (also `.mbm` files with a recognized mesh header). For images, `alpha` defaults
+to `true`; the argument is ignored for mesh assets. The call returns `false` for an unknown asset
+type or a failed load. Later calls such as `sprite:load`, `mesh:load`, and `texture:load` reuse the
+cached shared asset. This is synchronous, so call it during scene initialization or another loading
+phase before gameplay needs the asset.
+
+```lua
+function onInitScene()
+    assert(mbm.preloadAsset("characters/boss.spt"))
+    assert(mbm.preloadAsset("images/hud.png"))
+end
+```
 
 ### 3.5 File System
 
