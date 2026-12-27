@@ -1,6 +1,7 @@
 # Plano: extração de animações FBX para Lua e aplicação no editor
 
-Status: **Estudo de viabilidade; nenhuma implementação aprovada**  
+Status: **Fase A parcialmente executada; prévia visual e save/reload pendentes; nenhuma implementação aprovada**
+
 Data da análise: **2026-12-27**
 
 ## 1. Objetivo
@@ -271,6 +272,88 @@ conceito que exporta e retargeta um FBX sem malha. O relatório deve recomendar 
 extrair todos os itens, manter uma seleção curada ou limitar a primeira versão a certas famílias de
 rig/animação. Se Blender não extrair as curvas de modo consistente, rever a entrada antes de
 construir o catálogo ou o worktree.
+
+#### Resultados iniciais da amostra (2026-12-27)
+
+O manifesto foi conferido contra os arquivos presentes: 2.446 linhas e nomes únicos, 2.446 FBX no
+disco e nenhuma divergência de tamanho ou SHA-256. Os 2.446 IDs de `metadata.csv` e do CSV de
+parâmetros são únicos e coincidem; os 2.446 registros de detalhes também estão presentes. Os 129
+nomes de `static_clips.csv` correspondem a itens de `metadata.csv` por basename. Todos os registros
+do CSV de parâmetros incluem `Overdrive`; 1.512 têm categoria preenchida. Isso confirma a cobertura
+do catálogo, mas não dá significado operacional aos parâmetros.
+
+Com Blender 5.1.2, foram importados seis FBX cobrindo pose, locomoção, salto, gesto com braços e
+clipe longo. Os seis expõem uma armature sem malha, com os mesmos 65 nomes e a mesma ordem de
+hierarquia. O exportador canônico da engine conseguiu amostrar os transforms sem depender de pesos
+na origem. FPS e duração abaixo vêm do intervalo da Action importada (`(frameEnd-frameStart)/30`);
+os outros valores vêm dos CSVs.
+
+| FBX | Frames no índice | Duração amostrada | Duração / `default_frame_length` no catálogo | FBX (bytes) | Lua de prova (bytes) |
+|---|---:|---:|---:|---:|---:|
+| `2hand_Idle.fbx` | 144 | 4,767 s | 2,50 s / 75 | 568.032 | 6.075.039 |
+| `Backward_Walking_Turn.fbx` | 60 | 1,967 s | 5,03 s / 151 | 477.776 | 2.558.380 |
+| `Female_Dynamic_Pose_3.fbx` | 2 | 0,033 s | 0 s / 0 | 266.864 | 130.531 |
+| `Waving.fbx` | 143 | 4,733 s | 4,73 s / 142 | 626.992 | 6.036.611 |
+| `Jumping.fbx` | 38 | 1,233 s | 1,23 s / 37 | 361.040 | 1.638.831 |
+| `Arms_Hip_Hop_Dance.fbx` | 660 | 21,967 s | 21,93 s / 658 | 1.980.736 | 27.687.977 |
+
+Os campos de catálogo observados nos mesmos registros são:
+
+| FBX | Loop no catálogo | Categoria | Parâmetros padrão no catálogo |
+|---|---:|---|---|
+| `2hand_Idle.fbx` | Sim | Combat | Breathing=1, Stance=1, Grip=0, Overdrive=0 |
+| `Backward_Walking_Turn.fbx` | Não | vazia | Overdrive=0 |
+| `Female_Dynamic_Pose_3.fbx` | Não | vazia | Overdrive=0 |
+| `Waving.fbx` | Sim | vazia | Emotion=0, Exaggeration=0, Overdrive=0 |
+| `Jumping.fbx` | Sim | vazia | Step Height=0, Overdrive=0 |
+| `Arms_Hip_Hop_Dance.fbx` | Sim | Dance | Focus=1, Stance=1, Overdrive=0 |
+
+Esses campos foram copiados do CSV para a parte `catalog` do payload de prova. A extração não os
+deduz das curvas, nem demonstra que mudar seus valores alteraria a animação.
+
+As diferenças grandes de duração em `2hand_Idle` e `Backward_Walking_Turn` impedem usar a duração
+ou o frame length do catálogo como fonte das chaves do FBX. O intercâmbio precisa preservar os dois
+valores separadamente e usar FPS e intervalo lidos da Action para temporizar as amostras. Em
+`Jumping` e `Backward_Walking_Turn`, o track local de `mixamorig:Hips` também varia, então a
+extração precisa preservar a translação do osso raiz.
+
+Cada Action importada expõe 520 FCurves no Blender (156 de localização, 208 de quaternion e 156 de
+escala), com 65 tracks amostrados, um por osso. O total de pontos nas FCurves foi 31.980, 29.430,
+530, 53.060, 8.660 e 310.250 na mesma ordem da tabela. Esses números são da representação criada
+pelo Blender e não devem ser confundidos com `num_curves` do índice do pacote: para
+`Female_Dynamic_Pose_3`, o índice lista 315 curvas planas, enquanto o Blender expõe 520 FCurves e
+530 pontos; as duas verificações concordam que a pose não tem movimento. A prova serializou todos
+os transforms por osso e por frame em Lua legível. Esse formato exploratório ficou entre 130 KB e
+27,7 MB por arquivo e pode superar bastante o FBX; não serve como medição de um serializador
+compacto, mas mostra que gerar a biblioteca inteira nesse formato sem otimização precisa ser
+reavaliado. Nesta máquina, as extrações de `2hand_Idle` (144 frames) e `Arms_Hip_Hop_Dance` (660
+frames) levaram 0,87 s e 2,29 s, incluindo inicialização do Blender, importação e escrita. Carregar,
+validar e retargetar os seis payloads no Lua 5.4.1 levou 2,89 s no total; são tempos de uma rodada,
+não um benchmark.
+
+Os payloads temporários usam o schema exploratório `mini-mbm-skeletal-source-1`, com metadados do
+catálogo separados de skeleton e tracks amostrados. O intérprete Lua 5.4.1 da engine validou os seis
+arquivos: nomes e pais dos 65 ossos consistentes, transforms finitos, quaternions normalizados,
+tempos crescentes e todas as chaves aceitas pelo `skeletal_animation_import.buildPayload` num
+retarget de mesmo esqueleto. A prova usa `sampleStep=1` e interpolação linear entre amostras; ela
+confirma os valores nos frames amostrados, mas não mede a diferença entre frames nem preserva o
+interpolador original da FCurve como dado explícito.
+
+Também foi exercitado o helper de retarget com dados do `.msh` real
+[`Lorekeeper-walk.msh`](../src/test-lib/Lorekeeper-walk.msh), que tem 23 ossos e pesos para 9.435
+vértices. A sugestão por nome encontrou 3 pares. Um mapa manual de prova com 18 pares produziu
+2.592 chaves para `2hand_Idle`, 684 para `Jumping` e 11.880 para `Arms_Hip_Hop_Dance`, sem chaves
+não finitas ou inconsistência hierárquica. Cinco ossos do alvo ficaram sem par. Este teste mostra
+que o payload sem malha pode alimentar o retarget existente, mas não verifica deformação visual,
+gravação/reabertura no editor nem qualidade do mapa manual. Uma tentativa de executar essa etapa
+por `mini-mbm` parou antes de iniciar o Lua porque o processo não conseguiu abrir o display X11
+`:1`; o resultado não avalia as chamadas nativas.
+
+**Situação do gate:** extração de amostra, leitura Lua e construção do payload retargetado foram
+comprovadas. A Fase A continua parcial até pré-visualizar e salvar/reabrir um clipe aplicado no
+editor, comparar poses intermediárias e extremas, medir o serializador final e verificar mais
+famílias de Action e rig. O exemplo confirma que os defaults do CSV são metadados separados; a
+prova não os aplicou para gerar variações.
 
 ### Fase B - API de extração FBX para Lua sem malha
 
