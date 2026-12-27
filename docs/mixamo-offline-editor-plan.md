@@ -28,6 +28,11 @@ O primeiro MVP exige esqueleto e pesos válidos no alvo quando a animação for 
 ser anteriores ou criados manualmente nos worktrees atuais. O MVP não promete automatizar esse
 preparo para qualquer mesh sem rig.
 
+Antes de implementar o worktree de aplicação, o primeiro trabalho é caracterizar a extração: quais
+dados estão realmente gravados em cada FBX, quais vêm apenas do catálogo/CSV, quais são úteis para
+retarget e qual seria o custo de armazená-los como payload Lua. A prova de conceito e o relatório
+de extração são o gate para decidir o escopo seguinte.
+
 ## 2. Pacote analisado
 
 Origem local informada para este estudo:
@@ -243,20 +248,29 @@ curvas já gravadas no FBX.
 
 ### Fase A - auditoria do pacote e prova de conceito
 
-1. Conferir os 2.446 caminhos, IDs e hashes, incluindo os 129 itens de pose estática, sem exigir a
-   extração de todos os ZIPs ao mesmo tempo.
+1. Conferir os 2.446 registros de metadados, IDs, caminhos e hashes, incluindo os 129 itens de pose
+   estática, sem exigir a extração de todos os ZIPs ao mesmo tempo.
 2. Selecionar uma amostra que cubra movimento locomotor, gesto, movimento com raiz, movimento de
-   braços, um clipe longo, animações com parâmetros variados e poses estáticas.
-3. Verificar com a versão de Blender usada pelo editor se os FBX expõem um armature, uma ação
-   selecionável, uma bind pose utilizável e curvas de pose sem uma malha.
-4. Exportar uma amostra para Lua, adaptar o payload à estrutura de origem que o retarget atual
-   consome e pré-visualizar o resultado em pelo menos um `.msh` alvo com pesos canônicos.
-5. Comparar hierarquia, nomes de ossos, número de chaves, tempo inicial/final, FPS, movimento de
-   raiz e poses extremas entre origem amostrada e clipe retargetado.
+   braços, um clipe longo, valores de parâmetros variados e poses estáticas.
+3. Verificar com a versão de Blender usada pelo editor se os FBX expõem armature, ações/takes,
+   hierarquia, bind pose, FPS, intervalo de frames e curvas sem uma malha.
+4. Para cada item da amostra, registrar separadamente o que veio do FBX e o que veio dos CSVs/API:
+   nomes/descrições/categorias, opções padrão, parâmetro `Overdrive` e outros parâmetros listados.
+   Identificar se valores como `arm-space`, `inplace`, `mirror` e `trim` aparecem como dados
+   utilizáveis no FBX ou somente como metadados de catálogo.
+5. Exportar a amostra para Lua e medir campos, número de ossos/tracks/chaves, tamanho do arquivo e
+   tempo de extração/leitura. Adaptar um payload à estrutura que o retarget atual consome e
+   pré-visualizar um clipe em pelo menos um `.msh` alvo com pesos canônicos.
+6. Comparar hierarquia, nomes de ossos, tempo inicial/final, FPS, movimento de raiz e poses extremas
+   entre a origem amostrada e o clipe retargetado. Verificar também se os FBX compartilham a mesma
+   estrutura de rig ou se há famílias diferentes.
 
-**Saída da fase:** um relatório de compatibilidade da amostra, uma lista de limitações concretas e
-uma prova de conceito que importa um FBX sem malha. Se Blender não conseguir extrair as curvas de
-modo consistente, encerrar ou rever a entrada antes de construir o catálogo.
+**Saída da fase:** um relatório que separa dados do FBX de metadados do catálogo, quantifica
+cobertura/tamanho e descreve quais elementos podem ser aplicados ao rig alvo; mais uma prova de
+conceito que exporta e retargeta um FBX sem malha. O relatório deve recomendar se vale a pena
+extrair todos os itens, manter uma seleção curada ou limitar a primeira versão a certas famílias de
+rig/animação. Se Blender não extrair as curvas de modo consistente, rever a entrada antes de
+construir o catálogo ou o worktree.
 
 ### Fase B - API de extração FBX para Lua sem malha
 
@@ -342,12 +356,13 @@ Uma indicação de `loopable` não garante que a animação visualmente feche se
 
 ## 10. Limite do MVP recomendado
 
-O primeiro MVP é a API de extração de um FBX para Lua sem malha, com identificação estável e dados
-suficientes para reproduzir as curvas originais. O segundo MVP é o worktree que carrega um payload
-Lua selecionado, usa o mapeamento e a prévia existentes e grava o clipe em um `.msh` alvo que já
-tenha esqueleto e pesos canônicos, preparados antes ou manualmente no editor. A lista pode ser ampla
-por causa do manifesto, enquanto os payloads podem começar por uma seleção curada. O arquivo Lua
-não será executado pelo runtime de jogo como uma animação por frame. Rigging automático de mesh sem
+O primeiro resultado necessário é o relatório da Fase A; ele decide se o payload Lua e a API de
+extração trazem benefício suficiente para prosseguir. Se a prova de conceito passar, o primeiro MVP
+é a API de extração de um FBX para Lua sem malha, com identificação estável e dados suficientes para
+reproduzir as curvas originais. O worktree que carrega um payload Lua, usa o mapeamento e a prévia
+existentes e grava o clipe em um `.msh` rigged fica para a etapa seguinte. A lista pode ser ampla por
+causa do manifesto, enquanto os payloads podem começar por uma seleção curada. O arquivo Lua não
+será executado pelo runtime de jogo como uma animação por frame. Rigging automático de mesh sem
 preparação e edição genérica dos parâmetros Mixamo ficam fora desta etapa.
 
 Depois da Fase A, a decisão deve registrar se a extração preserva os dados necessários para aplicar
