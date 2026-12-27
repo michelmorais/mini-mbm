@@ -10,7 +10,8 @@ Planejar duas etapas separadas:
 1. Criar uma API/ferramenta de extração que converta os dados de esqueleto e curvas de um FBX em um
    arquivo de intercâmbio Lua, sem malha.
 2. Em uma etapa posterior, adicionar ao worktree **Criar e Editar Animações** um painel que liste os
-   dados Lua disponíveis, mapeie os ossos e aplique o clipe a um `.msh` aberto.
+   dados Lua disponíveis, mapeie os ossos e aplique o clipe a um `.msh` aberto que já tenha
+   esqueleto canônico e pesos de vértice.
 
 O objetivo inicial é reaproveitar os clipes já baixados. Os FBX originais não serão copiados para os
 binários da engine ou para projetos de jogo. Os arquivos Lua extraídos serão dados locais da
@@ -22,6 +23,10 @@ Este estudo distingue uma biblioteca e um fluxo de retarget offline da reproduç
 serviço Mixamo. Os FBX fornecem movimentos fixos; os dados associados registram nomes, opções e
 valores padrão, mas não documentam o gerador que produz novas variações a partir de parâmetros.
 Recriar esses parâmetros fica fora do MVP e pode ser reconsiderado depois.
+
+O primeiro MVP exige esqueleto e pesos válidos no alvo quando a animação for aplicada. Eles podem
+ser anteriores ou criados manualmente nos worktrees atuais. O MVP não promete automatizar esse
+preparo para qualquer mesh sem rig.
 
 ## 2. Pacote analisado
 
@@ -97,6 +102,14 @@ e reprodução de um clipe type-43. Por isso, a proposta é usar Lua como format
 autoria no editor, validar e retargetar esses dados, e gravar o resultado no `.msh`. O jogo continua
 usando o runtime esquelético existente.
 
+O escopo escolhido para o primeiro MVP é uma mesh alvo que tenha esqueleto canônico e pesos
+válidos no momento da aplicação. O usuário pode prepará-los manualmente com os worktrees atuais:
+**Armature Template** aplica um armature ajustado à altura da mesh, **Bone Editor** permite editar
+os ossos e gerar pesos iniciais por distância dos vértices aos segmentos, e **Paint Weights** permite
+corrigi-los. Essa geração é uma heurística de inicialização, não uma promessa de rig correto para
+qualquer topologia. Automatizar o preparo completo de meshes sem rig seria uma etapa separada, mas
+não é necessário para o fluxo manual já disponível.
+
 Também não existe ainda um catálogo de diretório para os 2.446 arquivos, uma entrada direta para
 esqueletos e curvas sem malha, nem uma interface específica para as opções Mixamo de mirror,
 trim, in-place, arm-space e parâmetros por animação. O recurso de importação em lote atual importa
@@ -110,16 +123,20 @@ os clipes de um arquivo selecionado; ele não indexa nem importa o pacote inteir
 | Catálogo de tipos, categorias e nomes | Alta | Usar os metadados existentes; associar por ID/caminho, sem depender apenas do nome do arquivo. |
 | Biblioteca de Lua pronta para aplicação | Alta para um conjunto selecionado | Medir tamanho de payload; a lista de metadados pode incluir todos os IDs sem incluir todas as curvas. |
 | Mostrar duração, loopabilidade, in-place e parâmetros padrão | Alta | Esses dados já aparecem nos índices; precisam ser tratados como metadados do arquivo. |
-| Worktree para aplicar Lua a um `.msh` existente | Alta, como etapa posterior | Reutilizar o mapeamento, a prévia e a autoria de clipes do editor atual. |
+| Worktree para retarget em um `.msh` já rigged e com pesos | Alta, como etapa posterior | Reutilizar o mapeamento, a prévia e a autoria de clipes do editor atual. |
+| Aplicar animação em mesh preparada manualmente | Alta | O usuário pode criar/ajustar o rig e os pesos nos worktrees existentes antes do retarget. |
+| Automatizar rig e pesos para uma mesh sem preparação | Fora do primeiro MVP | O editor já oferece ferramentas manuais; automatizar o preparo completo exigiria validação própria. |
 | Importar vários itens escolhidos do catálogo | Alta | Precisa de processamento sob demanda e aplicação transacional em lote. |
 | Reproduzir poses estáticas | Média | Escolher entre clipe de uma chave e predefinição de pose após validar duração zero e avaliação. |
 | Reproduzir fielmente qualquer parâmetro do Mixamo | Não demonstrada | Os arquivos contêm curvas fixas e valores padrão, não a lógica de geração das variações. |
 | Mirror, trim, in-place e arm-space | Parcial / a validar | Algumas operações podem ser transformações locais de curvas; cada semântica deve ser definida e comparada. |
 
 O resultado provável é primeiro uma API de extração FBX -> Lua e depois um worktree **Aplicar
-Animação** dentro de **Criar e Editar Animações**. Esse worktree aplicaria os movimentos disponíveis
-na biblioteca ao mesh alvo usando o retarget existente. Com o material disponível, não se deve
-prometer um clone funcional do gerador de animações Mixamo.
+Animação** dentro de **Criar e Editar Animações**. O primeiro alvo é um `.msh` com rig e pesos válidos,
+preparados previamente ou manualmente nos worktrees existentes; o novo worktree aplicaria os
+movimentos disponíveis usando o retarget atual. Automatizar a criação de rig e pesos para mesh sem
+preparação fica para outro marco. Com o material disponível, não se deve prometer um clone funcional
+do gerador de animações Mixamo.
 
 ## 5. Fluxo e arquitetura propostos
 
@@ -258,11 +275,13 @@ pré-gerados ou se a biblioteca será seletiva.
 
 ### Fase D - worktree futuro para aplicar animação
 
-Adicionar em **Criar e Editar Animações** a área para carregar uma mesh `.msh`, selecionar tipo,
-categoria e nome, abrir o payload Lua correspondente, fazer análise automática/sugestão por nome,
-permitir ajuste manual de mapa, pré-visualizar e então aplicar o clipe ao mesh. Uma correção manual
-deve poder ser reaproveitada pelo mecanismo atual de mapas de ossos. A animação aplicada deve ficar
-visível na lista de clipes do próprio worktree para inspeção e edição posterior.
+Adicionar em **Criar e Editar Animações** a área para carregar uma mesh `.msh` que já tenha esqueleto
+canônico e pesos válidos, preparados anteriormente ou manualmente no editor, selecionar tipo,
+categoria e nome, abrir o payload Lua correspondente,
+fazer análise automática/sugestão por nome, permitir ajuste manual de mapa, pré-visualizar e então
+aplicar o clipe ao mesh. Uma correção manual deve poder ser reaproveitada pelo mecanismo atual de
+mapas de ossos. A animação aplicada deve ficar visível na lista de clipes do próprio worktree para
+inspeção e edição posterior.
 
 ### Incrementos posteriores - transformações e importação em lote
 
@@ -288,7 +307,7 @@ A implementação da API de extração só deve avançar além da prova de conce
 - um arquivo Lua de intercâmbio pode representar esses dados de forma legível, validável e
   carregável sob demanda;
 - uma origem sem malha pode ser retargetada para um mesh canônico sem criar pesos ou geometria
-  artificiais;
+  artificiais, desde que o mesh alvo já possua esqueleto e pesos válidos;
 - o clipe salvo em `.msh` é recarregado e reproduzido com tempo, pose e loop conforme a configuração;
 - as falhas de mapeamento são visíveis e não resultam em clipes vazios ou parcialmente incorretos
   sem aviso;
@@ -302,6 +321,9 @@ Uma indicação de `loopable` não garante que a animação visualmente feche se
 ## 9. Riscos, limites e decisões pendentes
 
 - **Origem sem malha:** esta é a lacuna técnica principal do fluxo atual.
+- **Mesh alvo sem rig:** o fluxo manual já é atendido por Armature Template, Bone Editor e Paint
+  Weights. O que fica fora do primeiro MVP é automatizar de ponta a ponta esse preparo e garantir
+  boa deformação em qualquer topologia.
 - **Variações de esqueleto:** confirmar se os FBX realmente compartilham a hierarquia descrita nos
   índices e como tratar versões ou arquivos divergentes.
 - **Amostragem e tamanho Lua:** uma conversão por frame pode criar intermediários Lua grandes.
@@ -322,15 +344,18 @@ Uma indicação de `loopable` não garante que a animação visualmente feche se
 
 O primeiro MVP é a API de extração de um FBX para Lua sem malha, com identificação estável e dados
 suficientes para reproduzir as curvas originais. O segundo MVP é o worktree que carrega um payload
-Lua selecionado, usa o mapeamento e a prévia existentes e grava o clipe no `.msh` alvo. A lista pode
-ser ampla por causa do manifesto, enquanto os payloads podem começar por uma seleção curada. O
-arquivo Lua não será executado pelo runtime de jogo como uma animação por frame. O plano não inclui
-edição genérica dos parâmetros Mixamo nesta etapa.
+Lua selecionado, usa o mapeamento e a prévia existentes e grava o clipe em um `.msh` alvo que já
+tenha esqueleto e pesos canônicos, preparados antes ou manualmente no editor. A lista pode ser ampla
+por causa do manifesto, enquanto os payloads podem começar por uma seleção curada. O arquivo Lua
+não será executado pelo runtime de jogo como uma animação por frame. Rigging automático de mesh sem
+preparação e edição genérica dos parâmetros Mixamo ficam fora desta etapa.
 
 Depois da Fase A, a decisão deve registrar se a extração preserva os dados necessários para aplicar
 o clipe à mesh alvo. Transformações como mirror e in-place devem permanecer fora do primeiro
-worktree até terem critérios próprios. Esse resultado deve orientar a implementação, sem presumir
-compatibilidade completa com o serviço Mixamo.
+worktree até terem critérios próprios. A automação de esqueleto e pesos também precisa de plano e
+critérios de qualidade próprios; a preparação manual existente pode ser usada antes da aplicação.
+Esse resultado deve orientar a implementação, sem presumir compatibilidade completa com o serviço
+Mixamo.
 
 ## Referências da engine
 
