@@ -6,8 +6,9 @@ Data da análise: **2026-12-27**
 ## 1. Objetivo
 
 Avaliar uma ferramenta offline integrada ao **Skeletal Animation Editor** para pesquisar o pacote
-local de FBX, pré-visualizar uma animação em um personagem da Mini MBM, mapear os ossos e importar o
-resultado como um clipe esquelético do formato `.msh`.
+local de FBX, exportar esqueleto e curvas para um arquivo de intercâmbio Lua, pré-visualizar uma
+animação em um personagem da Mini MBM, mapear os ossos e aplicar o resultado como um clipe
+esquelético no `.msh` existente.
 
 O objetivo inicial é reaproveitar os clipes já baixados. O pacote não será copiado para o repositório
 da engine, para os binários da engine ou para projetos de jogo. A ferramenta não dependerá de
@@ -16,6 +17,7 @@ conexão com a API Mixamo durante o uso.
 Este estudo distingue uma biblioteca e um fluxo de retarget offline da reprodução integral do
 serviço Mixamo. Os FBX fornecem movimentos fixos; os dados associados registram nomes, opções e
 valores padrão, mas não documentam o gerador que produz novas variações a partir de parâmetros.
+Recriar esses parâmetros fica fora do MVP e pode ser reconsiderado depois.
 
 ## 2. Pacote analisado
 
@@ -72,6 +74,15 @@ direta com os FBX deste pacote. A regra está implementada em
 [`blender_mesh_export.py`](../editor/blender_mesh_export.py) e descrita em
 [`bones-armatures-and-fbx.md`](bones-armatures-and-fbx.md).
 
+A engine separa a autoria do clipe da reprodução em jogo. `meshDebug` já expõe operações como
+`addSkeletalClip` e `pasteSkeletalKeys`, usadas pelo editor para construir dados canônicos no mesh
+alvo. Já `mesh:playSkeletalAnimation` reproduz um clipe type-43 que foi salvo no `.msh`; não é uma
+API para entregar um array Lua de curvas ao runtime a cada frame. `mesh:setSkeletalAuthoringPalette`
+existe como ponte para prévia pausada de uma pose avaliada no editor, mas não substitui a persistência
+e reprodução de um clipe type-43. Por isso, a proposta é usar Lua como formato de intercâmbio e
+autoria no editor, validar e retargetar esses dados, e gravar o resultado no `.msh`. O jogo continua
+usando o runtime esquelético existente.
+
 Também não existe ainda um catálogo de diretório para os 2.446 arquivos, uma entrada direta para
 esqueletos e curvas sem malha, nem uma interface específica para as opções Mixamo de mirror,
 trim, in-place, arm-space e parâmetros por animação. O recurso de importação em lote atual importa
@@ -84,7 +95,7 @@ os clipes de um arquivo selecionado; ele não indexa nem importa o pacote inteir
 | Catálogo offline com busca por nome e categoria | Alta | Reconciliar IDs do CSV com nomes e caminhos dentro dos ZIPs. |
 | Mostrar duração, loopabilidade, in-place e parâmetros padrão | Alta | Esses dados já aparecem nos índices; precisam ser tratados como metadados do arquivo. |
 | Pré-visualizar uma animação em um personagem alvo | Alta, após adaptar a entrada | O editor já tem retarget e prévia; falta ingerir origem sem malha. |
-| Importar um clipe para um `.msh` existente | Alta, após adaptar a entrada | Reutilizar o formato e a lógica de retarget atuais. |
+| Importar um clipe para um `.msh` existente | Alta, após adaptar a entrada | O editor pode consumir a tabela Lua, reutilizar o retarget e gravar o clipe canônico. |
 | Importar vários itens escolhidos do catálogo | Alta | Precisa de processamento sob demanda e aplicação transacional em lote. |
 | Reproduzir poses estáticas | Média | Escolher entre clipe de uma chave e predefinição de pose após validar duração zero e avaliação. |
 | Reproduzir fielmente qualquer parâmetro do Mixamo | Não demonstrada | Os arquivos contêm curvas fixas e valores padrão, não a lógica de geração das variações. |
@@ -101,17 +112,53 @@ flowchart LR
     A[ZIPs e metadados locais] --> B[Catálogo e manifesto]
     B --> C[Selecionar um FBX]
     C --> D[Blender headless]
-    D --> E[Intermediário: esqueleto e curvas]
-    E --> F[Mapeamento origem -> alvo]
-    F --> G[Transformações validadas]
+    D --> E[Arquivo Lua: esqueleto e curvas]
+    E --> F[Validar e mapear origem -> alvo]
+    F --> G[Transformações suportadas]
     G --> H[Prévia no Skeletal Animation Editor]
-    H --> I[Importar como clipe no MSH]
+    H --> I[Gravar clipe canônico no MSH alvo]
 ```
 
-O intermediário de origem deve conter somente hierarquia, bind pose, curvas amostradas, taxa de
-quadros, intervalo temporal, nome e metadados necessários. Ele não deve inventar uma malha ou pesos
-para satisfazer o formato de asset de runtime. Pode ser um JSON versionado no primeiro protótipo;
-um formato binário só deve ser escolhido depois de medir tamanho e tempo de leitura de uma amostra.
+O intermediário de origem deve ser um arquivo Lua versionado e orientado a dados. Uma proposta de
+identificação é `schema = "mini-mbm-skeletal-source-1"`. A tabela deve conter somente hierarquia,
+bind pose, curvas amostradas, taxa de quadros, intervalo temporal, nome e metadados necessários.
+Ela não deve conter funções, metatables, chamadas de API ou dependências globais. O leitor deve
+carregá-la em um ambiente vazio e validar completamente o schema e os limites numéricos antes de
+usar qualquer dado. Isso segue o padrão de ambiente isolado já usado para mapas de ossos em
+[`skeletal_bone_mapper.lua`](../editor/skeletal_bone_mapper.lua).
+
+Um esboço do conteúdo seria:
+
+```lua
+return {
+    schema = "mini-mbm-skeletal-source-1",
+    source = { sha256 = "...", fps = 30, frameStart = 1, frameEnd = 60 },
+    skeleton = {
+        bones = {
+            { name = "Hips", parentIndex = 0,
+              bindLocal = { translation = {0, 0, 0}, rotation = {0, 0, 0, 1}, scale = {1, 1, 1} } },
+        },
+    },
+    clips = {
+        { name = "Example", duration = 2, loopHint = true,
+          tracks = {
+              { boneName = "Hips", channelMask = 3,
+                keys = { { time = 0, translation = {0, 0, 0}, rotation = {0, 0, 0, 1} } } },
+          },
+        },
+    },
+}
+```
+
+O exemplo define apenas uma forma inicial de transportar os dados; não fixa ainda detalhes como
+compressão, nomes finais de campos ou política de amostragem.
+
+O arquivo Lua representa a animação de origem, não um mesh de runtime. Ele não deve inventar uma
+malha ou pesos para satisfazer o formato `.msh`. Depois do retarget, a autoria no `meshDebug` grava
+as tracks no `.msh` alvo. A conversão deve ocorrer sob demanda para não manter as curvas de toda a
+biblioteca em memória. O tamanho real dos arquivos Lua deve ser medido na prova de conceito; se
+ficar excessivo, o schema pode usar dados compactos ou um formato binário versionado mantendo a
+mesma fronteira de autoria.
 
 O catálogo deve ler os metadados uma vez, associar cada registro ao caminho do FBX e guardar um
 manifesto derivado com identificador, tamanho e hash. A conversão do FBX deve ocorrer sob demanda,
@@ -120,9 +167,10 @@ fora do repositório. O Blender continua sendo uma dependência offline da prime
 um importador FBX nativo for avaliado em um estudo separado.
 
 O fluxo deve reutilizar as rotinas atuais de análise, mapeamento e escrita de clipes sempre que as
-interfaces existentes servirem. A nova fronteira principal é um leitor/exportador que forneça
-esqueleto e curvas sem exigir pesos de vértice. A engine alvo continua sendo um mesh canônico com
-esqueleto e pesos; só o arquivo temporário da animação de origem fica sem malha.
+interfaces existentes servirem. A nova fronteira principal é um exportador Blender para Lua e um
+leitor validado no editor que forneçam esqueleto e curvas sem exigir pesos de vértice. A engine alvo
+continua sendo um mesh canônico com esqueleto e pesos; só o arquivo de intercâmbio da animação de
+origem fica sem malha.
 
 ## 6. Operações candidatas
 
@@ -161,13 +209,13 @@ curvas já gravadas no FBX.
 uma prova de conceito que importa um FBX sem malha. Se Blender não conseguir extrair as curvas de
 modo consistente, encerrar ou rever a entrada antes de construir o catálogo.
 
-### Fase B - fonte de animação sem malha
+### Fase B - exportar FBX para Lua sem malha
 
-Criar uma via de exportação intermediária versionada que preserve dados de origem suficientes para
-o retarget sem emitir geometria fictícia, seção 42 ou mesh de runtime. Adicionar validações para
-hierarquia pai-antes-do-filho, transformações finitas, identificadores de osso, tempo crescente e
-quaterniões normalizados. A via de `.msh` existente permanece disponível para origens que já
-contenham malha e pesos.
+Criar uma saída Lua versionada que preserve dados de origem suficientes para o retarget sem emitir
+geometria fictícia, seção 42 ou mesh de runtime. Adicionar um leitor de dados isolado no editor e
+validações para hierarquia pai-antes-do-filho, transformações finitas, índices/nomes de osso, tempo
+crescente e quaterniões normalizados. A via de `.msh` existente permanece disponível para origens
+que já contenham malha e pesos.
 
 ### Fase C - catálogo e importação individual
 
@@ -182,7 +230,8 @@ Implementar apenas operações cuja definição passe pelas provas da Fase A. Fa
 se os testes confirmarem o comportamento; tratar mirror e in-place como incrementos próprios.
 Importar em lote somente itens selecionados ou filtrados, com relatório de falhas, nomes duplicados,
 cancelamento e uma única transação de Undo para o lote aceito. Não carregar todas as curvas do
-pacote na memória nem converter arquivos que não foram selecionados.
+pacote na memória nem converter arquivos que não foram selecionados. O arquivo Lua de origem pode
+ser mantido como cache/exportação reutilizável sem substituir a persistência final do `.msh`.
 
 ### Fase E - validação da experiência e documentação
 
@@ -197,6 +246,8 @@ A primeira versão só deve avançar para implementação do catálogo se a prov
 que:
 
 - os FBX de amostra fornecem bind pose e tracks suficientes sem geometria;
+- um arquivo Lua de intercâmbio pode representar esses dados de forma legível, validável e
+  carregável sob demanda;
 - uma origem sem malha pode ser retargetada para um mesh canônico sem criar pesos ou geometria
   artificiais;
 - o clipe salvo em `.msh` é recarregado e reproduzido com tempo, pose e loop conforme a configuração;
@@ -214,8 +265,8 @@ Uma indicação de `loopable` não garante que a animação visualmente feche se
 - **Origem sem malha:** esta é a lacuna técnica principal do fluxo atual.
 - **Variações de esqueleto:** confirmar se os FBX realmente compartilham a hierarquia descrita nos
   índices e como tratar versões ou arquivos divergentes.
-- **Amostragem:** uma conversão por frame pode criar intermediários grandes. Medir quantidade de
-  chaves, precisão e tempo antes de processar a biblioteca inteira.
+- **Amostragem e tamanho Lua:** uma conversão por frame pode criar intermediários Lua grandes.
+  Medir quantidade de chaves, tamanho, precisão e tempo antes de processar a biblioteca inteira.
 - **Raiz e coordenadas:** root motion, orientação de importação, escala e retarget precisam manter
   a mesma convenção do exportador Blender e do runtime.
 - **Parâmetros Mixamo:** os valores padrão são metadados. A geração de valores arbitrários não está
@@ -230,10 +281,11 @@ Uma indicação de `loopable` não garante que a animação visualmente feche se
 
 ## 10. Limite do MVP recomendado
 
-O MVP recomendado é uma biblioteca local que pesquisa o catálogo, converte sob demanda um FBX
-selecionado sem malha, reutiliza o mapeamento e a prévia existentes e grava o clipe no `.msh` alvo.
-O MVP não oferece edição genérica dos parâmetros do Mixamo e não inclui os arquivos do pacote na
-engine.
+O MVP recomendado é uma biblioteca local que pesquisa o catálogo, exporta sob demanda um FBX
+selecionado para Lua sem malha, reutiliza o mapeamento e a prévia existentes e grava o clipe no
+`.msh` alvo. O arquivo Lua pode ser salvo para reutilização e inspeção. Ele não será executado pelo
+runtime de jogo como uma animação por frame. O MVP não oferece edição genérica dos parâmetros do
+Mixamo e não inclui os arquivos do pacote na engine.
 
 Depois da Fase A, a decisão deve registrar para cada operação se ela é suportada diretamente,
 suportada como transformação própria da Mini MBM ou fora do escopo. Esse resultado deve orientar a
@@ -245,6 +297,8 @@ implementação, sem presumir compatibilidade completa com o serviço Mixamo.
 - [Bones, Armatures, and FBX](bones-armatures-and-fbx.md)
 - [Real-Time Skeletal Animation and Editor](realtime-skeletal-animation.md)
 - [Mesh V11 format](mesh-v11-format.md#6h-canonical-skeletal-runtime-persistence)
+- [Lua API - canonical skeletal playback](lua-api.md#canonical-skeletal-playback-mesh-gpucpu-lbsdqs-profile)
+- [Lua API - Mesh Debug authoring](lua-api.md#15-mesh-debug-authoring)
 - [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua)
 - [`skeletal_animation_import.lua`](../editor/skeletal_animation_import.lua)
 - [`blender_mesh_export.py`](../editor/blender_mesh_export.py)
