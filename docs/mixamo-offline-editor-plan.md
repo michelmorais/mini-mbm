@@ -1,18 +1,22 @@
-# Plano de viabilidade: biblioteca offline de animações Mixamo
+# Plano: extração de animações FBX para Lua e aplicação no editor
 
 Status: **Estudo de viabilidade; nenhuma implementação aprovada**  
 Data da análise: **2026-12-27**
 
 ## 1. Objetivo
 
-Avaliar uma ferramenta offline integrada ao **Skeletal Animation Editor** para pesquisar o pacote
-local de FBX, exportar esqueleto e curvas para um arquivo de intercâmbio Lua, pré-visualizar uma
-animação em um personagem da Mini MBM, mapear os ossos e aplicar o resultado como um clipe
-esquelético no `.msh` existente.
+Planejar duas etapas separadas:
 
-O objetivo inicial é reaproveitar os clipes já baixados. O pacote não será copiado para o repositório
-da engine, para os binários da engine ou para projetos de jogo. A ferramenta não dependerá de
-conexão com a API Mixamo durante o uso.
+1. Criar uma API/ferramenta de extração que converta os dados de esqueleto e curvas de um FBX em um
+   arquivo de intercâmbio Lua, sem malha.
+2. Em uma etapa posterior, adicionar ao worktree **Criar e Editar Animações** um painel que liste os
+   dados Lua disponíveis, mapeie os ossos e aplique o clipe a um `.msh` aberto.
+
+O objetivo inicial é reaproveitar os clipes já baixados. Os FBX originais não serão copiados para os
+binários da engine ou para projetos de jogo. Os arquivos Lua extraídos serão dados locais da
+biblioteca do editor, com caminho configurável; sua inclusão no repositório ou em uma distribuição
+deve ser decidida separadamente. A ferramenta não dependerá de conexão com a API Mixamo durante o
+uso.
 
 Este estudo distingue uma biblioteca e um fluxo de retarget offline da reprodução integral do
 serviço Mixamo. Os FBX fornecem movimentos fixos; os dados associados registram nomes, opções e
@@ -44,6 +48,16 @@ O pacote também contém:
 No CSV de parâmetros consultado, os 2.446 registros têm `api_status=ok`, todos listam `Overdrive`
 e os outros parâmetros variam por animação. Os valores são os padrões associados aos arquivos; não
 constituem, por si só, uma implementação dos controles que criaram as curvas.
+
+O exemplo informado, `Female_Dynamic_Pose_3.fbx`, aparece em `static_clips.csv` com 2 frames,
+315 curvas e 0 curvas em movimento. No worktree futuro ele deve ser classificado como **pose
+estática**, não como um clipe de movimento. A classificação de tipo pode vir do índice de poses
+estáticas; a categoria/gênero deve vir do catálogo quando estiver preenchida, com uma opção
+**Sem categoria** para os registros vazios.
+
+Os metadados do CSV bastam para preencher os seletores e exibir informações. Para aplicar a
+animação descrita pelo FBX, o payload Lua precisa também transportar a hierarquia, a pose de bind e
+as curvas por osso; duração, nome e parâmetros padrão sozinhos não carregam o movimento.
 
 O README do próprio pacote aponta a origem dos arquivos e recomenda revisar os termos do Mixamo da
 Adobe antes de redistribuir os ativos ou incluí-los em um produto. Essa revisão é um bloqueio para
@@ -92,31 +106,38 @@ os clipes de um arquivo selecionado; ele não indexa nem importa o pacote inteir
 
 | Capacidade desejada | Viabilidade inicial | Condição ou limite |
 |---|---|---|
-| Catálogo offline com busca por nome e categoria | Alta | Reconciliar IDs do CSV com nomes e caminhos dentro dos ZIPs. |
+| API de extração de um FBX para Lua sem malha | Alta, após adaptar a entrada | O importador atual tenta produzir `.msh` e exige uma malha com pesos para exportação esquelética canônica. |
+| Catálogo de tipos, categorias e nomes | Alta | Usar os metadados existentes; associar por ID/caminho, sem depender apenas do nome do arquivo. |
+| Biblioteca de Lua pronta para aplicação | Alta para um conjunto selecionado | Medir tamanho de payload; a lista de metadados pode incluir todos os IDs sem incluir todas as curvas. |
 | Mostrar duração, loopabilidade, in-place e parâmetros padrão | Alta | Esses dados já aparecem nos índices; precisam ser tratados como metadados do arquivo. |
-| Pré-visualizar uma animação em um personagem alvo | Alta, após adaptar a entrada | O editor já tem retarget e prévia; falta ingerir origem sem malha. |
-| Importar um clipe para um `.msh` existente | Alta, após adaptar a entrada | O editor pode consumir a tabela Lua, reutilizar o retarget e gravar o clipe canônico. |
+| Worktree para aplicar Lua a um `.msh` existente | Alta, como etapa posterior | Reutilizar o mapeamento, a prévia e a autoria de clipes do editor atual. |
 | Importar vários itens escolhidos do catálogo | Alta | Precisa de processamento sob demanda e aplicação transacional em lote. |
 | Reproduzir poses estáticas | Média | Escolher entre clipe de uma chave e predefinição de pose após validar duração zero e avaliação. |
 | Reproduzir fielmente qualquer parâmetro do Mixamo | Não demonstrada | Os arquivos contêm curvas fixas e valores padrão, não a lógica de geração das variações. |
 | Mirror, trim, in-place e arm-space | Parcial / a validar | Algumas operações podem ser transformações locais de curvas; cada semântica deve ser definida e comparada. |
 
-O resultado provável é um **Motion Library** integrado ao Skeletal Animation Editor: uma biblioteca
-offline de movimentos fixos com retarget e controles de edição suportados pela Mini MBM. Com o
-material disponível, não se deve prometer um clone funcional do gerador de animações Mixamo.
+O resultado provável é primeiro uma API de extração FBX -> Lua e depois um worktree **Aplicar
+Animação** dentro de **Criar e Editar Animações**. Esse worktree aplicaria os movimentos disponíveis
+na biblioteca ao mesh alvo usando o retarget existente. Com o material disponível, não se deve
+prometer um clone funcional do gerador de animações Mixamo.
 
 ## 5. Fluxo e arquitetura propostos
 
 ```mermaid
 flowchart LR
-    A[ZIPs e metadados locais] --> B[Catálogo e manifesto]
-    B --> C[Selecionar um FBX]
-    C --> D[Blender headless]
-    D --> E[Arquivo Lua: esqueleto e curvas]
-    E --> F[Validar e mapear origem -> alvo]
-    F --> G[Transformações suportadas]
-    G --> H[Prévia no Skeletal Animation Editor]
-    H --> I[Gravar clipe canônico no MSH alvo]
+    subgraph Extract[Etapa 1: extração]
+        A[FBX e metadados locais] --> B[API de extração com Blender]
+        B --> C[Payload Lua: esqueleto e curvas]
+        A --> D[Manifesto de tipo, categoria e nome]
+    end
+    subgraph Apply[Etapa 2: worktree futuro]
+        E[Carregar MSH alvo] --> F[Selecionar tipo, categoria e animação]
+        D --> F
+        C --> G[Carregar payload Lua selecionado]
+        F --> G
+        G --> H[Mapeamento e prévia existentes]
+        H --> I[Aplicar e gravar clipe no MSH]
+    end
 ```
 
 O intermediário de origem deve ser um arquivo Lua versionado e orientado a dados. Uma proposta de
@@ -160,11 +181,22 @@ biblioteca em memória. O tamanho real dos arquivos Lua deve ser medido na prova
 ficar excessivo, o schema pode usar dados compactos ou um formato binário versionado mantendo a
 mesma fronteira de autoria.
 
-O catálogo deve ler os metadados uma vez, associar cada registro ao caminho do FBX e guardar um
-manifesto derivado com identificador, tamanho e hash. A conversão do FBX deve ocorrer sob demanda,
-para o item selecionado, e resultados intermediários válidos podem ser guardados em cache local
-fora do repositório. O Blender continua sendo uma dependência offline da primeira versão, salvo se
-um importador FBX nativo for avaliado em um estudo separado.
+Neste plano, **API de extração** significa uma interface de ferramenta do editor, apoiada pelo
+conversor Blender já usado no fluxo offline. Não significa criar uma nova API de playback em C++ ou
+uma binding Lua que faça o jogo avaliar tabelas de curvas a cada frame.
+
+O manifesto deve associar cada registro ao caminho do FBX por ID, nome, tamanho e hash. A futura
+interface pode apresentar três seletores encadeados: **Tipo** (movimento ou pose estática),
+**Categoria** (incluindo **Sem categoria**) e **Animação** (nome/descrição). Assim, nomes repetidos
+continuam distinguíveis por ID e descrição.
+
+O payload Lua deve ser produzido pela etapa de extração, sob demanda ou por um lote escolhido, e
+guardado em uma biblioteca local associada ao editor. O catálogo de metadados pode listar os 2.446
+itens sem trazer as curvas de todos para o repositório. A UI pode indicar quais entradas já têm
+payload Lua pronto. Se for requisito selecionar qualquer item sem depender da pasta original de FBX,
+será necessário pré-extrair toda a biblioteca; o tamanho dos Lua resultantes deve ser medido antes
+de escolher essa política. O Blender continua sendo uma dependência offline da primeira extração,
+salvo se um importador FBX nativo for avaliado em estudo separado.
 
 O fluxo deve reutilizar as rotinas atuais de análise, mapeamento e escrita de clipes sempre que as
 interfaces existentes servirem. A nova fronteira principal é um exportador Blender para Lua e um
@@ -200,8 +232,8 @@ curvas já gravadas no FBX.
    braços, um clipe longo, animações com parâmetros variados e poses estáticas.
 3. Verificar com a versão de Blender usada pelo editor se os FBX expõem um armature, uma ação
    selecionável, uma bind pose utilizável e curvas de pose sem uma malha.
-4. Gerar um intermediário com esqueleto e curvas, carregá-lo no retarget atual e pré-visualizar o
-   resultado em pelo menos um `.msh` alvo com pesos canônicos.
+4. Exportar uma amostra para Lua, adaptar o payload à estrutura de origem que o retarget atual
+   consome e pré-visualizar o resultado em pelo menos um `.msh` alvo com pesos canônicos.
 5. Comparar hierarquia, nomes de ossos, número de chaves, tempo inicial/final, FPS, movimento de
    raiz e poses extremas entre origem amostrada e clipe retargetado.
 
@@ -209,7 +241,7 @@ curvas já gravadas no FBX.
 uma prova de conceito que importa um FBX sem malha. Se Blender não conseguir extrair as curvas de
 modo consistente, encerrar ou rever a entrada antes de construir o catálogo.
 
-### Fase B - exportar FBX para Lua sem malha
+### Fase B - API de extração FBX para Lua sem malha
 
 Criar uma saída Lua versionada que preserve dados de origem suficientes para o retarget sem emitir
 geometria fictícia, seção 42 ou mesh de runtime. Adicionar um leitor de dados isolado no editor e
@@ -217,21 +249,29 @@ validações para hierarquia pai-antes-do-filho, transformações finitas, índi
 crescente e quaterniões normalizados. A via de `.msh` existente permanece disponível para origens
 que já contenham malha e pesos.
 
-### Fase C - catálogo e importação individual
+### Fase C - catálogo de payloads extraídos
 
-Adicionar ao Skeletal Animation Editor uma área de biblioteca com nome, categoria, duração,
-loopabilidade, filtros e prévia do item selecionado. Exibir claramente estado de conversão,
-compatibilidade do mapa e ossos sem correspondência. Permitir importar um clipe por vez, editar o
-nome e revisar a prévia antes de gravar no `.msh` aberto.
+Criar o manifesto a partir dos CSVs e relacionar tipo, categoria, nome/descrição, ID, metadados e
+caminho do payload Lua. Validar tanto entradas com payload disponível como entradas ainda não
+extraídas. Medir o tamanho e o tempo de leitura antes de decidir se todos os payloads serão
+pré-gerados ou se a biblioteca será seletiva.
 
-### Fase D - operações e importação em lote
+### Fase D - worktree futuro para aplicar animação
 
-Implementar apenas operações cuja definição passe pelas provas da Fase A. Fazer trim e loop primeiro
-se os testes confirmarem o comportamento; tratar mirror e in-place como incrementos próprios.
-Importar em lote somente itens selecionados ou filtrados, com relatório de falhas, nomes duplicados,
-cancelamento e uma única transação de Undo para o lote aceito. Não carregar todas as curvas do
-pacote na memória nem converter arquivos que não foram selecionados. O arquivo Lua de origem pode
-ser mantido como cache/exportação reutilizável sem substituir a persistência final do `.msh`.
+Adicionar em **Criar e Editar Animações** a área para carregar uma mesh `.msh`, selecionar tipo,
+categoria e nome, abrir o payload Lua correspondente, fazer análise automática/sugestão por nome,
+permitir ajuste manual de mapa, pré-visualizar e então aplicar o clipe ao mesh. Uma correção manual
+deve poder ser reaproveitada pelo mecanismo atual de mapas de ossos. A animação aplicada deve ficar
+visível na lista de clipes do próprio worktree para inspeção e edição posterior.
+
+### Incrementos posteriores - transformações e importação em lote
+
+Trim, mirror, in-place, arm-space e ajustes de parâmetros ficam fora da extração inicial e do
+primeiro worktree de aplicação. Se forem desejados depois, implementar apenas as operações cuja
+definição passe por provas próprias. Uma eventual importação em lote deve aceitar itens selecionados
+ou filtrados, reportar falhas e nomes duplicados, permitir cancelamento e gravar uma única transação
+de Undo. Não carregar todas as curvas do pacote na memória. O arquivo Lua de origem pode ser mantido
+como exportação reutilizável sem substituir a persistência final do `.msh`.
 
 ### Fase E - validação da experiência e documentação
 
@@ -242,8 +282,7 @@ a implementação, não durante esta investigação.
 
 ## 8. Critérios para prosseguir
 
-A primeira versão só deve avançar para implementação do catálogo se a prova de conceito demonstrar
-que:
+A implementação da API de extração só deve avançar além da prova de conceito se ela demonstrar que:
 
 - os FBX de amostra fornecem bind pose e tracks suficientes sem geometria;
 - um arquivo Lua de intercâmbio pode representar esses dados de forma legível, validável e
@@ -281,15 +320,17 @@ Uma indicação de `loopable` não garante que a animação visualmente feche se
 
 ## 10. Limite do MVP recomendado
 
-O MVP recomendado é uma biblioteca local que pesquisa o catálogo, exporta sob demanda um FBX
-selecionado para Lua sem malha, reutiliza o mapeamento e a prévia existentes e grava o clipe no
-`.msh` alvo. O arquivo Lua pode ser salvo para reutilização e inspeção. Ele não será executado pelo
-runtime de jogo como uma animação por frame. O MVP não oferece edição genérica dos parâmetros do
-Mixamo e não inclui os arquivos do pacote na engine.
+O primeiro MVP é a API de extração de um FBX para Lua sem malha, com identificação estável e dados
+suficientes para reproduzir as curvas originais. O segundo MVP é o worktree que carrega um payload
+Lua selecionado, usa o mapeamento e a prévia existentes e grava o clipe no `.msh` alvo. A lista pode
+ser ampla por causa do manifesto, enquanto os payloads podem começar por uma seleção curada. O
+arquivo Lua não será executado pelo runtime de jogo como uma animação por frame. O plano não inclui
+edição genérica dos parâmetros Mixamo nesta etapa.
 
-Depois da Fase A, a decisão deve registrar para cada operação se ela é suportada diretamente,
-suportada como transformação própria da Mini MBM ou fora do escopo. Esse resultado deve orientar a
-implementação, sem presumir compatibilidade completa com o serviço Mixamo.
+Depois da Fase A, a decisão deve registrar se a extração preserva os dados necessários para aplicar
+o clipe à mesh alvo. Transformações como mirror e in-place devem permanecer fora do primeiro
+worktree até terem critérios próprios. Esse resultado deve orientar a implementação, sem presumir
+compatibilidade completa com o serviço Mixamo.
 
 ## Referências da engine
 
