@@ -1,6 +1,6 @@
 # Plano: extração de animações FBX para Lua e aplicação no editor
 
-Status: **Fase A parcialmente executada; prévia visual e save/reload pendentes; nenhuma implementação aprovada**
+Status: **Fase A parcialmente executada; prévia visual pendente; nenhuma implementação aprovada**
 
 Data da análise: **2026-12-27**
 
@@ -344,16 +344,17 @@ Também foi exercitado o helper de retarget com dados do `.msh` real
 vértices. A sugestão por nome encontrou 3 pares. Um mapa manual de prova com 18 pares produziu
 2.592 chaves para `2hand_Idle`, 684 para `Jumping` e 11.880 para `Arms_Hip_Hop_Dance`, sem chaves
 não finitas ou inconsistência hierárquica. Cinco ossos do alvo ficaram sem par. Este teste mostra
-que o payload sem malha pode alimentar o retarget existente, mas não verifica deformação visual,
-gravação/reabertura no editor nem qualidade do mapa manual. Uma tentativa de executar essa etapa
-por `mini-mbm` parou antes de iniciar o Lua porque o processo não conseguiu abrir o display X11
-`:1`; o resultado não avalia as chamadas nativas.
+que o payload sem malha pode alimentar o retarget existente. O smoke de integração nativa do
+`mini-mbm` também passou: carregou o `Lorekeeper-walk.msh`, criou um clipe, aplicou as chaves por
+`addSkeletalClip` e `pasteSkeletalKeys`, salvou uma MSH comprimida e a recarregou. O relatório
+reaberto confirmou 18 tracks e 2.592 chaves. Isso verifica a aceitação do payload e o round-trip
+pelas APIs nativas; a prévia visual e a qualidade do mapa manual continuam pendentes.
 
 **Situação do gate:** extração de amostra, leitura Lua e construção do payload retargetado foram
-comprovadas. A Fase A continua parcial até pré-visualizar e salvar/reabrir um clipe aplicado no
-editor, comparar poses intermediárias e extremas, medir o serializador final e verificar mais
-famílias de Action e rig. O exemplo confirma que os defaults do CSV são metadados separados; a
-prova não os aplicou para gerar variações.
+comprovadas, inclusive save/reload pela API nativa. A Fase A continua parcial até pré-visualizar o
+clipe e avaliar a deformação, comparar poses intermediárias e extremas, medir o serializador final
+e verificar mais famílias de Action e rig. O exemplo confirma que os defaults do CSV são metadados
+separados; a prova não os aplicou para gerar variações.
 
 ### Fase B - API de extração FBX para Lua sem malha
 
