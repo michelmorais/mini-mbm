@@ -62,6 +62,7 @@ end
 local function validate(data)
     if type(data)~='table' or data.schema~='mini-mbm-skeletal-catalog-1' or
             not nonEmptyString(data.sourcePackage,1024) or
+            (data.sourceRoot~=nil and not nonEmptyString(data.sourceRoot,8192)) or
             not integer(data.sourceFileCount,1) then
         return false,'invalid_catalog_header'
     end
@@ -190,7 +191,8 @@ function M.load(path,options)
     if not ok then return nil,'file_evaluation_failed' end
     local valid,errorCode=validate(data)
     if not valid then return nil,errorCode end
-    local catalog={schema=data.schema,sourcePackage=data.sourcePackage,totals=data.totals,
+    local catalog={schema=data.schema,sourcePackage=data.sourcePackage,sourceRoot=data.sourceRoot,
+        totals=data.totals,
         entries=data.entries,byId={}}
     for _,entry in ipairs(catalog.entries) do catalog.byId[entry.id]=entry end
     if type(options)=='table' and (options.sourceRoot or options.payloadRoot) then

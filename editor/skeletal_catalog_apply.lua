@@ -30,9 +30,55 @@ local PAGE_SIZE = 24
 local SEARCH_FIELD_WIDTH = 360
 local CLIP_NAME_FIELD_WIDTH = 360
 local ENTRY_LIST_WIDTH = 680
+local EXTRACTION_POLL_INTERVAL = 0.15
 
 local function pathDirectory(path)
-    return type(path) == 'string' and path:match('^(.*)[/\\]') or nil
+    if type(path) ~= 'string' then return nil end
+    local directory = path:match('^(.*)[/\\]')
+    if directory == '' and path:sub(1, 1) == '/' then return '/' end
+    return directory
+end
+
+local function joinPath(root, relative)
+    local cleanRoot = tostring(root or ''):gsub('\\', '/')
+    local cleanRelative = tostring(relative or ''):gsub('\\', '/'):gsub('^/+', '')
+    if cleanRoot == '' or cleanRoot == '.' then return cleanRelative end
+    if cleanRoot == '/' then return '/' .. cleanRelative end
+    return cleanRoot:gsub('/+$', '') .. '/' .. cleanRelative
+end
+
+local function fileSize(path)
+    local file = io.open(path or '', 'rb')
+    if not file then return 0 end
+    local size = file:seek('end') or 0
+    file:close()
+    return size
+end
+
+local function detectSourceRoot(catalog, catalogDirectory)
+    local parent = pathDirectory(catalogDirectory) or '.'
+    local candidates, seen = {}, {}
+    local function add(path)
+        if type(path) == 'string' and path ~= '' and not seen[path] then
+            seen[path] = true
+            candidates[#candidates + 1] = path
+        end
+    end
+    add(catalog.sourceRoot)
+    add(catalogDirectory)
+    if type(catalog.sourcePackage) == 'string' and catalog.sourcePackage ~= '' then
+        add(joinPath(catalogDirectory, catalog.sourcePackage))
+        add(joinPath(parent, catalog.sourcePackage))
+    end
+    add(parent)
+    local probeCount = math.min(#catalog.entries, 16)
+    for _, root in ipairs(candidates) do
+        for index = 1, probeCount do
+            local entry = catalog.entries[index]
+            if fileSize(joinPath(root, entry.sourceRelativePath)) > 0 then return root end
+        end
+    end
+    return catalogDirectory
 end
 
 local function releaseActivePreview(state, context)
@@ -96,12 +142,37 @@ local function rebuildFilter(state)
     state.page = math.max(1, math.min(state.page or 1, pageCount))
 end
 
-local function countPayloads(catalog)
-    local available, missing = 0, 0
-    for _, entry in ipairs(catalog and catalog.entries or {}) do
-        if entry.payloadAvailable then available = available + 1 else missing = missing + 1 end
+local function extractionState()
+    return {selected = {}, selectedCount = 0, status = 'idle', queue = {}, nextIndex = 1,
+        total = 0, completed = 0, failed = 0, currentEntry = nil, job = nil,
+        lastErrorName = '', lastError = '', lastPollAt = 0}
+end
+
+local function scanAvailability(state)
+    local counts = Catalog.scanAvailability(state.catalog, state.sourceRoot, state.payloadRoot)
+    if not counts then return false end
+    state.sourceCounts = {available = counts.sourceAvailable, missing = counts.sourceMissing}
+    state.payloadCounts = {available = counts.payloadAvailable, missing = counts.payloadMissing}
+    for id in pairs(state.extraction.selected) do
+        local entry = state.catalog.byId[id]
+        if not entry or entry.payloadAvailable then
+            state.extraction.selected[id] = nil
+            state.extraction.selectedCount = math.max(0, state.extraction.selectedCount - 1)
+        end
     end
-    return {available = available, missing = missing}
+    return true
+end
+
+local function cancelExtractionState(state)
+    local extraction = state.extraction
+    if not extraction then return end
+    if extraction.job and extraction.job.status == 'running' then
+        pcall(function() extraction.job:cancel() end)
+    end
+    extraction.job = nil
+    extraction.currentEntry = nil
+    extraction.queue = {}
+    extraction.status = 'canceled'
 end
 
 local function loadSourceData(state, entry, context)
@@ -201,6 +272,10 @@ function M.newState()
     return {
         catalog = nil,
         catalogPath = '',
+        defaultSourceRoot = '',
+        sourceRoot = '',
+        sourceRootOverride = false,
+        sourceCounts = {available = 0, missing = 0},
         defaultPayloadRoot = '',
         payloadRoot = '',
         payloadRootOverride = false,
@@ -231,6 +306,7 @@ function M.newState()
         previewError = nil,
         previewReady = false,
         targetReady = false,
+        extraction = extractionState(),
     }
 end
 
@@ -238,14 +314,22 @@ function M.loadCatalog(state, path, payloadRoot, context)
     if type(path) ~= 'string' or path == '' then return false, 'invalid_catalog_path' end
     local catalogDirectory = pathDirectory(path) or '.'
     payloadRoot = payloadRoot or catalogDirectory
-    local catalog, loadError = Catalog.load(path, {payloadRoot = payloadRoot})
+    local catalog, loadError = Catalog.load(path)
     if not catalog then return false, loadError or 'catalog_load_failed' end
+    if state.extraction and state.extraction.status == 'running' then
+        cancelExtractionState(state)
+    end
     if state.activePreviewClipName then M.cancelPreview(state, context) end
+    local defaultSourceRoot = detectSourceRoot(catalog, catalogDirectory)
     state.catalog = catalog
     state.catalogPath = path
+    state.defaultSourceRoot = defaultSourceRoot
+    state.sourceRoot = defaultSourceRoot
+    state.sourceRootOverride = false
     state.defaultPayloadRoot = catalogDirectory
     state.payloadRoot = payloadRoot
     state.payloadRootOverride = payloadRoot ~= catalogDirectory
+    state.extraction = extractionState()
     state.kindFilter = 'all'
     state.kindIndex = 1
     state.query = ''
@@ -256,17 +340,18 @@ function M.loadCatalog(state, path, payloadRoot, context)
     state.mappingPath = ''
     state.mappingMode = 'suggest_by_name'
     state.mappingIndex = 2
-    state.payloadCounts = countPayloads(catalog)
     state.loadError = nil
     clearCandidateData(state)
     resetManualMap(state)
+    scanAvailability(state)
     rebuildCategories(state, context.lang)
     rebuildFilter(state)
     return true
 end
 
 function M.setPayloadRoot(state, path, context)
-    if not state.catalog or type(path) ~= 'string' or path == '' then return false end
+    if not state.catalog or state.extraction.status == 'running' or
+            type(path) ~= 'string' or path == '' then return false end
     local selectedEntry = state.catalog.byId[state.selectedEntryId]
     releaseActivePreview(state, context)
     clearCandidateData(state)
@@ -275,8 +360,7 @@ function M.setPayloadRoot(state, path, context)
     resetManualMap(state)
     state.payloadRoot = path
     state.payloadRootOverride = path ~= state.defaultPayloadRoot
-    Catalog.scanAvailability(state.catalog, nil, path)
-    state.payloadCounts = countPayloads(state.catalog)
+    scanAvailability(state)
     state.page = 1
     rebuildFilter(state)
     if selectedEntry then
@@ -287,6 +371,274 @@ function M.setPayloadRoot(state, path, context)
         end
     end
     return true
+end
+
+function M.setSourceRoot(state, path)
+    if not state.catalog or state.extraction.status == 'running' or
+            type(path) ~= 'string' or path == '' then return false end
+    state.sourceRoot = path
+    state.sourceRootOverride = path ~= state.defaultSourceRoot
+    return scanAvailability(state)
+end
+
+function M.selectMissingOnPage(state)
+    local extraction = state.extraction
+    if not state.catalog or extraction.status == 'running' then return 0 end
+    local first = (state.page - 1) * PAGE_SIZE + 1
+    local last = math.min(#state.filtered, first + PAGE_SIZE - 1)
+    local added = 0
+    for index = first, last do
+        local entry = state.filtered[index]
+        if not entry.payloadAvailable and not extraction.selected[entry.id] then
+            extraction.selected[entry.id] = true
+            extraction.selectedCount = extraction.selectedCount + 1
+            added = added + 1
+        end
+    end
+    return added
+end
+
+function M.selectMissingFiltered(state)
+    local extraction = state.extraction
+    if not state.catalog or extraction.status == 'running' then return 0 end
+    local added = 0
+    for _, entry in ipairs(state.filtered) do
+        if not entry.payloadAvailable and not extraction.selected[entry.id] then
+            extraction.selected[entry.id] = true
+            extraction.selectedCount = extraction.selectedCount + 1
+            added = added + 1
+        end
+    end
+    return added
+end
+
+function M.clearExtractionSelection(state)
+    if state.extraction.status == 'running' then return false end
+    state.extraction.selected = {}
+    state.extraction.selectedCount = 0
+    return true
+end
+
+local function extractionQueue(state)
+    local queue = {}
+    for _, entry in ipairs(state.catalog.entries) do
+        if state.extraction.selected[entry.id] and not entry.payloadAvailable then
+            queue[#queue + 1] = entry
+        end
+    end
+    return queue
+end
+
+local function processedPayloadError(data, entry)
+    if type(data) ~= 'table' or type(data.source) ~= 'table' then
+        return 'payload_invalid'
+    end
+    local source = data.source
+    local angles = source.postProcessAngles
+    if source.postProcess ~= true or type(angles) ~= 'table' or
+            math.abs((tonumber(angles[1]) or 0) + 90) > 0.001 or
+            math.abs(tonumber(angles[2]) or 0) > 0.001 or
+            math.abs(tonumber(angles[3]) or 0) > 0.001 then
+        return 'payload_axis_invalid'
+    end
+    if type(source.sha256) ~= 'string' or
+            source.sha256:lower() ~= tostring(entry.sourceSha256 or ''):lower() then
+        return 'source_hash_mismatch'
+    end
+    return nil
+end
+
+local function clearExtractionJobFiles(job, keepCancelFile)
+    if not job then return end
+    if job.log and job.log ~= '' then pcall(os.remove, job.log) end
+    if not keepCancelFile and job.cancelFile and job.cancelFile ~= '' then
+        pcall(os.remove, job.cancelFile)
+    end
+end
+
+local function extractionFailure(state, entry, message)
+    local extraction = state.extraction
+    extraction.failed = extraction.failed + 1
+    extraction.lastErrorName = entry and entry.name or ''
+    extraction.lastError = tostring(message or 'extraction_failed')
+    extraction.currentEntry = nil
+    extraction.nextIndex = extraction.nextIndex + 1
+end
+
+local function extractionSuccess(state, entry, outputPath, context)
+    local extraction = state.extraction
+    if not entry.payloadAvailable then
+        state.payloadCounts.available = state.payloadCounts.available + 1
+        state.payloadCounts.missing = math.max(0, state.payloadCounts.missing - 1)
+    end
+    entry.payloadPath = outputPath
+    entry.payloadAvailable = true
+    extraction.completed = extraction.completed + 1
+    if extraction.selected[entry.id] then
+        extraction.selected[entry.id] = nil
+        extraction.selectedCount = math.max(0, extraction.selectedCount - 1)
+    end
+    extraction.currentEntry = nil
+    extraction.nextIndex = extraction.nextIndex + 1
+    if state.selectedEntryId == entry.id then M.refreshSelected(state, context) end
+end
+
+function M.startExtraction(state, context)
+    if not state.catalog then return false, 'catalog_missing' end
+    local extraction = state.extraction
+    if extraction.status == 'running' then return false, 'extraction_running' end
+    if (state.sourceCounts.available or 0) == 0 then return false, 'source_root_missing' end
+    local queue = extractionQueue(state)
+    if #queue == 0 then return false, 'no_selected_payloads' end
+    if not context.blenderMeshImporter or not context.blenderCli then
+        return false, 'blender_importer_unavailable'
+    end
+    extraction.queue = queue
+    extraction.nextIndex = 1
+    extraction.total = #queue
+    extraction.completed = 0
+    extraction.failed = 0
+    extraction.currentEntry = nil
+    extraction.job = nil
+    extraction.lastErrorName = ''
+    extraction.lastError = ''
+    extraction.status = 'running'
+    return true
+end
+
+function M.cancelExtraction(state)
+    local extraction = state.extraction
+    if extraction.status ~= 'running' then return false end
+    if extraction.job and extraction.job.status == 'running' then
+        pcall(function() extraction.job:cancel() end)
+        clearExtractionJobFiles(extraction.job, true)
+    end
+    extraction.job = nil
+    extraction.currentEntry = nil
+    extraction.queue = {}
+    extraction.status = 'canceled'
+    return true
+end
+
+local function startNextExtraction(state, context)
+    local extraction = state.extraction
+    if extraction.nextIndex > extraction.total then
+        extraction.status = extraction.failed > 0 and 'completed_with_errors' or 'completed'
+        extraction.queue = {}
+        return
+    end
+    local entry = extraction.queue[extraction.nextIndex]
+    extraction.currentEntry = entry
+    local sourcePath = entry.sourcePath or joinPath(state.sourceRoot, entry.sourceRelativePath)
+    local inputSize = fileSize(sourcePath)
+    if inputSize == 0 then
+        extractionFailure(state, entry, 'source_fbx_missing')
+        return
+    end
+    local outputPath = Catalog.getPayloadPath(entry, state.payloadRoot)
+    if not outputPath then
+        extractionFailure(state, entry, 'payload_path_invalid')
+        return
+    end
+    if fileSize(outputPath) > 0 then
+        local loaded, data, loadError = context.safeCall(function()
+            return Source.loadImportData(outputPath)
+        end)
+        local payloadError
+        if loaded and data then
+            payloadError = processedPayloadError(data, entry)
+        else
+            payloadError = tostring(data or loadError or 'payload_invalid')
+        end
+        if not payloadError then
+            extractionSuccess(state, entry, outputPath, context)
+            return
+        end
+        pcall(os.remove, outputPath)
+        if fileSize(outputPath) > 0 then
+            extractionFailure(state, entry, 'existing_payload_invalid: ' .. tostring(payloadError))
+            return
+        end
+    end
+    local logPath = context.getTemporaryFilePath('_skeletal_catalog_' .. entry.id .. '.log')
+    local cancelPath = context.getTemporaryFilePath('_skeletal_catalog_' .. entry.id .. '.cancel')
+    local started, job, jobError = context.safeCall(function()
+        return context.blenderMeshImporter.startSkeletalSource({
+            wrapper = context.blenderCli,
+            input = sourcePath,
+            output = outputPath,
+            log = logPath,
+            cancelFile = cancelPath,
+            expectedFrames = entry.indexedFrames,
+            timeout = 600,
+            options = {importPostProcess = true, importAngleX = -90,
+                importAngleY = 0, importAngleZ = 0, debugSteps = true},
+        })
+    end)
+    if not started or not job then
+        extractionFailure(state, entry, jobError or job or 'blender_start_failed')
+        if logPath then pcall(os.remove, logPath) end
+        if cancelPath then pcall(os.remove, cancelPath) end
+        return
+    end
+    extraction.job = job
+    job.detail = 'Extracting skeletal Lua payload'
+end
+
+local function updateExtraction(state, context)
+    local extraction = state.extraction
+    if extraction.status ~= 'running' then return end
+    local now = mbm.getTimeRun()
+    if now - (extraction.lastPollAt or 0) < EXTRACTION_POLL_INTERVAL then return end
+    extraction.lastPollAt = now
+    local job = extraction.job
+    if job then
+        local ok, jobStatus = context.safeCall(function() return job:update() end)
+        if not ok then
+            job.message = tostring(jobStatus)
+            jobStatus = 'failed'
+        end
+        if jobStatus == 'running' then return end
+        local entry = extraction.currentEntry
+        if jobStatus == 'completed' then
+            local loaded, data, loadError = context.safeCall(function()
+                return Source.loadImportData(job.output)
+            end)
+            local payloadError
+            if loaded and data then
+                payloadError = processedPayloadError(data, entry)
+            else
+                payloadError = tostring(data or loadError or 'payload_invalid')
+            end
+            if payloadError then
+                pcall(os.remove, job.output)
+                extractionFailure(state, entry, payloadError)
+            else
+                clearExtractionJobFiles(job, false)
+                extractionSuccess(state, entry, job.output, context)
+                extraction.job = nil
+                return
+            end
+        elseif jobStatus == 'failed' then
+            extractionFailure(state, entry, job.message or 'blender_extraction_failed')
+        elseif jobStatus == 'canceled' then
+            clearExtractionJobFiles(job, true)
+            extraction.job = nil
+            extraction.currentEntry = nil
+            extraction.queue = {}
+            extraction.status = 'canceled'
+            return
+        else
+            extractionFailure(state, entry, 'blender_job_invalid_status')
+        end
+        clearExtractionJobFiles(job, false)
+        extraction.job = nil
+    end
+    if extraction.status == 'running' then startNextExtraction(state, context) end
+end
+
+function M.update(state, context)
+    updateExtraction(state, context)
 end
 
 function M.selectEntry(state, entry, context)
@@ -348,10 +700,12 @@ function M.cancelPreview(state, context)
 end
 
 function M.leave(state, context)
+    M.cancelExtraction(state)
     M.cancelPreview(state, context)
 end
 
 function M.shutdown(state, context)
+    M.cancelExtraction(state)
     releaseActivePreview(state, context)
     clearCandidateData(state)
     resetManualMap(state)
@@ -427,9 +781,17 @@ local function chooseCatalog(state, context)
 end
 
 local function choosePayloadRoot(state, context)
-    local path = context.openFolder(state.payloadRoot ~= '' and state.payloadRoot or '.')
+    local path = context.openFolder(state.payloadRoot ~= '' and state.payloadRoot or '.',
+        context.lang.L('swl_catalog_apply_choose_payload_folder'))
     if not path or path == '' then return end
     M.setPayloadRoot(state, path, context)
+end
+
+local function chooseSourceRoot(state, context)
+    local path = context.openFolder(state.sourceRoot ~= '' and state.sourceRoot or '.',
+        context.lang.L('swl_catalog_apply_choose_source_folder'))
+    if not path or path == '' then return end
+    M.setSourceRoot(state, path)
 end
 
 local function chooseMapping(state, context)
@@ -600,6 +962,27 @@ local function drawEntryList(state, context)
             local selected = entry.id == state.selectedEntryId
             local label = entry.name .. (entry.payloadAvailable and '' or
                 ' [' .. lang.L('swl_catalog_apply_missing_short') .. ']') .. '##' .. entry.id
+            local extraction = state.extraction
+            local markedForExtraction = extraction.selected[entry.id] == true
+            if entry.payloadAvailable and markedForExtraction then
+                extraction.selected[entry.id] = nil
+                extraction.selectedCount = math.max(0, extraction.selectedCount - 1)
+                markedForExtraction = false
+            end
+            im.BeginDisabled(entry.payloadAvailable == true or extraction.status == 'running')
+            local checkboxChanged, extractSelected = im.Checkbox(
+                '##swlCatalogExtractSelect' .. entry.id, markedForExtraction)
+            im.EndDisabled()
+            if checkboxChanged then
+                if extractSelected then
+                    extraction.selected[entry.id] = true
+                    extraction.selectedCount = extraction.selectedCount + 1
+                else
+                    extraction.selected[entry.id] = nil
+                    extraction.selectedCount = math.max(0, extraction.selectedCount - 1)
+                end
+            end
+            im.SameLine()
             if im.Selectable(label, selected) then M.selectEntry(state, entry, context) end
             im.SameLine()
             im.TextDisabled(Catalog.displayCategory(entry,
@@ -723,8 +1106,88 @@ local function drawSelected(state, context)
         lang.L('swl_catalog_apply_duplicate_name')) end
 end
 
+local function drawExtractionControls(state, context)
+    local im, lang = context.imGui, context.lang
+    local extraction = state.extraction
+    im.Separator()
+    im.Text(string.format(lang.L('swl_catalog_apply_extract_selected_count_fmt'),
+        extraction.selectedCount))
+    im.BeginDisabled(extraction.status == 'running')
+    if im.Button(lang.L('swl_catalog_apply_extract_select_page') ..
+            '##swlCatalogExtractSelectPage') then
+        M.selectMissingOnPage(state)
+    end
+    im.SameLine()
+    if im.Button(lang.L('swl_catalog_apply_extract_select_filtered') ..
+            '##swlCatalogExtractSelectFiltered') then
+        M.selectMissingFiltered(state)
+    end
+    im.SameLine()
+    if im.Button(lang.L('swl_catalog_apply_extract_clear_selection') ..
+            '##swlCatalogExtractClear') then
+        M.clearExtractionSelection(state)
+    end
+    im.EndDisabled()
+
+    local canStart = extraction.status ~= 'running' and extraction.selectedCount > 0 and
+        (state.sourceCounts.available or 0) > 0
+    im.BeginDisabled(not canStart)
+    if im.Button(string.format(lang.L('swl_catalog_apply_extract_selected_fmt'),
+            extraction.selectedCount) .. '##swlCatalogExtractStart') then
+        local started, startError = M.startExtraction(state, context)
+        if not started then
+            extraction.lastErrorName = ''
+            extraction.lastError = tostring(startError or 'extraction_start_failed')
+        end
+    end
+    im.EndDisabled()
+    if extraction.status == 'running' then
+        local current = extraction.currentEntry
+        if current then
+            im.TextWrapped(string.format(lang.L('swl_catalog_apply_extract_progress_fmt'),
+                extraction.nextIndex, extraction.total, current.name))
+            if extraction.job and (tonumber(extraction.job.progress) or 0) > 0 then
+                im.Text(string.format(lang.L('swl_catalog_apply_extract_item_progress_fmt'),
+                    math.floor(extraction.job.progress * 100 + 0.5)))
+            end
+        else
+            im.Text(string.format(lang.L('swl_catalog_apply_extract_progress_fmt'),
+                extraction.nextIndex, extraction.total, '...'))
+        end
+        im.SameLine()
+        if im.Button(lang.L('swl_catalog_apply_extract_cancel') ..
+                '##swlCatalogExtractCancel') then
+            M.cancelExtraction(state)
+        end
+    elseif extraction.status == 'completed' or extraction.status == 'completed_with_errors' then
+        im.Text(string.format(lang.L('swl_catalog_apply_extract_done_fmt'),
+            extraction.completed, extraction.failed))
+    elseif extraction.status == 'canceled' then
+        im.Text(string.format(lang.L('swl_catalog_apply_extract_canceled_fmt'),
+            extraction.completed, extraction.failed))
+    end
+    if extraction.lastError ~= '' then
+        local errorKeys = {
+            source_root_missing = 'swl_catalog_apply_extract_error_source_root_missing',
+            source_fbx_missing = 'swl_catalog_apply_extract_error_source_fbx_missing',
+            payload_axis_invalid = 'swl_catalog_apply_extract_error_payload_axis_invalid',
+            source_hash_mismatch = 'swl_catalog_apply_extract_error_source_hash_mismatch',
+            blender_importer_unavailable = 'swl_catalog_apply_extract_error_blender_unavailable',
+        }
+        local errorCode = extraction.lastError:match('^([%w_]+)')
+        local errorKey = errorKeys[errorCode]
+        local errorText = errorKey and lang.L(errorKey) or extraction.lastError
+        if extraction.lastErrorName ~= '' then
+            errorText = extraction.lastErrorName .. ': ' .. errorText
+        end
+        im.TextColored({r = 1, g = 0.45, b = 0.25, a = 1},
+            lang.L('swl_catalog_apply_extract_last_error') .. errorText)
+    end
+end
+
 function M.draw(state, context)
     local im, lang = context.imGui, context.lang
+    updateExtraction(state, context)
     if not state.catalog then
         im.TextWrapped(lang.L('swl_catalog_apply_intro'))
         if im.Button(lang.L('swl_catalog_apply_load_catalog') .. '##swlCatalogApplyLoad') then
@@ -740,27 +1203,51 @@ function M.draw(state, context)
     im.TextDisabled(string.format(lang.L('swl_catalog_apply_catalog_summary_fmt'),
         context.tUtil.getShortName(state.catalogPath), state.catalog.totals.entryCount,
         state.catalog.totals.motionCount, state.catalog.totals.staticPoseCount))
+    im.BeginDisabled(state.extraction.status == 'running')
     if im.Button(lang.L('swl_catalog_apply_change_catalog') .. '##swlCatalogApplyChange') then
         chooseCatalog(state, context)
     end
     im.SameLine()
+    if im.Button(lang.L('swl_catalog_apply_source_folder') .. '##swlCatalogApplySourceFolder') then
+        chooseSourceRoot(state, context)
+    end
+    im.EndDisabled()
+    if state.sourceRootOverride then
+        im.TextDisabled(string.format(lang.L('swl_catalog_apply_source_root_override_fmt'),
+            state.sourceRoot))
+        im.SameLine()
+        im.BeginDisabled(state.extraction.status == 'running')
+        if im.Button(lang.L('swl_catalog_apply_source_use_catalog') ..
+                '##swlCatalogApplyUseDetectedSource') then
+            M.setSourceRoot(state, state.defaultSourceRoot)
+        end
+        im.EndDisabled()
+    else
+        im.TextDisabled(string.format(lang.L('swl_catalog_apply_source_root_fmt'),
+            state.defaultSourceRoot))
+    end
+    im.Text(string.format(lang.L('swl_catalog_apply_source_counts_fmt'),
+        state.sourceCounts.available, state.catalog.totals.entryCount))
+    im.BeginDisabled(state.extraction.status == 'running')
     if im.Button(lang.L('swl_catalog_apply_payload_folder') .. '##swlCatalogApplyFolder') then
         choosePayloadRoot(state, context)
     end
+    im.EndDisabled()
     if state.payloadRootOverride then
         im.TextDisabled(string.format(lang.L('swl_catalog_apply_payload_root_override_fmt'),
             state.payloadRoot))
         im.SameLine()
+        im.BeginDisabled(state.extraction.status == 'running')
         if im.Button(lang.L('swl_catalog_apply_payload_use_catalog') ..
                 '##swlCatalogApplyUseCatalogFolder') then
             M.setPayloadRoot(state, state.defaultPayloadRoot, context)
         end
+        im.EndDisabled()
     else
         im.TextDisabled(string.format(lang.L('swl_catalog_apply_payload_root_fmt'),
             state.defaultPayloadRoot))
     end
-    local counts = state.payloadCounts or countPayloads(state.catalog)
-    state.payloadCounts = counts
+    local counts = state.payloadCounts
     im.Text(string.format(lang.L('swl_catalog_apply_payload_counts_fmt'),
         counts.available, counts.missing))
 
@@ -785,6 +1272,7 @@ function M.draw(state, context)
         rebuildFilter(state)
     end
     drawEntryList(state, context)
+    drawExtractionControls(state, context)
 
     local ready = context.editor.bindReport and context.editor.bindReport.valid == true and
         context.editor.meshD ~= nil

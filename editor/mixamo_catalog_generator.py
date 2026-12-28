@@ -331,6 +331,7 @@ def build_catalog(package_root: Path, verify_sha256: bool) -> dict[str, Any]:
     return {
         "schema": SCHEMA,
         "sourcePackage": root.name,
+        "sourceRoot": str(root),
         "sourceFileCount": actual_source_count,
         "totals": {
             "entryCount": len(entries),

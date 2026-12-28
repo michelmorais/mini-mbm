@@ -828,6 +828,17 @@ another machine. The catalog metadata stays loaded while the user filters by mot
 category, and text. Results are paged in groups of 24. Entries without an extracted payload remain
 visible and cannot be previewed or applied.
 
+The worktree also extracts missing payloads selectively. Choose the missing entries on the current
+page or in the current filtered results, then start the queue. Blender processes one FBX at a time
+and writes its Lua payload under the catalog's `payload/` folder. The catalog stores the original
+package root when generated; if that path is no longer available, choose the FBX source folder. A
+catalog generated before this field was added can still be used, but may need the source folder
+selected manually.
+Progress is shown for the queue and current FBX, and extraction can be canceled. Failed entries
+remain selected for a later retry. Each output is checked for the expected source hash and the
+Blender X=-90 post-process metadata before it is accepted. This queue creates payloads only; it does
+not apply all selected clips to the open mesh.
+
 Selecting an available entry reads and validates only that payload. The worktree can use automatic
 same-topology mapping, a name-suggested partial map, or a previously saved bone map. If names do not
 match, the worktree can edit source-to-target bone pairs directly from the payload skeleton and save

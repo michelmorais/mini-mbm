@@ -1,18 +1,20 @@
 # Plano: extração de animações FBX para Lua e aplicação no editor
 
-Status: **Fases A-E implementadas e validadas em `player.msh` e `carpenter.msh`**
+Status: **Fases A-E implementadas e validadas em `player.msh` e `carpenter.msh`; Fase F implementada e aguardando validação interativa**
 
 Data da análise: **2026-12-28**
 
 ## 1. Objetivo
 
-Organizar o trabalho em três marcos:
+Organizar o trabalho em quatro marcos:
 
 1. Extrair esqueleto e curvas do FBX para Lua, sem malha.
 2. Construir um catálogo local com metadados, caminhos dos FBX e disponibilidade dos payloads Lua.
 3. Adicionar ao editor esquelético um WorkTree separado que lista animações do catálogo, prepara uma
    prévia retargetada e, após confirmação, adiciona o clipe à mesh aberta e segue para **Criar e
    Editar Animações**.
+4. Extrair payloads Lua seletivamente para os itens ausentes do catálogo, com processamento
+   sequencial, progresso e cancelamento, sem aplicar em lote os clipes à mesh.
 
 O objetivo inicial é reaproveitar os clipes já baixados. Os FBX originais não serão copiados para os
 binários da engine ou para projetos de jogo. Os arquivos Lua extraídos serão dados locais da
@@ -130,7 +132,8 @@ os clipes de um arquivo selecionado; ele não indexa nem importa o pacote inteir
 | Worktree para retarget em um `.msh` já rigged e com pesos | Alta, como etapa posterior | Reutilizar o mapeamento, a prévia e a autoria de clipes do editor atual. |
 | Aplicar animação em mesh preparada manualmente | Alta | O usuário pode criar/ajustar o rig e os pesos nos worktrees existentes antes do retarget. |
 | Automatizar rig e pesos para uma mesh sem preparação | Fora do primeiro MVP | O editor já oferece ferramentas manuais; automatizar o preparo completo exigiria validação própria. |
-| Importar vários itens escolhidos do catálogo | Alta | Precisa de processamento sob demanda e aplicação transacional em lote. |
+| Extrair payloads escolhidos do catálogo | Alta | A Fase F processa uma origem por vez, grava payloads sob demanda e permite cancelamento. |
+| Aplicar vários clipes à mesh em lote | Alta | Fica fora da Fase F; exige uma transação de autoria e tratamento de nomes duplicados. |
 | Reproduzir poses estáticas | Média | Escolher entre clipe de uma chave e predefinição de pose após validar duração zero e avaliação. |
 | Reproduzir fielmente qualquer parâmetro do Mixamo | Não demonstrada | Os arquivos contêm curvas fixas e valores padrão, não a lógica de geração das variações. |
 | Mirror, trim, in-place e arm-space | Parcial / a validar | Algumas operações podem ser transformações locais de curvas; cada semântica deve ser definida e comparada. |
@@ -432,6 +435,9 @@ O índice tem 2.446 registros: 2.317 movimentos e 129 poses estáticas. Cada reg
 nome, descrição, categoria, caminho relativo do FBX, tamanho, SHA-256, campos de loop/in-place,
 duração e frame length informados pelo catálogo, parâmetros padrão e demais opções Mixamo. O Lua
 esperado para uma extração é `payload/<motion_id>.skeletal.lua`, então nomes repetidos não colidem.
+Catálogos novos também registram `sourceRoot`, o caminho-base original dos FBX, para que a extração
+seletiva encontre o pacote sem pedir outra pasta quando ele ainda estiver no mesmo computador. Esse
+caminho é uma conveniência local; a UI permite escolher outra pasta quando o pacote for movido.
 
 Com `--verify-sha256`, o gerador releu os hashes dos 2.446 FBX e confirmou os valores do índice; os
 tamanhos também coincidiram. O catálogo de teste ficou com 2.621.709 bytes. No Lua 5.4.1, a leitura
@@ -453,9 +459,9 @@ Editar Animações** e exige uma mesh aberta com esqueleto canônico válido e p
 O usuário carrega o catálogo Lua; caminhos `payload/...` relativos são resolvidos a partir da pasta
 do próprio catálogo. Escolher outra pasta-base de payload é opcional e serve para quando os arquivos
 forem movidos para outro local ou computador. O usuário filtra por tipo, categoria e texto. A lista
-exibe 24 registros por página. A disponibilidade dos payloads é verificada uma vez ao carregar ou
-trocar a pasta. Os metadados permanecem carregados; ao selecionar um registro, somente o payload Lua
-correspondente é aberto e validado.
+exibe 24 registros por página. A disponibilidade dos payloads e FBX é verificada ao carregar o
+catálogo ou trocar as pastas. Os metadados permanecem carregados; ao selecionar um registro
+disponível, somente o payload Lua correspondente é aberto e validado.
 
 O retarget oferece mapeamento automático, sugestão por nome e carregamento de um mapa Lua salvo.
 Chaves sem correspondência não viram um clipe vazio: a prévia só fica pronta quando o retarget
@@ -480,14 +486,14 @@ sem loop. Parâmetros do Mixamo continuam sendo metadados; mirror, trim, in-plac
 de variações ficam fora desta fase. Quando os nomes não geram pares, o WorkTree permite associar
 manualmente cada osso do payload a um osso da mesh e salvar o mapa para reutilização.
 
-### Incrementos posteriores - transformações e importação em lote
+### Incrementos posteriores - transformações e aplicação em lote
 
 Trim, mirror, in-place, arm-space e ajustes de parâmetros ficam fora da extração inicial e do
-primeiro worktree de aplicação. Se forem desejados depois, implementar apenas as operações cuja
-definição passe por provas próprias. Uma eventual importação em lote deve aceitar itens selecionados
-ou filtrados, reportar falhas e nomes duplicados, permitir cancelamento e gravar uma única transação
-de Undo. Não carregar todas as curvas do pacote na memória. O arquivo Lua de origem pode ser mantido
-como exportação reutilizável sem substituir a persistência final do `.msh`.
+primeiro worktree de aplicação. A Fase F abaixo extrai payloads selecionados em lote, mas não aplica
+vários clipes à mesh. Uma eventual aplicação em lote deve reportar falhas e nomes duplicados, permitir
+cancelamento e gravar uma única transação de Undo. Não carregar todas as curvas do pacote na memória.
+O arquivo Lua de origem pode ser mantido como exportação reutilizável sem substituir a persistência
+final do `.msh`.
 
 ### Fase E - validação da experiência e documentação - concluída
 
@@ -502,6 +508,25 @@ o usuário confirmou que ambas as prévias funcionam nas duas meshes. Após apli
 as meshes, as animações permaneceram coerentes e editáveis. No `2hand Idle`, o editor permitiu
 descruzar as mãos; os parâmetros de ajuste do Mixamo não fazem parte das curvas extraídas e a
 correção foi feita depois no editor.
+
+### Fase F - extração seletiva de payloads em escala - implementada
+
+O WorkTree permite marcar registros indisponíveis individualmente, selecionar ausentes na página ou
+nos resultados filtrados e limpar a seleção. A fila processa um FBX por vez com o importador
+esquelético existente do Blender. Cada payload é gravado em `payload/<id>.skeletal.lua` sob a pasta
+base do catálogo, preservando as curvas sem criar MSH intermediário. O payload só passa a disponível
+depois que o leitor valida o schema, o hash SHA-256 de origem e o pós-processamento X=-90.
+
+O caminho-base dos FBX vem do campo `sourceRoot` de catálogos novos; um seletor de pasta permite
+substituí-lo, inclusive quando o pacote foi movido ou o catálogo é antigo. O caminho-base de payload
+continua sendo a pasta do catálogo e também pode ser substituído. A UI mostra o item atual, progresso
+do Blender, total concluído e falhas; é possível cancelar e os itens com falha continuam selecionados
+para tentativa posterior. A fila cria payloads, mas não aplica todos os clipes na mesh aberta.
+
+**Pendente de validação interativa:** selecionar alguns itens ausentes e itens filtrados, extrair com
+sucesso, cancelar uma extração em andamento e confirmar que as falhas podem ser repetidas. Também
+confirmar a descoberta automática dos FBX com um catálogo novo e a escolha manual de origem com um
+catálogo antigo ou movido.
 
 ## 8. Critérios para prosseguir
 

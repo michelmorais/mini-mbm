@@ -13767,13 +13767,16 @@ function onInitScene()
         imGui=tImGui,
         lang=tLang,
         tUtil=tUtil,
+        blenderCli=tBlenderCli,
+        blenderMeshImporter=tBlenderMeshImporter,
         meshDebug=meshDebug,
         safeCall=safeCall,
         openFile=function(path,extension) return mbm.openFile(path,extension) end,
         saveFile=function(path,extension) return mbm.saveFile(path,extension) end,
-        openFolder=function(path)
-            return mbm.openFolder(tLang.L('swl_catalog_apply_choose_payload_folder'),path)
+        openFolder=function(path,title)
+            return mbm.openFolder(title or tLang.L('swl_catalog_apply_choose_payload_folder'),path)
         end,
+        getTemporaryFilePath=function(suffix) return tUtil.getTemporaryFilePath(suffix) end,
         apply=swlApplyCatalogAnimation,
         refreshPreview=function()
             applyWorkspaceVisibility()
