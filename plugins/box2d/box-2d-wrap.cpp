@@ -1406,21 +1406,67 @@ namespace mbm
         }
     }
     
-    bool PHYSICS_BOX2D::isOnTheGround(SHAPE_INFO* info)
+    bool PHYSICS_BOX2D::isOnTheGround(SHAPE_INFO *info, const uint16 groundCategoryMask)
     {
-        if(info && info->body)
+        if (!world || !info || !info->body)
+            return false;
+
+        b2Body *body = info->body;
+        if (body->GetType() != b2_dynamicBody)
+            return false;
+
+        b2Vec2 gravityDirection = world->GetGravity();
+        if (gravityDirection.Normalize() == 0.0f)
+            return false;
+
+        constexpr float minimumGroundAlignment = 0.5f;
+        const b2ContactEdge *contactEdge = body->GetContactList();
+        while (contactEdge)
         {
-            const b2ContactEdge* c = info->body->GetContactList();
-            while(c)
+            const b2Contact *contact = contactEdge->contact;
+            if (!contact->IsTouching() || !contact->IsEnabled() ||
+                contactEdge->other->GetType() != b2_staticBody)
             {
-                if(c->contact->IsTouching())
-                {
-                    b2Manifold* m = c->contact->GetManifold();
-                    if(m->localNormal.y < 0.0f)
-                        return true;
-                }
-                c = c->next;
+                contactEdge = contactEdge->next;
+                continue;
             }
+
+            const b2Fixture *fixtureA = contact->GetFixtureA();
+            const b2Fixture *fixtureB = contact->GetFixtureB();
+            if (fixtureA->IsSensor() || fixtureB->IsSensor())
+            {
+                contactEdge = contactEdge->next;
+                continue;
+            }
+
+            const bool bodyIsFixtureA = fixtureA->GetBody() == body;
+            const b2Fixture *groundFixture = bodyIsFixtureA ? fixtureB : fixtureA;
+            if ((groundFixture->GetFilterData().categoryBits & groundCategoryMask) == 0)
+            {
+                contactEdge = contactEdge->next;
+                continue;
+            }
+
+            const b2Manifold *manifold = contact->GetManifold();
+            if (manifold->pointCount <= 0)
+            {
+                contactEdge = contactEdge->next;
+                continue;
+            }
+
+            b2WorldManifold worldManifold;
+            contact->GetWorldManifold(&worldManifold);
+
+            // Box2D's world normal points from fixture A to fixture B. Make it
+            // point from this dynamic body toward the contacted static body.
+            b2Vec2 normalTowardStatic = worldManifold.normal;
+            if (!bodyIsFixtureA)
+                normalTowardStatic = -normalTowardStatic;
+
+            if (b2Dot(normalTowardStatic, gravityDirection) >= minimumGroundAlignment)
+                return true;
+
+            contactEdge = contactEdge->next;
         }
         return false;
     }

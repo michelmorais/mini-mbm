@@ -1608,7 +1608,7 @@ Angles and angular velocities use radians and radians/second.
 | `world:isActive(body)` / `world:setActive(body, active)` | boolean / none; setter queues activation/deactivation |
 | `world:setEnable(body, enabled)` | none; changes fixture collision mask to `0xFFFF` or `0`, rather than changing body activity |
 | `world:setFilter(body, filter)` / `world:setFilter(filter)` | none; one body's fixtures / all bodies |
-| `world:isOnTheGround(body)` | boolean; engine ground-contact test |
+| `world:isOnTheGround(body, groundCategoryMask=0xFFFF)` | boolean; true when a dynamic body has an enabled, non-sensor contact with a static fixture whose `categoryBits` intersects the mask and whose contact normal has a dot product of at least `0.5` with normalized gravity |
 | `world:testPoint(body, x, y)` | boolean; point is in render coordinates |
 
 `addBody` requires `info.type`: `"static"`, `"dynamic"`, `"kinematic"`, or
@@ -1620,6 +1620,21 @@ Creation can throw for unloaded objects or objects already owning a body.
 
 A filter is `{categoryBits=0x0001, maskBits=0xFFFF, groupIndex=0}`. Supply the fields
 you want to override. `sx` and `sy` scale the collision geometry, not the render object.
+`groundCategoryMask` is matched against the `categoryBits` on the contacted static fixture.
+It filters existing Box2D contacts, so the body filter's `maskBits` must still allow
+collision with the floor category. For example:
+
+```lua
+local GROUND = 0x0002
+world:setFilter(floor, {categoryBits=GROUND, maskBits=0xFFFF, groupIndex=0})
+if world:isOnTheGround(player, GROUND) then
+    -- player has a qualifying ground contact
+end
+```
+
+`groundCategoryMask` must be from `0` to `0xFFFF`. The default mask `0xFFFF` accepts
+every nonzero fixture category; a mask of `0` accepts none. If world gravity is zero,
+the call returns `false` because it has no ground direction.
 
 ### 10.3 Motion and coordinate conversion
 
