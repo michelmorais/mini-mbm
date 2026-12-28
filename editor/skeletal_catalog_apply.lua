@@ -31,6 +31,7 @@ local SEARCH_FIELD_WIDTH = 360
 local CLIP_NAME_FIELD_WIDTH = 360
 local ENTRY_LIST_WIDTH = 680
 local EXTRACTION_POLL_INTERVAL = 0.15
+local CATALOG_BUILD_POLL_INTERVAL = 0.2
 
 local function pathDirectory(path)
     if type(path) ~= 'string' then return nil end
@@ -146,6 +147,16 @@ local function extractionState()
     return {selected = {}, selectedCount = 0, status = 'idle', queue = {}, nextIndex = 1,
         total = 0, completed = 0, failed = 0, currentEntry = nil, job = nil,
         lastErrorName = '', lastError = '', lastPollAt = 0}
+end
+
+local function catalogCreationState()
+    return {open = false, modeIndex = 1, fileModeIndex = 1, packageRoot = '', sourceRoot = '',
+        metadataRoot = '', fbxFiles = {}, verifySha256 = false,
+        status = 'idle', statusMessage = '',
+        previewPath = '', statusPath = '', logPath = '', cancelPath = '', lastPollAt = 0,
+        entryCount = 0, motionCount = 0, staticPoseCount = 0, categorizedCount = 0,
+        metadataMatched = 0, hasMetadataCsv = false, hasParametersCsv = false,
+        hasChecksumCsv = false, hasStaticCsv = false}
 end
 
 local function scanAvailability(state)
@@ -307,6 +318,7 @@ function M.newState()
         previewReady = false,
         targetReady = false,
         extraction = extractionState(),
+        catalogCreation = catalogCreationState(),
     }
 end
 
@@ -379,6 +391,227 @@ function M.setSourceRoot(state, path)
     state.sourceRoot = path
     state.sourceRootOverride = path ~= state.defaultSourceRoot
     return scanAvailability(state)
+end
+
+local function catalogGeneratorScriptPath()
+    local source = debug.getinfo(1, 'S').source or ''
+    if source:sub(1, 1) == '@' then source = source:sub(2) end
+    source = source:gsub('\\', '/')
+    local directory = source:match('^(.*)/[^/]+$') or '.'
+    return directory .. '/mixamo_catalog_generator.py'
+end
+
+local function cleanupCatalogCreationFiles(creation)
+    for _, path in ipairs({creation.previewPath, creation.statusPath,
+            creation.logPath, creation.cancelPath}) do
+        if type(path) == 'string' and path ~= '' then pcall(os.remove, path) end
+    end
+    creation.previewPath = ''
+    creation.statusPath = ''
+    creation.logPath = ''
+    creation.cancelPath = ''
+end
+
+local function resetCatalogCreationPreview(state)
+    local creation = state.catalogCreation
+    if creation.status == 'running' or creation.status == 'canceling' then return false end
+    cleanupCatalogCreationFiles(creation)
+    creation.status = 'idle'
+    creation.statusMessage = ''
+    creation.entryCount = 0
+    creation.motionCount = 0
+    creation.staticPoseCount = 0
+    creation.categorizedCount = 0
+    creation.metadataMatched = 0
+    creation.hasMetadataCsv = false
+    creation.hasParametersCsv = false
+    creation.hasChecksumCsv = false
+    creation.hasStaticCsv = false
+    return true
+end
+
+local function readCatalogBuildStatus(path)
+    local file = io.open(path or '', 'rb')
+    if not file then return nil end
+    local content = file:read('*a') or ''
+    file:close()
+    local fields = {}
+    for field in content:gmatch('[^\t\r\n]+') do fields[#fields + 1] = field end
+    return fields
+end
+
+local function updateCatalogCreation(state, context)
+    local creation = state.catalogCreation
+    if creation.status ~= 'running' and creation.status ~= 'canceling' then return end
+    local now = mbm.getTimeRun()
+    if now - (creation.lastPollAt or 0) < CATALOG_BUILD_POLL_INTERVAL then return end
+    creation.lastPollAt = now
+    local fields = readCatalogBuildStatus(creation.statusPath)
+    if not fields then return end
+    if fields[1] == 'canceled' then
+        creation.status = 'canceled'
+        creation.statusMessage = fields[2] or 'catalog_generation_canceled'
+        cleanupCatalogCreationFiles(creation)
+        return
+    end
+    if fields[1] == 'error' then
+        creation.status = 'error'
+        creation.statusMessage = fields[2] or 'catalog_generation_failed'
+        cleanupCatalogCreationFiles(creation)
+        return
+    end
+    if fields[1] ~= 'ok' then
+        creation.status = 'error'
+        creation.statusMessage = 'catalog_generation_status_invalid'
+        cleanupCatalogCreationFiles(creation)
+        return
+    end
+    local loaded, catalog, loadError = context.safeCall(function()
+        return Catalog.load(creation.previewPath)
+    end)
+    if not loaded or not catalog then
+        creation.status = 'error'
+        creation.statusMessage = tostring(catalog or loadError or 'catalog_preview_invalid')
+        cleanupCatalogCreationFiles(creation)
+        return
+    end
+    creation.entryCount = catalog.totals.entryCount
+    creation.motionCount = catalog.totals.motionCount
+    creation.staticPoseCount = catalog.totals.staticPoseCount
+    creation.categorizedCount = catalog.totals.categorizedCount
+    creation.metadataMatched = tonumber(fields[6]) or 0
+    creation.hasMetadataCsv = fields[7] == '1'
+    creation.hasParametersCsv = fields[8] == '1'
+    creation.hasChecksumCsv = fields[9] == '1'
+    creation.hasStaticCsv = fields[10] == '1'
+    creation.status = 'ready'
+    creation.statusMessage = ''
+end
+
+local function startCatalogCreationPreview(state, context)
+    local creation = state.catalogCreation
+    if creation.status == 'running' then return false, 'catalog_generation_running' end
+    if creation.status == 'canceling' then return false, 'catalog_generation_canceling' end
+    if creation.modeIndex == 1 then
+        if creation.packageRoot == '' then return false, 'catalog_package_root_missing' end
+    else
+        if creation.sourceRoot == '' then return false, 'catalog_source_root_missing' end
+        if creation.fileModeIndex == 2 and #creation.fbxFiles == 0 then
+            return false, 'catalog_fbx_selection_empty'
+        end
+    end
+    if not context.blenderCli or
+            type(context.blenderCli.buildCatalogGeneratorCmd) ~= 'function' then
+        return false, 'catalog_generator_unavailable'
+    end
+    cleanupCatalogCreationFiles(creation)
+    creation.previewPath = context.getTemporaryFilePath('_skeletal_catalog_preview.lua')
+    creation.statusPath = context.getTemporaryFilePath('_skeletal_catalog_preview.status')
+    creation.logPath = context.getTemporaryFilePath('_skeletal_catalog_preview.log')
+    creation.cancelPath = context.getTemporaryFilePath('_skeletal_catalog_preview.cancel')
+    local config = {
+        scriptPath = catalogGeneratorScriptPath(),
+        outputPath = creation.previewPath,
+        statusPath = creation.statusPath,
+        cancelPath = creation.cancelPath,
+        verifySha256 = creation.verifySha256,
+    }
+    if creation.modeIndex == 1 then
+        config.packageRoot = creation.packageRoot
+    else
+        config.sourceRoot = creation.sourceRoot
+        config.metadataRoot = creation.metadataRoot
+        config.fbxFiles = creation.fileModeIndex == 2 and creation.fbxFiles or {}
+    end
+    local built, command = context.safeCall(function()
+        return context.blenderCli.buildCatalogGeneratorCmd(config)
+    end)
+    if not built or type(command) ~= 'string' or command == '' then
+        cleanupCatalogCreationFiles(creation)
+        return false, 'blender_not_available'
+    end
+    local launched, launchResult = context.safeCall(function()
+        return context.blenderCli.launchCmdAsync(command, creation.logPath)
+    end)
+    if not launched or launchResult == nil or launchResult == false then
+        cleanupCatalogCreationFiles(creation)
+        return false, 'catalog_generator_launch_failed'
+    end
+    creation.status = 'running'
+    creation.statusMessage = ''
+    creation.lastPollAt = 0
+    return true
+end
+
+local function cancelCatalogCreation(state)
+    local creation = state.catalogCreation
+    if creation.status ~= 'running' then return false end
+    local file = io.open(creation.cancelPath, 'wb')
+    if not file then
+        creation.statusMessage = 'catalog_generation_cancel_failed'
+        return false
+    end
+    file:write('cancel\n')
+    file:close()
+    creation.status = 'canceling'
+    return true
+end
+
+local function writeCatalogFileAtomic(destination, data)
+    local suffix = tostring(os.time()) .. '-' .. tostring(math.random(0, 999999))
+    local temporary = destination .. '.tmp.' .. suffix
+    local backup = destination .. '.bak.' .. suffix
+    local output, openError = io.open(temporary, 'wb')
+    if not output then return false, tostring(openError or 'catalog_write_failed') end
+    local wrote, writeError = output:write(data)
+    local closed, closeError = output:close()
+    if not wrote or closed == nil then
+        pcall(os.remove, temporary)
+        return false, tostring(writeError or closeError or 'catalog_write_failed')
+    end
+    local renamed, renameError = os.rename(temporary, destination)
+    if renamed then return true end
+    local existing = io.open(destination, 'rb')
+    if not existing then
+        pcall(os.remove, temporary)
+        return false, tostring(renameError or 'catalog_write_failed')
+    end
+    existing:close()
+    local backedUp, backupError = os.rename(destination, backup)
+    if not backedUp then
+        pcall(os.remove, temporary)
+        return false, tostring(backupError or renameError or 'catalog_write_failed')
+    end
+    renamed, renameError = os.rename(temporary, destination)
+    if not renamed then
+        os.rename(backup, destination)
+        pcall(os.remove, temporary)
+        return false, tostring(renameError or 'catalog_write_failed')
+    end
+    pcall(os.remove, backup)
+    return true
+end
+
+local function writeCatalogPreview(state, context)
+    local creation = state.catalogCreation
+    if creation.status ~= 'ready' then return false, 'catalog_preview_not_ready' end
+    local source = io.open(creation.previewPath, 'rb')
+    if not source then return false, 'catalog_preview_missing' end
+    local data = source:read('*a') or ''
+    source:close()
+    if data == '' then return false, 'catalog_preview_empty' end
+    local baseRoot = creation.modeIndex == 1 and creation.packageRoot or creation.sourceRoot
+    local destination = context.saveFile(joinPath(baseRoot, 'catalog.lua'), 'lua')
+    if not destination or destination == '' then return false, 'catalog_save_canceled' end
+    local written, writeError = writeCatalogFileAtomic(destination, data)
+    if not written then return false, writeError end
+    local loaded, loadError = M.loadCatalog(state, destination, nil, context)
+    if not loaded then return false, tostring(loadError or 'catalog_load_failed') end
+    creation.open = false
+    cleanupCatalogCreationFiles(creation)
+    creation.status = 'idle'
+    creation.statusMessage = ''
+    return true
 end
 
 function M.selectMissingOnPage(state)
@@ -639,6 +872,7 @@ end
 
 function M.update(state, context)
     updateExtraction(state, context)
+    updateCatalogCreation(state, context)
 end
 
 function M.selectEntry(state, entry, context)
@@ -709,6 +943,11 @@ function M.shutdown(state, context)
     releaseActivePreview(state, context)
     clearCandidateData(state)
     resetManualMap(state)
+    if state.catalogCreation.status == 'running' then cancelCatalogCreation(state) end
+    if state.catalogCreation.status ~= 'running' and
+            state.catalogCreation.status ~= 'canceling' then
+        cleanupCatalogCreationFiles(state.catalogCreation)
+    end
 end
 
 function M.adoptAppliedAnimation(state, context, name, duration, loop, payload)
@@ -970,10 +1209,10 @@ local function drawEntryList(state, context)
                 markedForExtraction = false
             end
             im.BeginDisabled(entry.payloadAvailable == true or extraction.status == 'running')
-            local checkboxChanged, extractSelected = im.Checkbox(
+            local extractSelected = im.Checkbox(
                 '##swlCatalogExtractSelect' .. entry.id, markedForExtraction)
             im.EndDisabled()
-            if checkboxChanged then
+            if extractSelected ~= markedForExtraction then
                 if extractSelected then
                     extraction.selected[entry.id] = true
                     extraction.selectedCount = extraction.selectedCount + 1
@@ -1106,6 +1345,205 @@ local function drawSelected(state, context)
         lang.L('swl_catalog_apply_duplicate_name')) end
 end
 
+local function chooseCatalogCreationFolder(creation, context, field, titleKey)
+    if creation.status == 'running' or creation.status == 'canceling' then return end
+    local current = creation[field] ~= '' and creation[field] or '.'
+    local path = context.openFolder(current, context.lang.L(titleKey))
+    if not path or path == '' then return end
+    resetCatalogCreationPreview({catalogCreation = creation})
+    creation[field] = path
+    if field == 'sourceRoot' then creation.fbxFiles = {} end
+end
+
+local function chooseCatalogCreationFbx(creation, context)
+    if creation.status == 'running' or creation.status == 'canceling' or
+            creation.sourceRoot == '' then return end
+    local path = context.openFile(creation.sourceRoot, 'fbx')
+    if not path or path == '' then return end
+    for _, existing in ipairs(creation.fbxFiles) do
+        if existing == path then return end
+    end
+    resetCatalogCreationPreview({catalogCreation = creation})
+    creation.fbxFiles[#creation.fbxFiles + 1] = path
+end
+
+local function catalogCreationErrorText(creation, lang)
+    local errorKeys = {
+        catalog_package_root_missing = 'swl_catalog_create_error_package_root_missing',
+        catalog_source_root_missing = 'swl_catalog_create_error_source_root_missing',
+        catalog_fbx_selection_empty = 'swl_catalog_create_error_fbx_selection_empty',
+        catalog_generator_unavailable = 'swl_catalog_create_error_generator_unavailable',
+        blender_not_available = 'swl_catalog_create_error_blender_missing',
+        catalog_generator_launch_failed = 'swl_catalog_create_error_launch_failed',
+        catalog_generation_status_invalid = 'swl_catalog_create_error_status_invalid',
+        catalog_generation_cancel_failed = 'swl_catalog_create_error_cancel_failed',
+    }
+    return errorKeys[creation.statusMessage] and lang.L(errorKeys[creation.statusMessage]) or
+        tostring(creation.statusMessage)
+end
+
+local function drawCatalogCreation(state, context)
+    local im, lang = context.imGui, context.lang
+    local creation = state.catalogCreation
+    if not creation.open then return end
+    im.Separator()
+    im.Text(lang.L('swl_catalog_create_title'))
+    im.TextWrapped(lang.L('swl_catalog_create_intro'))
+    local creationRunning = creation.status == 'running' or creation.status == 'canceling'
+    im.BeginDisabled(creationRunning)
+    if im.Button(lang.L('swl_catalog_create_close') .. '##swlCatalogCreateClose') then
+        creation.open = false
+    end
+    im.PushItemWidth(360)
+    local modes = {lang.L('swl_catalog_create_mode_package'),
+        lang.L('swl_catalog_create_mode_custom')}
+    local modeChanged, modeIndex = im.Combo(lang.L('swl_catalog_create_mode'),
+        creation.modeIndex, modes, -1)
+    im.PopItemWidth()
+    if modeChanged and modeIndex ~= creation.modeIndex then
+        resetCatalogCreationPreview(state)
+        creation.modeIndex = modeIndex
+    end
+
+    if creation.modeIndex == 1 then
+        if im.Button(lang.L('swl_catalog_create_choose_package') .. '##swlCatalogCreatePackage') then
+            chooseCatalogCreationFolder(creation, context, 'packageRoot',
+                'swl_catalog_create_choose_package_prompt')
+        end
+        if creation.packageRoot ~= '' then
+            im.TextDisabled(creation.packageRoot)
+        end
+        im.TextWrapped(lang.L('swl_catalog_create_package_help'))
+    else
+        if im.Button(lang.L('swl_catalog_create_choose_source') .. '##swlCatalogCreateSource') then
+            chooseCatalogCreationFolder(creation, context, 'sourceRoot',
+                'swl_catalog_create_choose_source_prompt')
+        end
+        if creation.sourceRoot ~= '' then im.TextDisabled(creation.sourceRoot) end
+        if im.Button(lang.L('swl_catalog_create_choose_metadata') ..
+                '##swlCatalogCreateMetadata') then
+            chooseCatalogCreationFolder(creation, context, 'metadataRoot',
+                'swl_catalog_create_choose_metadata_prompt')
+        end
+        if creation.metadataRoot ~= '' then
+            im.TextDisabled(string.format(lang.L('swl_catalog_create_metadata_root_fmt'),
+                creation.metadataRoot))
+            im.SameLine()
+            if im.Button(lang.L('swl_catalog_create_metadata_use_source') ..
+                    '##swlCatalogCreateMetadataUseSource') then
+                resetCatalogCreationPreview(state)
+                creation.metadataRoot = ''
+            end
+        else
+            im.TextDisabled(lang.L('swl_catalog_create_metadata_auto'))
+        end
+        im.PushItemWidth(360)
+        local fileModes = {lang.L('swl_catalog_create_scan_folder'),
+            lang.L('swl_catalog_create_select_files')}
+        local fileModeChanged, fileModeIndex = im.Combo(lang.L('swl_catalog_create_fbx_scope'),
+            creation.fileModeIndex, fileModes, -1)
+        im.PopItemWidth()
+        if fileModeChanged and fileModeIndex ~= creation.fileModeIndex then
+            resetCatalogCreationPreview(state)
+            creation.fileModeIndex = fileModeIndex
+            creation.fbxFiles = {}
+        end
+        if creation.fileModeIndex == 2 then
+            im.BeginDisabled(creation.sourceRoot == '')
+            if im.Button(lang.L('swl_catalog_create_add_fbx') .. '##swlCatalogCreateAddFbx') then
+                chooseCatalogCreationFbx(creation, context)
+            end
+            im.EndDisabled()
+            im.Text(string.format(lang.L('swl_catalog_create_fbx_count_fmt'),
+                #creation.fbxFiles))
+            im.SameLine()
+            if im.Button(lang.L('swl_catalog_create_clear_fbx') ..
+                    '##swlCatalogCreateClearFbx') then
+                resetCatalogCreationPreview(state)
+                creation.fbxFiles = {}
+            end
+            local showCount = math.min(#creation.fbxFiles, 5)
+            for index = 1, showCount do
+                im.TextDisabled(context.tUtil.getShortName(creation.fbxFiles[index]))
+                im.SameLine()
+                if im.Button(lang.L('swl_catalog_create_remove_fbx') ..
+                        '##swlCatalogCreateRemove' .. tostring(index)) then
+                    resetCatalogCreationPreview(state)
+                    table.remove(creation.fbxFiles, index)
+                    break
+                end
+            end
+            if #creation.fbxFiles > showCount then
+                im.TextDisabled(string.format(lang.L('swl_catalog_create_fbx_more_fmt'),
+                    #creation.fbxFiles - showCount))
+            end
+        end
+        im.TextWrapped(lang.L('swl_catalog_create_custom_help'))
+    end
+    local verifySha256 = im.Checkbox(
+        lang.L('swl_catalog_create_verify_sha256'), creation.verifySha256)
+    if verifySha256 ~= creation.verifySha256 then
+        resetCatalogCreationPreview(state)
+        creation.verifySha256 = verifySha256
+    end
+    im.EndDisabled()
+
+    local canBuild = not creationRunning and
+        ((creation.modeIndex == 1 and creation.packageRoot ~= '') or
+        (creation.modeIndex == 2 and creation.sourceRoot ~= '' and
+            (creation.fileModeIndex ~= 2 or #creation.fbxFiles > 0)))
+    im.BeginDisabled(not canBuild)
+    local buildLabel = creation.status == 'ready' and
+        lang.L('swl_catalog_create_rebuild_preview') or lang.L('swl_catalog_create_preview')
+    if im.Button(buildLabel .. '##swlCatalogCreatePreview') then
+        local started, startError = startCatalogCreationPreview(state, context)
+        if not started then
+            creation.status = 'error'
+            creation.statusMessage = tostring(startError or 'catalog_generation_failed')
+        end
+    end
+    im.EndDisabled()
+    if creation.status == 'running' then
+        im.Text(lang.L('swl_catalog_create_generating'))
+        im.SameLine()
+        if im.Button(lang.L('swl_catalog_create_cancel') .. '##swlCatalogCreateCancel') then
+            cancelCatalogCreation(state)
+        end
+        if creation.statusMessage ~= '' then
+            im.TextColored({r = 1, g = 0.45, b = 0.25, a = 1},
+                catalogCreationErrorText(creation, lang))
+        end
+    elseif creation.status == 'canceling' then
+        im.Text(lang.L('swl_catalog_create_canceling'))
+    elseif creation.status == 'canceled' then
+        im.TextDisabled(lang.L('swl_catalog_create_canceled'))
+    elseif creation.status == 'ready' then
+        im.TextWrapped(string.format(lang.L('swl_catalog_create_summary_fmt'),
+            creation.entryCount, creation.motionCount, creation.staticPoseCount,
+            creation.categorizedCount, creation.metadataMatched))
+        if creation.metadataMatched < creation.entryCount then
+            im.TextWrapped(lang.L('swl_catalog_create_basic_records_note'))
+        end
+        local found = lang.L('swl_catalog_create_csv_found')
+        local missing = lang.L('swl_catalog_create_csv_missing')
+        im.TextWrapped(string.format(lang.L('swl_catalog_create_csv_summary_fmt'),
+            creation.hasMetadataCsv and found or missing,
+            creation.hasParametersCsv and found or missing,
+            creation.hasChecksumCsv and found or missing,
+            creation.hasStaticCsv and found or missing))
+        if im.Button(lang.L('swl_catalog_create_save') .. '##swlCatalogCreateSave') then
+            local saved, saveError = writeCatalogPreview(state, context)
+            if not saved and saveError ~= 'catalog_save_canceled' then
+                creation.status = 'error'
+                creation.statusMessage = tostring(saveError or 'catalog_write_failed')
+            end
+        end
+    elseif creation.status == 'error' then
+        im.TextColored({r = 1, g = 0.45, b = 0.25, a = 1},
+            catalogCreationErrorText(creation, lang))
+    end
+end
+
 local function drawExtractionControls(state, context)
     local im, lang = context.imGui, context.lang
     local extraction = state.extraction
@@ -1188,11 +1626,20 @@ end
 function M.draw(state, context)
     local im, lang = context.imGui, context.lang
     updateExtraction(state, context)
+    updateCatalogCreation(state, context)
     if not state.catalog then
         im.TextWrapped(lang.L('swl_catalog_apply_intro'))
+        im.BeginDisabled(state.catalogCreation.status == 'running' or
+            state.catalogCreation.status == 'canceling')
         if im.Button(lang.L('swl_catalog_apply_load_catalog') .. '##swlCatalogApplyLoad') then
             chooseCatalog(state, context)
         end
+        im.SameLine()
+        if im.Button(lang.L('swl_catalog_create_button') .. '##swlCatalogCreateOpen') then
+            state.catalogCreation.open = not state.catalogCreation.open
+        end
+        im.EndDisabled()
+        drawCatalogCreation(state, context)
         if state.loadError then
             im.TextColored({r = 1, g = 0.45, b = 0.25, a = 1},
                 lang.L('swl_catalog_apply_error') .. ': ' .. tostring(state.loadError))
@@ -1203,9 +1650,15 @@ function M.draw(state, context)
     im.TextDisabled(string.format(lang.L('swl_catalog_apply_catalog_summary_fmt'),
         context.tUtil.getShortName(state.catalogPath), state.catalog.totals.entryCount,
         state.catalog.totals.motionCount, state.catalog.totals.staticPoseCount))
-    im.BeginDisabled(state.extraction.status == 'running')
+    im.BeginDisabled(state.extraction.status == 'running' or
+        state.catalogCreation.status == 'running' or
+        state.catalogCreation.status == 'canceling')
     if im.Button(lang.L('swl_catalog_apply_change_catalog') .. '##swlCatalogApplyChange') then
         chooseCatalog(state, context)
+    end
+    im.SameLine()
+    if im.Button(lang.L('swl_catalog_create_button') .. '##swlCatalogCreateOpen') then
+        state.catalogCreation.open = not state.catalogCreation.open
     end
     im.SameLine()
     if im.Button(lang.L('swl_catalog_apply_source_folder') .. '##swlCatalogApplySourceFolder') then
@@ -1250,6 +1703,7 @@ function M.draw(state, context)
     local counts = state.payloadCounts
     im.Text(string.format(lang.L('swl_catalog_apply_payload_counts_fmt'),
         counts.available, counts.missing))
+    drawCatalogCreation(state, context)
 
     local kinds = kindItems(lang)
     im.PushItemWidth(190)

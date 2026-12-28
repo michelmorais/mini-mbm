@@ -828,6 +828,20 @@ another machine. The catalog metadata stays loaded while the user filters by mot
 category, and text. Results are paged in groups of 24. Entries without an extracted payload remain
 visible and cannot be previewed or applied.
 
+From an empty worktree, **Create catalog...** is next to **Load catalog...**. The same action is
+available after a catalog has been loaded. **Complete package folder** scans the downloaded package
+root and discovers its FBX parts and CSV files. **Custom FBX sources** scans one source folder or a
+set of individually selected FBX files, with an optional separate folder for CSV metadata. The
+custom mode can create basic records for FBX files without matching metadata; these records use the
+filename and do not have Mixamo category, loop, duration, or parameter values. The CSV folder can
+contain `metadata.csv` and any of `mixamo_api_parameters.csv`, `SHA256SUMS_animation.csv`, and
+`static_clips.csv`. `metadata.csv` provides the ID-to-file link; the parameter CSV depends on those
+IDs and therefore requires `metadata.csv`, while the checksum and static-pose CSVs can match by
+filename or relative path. If no checksum CSV is available, hashes are computed from the selected
+FBX files. Hash verification against the CSV can be enabled before building the preview. The preview
+reports record and metadata counts; **Save catalog...** writes the Lua index and loads it into the
+worktree. Catalog creation runs through Blender's Python interpreter.
+
 The worktree also extracts missing payloads selectively. Choose the missing entries on the current
 page or in the current filtered results, then start the queue. Blender processes one FBX at a time
 and writes its Lua payload under the catalog's `payload/` folder. The catalog stores the original

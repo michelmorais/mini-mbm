@@ -32,6 +32,7 @@ from pathlib import Path, PurePosixPath
 import re
 import sys
 from typing import Any
+import uuid
 
 
 SCHEMA = "mini-mbm-skeletal-catalog-1"
@@ -123,7 +124,13 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def build_catalog(package_root: Path, verify_sha256: bool) -> dict[str, Any]:
+def check_cancel_requested(cancel_file: str) -> None:
+    if cancel_file and Path(cancel_file).is_file():
+        raise RuntimeError("Catalog generation canceled by user.")
+
+
+def build_catalog(package_root: Path, verify_sha256: bool,
+                  cancel_file: str = "") -> dict[str, Any]:
     root = package_root.resolve()
     parameter_path = find_index(root, "mixamo_api_parameters.csv")
     metadata_path = find_index(root, "metadata.csv")
@@ -194,6 +201,7 @@ def build_catalog(package_root: Path, verify_sha256: bool) -> dict[str, Any]:
     used_source_paths: set[str] = set()
     category_count = 0
     for motion_id, parameter_row in parameters_by_id.items():
+        check_cancel_requested(cancel_file)
         metadata_row = metadata_by_id[motion_id]
         relative_file = (metadata_row.get("file") or "").replace("\\", "/").strip()
         pure_file = PurePosixPath(relative_file)
@@ -330,7 +338,7 @@ def build_catalog(package_root: Path, verify_sha256: bool) -> dict[str, Any]:
     static_count = len(entries) - motion_count
     return {
         "schema": SCHEMA,
-        "sourcePackage": root.name,
+        "sourcePackage": root.name or "local-fbx",
         "sourceRoot": str(root),
         "sourceFileCount": actual_source_count,
         "totals": {
@@ -341,6 +349,310 @@ def build_catalog(package_root: Path, verify_sha256: bool) -> dict[str, Any]:
             "uncategorizedCount": len(entries) - category_count,
         },
         "entries": entries,
+    }
+
+
+def build_custom_catalog(source_root: Path, metadata_root: Path | None,
+                         selected_files: list[Path], verify_sha256: bool,
+                         cancel_file: str = "") -> tuple[dict[str, Any], dict[str, Any]]:
+    root = source_root.resolve()
+    if not root.is_dir():
+        raise RuntimeError(f"FBX source folder does not exist: {root}")
+    if selected_files:
+        sources = []
+        seen_sources: set[Path] = set()
+        for selected in selected_files:
+            path = selected.expanduser().resolve()
+            if not path.is_file() or path.suffix.lower() != ".fbx":
+                raise RuntimeError(f"Selected source is not an FBX file: {path}")
+            try:
+                path.relative_to(root)
+            except ValueError as exc:
+                raise RuntimeError(f"Selected FBX is outside the source folder: {path}") from exc
+            if path not in seen_sources:
+                sources.append(path)
+                seen_sources.add(path)
+    else:
+        sources = sorted(path for path in root.rglob("*")
+                         if path.is_file() and path.suffix.lower() == ".fbx")
+    if not sources:
+        raise RuntimeError(f"No FBX files were found under {root}.")
+
+    csv_root = (metadata_root or root).expanduser().resolve()
+    metadata_path = csv_root / "metadata.csv"
+    parameter_path = csv_root / "mixamo_api_parameters.csv"
+    checksum_path = csv_root / "SHA256SUMS_animation.csv"
+    static_path = csv_root / "static_clips.csv"
+    metadata = read_csv(metadata_path) if metadata_path.is_file() else []
+    parameters = read_csv(parameter_path) if parameter_path.is_file() else []
+    checksums = read_csv(checksum_path) if checksum_path.is_file() else []
+    static_rows = read_csv(static_path) if static_path.is_file() else []
+    if not metadata and parameters:
+        raise RuntimeError("metadata.csv is required to match Mixamo parameter rows to FBX files.")
+
+    parameters_by_id: dict[str, dict[str, str]] = {}
+    for row in parameters:
+        motion_id = (row.get("motion_id") or "").strip().lower()
+        if not motion_id:
+            continue
+        if motion_id in parameters_by_id:
+            raise RuntimeError(f"Duplicate motion_id in parameter CSV: {motion_id}")
+        parameters_by_id[motion_id] = row
+
+    static_rows_by_path: dict[str, dict[str, str]] = {}
+    for row in static_rows:
+        key = (row.get("file") or "").replace("\\", "/").strip().lstrip("./")
+        if key:
+            if key in static_rows_by_path:
+                raise RuntimeError(f"Duplicate static-clip path: {key!r}")
+            static_rows_by_path[key] = row
+
+    sources_by_name: dict[str, list[Path]] = {}
+    for source_path in sources:
+        sources_by_name.setdefault(source_path.name, []).append(source_path)
+
+    metadata_by_source: dict[Path, dict[str, str]] = {}
+    for row in metadata:
+        relative_file = (row.get("file") or "").replace("\\", "/").strip()
+        if not relative_file:
+            continue
+        suffix_matches = []
+        basename_matches = []
+        for path in sources:
+            relative_path = path.relative_to(root).as_posix()
+            if relative_path == relative_file or relative_path.endswith("/" + relative_file):
+                suffix_matches.append(path)
+            elif path.name == PurePosixPath(relative_file).name:
+                basename_matches.append(path)
+        matches = suffix_matches or basename_matches
+        if len(matches) > 1:
+            raise RuntimeError(
+                f"CSV path {relative_file!r} matches multiple selected FBX files; "
+                "select a narrower source folder or FBX set.")
+        if matches:
+            source = matches[0]
+            if source in metadata_by_source:
+                raise RuntimeError(f"Multiple metadata rows match {source.name}.")
+            metadata_by_source[source] = row
+
+    checksum_by_key: dict[str, dict[str, str]] = {}
+    for row in checksums:
+        key = (row.get("path") or "").replace("\\", "/").strip().lstrip("./")
+        if key:
+            if key in checksum_by_key:
+                raise RuntimeError(f"Duplicate checksum path: {key!r}")
+            checksum_by_key[key] = row
+
+    entries: list[dict[str, Any]] = []
+    used_ids: set[str] = set()
+    used_paths: set[str] = set()
+    categorized_count = 0
+    metadata_matched = 0
+    for source_path in sources:
+        check_cancel_requested(cancel_file)
+        relative_path = source_path.relative_to(root).as_posix()
+        if relative_path in used_paths:
+            raise RuntimeError(f"Duplicate FBX source path: {relative_path}")
+        used_paths.add(relative_path)
+        metadata_row = metadata_by_source.get(source_path)
+        raw_id = (metadata_row.get("motion_id") or "").strip() if metadata_row else ""
+        if raw_id:
+            try:
+                motion_id = str(uuid.UUID(raw_id)).lower()
+            except ValueError as exc:
+                raise RuntimeError(f"Invalid motion_id in metadata.csv: {raw_id!r}") from exc
+        else:
+            motion_id = str(uuid.uuid5(
+                uuid.NAMESPACE_URL, f"mini-mbm-fbx:{relative_path.casefold()}"))
+        if motion_id in used_ids:
+            raise RuntimeError(f"Multiple FBX files resolve to catalog ID {motion_id}.")
+        used_ids.add(motion_id)
+
+        parameter_row = parameters_by_id.get(motion_id) if metadata_row else None
+        checksum_key = ((metadata_row.get("file") or "").replace("\\", "/").strip()
+                        if metadata_row else relative_path)
+        matched_checksum_key = checksum_key if checksum_key in checksum_by_key else relative_path
+        checksum_row = checksum_by_key.get(matched_checksum_key)
+        if not checksum_row:
+            suffix_matches = [key for key in checksum_by_key
+                              if relative_path == key or relative_path.endswith("/" + key)]
+            if suffix_matches:
+                longest = max(len(key) for key in suffix_matches)
+                best_matches = [key for key in suffix_matches if len(key) == longest]
+                if len(best_matches) > 1:
+                    raise RuntimeError(
+                        f"Checksum paths are ambiguous for {source_path.name}; use a narrower source folder.")
+                matched_checksum_key = best_matches[0]
+                checksum_row = checksum_by_key[matched_checksum_key]
+        if checksum_row and "/" not in matched_checksum_key and \
+                len(sources_by_name.get(source_path.name, [])) > 1:
+            raise RuntimeError(
+                f"Checksum filename {source_path.name!r} matches multiple FBX files; use full paths in the CSV.")
+        source_size = source_path.stat().st_size
+        if source_size <= 0:
+            raise RuntimeError(f"FBX file is empty: {source_path}")
+        if checksum_row:
+            expected_size = parse_integer(checksum_row.get("size_bytes", ""),
+                                          f"size_bytes for {source_path.name}", 1)
+            if expected_size != source_size:
+                raise RuntimeError(f"FBX size mismatch for {source_path.name}.")
+            source_sha = (checksum_row.get("sha256") or "").lower()
+            if not re.fullmatch(r"[0-9a-f]{64}", source_sha):
+                raise RuntimeError(f"Invalid SHA-256 for {source_path.name}.")
+            if verify_sha256 and sha256_file(source_path) != source_sha:
+                raise RuntimeError(f"FBX SHA-256 mismatch for {source_path.name}.")
+        else:
+            source_sha = sha256_file(source_path)
+
+        parameter_defaults: list[dict[str, Any]] = []
+        mixamo_options = {"modelId": 0, "mirror": False, "trim": [0.0, 1.0],
+                          "inplace": False, "armSpace": 0.0}
+        supports_inplace = False
+        loopable = False
+        duration = 0.0
+        default_frame_length = 0
+        api_status = "local"
+        product_category = ""
+        name = source_path.stem
+        description = name
+        category = ""
+        if metadata_row:
+            metadata_matched += 1
+            name = (metadata_row.get("prompt") or metadata_row.get("name") or name).strip()
+            description = (metadata_row.get("description") or name).strip()
+            frame_count = parse_integer(metadata_row.get("frames", "1") or "1",
+                                        f"frames for {source_path.name}", 1)
+        else:
+            frame_count = 1
+        if parameter_row:
+            name = (parameter_row.get("name") or name).strip()
+            description = (parameter_row.get("english_description") or description).strip()
+            category = (parameter_row.get("category") or "").strip()
+            api_status = (parameter_row.get("api_status") or "local").strip() or "local"
+            supports_inplace = parse_bool(parameter_row.get("supports_inplace", "false"),
+                                          f"supports_inplace for {motion_id}")
+            loopable = parse_bool(parameter_row.get("loopable", "false"),
+                                  f"loopable for {motion_id}")
+            duration = parse_number(parameter_row.get("duration", "0") or "0",
+                                    f"duration for {motion_id}", 0.0)
+            default_frame_length = parse_integer(
+                parameter_row.get("default_frame_length", "0") or "0",
+                f"default_frame_length for {motion_id}")
+            product_category = (parameter_row.get("product_category") or "").strip()
+            names = parse_json(parameter_row.get("parameter_names", "[]") or "[]",
+                               f"parameter_names for {motion_id}")
+            defaults = parse_json(parameter_row.get("parameter_defaults", "[]") or "[]",
+                                  f"parameter_defaults for {motion_id}")
+            if not isinstance(names, list) or not isinstance(defaults, list) or len(names) != len(defaults):
+                raise RuntimeError(f"Malformed parameter names/defaults for {motion_id}.")
+            for parameter_name, pair in zip(names, defaults):
+                if not isinstance(parameter_name, str) or not isinstance(pair, list) or \
+                        len(pair) != 2 or pair[0] != parameter_name or \
+                        isinstance(pair[1], bool) or not isinstance(pair[1], (int, float)) or \
+                        not math.isfinite(float(pair[1])):
+                    raise RuntimeError(f"Malformed parameter default for {motion_id}.")
+                parameter_defaults.append({"name": parameter_name, "default": float(pair[1])})
+            gms_text = parameter_row.get("gms_hash_json", "") or "{}"
+            gms_data = parse_json(gms_text, f"gms_hash_json for {motion_id}")
+            if isinstance(gms_data, dict):
+                trim = gms_data.get("trim", [0.0, 1.0])
+                model_id = gms_data.get("model-id", 0)
+                arm_space = gms_data.get("arm-space", 0)
+                if isinstance(model_id, bool) or not isinstance(model_id, int) or model_id < 0 or \
+                        not isinstance(gms_data.get("mirror", False), bool) or \
+                        not isinstance(gms_data.get("inplace", False), bool) or \
+                        isinstance(arm_space, bool) or not isinstance(arm_space, (int, float)) or \
+                        not math.isfinite(float(arm_space)) or not isinstance(trim, list) or \
+                        len(trim) != 2 or any(isinstance(value, bool) or \
+                        not isinstance(value, (int, float)) or \
+                        not math.isfinite(float(value)) for value in trim):
+                    raise RuntimeError(f"Malformed Mixamo options for {motion_id}.")
+                mixamo_options = {
+                    "modelId": model_id,
+                    "mirror": gms_data.get("mirror", False),
+                    "trim": [float(trim[0]), float(trim[1])],
+                    "inplace": gms_data.get("inplace", False),
+                    "armSpace": float(arm_space),
+                }
+        static_matches = [
+            (key, row) for key, row in static_rows_by_path.items()
+            if relative_path == key or relative_path.endswith("/" + key)
+        ]
+        if len(static_matches) > 1:
+            raise RuntimeError(f"Static-pose paths are ambiguous for {source_path.name}.")
+        static_row = static_matches[0][1] if static_matches else None
+        if static_matches and "/" not in static_matches[0][0] and \
+                len(sources_by_name.get(source_path.name, [])) > 1:
+            raise RuntimeError(
+                f"Static-pose filename {source_path.name!r} matches multiple FBX files; use full paths in the CSV.")
+        entry: dict[str, Any] = {
+            "id": motion_id,
+            "name": name or source_path.stem,
+            "description": description or name or source_path.stem,
+            "category": category,
+            "kind": "static_pose" if static_row else "motion",
+            "sourceRelativePath": relative_path,
+            "sourceSizeBytes": source_size,
+            "sourceSha256": source_sha,
+            "payloadFile": f"payload/{motion_id}.skeletal.lua",
+            "indexedFrames": frame_count,
+            "apiStatus": api_status,
+            "supportsInplace": supports_inplace,
+            "loopable": loopable,
+            "catalogDurationSeconds": duration,
+            "defaultFrameLength": default_frame_length,
+            "parameterCount": len(parameter_defaults),
+            "parameterDefaults": parameter_defaults,
+            "mixamoOptions": mixamo_options,
+            "productCategory": product_category,
+        }
+        if static_row:
+            curve_count = parse_integer(static_row.get("num_curves", "0") or "0",
+                                        f"static curves for {source_path.name}")
+            moving_count = parse_integer(
+                static_row.get("moving_curves", "0") or "0",
+                f"static moving curves for {source_path.name}")
+            if moving_count > curve_count:
+                raise RuntimeError(f"Static moving-curve count exceeds total curves for {source_path.name}.")
+            entry["staticInfo"] = {
+                "frames": parse_integer(static_row.get("frames", "1") or "1",
+                                         f"static frames for {source_path.name}", 1),
+                "curveCount": curve_count,
+                "movingCurveCount": moving_count,
+                "maxRange": parse_number(static_row.get("max_range", "0") or "0",
+                                         f"static max range for {source_path.name}", 0.0),
+                "reason": (static_row.get("reason") or "").strip(),
+            }
+        if category:
+            categorized_count += 1
+        entries.append(entry)
+
+    entries.sort(key=lambda entry: (
+        entry["kind"], entry["category"].casefold(), entry["name"].casefold(),
+        entry["description"].casefold(), entry["id"],
+    ))
+    motion_count = sum(1 for entry in entries if entry["kind"] == "motion")
+    static_count = len(entries) - motion_count
+    data = {
+        "schema": SCHEMA,
+        "sourcePackage": root.name or "local-fbx",
+        "sourceRoot": str(root),
+        "sourceFileCount": len(entries),
+        "totals": {
+            "entryCount": len(entries), "motionCount": motion_count,
+            "staticPoseCount": static_count, "categorizedCount": categorized_count,
+            "uncategorizedCount": len(entries) - categorized_count,
+        },
+        "entries": entries,
+    }
+    if not entries:
+        raise RuntimeError("No catalog entries were created from the selected FBX files.")
+    return data, {
+        "metadataMatched": metadata_matched,
+        "metadataCsv": metadata_path.is_file(),
+        "parametersCsv": parameter_path.is_file(),
+        "checksumCsv": checksum_path.is_file(),
+        "staticCsv": static_path.is_file(),
     }
 
 
@@ -393,12 +705,39 @@ def write_lua_atomic(path: Path, data: dict[str, Any]) -> None:
     os.replace(temporary, path)
 
 
+def write_status(path: str, value: str) -> None:
+    if not path:
+        return
+    status_path = Path(path)
+    status_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = status_path.with_name(f".{status_path.name}.tmp.{os.getpid()}")
+    with temporary.open("w", encoding="utf-8", newline="\n") as output:
+        output.write(value.replace("\r", " ").replace("\n", " "))
+        output.write("\n")
+        output.flush()
+        os.fsync(output.fileno())
+    os.replace(temporary, status_path)
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    if argv is None and "--" in sys.argv:
+        argv = sys.argv[sys.argv.index("--") + 1:]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--package-root", required=True,
-                        help="Root folder containing the package CSVs and split FBX folders.")
+    root_group = parser.add_mutually_exclusive_group(required=True)
+    root_group.add_argument("--package-root",
+                            help="Complete package folder containing the CSVs and split FBX folders.")
+    root_group.add_argument("--source-root",
+                            help="FBX folder for a custom or partial catalog.")
+    parser.add_argument("--metadata-root",
+                        help="Optional folder containing metadata.csv and companion CSV files.")
+    parser.add_argument("--fbx-file", action="append", default=[],
+                        help="Include one FBX file from --source-root; repeat for multiple files.")
     parser.add_argument("--output", required=True,
                         help="Destination Lua catalog path; payloads remain in a separate folder.")
+    parser.add_argument("--status-file", default="",
+                        help="Optional one-line status output for editor integration.")
+    parser.add_argument("--cancel-file", default="",
+                        help="Optional cancellation marker checked while catalog entries are built.")
     parser.add_argument("--verify-sha256", action="store_true",
                         help="Read every FBX and verify its hash against the package checksum index.")
     return parser.parse_args(argv)
@@ -406,19 +745,52 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    package_root = Path(args.package_root)
-    if not package_root.is_dir():
-        raise RuntimeError(f"Package root does not exist: {package_root}")
     output_path = Path(args.output).expanduser().resolve()
-    data = build_catalog(package_root, args.verify_sha256)
-    write_lua_atomic(output_path, data)
-    totals = data["totals"]
-    print(
-        f"catalog written: {output_path} entries={totals['entryCount']} "
-        f"motions={totals['motionCount']} static_poses={totals['staticPoseCount']} "
-        f"categorized={totals['categorizedCount']} sha256_verified={args.verify_sha256}"
-    )
-    return 0
+    try:
+        if args.package_root:
+            if args.metadata_root or args.fbx_file:
+                raise RuntimeError("Use --package-root alone for a complete package catalog.")
+            package_root = Path(args.package_root)
+            if not package_root.is_dir():
+                raise RuntimeError(f"Package root does not exist: {package_root}")
+            data = build_catalog(package_root, args.verify_sha256, args.cancel_file)
+            build_info = {
+                "metadataMatched": data["totals"]["entryCount"],
+                "metadataCsv": True,
+                "parametersCsv": True,
+                "checksumCsv": True,
+                "staticCsv": True,
+            }
+        else:
+            data, build_info = build_custom_catalog(
+                Path(args.source_root),
+                Path(args.metadata_root) if args.metadata_root else None,
+                [Path(path) for path in args.fbx_file],
+                args.verify_sha256,
+                args.cancel_file,
+            )
+        check_cancel_requested(args.cancel_file)
+        write_lua_atomic(output_path, data)
+        totals = data["totals"]
+        write_status(args.status_file,
+                     f"ok\t{totals['entryCount']}\t{totals['motionCount']}\t"
+                     f"{totals['staticPoseCount']}\t{totals['categorizedCount']}\t"
+                     f"{build_info['metadataMatched']}\t"
+                     f"{int(build_info['metadataCsv'])}\t{int(build_info['parametersCsv'])}\t"
+                     f"{int(build_info['checksumCsv'])}\t{int(build_info['staticCsv'])}")
+        print(
+            f"catalog written: {output_path} entries={totals['entryCount']} "
+            f"motions={totals['motionCount']} static_poses={totals['staticPoseCount']} "
+            f"categorized={totals['categorizedCount']} "
+            f"metadata_matched={build_info['metadataMatched']} "
+            f"sha256_verified={args.verify_sha256}"
+        )
+        return 0
+    except Exception as exc:
+        error = str(exc).replace("\t", " ")
+        status = "canceled" if error.startswith("Catalog generation canceled") else "error"
+        write_status(args.status_file, f"{status}\t{error}")
+        raise
 
 
 if __name__ == "__main__":

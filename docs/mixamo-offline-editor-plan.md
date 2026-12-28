@@ -1,12 +1,12 @@
 # Plano: extração de animações FBX para Lua e aplicação no editor
 
-Status: **Fases A-E implementadas e validadas em `player.msh` e `carpenter.msh`; Fase F implementada e aguardando validação interativa**
+Status: **Fases A-E implementadas e validadas em `player.msh` e `carpenter.msh`; Fases F-G implementadas e aguardando validação interativa**
 
 Data da análise: **2026-12-28**
 
 ## 1. Objetivo
 
-Organizar o trabalho em quatro marcos:
+Organizar o trabalho em cinco marcos:
 
 1. Extrair esqueleto e curvas do FBX para Lua, sem malha.
 2. Construir um catálogo local com metadados, caminhos dos FBX e disponibilidade dos payloads Lua.
@@ -15,6 +15,8 @@ Organizar o trabalho em quatro marcos:
    Editar Animações**.
 4. Extrair payloads Lua seletivamente para os itens ausentes do catálogo, com processamento
    sequencial, progresso e cancelamento, sem aplicar em lote os clipes à mesh.
+5. Criar o catálogo pela GUI a partir do pacote completo ou de FBX(s) com CSVs complementares
+   opcionais, revisar a prévia e salvar o índice Lua.
 
 O objetivo inicial é reaproveitar os clipes já baixados. Os FBX originais não serão copiados para os
 binários da engine ou para projetos de jogo. Os arquivos Lua extraídos serão dados locais da
@@ -419,9 +421,10 @@ payload continuam fora desta fase.
 
 **Concluída no primeiro escopo.** `mixamo_catalog_generator.py` gera um catálogo Lua somente com
 metadados. `skeletal_animation_catalog.lua` valida o schema, consulta por tipo/categoria/texto e
-verifica a presença dos FBX e payloads sem carregar curvas. O arquivo gerado fica no caminho
-escolhido pelo usuário; o repositório contém o gerador e o leitor, não contém o catálogo privado nem
-os ativos.
+verifica a presença dos FBX e payloads sem carregar curvas. A geração pela GUI foi acrescentada na
+Fase G: ela aceita o pacote completo ou fontes FBX personalizadas e grava o catálogo no caminho
+escolhido pelo usuário. O repositório contém o gerador e o leitor, não o catálogo privado nem os
+ativos.
 
 Exemplo de geração local:
 
@@ -528,9 +531,30 @@ sucesso, cancelar uma extração em andamento e confirmar que as falhas podem se
 confirmar a descoberta automática dos FBX com um catálogo novo e a escolha manual de origem com um
 catálogo antigo ou movido.
 
+### Fase G - criação de catálogo pela GUI - implementada
+
+O WorkTree oferece **Criar catálogo...** tanto no estado inicial sem catálogo quanto depois de abrir
+um catálogo. O modo **Pacote completo** seleciona a pasta que contém as pastas FBX e os CSVs. O modo
+**Origens FBX personalizadas** aceita uma pasta recursiva ou uma lista de arquivos FBX adicionados
+individualmente, além de uma pasta CSV separada opcional. `metadata.csv` faz a associação entre
+arquivo e ID; `mixamo_api_parameters.csv`, `SHA256SUMS_animation.csv` e `static_clips.csv` são
+complementos opcionais. O CSV de parâmetros depende dos IDs de `metadata.csv`; hashes e poses podem
+ser associados por caminho relativo ou nome de arquivo. Um FBX sem associação recebe nome do
+arquivo, ID estável e metadados básicos.
+
+O gerador roda em segundo plano com o Python do Blender. A GUI mostra um resumo de registros,
+movimentos, poses, categorias e associações com metadados antes de abrir o diálogo de destino.
+Depois de salvar, o novo catálogo é carregado automaticamente. A verificação de SHA-256 contra o
+CSV é uma opção que pode aumentar o tempo de criação; quando não há CSV de hashes, a origem é
+calculada para cada FBX incluído.
+
+**Pendente de validação interativa:** gerar um catálogo completo, gerar um catálogo personalizado
+com vários FBX e CSVs em pasta separada, e gerar um catálogo básico sem CSV. Confirmar a prévia, o
+destino salvo, a carga automática e o comportamento quando faltar Blender ou um CSV obrigatório.
+
 ## 8. Critérios para prosseguir
 
-As Fases A-E foram concluídas. Os FBX de amostra fornecem bind pose e tracks sem geometria; o Lua
+As Fases A-E foram concluídas; as Fases F-G aguardam validação interativa. Os FBX de amostra fornecem bind pose e tracks sem geometria; o Lua
 passou pela validação e adaptação; o helper de retarget produziu chaves; e o índice completo dos
 2.446 itens ficou ligado aos arquivos e hashes do pacote. O usuário confirmou a aplicação das duas
 animações de amostra em `player.msh` e `carpenter.msh`, além de save/reload coerente nas duas meshes.
@@ -569,8 +593,9 @@ As Fases A-E estão implementadas e validadas nas meshes `player.msh` e `carpent
 seletiva, catálogo completo e WorkTree que carrega um payload Lua, retargeta, prepara a prévia e
 grava o clipe no estado de autoria após confirmação. A lista é completa, enquanto os payloads
 começam por extração seletiva. O arquivo Lua não será executado pelo runtime de jogo como uma
-animação por frame. Rigging automático de mesh sem preparação e edição genérica dos parâmetros
-Mixamo ficam fora desta etapa.
+animação por frame. As Fases F-G implementam a fila seletiva e a criação de catálogo pela GUI, ainda
+pendentes de validação interativa. Rigging automático de mesh sem preparação e edição genérica dos
+parâmetros Mixamo ficam fora desta etapa.
 
 Os resultados confirmam extração suficiente para alimentar o retarget existente e aplicação validada
 em dois rigs. Transformações como mirror e in-place ficam fora do primeiro worktree até terem
