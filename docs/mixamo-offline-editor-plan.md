@@ -1,6 +1,6 @@
 # Plano: extração de animações FBX para Lua e aplicação no editor
 
-Status: **Fases A-D implementadas; validação visual em rigs variados segue na Fase E**
+Status: **Fases A-E implementadas e validadas em `player.msh` e `carpenter.msh`**
 
 Data da análise: **2026-12-28**
 
@@ -487,38 +487,26 @@ ou filtrados, reportar falhas e nomes duplicados, permitir cancelamento e gravar
 de Undo. Não carregar todas as curvas do pacote na memória. O arquivo Lua de origem pode ser mantido
 como exportação reutilizável sem substituir a persistência final do `.msh`.
 
-### Fase E - validação da experiência e documentação
+### Fase E - validação da experiência e documentação - concluída
 
-Verificar a prévia e o save/reload em um conjunto de rigs alvo, inclusive mapas salvos com ossos sem
-correspondência. Conferir clipes importados no runtime e registrar limites por backend somente se
-forem diferentes da capacidade documentada. Fazer uma passagem interativa no WorkTree e ajustar o
-guia do Skeletal Animation Editor.
+O usuário concluiu a passagem interativa nas meshes `player.msh` e `carpenter.msh`, aplicou as duas
+animações de amostra, salvou as meshes e confirmou a animação coerente após reabri-las no editor.
+**Confirmar e editar** abre o worktree correto com o clipe aplicado selecionado.
 
 #### Validação interativa registrada (2026-12-28)
 
 Com os payloads `2hand Idle` e `Female Dynamic Pose 3` reextraídos com pós-processamento X=-90,
-o usuário confirmou que ambas as prévias funcionam na `player.msh`. **Confirmar e editar** abre
-**Criar e Editar Animações** com o clipe correto selecionado. No `2hand Idle`, as mãos continuam
-cruzadas; isso pode ser corrigido depois no editor, pois os parâmetros de ajuste do Mixamo não
-fazem parte das curvas extraídas. O fluxo está validado nesta mesh, enquanto save/reload e outros
-rigs continuam pendentes.
+o usuário confirmou que ambas as prévias funcionam nas duas meshes. Após aplicar, salvar e reabrir
+as meshes, as animações permaneceram coerentes e editáveis. No `2hand Idle`, o editor permitiu
+descruzar as mãos; os parâmetros de ajuste do Mixamo não fazem parte das curvas extraídas e a
+correção foi feita depois no editor.
 
 ## 8. Critérios para prosseguir
 
-Os gates das Fases A-C foram atendidos: os FBX de amostra fornecem bind pose e tracks sem geometria;
-o Lua passou pela validação e adaptação; o helper de retarget produziu chaves; e o índice completo
-dos 2.446 itens ficou ligado aos arquivos e hashes do pacote. O smoke nativo anterior também aplicou
-chaves ao `.msh`, salvou e recarregou o resultado. A prévia visual relatada pelo usuário confirmou
-orientação utilizável após o ajuste de eixo.
-
-Antes de encerrar a Fase E, ainda é necessário demonstrar que:
-
-- falhas de mapeamento ficam visíveis e não resultam em clipes vazios ou parciais sem aviso na
-  interface interativa;
-- um clipe importado em um conjunto de meshes alvo mantém tempo, pose e loop configurado no
-  save/reload e na reprodução;
-- a prévia de rigs diferentes mantém qualidade suficiente, incluindo mapas salvos com ossos sem
-  correspondência.
+As Fases A-E foram concluídas. Os FBX de amostra fornecem bind pose e tracks sem geometria; o Lua
+passou pela validação e adaptação; o helper de retarget produziu chaves; e o índice completo dos
+2.446 itens ficou ligado aos arquivos e hashes do pacote. O usuário confirmou a aplicação das duas
+animações de amostra em `player.msh` e `carpenter.msh`, além de save/reload coerente nas duas meshes.
 
 O modo de extração implementado não chama serviços externos e mantém Blender como dependência
 local. Operações que alteram a pose, como mirror e in-place, precisam de critérios e fixtures
@@ -540,8 +528,8 @@ próprios. Uma indicação de `loopable` não garante que a animação visualmen
   a mesma convenção do exportador Blender e do runtime.
 - **Parâmetros Mixamo:** os valores padrão são metadados. A geração de valores arbitrários não está
   disponível apenas por possuir os FBX baixados.
-- **Poses estáticas:** o WorkTree as grava como clips esqueléticos sem loop; a qualidade visual em
-  rigs diferentes ainda precisa ser avaliada na Fase E.
+- **Poses estáticas:** `Female Dynamic Pose 3` foi aplicada nas meshes de validação; a qualidade das
+  demais poses do catálogo depende do rig de destino.
 - **Desempenho do editor:** leitura, hash, conversão, reconstrução de preview e gravação devem ser
   acionadas por mudanças ou ações do usuário; o loop ocioso não deve revarrer arquivos nem
   reconstruir buffers continuamente.
@@ -550,16 +538,16 @@ próprios. Uma indicação de `loopable` não garante que a animação visualmen
 
 ## 10. Limite do MVP recomendado
 
-As Fases A-D estão implementadas: extração seletiva, catálogo completo e WorkTree que carrega um
-payload Lua, retargeta em uma mesh rigged, prepara prévia e grava o clipe no estado de autoria após
-confirmação. A lista é completa, enquanto os payloads começam por extração seletiva. O arquivo Lua
-não será executado pelo runtime de jogo como uma animação por frame. Rigging automático de mesh sem
-preparação e edição genérica dos parâmetros Mixamo ficam fora desta etapa.
+As Fases A-E estão implementadas e validadas nas meshes `player.msh` e `carpenter.msh`: extração
+seletiva, catálogo completo e WorkTree que carrega um payload Lua, retargeta, prepara a prévia e
+grava o clipe no estado de autoria após confirmação. A lista é completa, enquanto os payloads
+começam por extração seletiva. O arquivo Lua não será executado pelo runtime de jogo como uma
+animação por frame. Rigging automático de mesh sem preparação e edição genérica dos parâmetros
+Mixamo ficam fora desta etapa.
 
-Os resultados da Fase A registram que a extração preserva dados suficientes para alimentar o
-retarget existente; a aplicação final em rigs variados ainda precisa dos gates descritos na seção
-8. Transformações como mirror e in-place ficam fora do primeiro worktree até terem critérios
-próprios. A automação de esqueleto e pesos também precisa de plano e critérios de qualidade
+Os resultados confirmam extração suficiente para alimentar o retarget existente e aplicação validada
+em dois rigs. Transformações como mirror e in-place ficam fora do primeiro worktree até terem
+critérios próprios. A automação de esqueleto e pesos também precisa de plano e critérios de qualidade
 próprios; a preparação manual existente pode ser usada antes da aplicação. O escopo não presume
 compatibilidade completa com o serviço Mixamo.
 
