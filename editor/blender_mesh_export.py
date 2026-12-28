@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+import hashlib
 import io
 import json
 import math
@@ -76,6 +77,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--scan-only", action="store_true")
     parser.add_argument("--stream-output", action="store_true")
     parser.add_argument("--direct-msh-output", action="store_true")
+    parser.add_argument("--skeletal-lua-output", action="store_true")
     parser.add_argument("--bake-animation", action="store_true")
     parser.add_argument("--use-scene-frame-range", action="store_true")
     parser.add_argument("--frame-start", type=int, default=1)
@@ -2692,6 +2694,7 @@ def extract_canonical_skeleton(scene: Any,
         "bones": records,
         "boneIdByName": ids,
         "orderedNames": ordered,
+        "globalBindByName": global_bind,
         "coordinateChange": coordinate_change,
         "inverseCoordinateChange": inverse_coordinate_change,
         "armatureObject": armature_obj,
@@ -2784,7 +2787,7 @@ def build_canonical_weights_payload_v11(subsets: list[dict[str, Any]],
 
 
 def extract_canonical_animations(scene: Any, clips: list[dict[str, Any]], fps: float,
-                                 skeleton: dict[str, Any]) -> list[dict[str, Any]]:
+                                 skeleton: dict[str, Any], cancel_file: str = "") -> list[dict[str, Any]]:
     armature_obj = skeleton["armatureObject"]
     coordinate_change = skeleton["coordinateChange"]
     inverse_coordinate_change = skeleton["inverseCoordinateChange"]
@@ -2799,6 +2802,7 @@ def extract_canonical_animations(scene: Any, clips: list[dict[str, Any]], fps: f
             continue
         tracks = {name: [] for name in ordered_names}
         for frame in frames:
+            check_cancel_requested(cancel_file)
             scene.frame_set(frame)
             bpy.context.view_layer.update()
             global_pose: dict[str, Any] = {}
@@ -2831,6 +2835,168 @@ def extract_canonical_animations(scene: Any, clips: list[dict[str, Any]], fps: f
                        for bone_name in ordered_names],
         })
     return result
+
+
+def stable_id_hex(value: int) -> str:
+    return f"{int(value) & 0xFFFFFFFFFFFFFFFF:016x}"
+
+
+def sha256_file(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as source_file:
+        while True:
+            block = source_file.read(1024 * 1024)
+            if not block:
+                break
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def discover_skeletal_source_clips(armature_obj: Any) -> list[dict[str, Any]]:
+    bone_names = get_armature_bone_names(armature_obj)
+    candidates = [action for action in bpy.data.actions
+                  if action_animates_pose_bones(action, bone_names)]
+    candidates.sort(key=lambda action: str(getattr(action, "name", "")))
+    clips: list[dict[str, Any]] = []
+    for action in candidates:
+        frame_start, frame_end = action_frame_range(action)
+        frame_start, frame_end = normalize_frame_range(frame_start, frame_end)
+        clips.append({
+            "name": str(getattr(action, "name", "Bake") or "Bake"),
+            "frameStart": frame_start,
+            "frameEnd": frame_end,
+            "sampleStep": 1,
+            "sourceKind": "action",
+            "sourceObject": str(armature_obj.name),
+            "sourceAction": str(getattr(action, "name", "")),
+        })
+    make_animation_clip_names_unique(clips)
+    return clips
+
+
+def build_skeletal_lua_source(args: argparse.Namespace) -> dict[str, Any]:
+    source_path = os.path.abspath(args.input)
+    if not os.path.isfile(source_path):
+        raise RuntimeError(f"Input file does not exist: {source_path}")
+    check_cancel_requested(args.cancel_file)
+    debug_print(args.debug_steps, f"import source: {source_path}")
+    import_source(source_path)
+    scene = bpy.context.scene
+    armature_obj = get_canonical_armature_object(scene)
+    if armature_obj is None or not getattr(getattr(armature_obj, "data", None), "bones", None):
+        raise RuntimeError("Skeletal Lua export requires an armature with at least one bone.")
+
+    import_rotation_deg = ((float(args.angle_x), float(args.angle_y), float(args.angle_z))
+                           if args.post_process else None)
+    bind_transforms = capture_canonical_bind_transforms(scene)
+    with canonical_bind_reference(scene, 1, bind_transforms):
+        skeleton = extract_canonical_skeleton(scene, import_rotation_deg)
+    if not skeleton:
+        raise RuntimeError("Could not extract the canonical skeleton from the source armature.")
+
+    clips = parse_animation_clips(args, scene)
+    if not clips:
+        clips = discover_skeletal_source_clips(armature_obj)
+    if not clips:
+        raise RuntimeError("No Action containing animated pose bones was found in the FBX.")
+
+    fps = get_scene_fps(scene)
+    if not math.isfinite(fps) or fps <= 0.0:
+        raise RuntimeError("The imported scene has an invalid frame rate.")
+    debug_print(args.debug_steps, f"skeletal source bones: {len(skeleton['bones'])}")
+    debug_print(args.debug_steps, f"skeletal source clips: {len(clips)}")
+    animations = extract_canonical_animations(scene, clips, fps, skeleton, args.cancel_file)
+    if not animations:
+        raise RuntimeError("No skeletal animation keys were extracted from the selected Actions.")
+
+    bone_index_by_id = {record["boneId"]: index
+                        for index, record in enumerate(skeleton["bones"], start=1)}
+    source_bones: list[dict[str, Any]] = []
+    for record in skeleton["bones"]:
+        check_cancel_requested(args.cancel_file)
+        parent_index = 0
+        if record["parentBoneId"]:
+            parent_index = bone_index_by_id.get(record["parentBoneId"], 0)
+            if parent_index == 0:
+                raise RuntimeError(f"Canonical parent bone was not found for '{record['name']}'.")
+        bone = armature_obj.data.bones.get(record["name"])
+        if bone is None:
+            raise RuntimeError(f"Canonical source bone '{record['name']}' disappeared during export.")
+        world_bind = skeleton["globalBindByName"][record["name"]]
+        engine_global = world_bind.transposed()
+        global_matrix = [float(engine_global[row][column]) for row in range(4) for column in range(4)]
+        source_bones.append({
+            "boneId": stable_id_hex(record["boneId"]),
+            "parentBoneId": (stable_id_hex(record["parentBoneId"])
+                             if record["parentBoneId"] else None),
+            "parentIndex": parent_index,
+            "name": str(record["name"]),
+            "bindLocal": {
+                "translation": list(record["translation"]),
+                "rotation": list(record["rotation"]),
+                "scale": list(record["scale"]),
+            },
+            "bindGlobalMatrix": global_matrix,
+            "bindGlobalY": float(world_bind.translation.y),
+            "length": float(record["length"]),
+            "radius": float(record["radius"]),
+            "tailOffset": list(record["tailOffset"]),
+            "connectedToParent": bool(record["connectedToParent"]),
+        })
+
+    clip_source_by_name = {str(clip.get("name") or "Bake"): clip for clip in clips}
+    source_clips: list[dict[str, Any]] = []
+    for animation in animations:
+        check_cancel_requested(args.cancel_file)
+        clip = clip_source_by_name.get(str(animation["name"]))
+        if clip is None:
+            raise RuntimeError(f"Source Action details were lost for clip '{animation['name']}'.")
+        tracks: list[dict[str, Any]] = []
+        for raw_track in animation["tracks"]:
+            bone_index = bone_index_by_id.get(raw_track["boneId"])
+            if bone_index is None:
+                raise RuntimeError(f"Animation track references an unknown bone in '{animation['name']}'.")
+            bone_record = skeleton["bones"][bone_index - 1]
+            tracks.append({
+                "boneId": stable_id_hex(raw_track["boneId"]),
+                "boneName": str(bone_record["name"]),
+                "channelMask": 7,
+                "keys": [{
+                    "time": float(key["time"]),
+                    "translation": list(key["translation"]),
+                    "rotation": list(key["rotation"]),
+                    "scale": list(key["scale"]),
+                } for key in raw_track["keys"]],
+            })
+        source_clips.append({
+            "clipId": stable_id_hex(animation["clipId"]),
+            "name": str(animation["name"]),
+            "duration": float(animation["duration"]),
+            "frameStart": int(clip["frameStart"]),
+            "frameEnd": int(clip["frameEnd"]),
+            "sampleStep": max(1, int(clip.get("sampleStep", 1))),
+            "sourceAction": str(clip.get("sourceAction") or ""),
+            "sourceObject": str(clip.get("sourceObject") or armature_obj.name),
+            "sampling": {"interpolation": "linear", "frameRate": float(fps)},
+            "tracks": tracks,
+        })
+
+    return {
+        "schema": "mini-mbm-skeletal-source-1",
+        "source": {
+            "kind": os.path.splitext(source_path)[1].lower().lstrip("."),
+            "path": source_path,
+            "sha256": sha256_file(source_path),
+            "frameRate": float(fps),
+            "postProcess": bool(args.post_process),
+            "postProcessAngles": [float(args.angle_x), float(args.angle_y), float(args.angle_z)],
+        },
+        "skeleton": {
+            "skeletonId": stable_id_hex(skeleton["skeletonId"]),
+            "bones": source_bones,
+        },
+        "clips": source_clips,
+    }
 
 
 def build_canonical_animations_payload_v11(skeleton_id: int, clips: list[dict[str, Any]]) -> bytes:
@@ -3432,6 +3598,21 @@ def main() -> int:
 
     out_path = os.path.abspath(args.output)
     debug_print(args.debug_steps, f"output: {out_path}")
+
+    if args.skeletal_lua_output:
+        if args.direct_msh_output or args.stream_output or args.scan_only:
+            raise RuntimeError(
+                "Skeletal Lua output cannot be combined with direct MSH, stream, or scan output.")
+        out_dir = os.path.dirname(out_path)
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+        data = build_skeletal_lua_source(args)
+        check_cancel_requested(args.cancel_file)
+        debug_print(args.debug_steps, "writing skeletal Lua source")
+        write_lua_atomic(out_path, data)
+        debug_print(args.debug_steps, f"skeletal source clips exported: {len(data['clips'])}")
+        debug_print(args.debug_steps, "done")
+        return 0
 
     if args.direct_msh_output and not args.scan_only:
         out_dir = os.path.dirname(out_path)

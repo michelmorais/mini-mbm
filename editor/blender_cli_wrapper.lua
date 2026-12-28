@@ -264,6 +264,10 @@ function M.buildBakeCmd(sourcePath, outputLuaPath, exporterScriptPath, options)
         table.insert(args, '--direct-msh-output')
     end
 
+    if options.skeletalLuaOutput then
+        table.insert(args, '--skeletal-lua-output')
+    end
+
     if options.includeMorph then
         table.insert(args, '--include-morph')
     end
