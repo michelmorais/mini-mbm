@@ -1,7 +1,7 @@
 # Skeletal Animation Editor
 
-Status: **Armature Templates, Bind, Bone Editor, canonical weight repair, sockets, OpenGL ES/DirectX 9/Metal GPU runtime preview, explicit CPU LBS/DQS preview, local animation and offline mapped clip import, Map Bones, articulated-to-skeletal conversion, Paint Weights, transient composition, per-bone layer masks, and multiple wearable follower previews implemented**
-Last updated: **2026-12-22**
+Status: **Armature Templates, Bind, Bone Editor, canonical weight repair, sockets, OpenGL ES/DirectX 9/Metal GPU runtime preview, explicit CPU LBS/DQS preview, local animation and offline mapped clip import, Map Bones, Apply Catalog Animation, articulated-to-skeletal conversion, Paint Weights, transient composition, per-bone layer masks, and multiple wearable follower previews implemented**
+Last updated: **2026-12-28**
 
 ## 1. Purpose
 
@@ -20,9 +20,9 @@ boundaries are documented in
 Paint Weights uses backend-native heatmap and brush shaders on all three delivered backends;
 Metal keeps generated skeletal deformation active when a fragment-only editor shader is applied.
 
-The editor is organized into eight mutually exclusive worktrees: **Armature Template**, **Bone Editor**, **Bind Pose Contract**,
-**Runtime Skeletal Preview**, **Map Bones**, **Create / Edit Animations**, **Articulated to Skeletal**, and **Paint Weights**. Map Bones,
-Create / Edit Animations, and direct brush-based weight authoring are active.
+The editor is organized into nine mutually exclusive worktrees: **Armature Template**, **Bone Editor**, **Bind Pose Contract**,
+**Runtime Skeletal Preview**, **Map Bones**, **Apply Catalog Animation**, **Create / Edit Animations**, **Articulated to Skeletal**, and **Paint Weights**. Map Bones,
+Apply Catalog Animation, Create / Edit Animations, and direct brush-based weight authoring are active.
 No worktree is selected initially. Loading or replacing an asset returns to this neutral state,
 enables the ordinary textured mesh, and keeps skeletons, heatmaps, cursors, capture volumes, and
 diagnostic overlays hidden until the user explicitly opens a worktree.
@@ -818,6 +818,38 @@ source bone and then one target bone creates a one-to-one pair; the source table
 stay synchronized with View selection. The selected bone is yellow and its mapped counterpart is
 green. Unmapped bones remain available for inspection. The editor can suggest pairs by normalized
 bone names, and mapping files save source and target hierarchy paths so stale maps are rejected.
+
+### Apply Catalog Animation worktree
+
+**Apply Catalog Animation** browses Lua catalogs created by the local Mixamo catalog generator. Open
+the catalog file, then choose the base directory containing its `payload/` folder. The catalog
+metadata stays loaded while the user filters by motion or static pose, category, and text. Results
+are paged in groups of 24. Entries without an extracted payload remain visible and cannot be
+previewed or applied.
+
+Selecting an available entry reads and validates only that payload. The worktree can use automatic
+same-topology mapping, a name-suggested partial map, or a previously saved bone map. If names do not
+match, the worktree can edit source-to-target bone pairs directly from the payload skeleton and save
+the map for reuse. It reports mapped and unmatched bone counts and refuses to confirm if retargeting
+produced no valid keys. A saved map must match the target and source skeleton identities in the
+payload.
+
+Catalog payloads must be extracted with Blender post-process enabled at X=-90. This converts the
+whole source skeleton and its curves into the engine axis before retargeting. The worktree rejects
+payloads without that metadata instead of rotating only the retargeted root.
+
+The selected animation is previewed on the current private runtime mesh. The mesh authoring state is
+unchanged until **Confirm and edit**. `meshDebug:loadSkeletalAnimationPreview` adds the retargeted
+clip directly to the private runtime asset in memory, and a later selection replaces it. Canceling
+or leaving the worktree clears the temporary clip and restores the runtime mesh's original
+animation collection. Confirming the clip keeps the matching animation in that private preview so
+**Create / Edit Animations** can continue from it. Catalog preview and name-suggested mapping do not
+write temporary MSH or LUA files. Idle frames do not rescan the catalog or rebuild the preview.
+
+**Confirm and edit** appends the retargeted clip and keys as one Undoable operation, then opens
+**Create / Edit Animations** with that clip selected. Static poses are stored as non-looping clips.
+The Mixamo parameter defaults are metadata only; this worktree previews the extracted curves and
+does not generate new parameter variations or rig meshes without existing canonical weights.
 
 **Import Animation from MSH...**, located before the clip selector, opens a separate adjustment
 window. It loads one animated source MSH and pre-fills the destination name from the selected source

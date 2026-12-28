@@ -167,6 +167,67 @@ namespace mbm
         return object.finishLoad(fileName);
     }
 
+    bool MESH_EDITOR_ACCESS::setSkeletalAnimationPreview(MESH &object, const char *name,
+                                                          const float duration, const bool loop,
+                                                          const uint64_t *boneIds,
+                                                          const uint8_t *channelMasks,
+                                                          const SKELETAL_KEY_INFO *keys,
+                                                          const uint32_t keyCount)
+    {
+        if (!object.mesh)
+            return false;
+
+        if (!object.editorPreviewMesh)
+        {
+            const char *loadedPath = object.mesh->getFilenameMesh();
+            if (loadedPath && loadedPath[0])
+            {
+                const std::string sourcePath = loadedPath;
+                const SKELETAL_SHADER_METHOD method = object.getSkeletalSkinningMethod();
+                const uint32_t weightProfile = object.getSkeletalWeightProfile();
+                const float playbackSpeed = object.getSkeletalAnimationPlaybackSpeed();
+                auto candidate = MESH_MANAGER::getInstance()->loadUncached(sourcePath.c_str(), &object);
+                if (candidate)
+                {
+                    object.release();
+                    object.setSkeletalSkinningMethod(method);
+                    object.editorPreviewMesh = std::move(candidate);
+                    object.mesh = object.editorPreviewMesh.get();
+                    if (!object.finishLoad(sourcePath.c_str()))
+                        return false;
+                    if (weightProfile > 0)
+                        object.setSkeletalWeightProfile(weightProfile);
+                    object.setSkeletalAnimationPlaybackSpeed(playbackSpeed);
+                }
+            }
+        }
+
+        if (!object.mesh->setEditorSkeletalAnimationPreview(name, duration, loop, boneIds,
+                channelMasks, keys, keyCount))
+            return false;
+        object.mesh->resolveSkeletalSkinningMethod(object.getSkeletalAnimationPlayer());
+        object.resolveSkeletalExecutionPath();
+        return true;
+    }
+
+    bool MESH_EDITOR_ACCESS::clearSkeletalAnimationPreview(MESH &object)
+    {
+        if (!object.mesh)
+            return false;
+        object.stopSkeletalAnimation();
+        object.mesh->clearEditorSkeletalAnimationPreview();
+        object.mesh->resolveSkeletalSkinningMethod(object.getSkeletalAnimationPlayer());
+        object.resolveSkeletalExecutionPath();
+        return true;
+    }
+
+    bool MESH_EDITOR_ACCESS::commitSkeletalAnimationPreview(MESH &object)
+    {
+        if (!object.mesh)
+            return false;
+        return object.mesh->commitEditorSkeletalAnimationPreview();
+    }
+
     bool MESH::load(const char *fileName)
     {
         if (this->mesh)

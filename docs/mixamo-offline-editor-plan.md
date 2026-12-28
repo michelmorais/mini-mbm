@@ -1,6 +1,6 @@
 # Plano: extração de animações FBX para Lua e aplicação no editor
 
-Status: **Fases A-C concluídas e validadas; worktree de aplicação e testes em rigs variados seguem como fases futuras**
+Status: **Fases A-D implementadas; validação visual em rigs variados segue na Fase E**
 
 Data da análise: **2026-12-28**
 
@@ -10,9 +10,9 @@ Organizar o trabalho em três marcos:
 
 1. Extrair esqueleto e curvas do FBX para Lua, sem malha.
 2. Construir um catálogo local com metadados, caminhos dos FBX e disponibilidade dos payloads Lua.
-3. Em uma etapa posterior, adicionar ao worktree **Criar e Editar Animações** um painel que liste
-   os payloads, mapeie os ossos e aplique o clipe a um `.msh` aberto que já tenha esqueleto canônico
-   e pesos de vértice.
+3. Adicionar ao editor esquelético um WorkTree separado que lista animações do catálogo, prepara uma
+   prévia retargetada e, após confirmação, adiciona o clipe à mesh aberta e segue para **Criar e
+   Editar Animações**.
 
 O objetivo inicial é reaproveitar os clipes já baixados. Os FBX originais não serão copiados para os
 binários da engine ou para projetos de jogo. Os arquivos Lua extraídos serão dados locais da
@@ -444,15 +444,39 @@ Os tamanhos dos payloads de movimento e pose variam bastante. Estes dados não j
 os 2.446 arquivos Lua. A política inicial permanece extração seletiva, sob demanda, mantendo o
 catálogo completo sem copiar nem carregar as curvas do pacote.
 
-### Fase D - worktree futuro para aplicar animação
+### Fase D - WorkTree para aplicar animação do catálogo
 
-Adicionar em **Criar e Editar Animações** a área para carregar uma mesh `.msh` que já tenha esqueleto
-canônico e pesos válidos, preparados anteriormente ou manualmente no editor, selecionar tipo,
-categoria e nome, abrir o payload Lua correspondente,
-fazer análise automática/sugestão por nome, permitir ajuste manual de mapa, pré-visualizar e então
-aplicar o clipe ao mesh. Uma correção manual deve poder ser reaproveitada pelo mecanismo atual de
-mapas de ossos. A animação aplicada deve ficar visível na lista de clipes do próprio worktree para
-inspeção e edição posterior.
+Implementada em `skeletal_animation_editor.lua` com lógica isolada em
+`skeletal_catalog_apply.lua`. **Aplicar animação do catálogo** é um WorkTree separado de **Criar e
+Editar Animações** e exige uma mesh aberta com esqueleto canônico válido e pesos de vértice.
+
+O usuário carrega o catálogo Lua, escolhe a pasta base que contém `payload/` e filtra por tipo,
+categoria e texto. A lista exibe 24 registros por página. A disponibilidade dos payloads é verificada
+uma vez ao carregar ou trocar a pasta. Os metadados permanecem carregados; ao selecionar um registro,
+somente o payload Lua correspondente é aberto e validado.
+
+O retarget oferece mapeamento automático, sugestão por nome e carregamento de um mapa Lua salvo.
+Chaves sem correspondência não viram um clipe vazio: a prévia só fica pronta quando o retarget
+produz chaves válidas, e a UI informa ossos de origem/destino sem par. A lista preserva registros
+sem payload, marcados como indisponíveis.
+
+A seleção cria uma prévia retargetada sem alterar a mesh de autoria. A nova API
+`meshDebug:loadSkeletalAnimationPreview` injeta o clip na cópia privada da mesh runtime em memória,
+e substitui a prévia anterior ao trocar a animação, o clipe de origem ou o mapeamento. A API limpa
+essa injeção ao cancelar ou sair do WorkTree; ao confirmar, mantém o clip correspondente na cópia
+runtime para o WorkTree de edição. A sugestão de mapeamento também cria a definição em memória. A
+seleção e a prévia não gravam MSH nem LUA intermediário em `/tmp`. Ao confirmar, o editor ainda usa
+seu mecanismo geral de Undo, que guarda snapshots temporários da mesh para Undo/Redo.
+
+Os payloads precisam ser extraídos com o pós-processamento do importador Blender ativo em X=-90.
+Essa conversão deve atingir o esqueleto de origem e todas as curvas antes do retarget. O WorkTree
+rejeita payloads com `postProcess=false` ou ângulos diferentes, em vez de girar somente o osso raiz.
+
+**Confirmar e editar** adiciona o clipe e suas chaves à mesh atual numa transação de Undo e abre
+**Criar e Editar Animações** com o novo clipe selecionado. Poses estáticas são gravadas como clips
+sem loop. Parâmetros do Mixamo continuam sendo metadados; mirror, trim, in-place, arm-space e geração
+de variações ficam fora desta fase. Quando os nomes não geram pares, o WorkTree permite associar
+manualmente cada osso do payload a um osso da mesh e salvar o mapa para reutilização.
 
 ### Incrementos posteriores - transformações e importação em lote
 
@@ -465,10 +489,19 @@ como exportação reutilizável sem substituir a persistência final do `.msh`.
 
 ### Fase E - validação da experiência e documentação
 
-Verificar a prévia e o save/reload em um conjunto de rigs alvo, inclusive um mapa manual com ossos
-sem correspondência. Conferir clipes importados no runtime e registrar limites por backend somente
-se forem diferentes da capacidade documentada. Atualizar o guia do Skeletal Animation Editor após
-a implementação, não durante esta investigação.
+Verificar a prévia e o save/reload em um conjunto de rigs alvo, inclusive mapas salvos com ossos sem
+correspondência. Conferir clipes importados no runtime e registrar limites por backend somente se
+forem diferentes da capacidade documentada. Fazer uma passagem interativa no WorkTree e ajustar o
+guia do Skeletal Animation Editor.
+
+#### Validação interativa registrada (2026-12-28)
+
+Com os payloads `2hand Idle` e `Female Dynamic Pose 3` reextraídos com pós-processamento X=-90,
+o usuário confirmou que ambas as prévias funcionam na `player.msh`. **Confirmar e editar** abre
+**Criar e Editar Animações** com o clipe correto selecionado. No `2hand Idle`, as mãos continuam
+cruzadas; isso pode ser corrigido depois no editor, pois os parâmetros de ajuste do Mixamo não
+fazem parte das curvas extraídas. O fluxo está validado nesta mesh, enquanto save/reload e outros
+rigs continuam pendentes.
 
 ## 8. Critérios para prosseguir
 
@@ -478,12 +511,13 @@ dos 2.446 itens ficou ligado aos arquivos e hashes do pacote. O smoke nativo ant
 chaves ao `.msh`, salvou e recarregou o resultado. A prévia visual relatada pelo usuário confirmou
 orientação utilizável após o ajuste de eixo.
 
-Antes da Fase D, ainda é necessário demonstrar que:
+Antes de encerrar a Fase E, ainda é necessário demonstrar que:
 
-- falhas de mapeamento ficam visíveis e não resultam em clipes vazios ou parciais sem aviso;
+- falhas de mapeamento ficam visíveis e não resultam em clipes vazios ou parciais sem aviso na
+  interface interativa;
 - um clipe importado em um conjunto de meshes alvo mantém tempo, pose e loop configurado no
   save/reload e na reprodução;
-- a prévia de rigs diferentes mantém qualidade suficiente, incluindo mapas manuais com ossos sem
+- a prévia de rigs diferentes mantém qualidade suficiente, incluindo mapas salvos com ossos sem
   correspondência.
 
 O modo de extração implementado não chama serviços externos e mantém Blender como dependência
@@ -492,8 +526,9 @@ próprios. Uma indicação de `loopable` não garante que a animação visualmen
 
 ## 9. Riscos, limites e decisões pendentes
 
-- **Origem sem malha:** a extração agora cobre essa entrada; a aplicação pelo worktree futuro ainda
-  precisa consumir o payload diretamente, sem depender de um `.msh` intermediário.
+- **Origem sem malha:** o retarget lê o payload Lua diretamente e não precisa de geometria no FBX.
+  A prévia injeta curvas na cópia privada do runtime em memória, sem gravar um MSH temporário; a
+  confirmação ainda passa pelo snapshot temporário do Undo geral do editor.
 - **Mesh alvo sem rig:** o fluxo manual já é atendido por Armature Template, Bone Editor e Paint
   Weights. O que fica fora do primeiro MVP é automatizar de ponta a ponta esse preparo e garantir
   boa deformação em qualquer topologia.
@@ -505,8 +540,8 @@ próprios. Uma indicação de `loopable` não garante que a animação visualmen
   a mesma convenção do exportador Blender e do runtime.
 - **Parâmetros Mixamo:** os valores padrão são metadados. A geração de valores arbitrários não está
   disponível apenas por possuir os FBX baixados.
-- **Poses estáticas:** decidir se são clipes de uma chave ou presets de pose e definir como serão
-  salvas no MSH antes de expor essa operação.
+- **Poses estáticas:** o WorkTree as grava como clips esqueléticos sem loop; a qualidade visual em
+  rigs diferentes ainda precisa ser avaliada na Fase E.
 - **Desempenho do editor:** leitura, hash, conversão, reconstrução de preview e gravação devem ser
   acionadas por mudanças ou ações do usuário; o loop ocioso não deve revarrer arquivos nem
   reconstruir buffers continuamente.
@@ -515,12 +550,11 @@ próprios. Uma indicação de `loopable` não garante que a animação visualmen
 
 ## 10. Limite do MVP recomendado
 
-O MVP técnico da API de extração foi implementado e validado em uma animação e uma pose estática.
-O catálogo completo também está implementado; o próximo marco é o worktree que carrega um payload
-Lua, usa o mapeamento e a prévia existentes e grava o clipe em um `.msh` rigged. A lista é completa,
-enquanto os payloads começam por extração seletiva. O arquivo Lua não será executado pelo runtime de
-jogo como uma animação por frame. Rigging automático de mesh sem preparação e edição genérica dos
-parâmetros Mixamo ficam fora desta etapa.
+As Fases A-D estão implementadas: extração seletiva, catálogo completo e WorkTree que carrega um
+payload Lua, retargeta em uma mesh rigged, prepara prévia e grava o clipe no estado de autoria após
+confirmação. A lista é completa, enquanto os payloads começam por extração seletiva. O arquivo Lua
+não será executado pelo runtime de jogo como uma animação por frame. Rigging automático de mesh sem
+preparação e edição genérica dos parâmetros Mixamo ficam fora desta etapa.
 
 Os resultados da Fase A registram que a extração preserva dados suficientes para alimentar o
 retarget existente; a aplicação final em rigs variados ainda precisa dos gates descritos na seção
@@ -541,6 +575,7 @@ compatibilidade completa com o serviço Mixamo.
 - [`skeletal_animation_import.lua`](../editor/skeletal_animation_import.lua)
 - [`skeletal_animation_source.lua`](../editor/skeletal_animation_source.lua)
 - [`skeletal_animation_catalog.lua`](../editor/skeletal_animation_catalog.lua)
+- [`skeletal_catalog_apply.lua`](../editor/skeletal_catalog_apply.lua)
 - [`mixamo_catalog_generator.py`](../editor/mixamo_catalog_generator.py)
 - [`blender_mesh_export.py`](../editor/blender_mesh_export.py)
 - [`blender_mesh_importer.lua`](../editor/blender_mesh_importer.lua)

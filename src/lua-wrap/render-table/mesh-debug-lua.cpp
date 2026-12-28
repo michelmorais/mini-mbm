@@ -28,6 +28,7 @@ extern "C"
 #include <algorithm>
 #include <cmath>
 #include <climits>
+#include <limits>
 #include <map>
 #include <exception>
 #include <cstdlib>
@@ -197,6 +198,7 @@ namespace mbm
     MESH_DEBUG_LUA *getMeshDebugFromRawTable(lua_State *lua, const int rawi, const int indexTable)
     {
         auto **ud = static_cast<MESH_DEBUG_LUA **>(lua_check_userType(lua,rawi,indexTable,L_USER_TYPE_MESH_DEBUG));
+        luaL_argcheck(lua, *ud != nullptr, rawi, "meshDebug object has been destroyed");
         return *ud;
     }
 
@@ -4866,9 +4868,12 @@ namespace mbm
 		return 1;
 	}
 
+    int onDestroyMeshDebugLua(lua_State *lua);
+
     int onNewMeshDebugLua(lua_State *lua)
     {
         luaL_Reg regFrameMeshMethods[] = {{"fakeRelease", onFakeReleaseMeshManagerLua},
+                                          {"destroy", onDestroyMeshDebugLua},
                                           {"load", onLoadMeshDebugLua},
                                           {"simplify", onSimplifyMeshDebugLua},
                                           {"startSimplify", onStartSimplifyMeshDebugLua},
@@ -5628,13 +5633,18 @@ namespace mbm
 
     int onDestroyMeshDebugLua(lua_State *lua)
     {
-        MESH_DEBUG_LUA *meshDebug = getMeshDebugFromRawTable(lua, 1, 1);
+        auto **ud = static_cast<MESH_DEBUG_LUA **>(
+            lua_check_userType(lua, 1, 1, L_USER_TYPE_MESH_DEBUG));
+        MESH_DEBUG_LUA *meshDebug = *ud;
+        if (!meshDebug)
+            return 0;
     #if DEBUG_FREE_LUA
         static int  num      = 1;
         const char *fileName = meshDebug->getFileName();
         PRINT_IF_DEBUG( "free mesh-debug [%s] [%d]\n", fileName ? fileName : "NULL", num++);
     #endif
         delete meshDebug;
+        *ud = nullptr;
         return 0;
     }
 
@@ -5672,11 +5682,103 @@ namespace mbm
         return 1;
     }
 
+    int onLoadSkeletalAnimationPreviewMeshDebugLua(lua_State *lua)
+    {
+        luaL_argcheck(lua, lua_gettop(lua) == 6, 6,
+            "expected mesh, name, duration, loop and payload");
+        MESH *object = getMeshFromRawTable(lua, 1, 2);
+        const char *name = luaL_checkstring(lua, 3);
+        const float duration = static_cast<float>(luaL_checknumber(lua, 4));
+        const bool loop = lua_toboolean(lua, 5) != 0;
+        luaL_checktype(lua, 6, LUA_TTABLE);
+        const lua_Integer itemCount = static_cast<lua_Integer>(lua_rawlen(lua, 6));
+        luaL_argcheck(lua, itemCount > 0 &&
+            static_cast<uint64_t>(itemCount) <= std::numeric_limits<uint32_t>::max(),
+            6, "skeletal preview payload must contain keys");
+
+        std::vector<uint64_t> boneIds;
+        std::vector<uint8_t> channelMasks;
+        std::vector<SKELETAL_KEY_INFO> keys;
+        boneIds.reserve(static_cast<size_t>(itemCount));
+        channelMasks.reserve(static_cast<size_t>(itemCount));
+        keys.reserve(static_cast<size_t>(itemCount));
+        for (lua_Integer itemIndex = 1; itemIndex <= itemCount; ++itemIndex)
+        {
+            lua_rawgeti(lua, 6, itemIndex);
+            luaL_checktype(lua, -1, LUA_TTABLE);
+            const auto integerAt = [lua](const int index)
+            {
+                lua_rawgeti(lua, -1, index);
+                const lua_Integer value = luaL_checkinteger(lua, -1);
+                lua_pop(lua, 1);
+                return value;
+            };
+            const auto numberAt = [lua](const int index)
+            {
+                lua_rawgeti(lua, -1, index);
+                const float value = static_cast<float>(luaL_checknumber(lua, -1));
+                lua_pop(lua, 1);
+                return value;
+            };
+            const lua_Integer mask = integerAt(2);
+            if (mask <= 0 || mask > 7)
+                return luaL_error(lua, "canonical preview channel mask must contain only T/R/S channels");
+            lua_rawgeti(lua, -1, 1);
+            const char *boneIdText = luaL_checkstring(lua, -1);
+            char *boneIdEnd = nullptr;
+            const uint64_t boneId = static_cast<uint64_t>(
+                std::strtoull(boneIdText, &boneIdEnd, 16));
+            if (!boneIdText[0] || !boneIdEnd || *boneIdEnd != '\0')
+                return luaL_error(lua, "canonical preview bone ID must be hexadecimal");
+            lua_pop(lua, 1);
+            boneIds.push_back(boneId);
+            channelMasks.push_back(static_cast<uint8_t>(mask));
+            SKELETAL_KEY_INFO key;
+            key.time = numberAt(3);
+            key.localTranslation = VEC3(numberAt(4), numberAt(5), numberAt(6));
+            key.localRotationX = numberAt(7);
+            key.localRotationY = numberAt(8);
+            key.localRotationZ = numberAt(9);
+            key.localRotationW = numberAt(10);
+            key.localScale = VEC3(numberAt(11), numberAt(12), numberAt(13));
+            key.easing = static_cast<uint8_t>(integerAt(14));
+            key.bezierX1 = numberAt(15);
+            key.bezierY1 = numberAt(16);
+            key.bezierX2 = numberAt(17);
+            key.bezierY2 = numberAt(18);
+            keys.push_back(key);
+            lua_pop(lua, 1);
+        }
+        lua_pushboolean(lua, MESH_EDITOR_ACCESS::setSkeletalAnimationPreview(*object, name,
+            duration, loop, boneIds.data(), channelMasks.data(), keys.data(),
+            static_cast<uint32_t>(keys.size())));
+        return 1;
+    }
+
+    int onClearSkeletalAnimationPreviewMeshDebugLua(lua_State *lua)
+    {
+        luaL_argcheck(lua, lua_gettop(lua) == 2, 2, "expected mesh");
+        MESH *object = getMeshFromRawTable(lua, 1, 2);
+        lua_pushboolean(lua, MESH_EDITOR_ACCESS::clearSkeletalAnimationPreview(*object));
+        return 1;
+    }
+
+    int onCommitSkeletalAnimationPreviewMeshDebugLua(lua_State *lua)
+    {
+        luaL_argcheck(lua, lua_gettop(lua) == 2, 2, "expected mesh");
+        MESH *object = getMeshFromRawTable(lua, 1, 2);
+        lua_pushboolean(lua, MESH_EDITOR_ACCESS::commitSkeletalAnimationPreview(*object));
+        return 1;
+    }
+
     void registerClassMeshDebug(lua_State *lua)
     {
         luaL_Reg regFrameMeshMethods[] = {{"new", onNewMeshDebugLua},
                                           {"loadSpritePreview", onLoadSpritePreviewMeshDebugLua},
                                           {"loadMeshPreview", onLoadMeshPreviewMeshDebugLua},
+                                          {"loadSkeletalAnimationPreview", onLoadSkeletalAnimationPreviewMeshDebugLua},
+                                          {"clearSkeletalAnimationPreview", onClearSkeletalAnimationPreviewMeshDebugLua},
+                                          {"commitSkeletalAnimationPreview", onCommitSkeletalAnimationPreviewMeshDebugLua},
                                           {"__newindex", onNewIndexMeshDebug},
                                           {"__index", onIndexMeshDebug},
                                           {"__gc", onDestroyMeshDebugLua},

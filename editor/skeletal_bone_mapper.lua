@@ -276,7 +276,11 @@ local function normalizedNames(report)
     for index,bone in ipairs(report.bones) do names[index]=bone.name end
     local prefix=commonPrefix(names)
     local result={}
-    for index,name in ipairs(names) do result[index]=name:sub(#prefix+1):lower() end
+    for index,name in ipairs(names) do
+        local normalized=name:sub(#prefix+1)
+        normalized=normalized:gsub('^.*:', ''):gsub('^.*|', ''):gsub('^.*[/\\]', '')
+        result[index]=normalized:match('^%s*(.-)%s*$'):lower()
+    end
     return result
 end
 
