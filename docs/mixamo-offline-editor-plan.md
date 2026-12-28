@@ -1,18 +1,18 @@
 # Plano: extração de animações FBX para Lua e aplicação no editor
 
-Status: **Fase A concluída; Fase B implementada e validada em amostras; catálogo e worktree seguem como fases futuras**
+Status: **Fases A-C concluídas e validadas; worktree de aplicação e testes em rigs variados seguem como fases futuras**
 
 Data da análise: **2026-12-28**
 
 ## 1. Objetivo
 
-Planejar duas etapas separadas:
+Organizar o trabalho em três marcos:
 
-1. Criar uma API/ferramenta de extração que converta os dados de esqueleto e curvas de um FBX em um
-   arquivo de intercâmbio Lua, sem malha.
-2. Em uma etapa posterior, adicionar ao worktree **Criar e Editar Animações** um painel que liste os
-   dados Lua disponíveis, mapeie os ossos e aplique o clipe a um `.msh` aberto que já tenha
-   esqueleto canônico e pesos de vértice.
+1. Extrair esqueleto e curvas do FBX para Lua, sem malha.
+2. Construir um catálogo local com metadados, caminhos dos FBX e disponibilidade dos payloads Lua.
+3. Em uma etapa posterior, adicionar ao worktree **Criar e Editar Animações** um painel que liste
+   os payloads, mapeie os ossos e aplique o clipe a um `.msh` aberto que já tenha esqueleto canônico
+   e pesos de vértice.
 
 O objetivo inicial é reaproveitar os clipes já baixados. Os FBX originais não serão copiados para os
 binários da engine ou para projetos de jogo. Os arquivos Lua extraídos serão dados locais da
@@ -219,10 +219,11 @@ editor. O modo `--skeletal-lua-output` é acionado por
 `skeletal_animation_source.loadImportData`. Isso não cria uma API de playback em C++ nem uma binding
 Lua que faça o jogo avaliar tabelas de curvas a cada frame.
 
-O manifesto deve associar cada registro ao caminho do FBX por ID, nome, tamanho e hash. A futura
-interface pode apresentar três seletores encadeados: **Tipo** (movimento ou pose estática),
-**Categoria** (incluindo **Sem categoria**) e **Animação** (nome/descrição). Assim, nomes repetidos
-continuam distinguíveis por ID e descrição.
+O gerador da Fase C associa cada registro ao caminho relativo do FBX por ID, nome, tamanho e hash.
+O leitor do catálogo pode verificar a presença do FBX e do payload pelo ID sem carregar suas curvas.
+A futura interface pode apresentar três seletores encadeados: **Tipo** (movimento ou pose
+estática), **Categoria** (incluindo **Sem categoria**) e **Animação** (nome/descrição). Assim, nomes
+repetidos continuam distinguíveis por ID e descrição.
 
 O payload Lua deve ser produzido pela etapa de extração, sob demanda ou por um lote escolhido, e
 guardado em uma biblioteca local associada ao editor. O catálogo de metadados pode listar os 2.446
@@ -413,10 +414,35 @@ payload continuam fora desta fase.
 
 ### Fase C - catálogo de payloads extraídos
 
-Criar o manifesto a partir dos CSVs e relacionar tipo, categoria, nome/descrição, ID, metadados e
-caminho do payload Lua. Validar tanto entradas com payload disponível como entradas ainda não
-extraídas. Medir o tamanho e o tempo de leitura antes de decidir se todos os payloads serão
-pré-gerados ou se a biblioteca será seletiva.
+**Concluída no primeiro escopo.** `mixamo_catalog_generator.py` gera um catálogo Lua somente com
+metadados. `skeletal_animation_catalog.lua` valida o schema, consulta por tipo/categoria/texto e
+verifica a presença dos FBX e payloads sem carregar curvas. O arquivo gerado fica no caminho
+escolhido pelo usuário; o repositório contém o gerador e o leitor, não contém o catálogo privado nem
+os ativos.
+
+Exemplo de geração local:
+
+```sh
+python3 editor/mixamo_catalog_generator.py \
+  --package-root /home/michel/mixamo_pacote_completo_editor \
+  --output /path/to/editor-mixamo/catalog.lua --verify-sha256
+```
+
+O índice tem 2.446 registros: 2.317 movimentos e 129 poses estáticas. Cada registro preserva o ID,
+nome, descrição, categoria, caminho relativo do FBX, tamanho, SHA-256, campos de loop/in-place,
+duração e frame length informados pelo catálogo, parâmetros padrão e demais opções Mixamo. O Lua
+esperado para uma extração é `payload/<motion_id>.skeletal.lua`, então nomes repetidos não colidem.
+
+Com `--verify-sha256`, o gerador releu os hashes dos 2.446 FBX e confirmou os valores do índice; os
+tamanhos também coincidiram. O catálogo de teste ficou com 2.621.709 bytes. No Lua 5.4.1, a leitura
+levou 0,119 s e a verificação de disponibilidade de 2.446 origens e payloads levou 0,032 s nesta
+rodada. Com dois payloads reais no diretório, o leitor marcou 2 disponíveis e 2.444 ainda não
+extraídos, e confirmou que cada payload correspondia ao hash e caminho do FBX da entrada. Os tempos
+são uma medição local, não um benchmark.
+
+Os tamanhos dos payloads de movimento e pose variam bastante. Estes dados não justificam pré-gerar
+os 2.446 arquivos Lua. A política inicial permanece extração seletiva, sob demanda, mantendo o
+catálogo completo sem copiar nem carregar as curvas do pacote.
 
 ### Fase D - worktree futuro para aplicar animação
 
@@ -446,15 +472,14 @@ a implementação, não durante esta investigação.
 
 ## 8. Critérios para prosseguir
 
-Os gates da Fase A e da Fase B foram atendidos para avançar ao catálogo: os FBX de amostra fornecem
-bind pose e tracks sem geometria; o arquivo Lua passou pela validação e adaptação; e o helper de
-retarget produziu as chaves para uma origem sem malha. O smoke nativo anterior também aplicou as
+Os gates das Fases A-C foram atendidos: os FBX de amostra fornecem bind pose e tracks sem geometria;
+o Lua passou pela validação e adaptação; o helper de retarget produziu chaves; e o índice completo
+dos 2.446 itens ficou ligado aos arquivos e hashes do pacote. O smoke nativo anterior também aplicou
 chaves ao `.msh`, salvou e recarregou o resultado. A prévia visual relatada pelo usuário confirmou
 orientação utilizável após o ajuste de eixo.
 
 Antes da Fase D, ainda é necessário demonstrar que:
 
-- os 2.446 registros podem ser indexados por metadados sem manter FBX ou curvas em memória;
 - falhas de mapeamento ficam visíveis e não resultam em clipes vazios ou parciais sem aviso;
 - um clipe importado em um conjunto de meshes alvo mantém tempo, pose e loop configurado no
   save/reload e na reprodução;
@@ -472,10 +497,10 @@ próprios. Uma indicação de `loopable` não garante que a animação visualmen
 - **Mesh alvo sem rig:** o fluxo manual já é atendido por Armature Template, Bone Editor e Paint
   Weights. O que fica fora do primeiro MVP é automatizar de ponta a ponta esse preparo e garantir
   boa deformação em qualquer topologia.
-- **Variações de esqueleto:** confirmar se os FBX realmente compartilham a hierarquia descrita nos
-  índices e como tratar versões ou arquivos divergentes.
-- **Amostragem e tamanho Lua:** uma conversão por frame pode criar intermediários Lua grandes.
-  Medir quantidade de chaves, tamanho, precisão e tempo antes de processar a biblioteca inteira.
+- **Variações de esqueleto:** os seis FBX da primeira amostra compartilham a hierarquia de 65 ossos;
+  ainda não foi verificado se todos os 2.446 mantêm essa estrutura.
+- **Amostragem e tamanho Lua:** os dois payloads medidos ficaram entre 147 KB e 4,4 MB. Isso confirma
+  que o tamanho depende do clipe, mas não estima com confiança o volume da biblioteca inteira.
 - **Raiz e coordenadas:** root motion, orientação de importação, escala e retarget precisam manter
   a mesma convenção do exportador Blender e do runtime.
 - **Parâmetros Mixamo:** os valores padrão são metadados. A geração de valores arbitrários não está
@@ -490,13 +515,12 @@ próprios. Uma indicação de `loopable` não garante que a animação visualmen
 
 ## 10. Limite do MVP recomendado
 
-O primeiro MVP técnico é a API de extração de um FBX para Lua sem malha, com identificação estável e
-dados suficientes para alimentar o retarget existente. Essa etapa está implementada e validada em
-uma animação e uma pose estática. O próximo marco é o catálogo de payloads; depois, o worktree que
-carrega um payload Lua, usa o mapeamento e a prévia existentes e grava o clipe em um `.msh` rigged.
-A lista pode ser ampla por causa do manifesto, enquanto os payloads podem começar por uma seleção
-curada. O arquivo Lua não será executado pelo runtime de jogo como uma animação por frame. Rigging
-automático de mesh sem preparação e edição genérica dos parâmetros Mixamo ficam fora desta etapa.
+O MVP técnico da API de extração foi implementado e validado em uma animação e uma pose estática.
+O catálogo completo também está implementado; o próximo marco é o worktree que carrega um payload
+Lua, usa o mapeamento e a prévia existentes e grava o clipe em um `.msh` rigged. A lista é completa,
+enquanto os payloads começam por extração seletiva. O arquivo Lua não será executado pelo runtime de
+jogo como uma animação por frame. Rigging automático de mesh sem preparação e edição genérica dos
+parâmetros Mixamo ficam fora desta etapa.
 
 Os resultados da Fase A registram que a extração preserva dados suficientes para alimentar o
 retarget existente; a aplicação final em rigs variados ainda precisa dos gates descritos na seção
@@ -516,6 +540,8 @@ compatibilidade completa com o serviço Mixamo.
 - [`skeletal_animation_editor.lua`](../editor/skeletal_animation_editor.lua)
 - [`skeletal_animation_import.lua`](../editor/skeletal_animation_import.lua)
 - [`skeletal_animation_source.lua`](../editor/skeletal_animation_source.lua)
+- [`skeletal_animation_catalog.lua`](../editor/skeletal_animation_catalog.lua)
+- [`mixamo_catalog_generator.py`](../editor/mixamo_catalog_generator.py)
 - [`blender_mesh_export.py`](../editor/blender_mesh_export.py)
 - [`blender_mesh_importer.lua`](../editor/blender_mesh_importer.lua)
 - [`blender_cli_wrapper.lua`](../editor/blender_cli_wrapper.lua)
