@@ -450,10 +450,12 @@ Implementada em `skeletal_animation_editor.lua` com lógica isolada em
 `skeletal_catalog_apply.lua`. **Aplicar animação do catálogo** é um WorkTree separado de **Criar e
 Editar Animações** e exige uma mesh aberta com esqueleto canônico válido e pesos de vértice.
 
-O usuário carrega o catálogo Lua, escolhe a pasta base que contém `payload/` e filtra por tipo,
-categoria e texto. A lista exibe 24 registros por página. A disponibilidade dos payloads é verificada
-uma vez ao carregar ou trocar a pasta. Os metadados permanecem carregados; ao selecionar um registro,
-somente o payload Lua correspondente é aberto e validado.
+O usuário carrega o catálogo Lua; caminhos `payload/...` relativos são resolvidos a partir da pasta
+do próprio catálogo. Escolher outra pasta-base de payload é opcional e serve para quando os arquivos
+forem movidos para outro local ou computador. O usuário filtra por tipo, categoria e texto. A lista
+exibe 24 registros por página. A disponibilidade dos payloads é verificada uma vez ao carregar ou
+trocar a pasta. Os metadados permanecem carregados; ao selecionar um registro, somente o payload Lua
+correspondente é aberto e validado.
 
 O retarget oferece mapeamento automático, sugestão por nome e carregamento de um mapa Lua salvo.
 Chaves sem correspondência não viram um clipe vazio: a prévia só fica pronta quando o retarget

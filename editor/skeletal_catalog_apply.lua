@@ -27,6 +27,9 @@ local BoneMapper = require 'skeletal_bone_mapper'
 
 local M = {}
 local PAGE_SIZE = 24
+local SEARCH_FIELD_WIDTH = 360
+local CLIP_NAME_FIELD_WIDTH = 360
+local ENTRY_LIST_WIDTH = 680
 
 local function pathDirectory(path)
     return type(path) == 'string' and path:match('^(.*)[/\\]') or nil
@@ -198,7 +201,9 @@ function M.newState()
     return {
         catalog = nil,
         catalogPath = '',
+        defaultPayloadRoot = '',
         payloadRoot = '',
+        payloadRootOverride = false,
         kindFilter = 'all',
         kindIndex = 1,
         categoryValue = nil,
@@ -231,13 +236,16 @@ end
 
 function M.loadCatalog(state, path, payloadRoot, context)
     if type(path) ~= 'string' or path == '' then return false, 'invalid_catalog_path' end
-    payloadRoot = payloadRoot or pathDirectory(path) or '.'
+    local catalogDirectory = pathDirectory(path) or '.'
+    payloadRoot = payloadRoot or catalogDirectory
     local catalog, loadError = Catalog.load(path, {payloadRoot = payloadRoot})
     if not catalog then return false, loadError or 'catalog_load_failed' end
     if state.activePreviewClipName then M.cancelPreview(state, context) end
     state.catalog = catalog
     state.catalogPath = path
+    state.defaultPayloadRoot = catalogDirectory
     state.payloadRoot = payloadRoot
+    state.payloadRootOverride = payloadRoot ~= catalogDirectory
     state.kindFilter = 'all'
     state.kindIndex = 1
     state.query = ''
@@ -266,6 +274,7 @@ function M.setPayloadRoot(state, path, context)
     state.sourceDataId = nil
     resetManualMap(state)
     state.payloadRoot = path
+    state.payloadRootOverride = path ~= state.defaultPayloadRoot
     Catalog.scanAvailability(state.catalog, nil, path)
     state.payloadCounts = countPayloads(state.catalog)
     state.page = 1
@@ -583,7 +592,8 @@ local function drawEntryList(state, context)
     local last = math.min(#state.filtered, first + PAGE_SIZE - 1)
     im.Text(string.format(lang.L('swl_catalog_apply_results_fmt'), #state.filtered,
         state.page, pageCount))
-    local opened = im.BeginChild('##swlCatalogApplyList', {x = 0, y = 230}, true)
+    local opened = im.BeginChild('##swlCatalogApplyList',
+        {x = ENTRY_LIST_WIDTH, y = 230}, true)
     if opened then
         for index = first, last do
             local entry = state.filtered[index]
@@ -660,8 +670,10 @@ local function drawSelected(state, context)
             end
         end
     end
+    im.PushItemWidth(CLIP_NAME_FIELD_WIDTH)
     local nameChanged, name = im.InputText(lang.L('swl_catalog_apply_clip_name'),
         state.selectedName, 256)
+    im.PopItemWidth()
     if nameChanged then state.selectedName = name end
 
     local mappings = {lang.L('swl_catalog_apply_automatic_mapping'),
@@ -735,8 +747,18 @@ function M.draw(state, context)
     if im.Button(lang.L('swl_catalog_apply_payload_folder') .. '##swlCatalogApplyFolder') then
         choosePayloadRoot(state, context)
     end
-    im.TextDisabled(string.format(lang.L('swl_catalog_apply_payload_root_fmt'),
-        state.payloadRoot))
+    if state.payloadRootOverride then
+        im.TextDisabled(string.format(lang.L('swl_catalog_apply_payload_root_override_fmt'),
+            state.payloadRoot))
+        im.SameLine()
+        if im.Button(lang.L('swl_catalog_apply_payload_use_catalog') ..
+                '##swlCatalogApplyUseCatalogFolder') then
+            M.setPayloadRoot(state, state.defaultPayloadRoot, context)
+        end
+    else
+        im.TextDisabled(string.format(lang.L('swl_catalog_apply_payload_root_fmt'),
+            state.defaultPayloadRoot))
+    end
     local counts = state.payloadCounts or countPayloads(state.catalog)
     state.payloadCounts = counts
     im.Text(string.format(lang.L('swl_catalog_apply_payload_counts_fmt'),
@@ -753,8 +775,10 @@ function M.draw(state, context)
         state.categoryIndex, state.categoryItems, -1)
     im.PopItemWidth()
     if categoryChanged then updateCategory(state, categoryIndex) end
+    im.PushItemWidth(SEARCH_FIELD_WIDTH)
     local queryChanged, query = im.InputText(lang.L('swl_catalog_apply_search'),
         state.query, 256)
+    im.PopItemWidth()
     if queryChanged then
         state.query = query
         state.page = 1

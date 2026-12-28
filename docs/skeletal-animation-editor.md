@@ -822,10 +822,11 @@ bone names, and mapping files save source and target hierarchy paths so stale ma
 ### Apply Catalog Animation worktree
 
 **Apply Catalog Animation** browses Lua catalogs created by the local Mixamo catalog generator. Open
-the catalog file, then choose the base directory containing its `payload/` folder. The catalog
-metadata stays loaded while the user filters by motion or static pose, category, and text. Results
-are paged in groups of 24. Entries without an extracted payload remain visible and cannot be
-previewed or applied.
+the catalog file; relative `payload/...` entries resolve from the catalog's directory by default.
+Choose an alternate payload base only when the catalog and its payload folder have moved or live on
+another machine. The catalog metadata stays loaded while the user filters by motion or static pose,
+category, and text. Results are paged in groups of 24. Entries without an extracted payload remain
+visible and cannot be previewed or applied.
 
 Selecting an available entry reads and validates only that payload. The worktree can use automatic
 same-topology mapping, a name-suggested partial map, or a previously saved bone map. If names do not
