@@ -1080,9 +1080,18 @@ namespace mbm
 
     int onIsOnTheGroundBox2d(lua_State *lua)
     {
+        const int           top       = lua_gettop(lua);
         PHYSICS_BOX2D *       box2d     = getBox2dFromRawTable(lua, 1, 1);
         SHAPE_INFO *          infoBox2d = getShapeInfoFromRawTable(lua,1,2);
-        lua_pushboolean(lua, box2d->isOnTheGround(infoBox2d));
+        uint16 groundCategoryMask = 0xFFFF;
+        if (top > 2)
+        {
+            const lua_Integer value = luaL_checkinteger(lua, 3);
+            if (value < 0 || value > 0xFFFF)
+                return lua_error_debug(lua, "groundCategoryMask must be an integer from 0 to 65535");
+            groundCategoryMask = static_cast<uint16>(value);
+        }
+        lua_pushboolean(lua, box2d->isOnTheGround(infoBox2d, groundCategoryMask));
         return 1;
     }
 

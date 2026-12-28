@@ -238,7 +238,7 @@ struct VEC3;
         void setLinearVelocity(SHAPE_INFO* info,const float x,const float y);
         void applyLinearImpulse(SHAPE_INFO* info,const float x,const float y,const float wx,const float wy);
         void applyAngularImpulse(SHAPE_INFO* info,const float impulse);
-        bool isOnTheGround(SHAPE_INFO* info);//is above any ground
+        bool isOnTheGround(SHAPE_INFO *info, uint16 groundCategoryMask = 0xFFFF); // category mask selects static ground fixtures
         void setFriction(SHAPE_INFO* info,const float friction,const bool update_contact_list = true);//Change the friction
         void setDensity(SHAPE_INFO* info,const float density,const bool reset_mass);//Change the density
         void setRestitution(SHAPE_INFO* info,const float restitution,const bool update_contact_list = true);//Change the restitution
