@@ -1095,6 +1095,28 @@ namespace mbm
         return 1;
     }
 
+    int onIsTouchingWallBox2d(lua_State *lua)
+    {
+        const int top = lua_gettop(lua);
+        PHYSICS_BOX2D *box2d = getBox2dFromRawTable(lua, 1, 1);
+        SHAPE_INFO *infoBox2d = getShapeInfoFromRawTable(lua, 1, 2);
+        uint16 wallCategoryMask = 0xFFFF;
+        if (top > 2)
+        {
+            const lua_Integer value = luaL_checkinteger(lua, 3);
+            if (value < 0 || value > 0xFFFF)
+                return lua_error_debug(lua, "wallCategoryMask must be an integer from 0 to 65535");
+            wallCategoryMask = static_cast<uint16>(value);
+        }
+
+        b2Vec2 wallNormal(0.0f, 0.0f);
+        const bool touchingWall = box2d->isTouchingWall(infoBox2d, wallCategoryMask, &wallNormal);
+        lua_pushboolean(lua, touchingWall);
+        lua_pushnumber(lua, wallNormal.x);
+        lua_pushnumber(lua, wallNormal.y);
+        return 3;
+    }
+
     int onSetFrictionBox2d(lua_State *lua)
     {
         const int             top       = lua_gettop(lua);
@@ -2266,6 +2288,7 @@ namespace mbm
                                         {"isActive", onIsActiveBodyBox2d},
                                         {"isAwake", onIsAwakeBox2d},
                                         {"isOnTheGround", onIsOnTheGroundBox2d},
+                                        {"isTouchingWall", onIsTouchingWallBox2d},
                                         {"joint", onCreateJointBox2d},
                                         {"pause", onStopSimulateBox2d},
                                         {"queryAABB", onQueryAABBBox2d},

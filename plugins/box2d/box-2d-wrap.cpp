@@ -1470,6 +1470,78 @@ namespace mbm
         }
         return false;
     }
+
+    bool PHYSICS_BOX2D::isTouchingWall(SHAPE_INFO *info, const uint16 wallCategoryMask, b2Vec2 *wallNormal)
+    {
+        if (wallNormal)
+            wallNormal->SetZero();
+        if (!world || !info || !info->body)
+            return false;
+
+        b2Body *body = info->body;
+        if (body->GetType() != b2_dynamicBody)
+            return false;
+
+        b2Vec2 gravityDirection = world->GetGravity();
+        if (gravityDirection.Normalize() == 0.0f)
+            return false;
+
+        constexpr float maximumWallGravityAlignment = 0.5f;
+        const b2ContactEdge *contactEdge = body->GetContactList();
+        while (contactEdge)
+        {
+            const b2Contact *contact = contactEdge->contact;
+            if (!contact->IsTouching() || !contact->IsEnabled() ||
+                contactEdge->other->GetType() != b2_staticBody)
+            {
+                contactEdge = contactEdge->next;
+                continue;
+            }
+
+            const b2Fixture *fixtureA = contact->GetFixtureA();
+            const b2Fixture *fixtureB = contact->GetFixtureB();
+            if (fixtureA->IsSensor() || fixtureB->IsSensor())
+            {
+                contactEdge = contactEdge->next;
+                continue;
+            }
+
+            const bool bodyIsFixtureA = fixtureA->GetBody() == body;
+            const b2Fixture *wallFixture = bodyIsFixtureA ? fixtureB : fixtureA;
+            if ((wallFixture->GetFilterData().categoryBits & wallCategoryMask) == 0)
+            {
+                contactEdge = contactEdge->next;
+                continue;
+            }
+
+            const b2Manifold *manifold = contact->GetManifold();
+            if (manifold->pointCount <= 0)
+            {
+                contactEdge = contactEdge->next;
+                continue;
+            }
+
+            b2WorldManifold worldManifold;
+            contact->GetWorldManifold(&worldManifold);
+
+            // Box2D's world normal points from fixture A to fixture B. Make it
+            // point from this dynamic body toward the contacted static body.
+            b2Vec2 normalTowardWall = worldManifold.normal;
+            if (!bodyIsFixtureA)
+                normalTowardWall = -normalTowardWall;
+
+            const float gravityAlignment = std::fabs(b2Dot(normalTowardWall, gravityDirection));
+            if (gravityAlignment <= maximumWallGravityAlignment)
+            {
+                if (wallNormal)
+                    *wallNormal = normalTowardWall;
+                return true;
+            }
+
+            contactEdge = contactEdge->next;
+        }
+        return false;
+    }
     
     void PHYSICS_BOX2D::setFriction(SHAPE_INFO* info,const float friction,const bool update_contact_list)
     {
