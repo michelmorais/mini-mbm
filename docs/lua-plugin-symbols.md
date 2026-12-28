@@ -83,6 +83,7 @@ Source: [plugins/box2d/physics-box-2d-lua.cpp](../plugins/box2d/physics-box-2d-l
 | `isActive` | [`onIsActiveBodyBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
 | `isAwake` | [`onIsAwakeBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
 | `isOnTheGround` | [`onIsOnTheGroundBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
+| `isTouchingWall` | [`onIsTouchingWallBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
 | `joint` | [`onCreateJointBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
 | `pause` | [`onStopSimulateBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |
 | `queryAABB` | [`onQueryAABBBox2d`](../plugins/box2d/physics-box-2d-lua.cpp) |

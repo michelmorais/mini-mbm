@@ -1609,6 +1609,7 @@ Angles and angular velocities use radians and radians/second.
 | `world:setEnable(body, enabled)` | none; changes fixture collision mask to `0xFFFF` or `0`, rather than changing body activity |
 | `world:setFilter(body, filter)` / `world:setFilter(filter)` | none; one body's fixtures / all bodies |
 | `world:isOnTheGround(body, groundCategoryMask=0xFFFF)` | boolean; true when a dynamic body has an enabled, non-sensor contact with a static fixture whose `categoryBits` intersects the mask and whose contact normal has a dot product of at least `0.5` with normalized gravity |
+| `world:isTouchingWall(body, wallCategoryMask=0xFFFF)` | `touching, normalX, normalY`; the first matching static contact whose normal has an absolute dot product of at most `0.5` with normalized gravity; normal points from the dynamic body toward the wall, or `0, 0` when false |
 | `world:testPoint(body, x, y)` | boolean; point is in render coordinates |
 
 `addBody` requires `info.type`: `"static"`, `"dynamic"`, `"kinematic"`, or
@@ -1635,6 +1636,22 @@ end
 `groundCategoryMask` must be from `0` to `0xFFFF`. The default mask `0xFFFF` accepts
 every nonzero fixture category; a mask of `0` accepts none. If world gravity is zero,
 the call returns `false` because it has no ground direction.
+
+`world:isTouchingWall` uses the same category-mask rules and only checks enabled,
+non-sensor contacts with static fixtures. It returns the contact normal from the player
+toward the wall, so a wall jump can push in the opposite direction. For example:
+
+```lua
+local WALL = 0x0004
+world:setFilter(wall, {categoryBits=WALL, maskBits=0xFFFF, groupIndex=0})
+local touchingWall, normalX, normalY = world:isTouchingWall(player, WALL)
+if touchingWall then
+    -- Use -normalX and -normalY for an impulse away from the wall.
+end
+```
+
+The wall test returns `false, 0, 0` when there is no matching wall contact or when
+world gravity is zero. The body's `maskBits` must still allow collision with the wall.
 
 ### 10.3 Motion and coordinate conversion
 
