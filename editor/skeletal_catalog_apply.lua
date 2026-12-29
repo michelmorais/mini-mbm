@@ -29,6 +29,8 @@ local M = {}
 local PAGE_SIZE = 24
 local CATALOG_FIELD_WIDTH = 300
 local ENTRY_LIST_WIDTH = 680
+local CATALOG_INPUT_MODE_CUSTOM = 1
+local CATALOG_INPUT_MODE_PACKAGE = 2
 local EXTRACTION_POLL_INTERVAL = 0.15
 local CATALOG_BUILD_POLL_INTERVAL = 0.2
 
@@ -149,7 +151,8 @@ local function extractionState()
 end
 
 local function catalogCreationState()
-    return {open = false, modeIndex = 1, fileModeIndex = 1, packageRoot = '', sourceRoot = '',
+    return {open = false, modeIndex = CATALOG_INPUT_MODE_CUSTOM, fileModeIndex = 1,
+        packageRoot = '', sourceRoot = '',
         metadataRoot = '', fbxFiles = {}, verifySha256 = false,
         status = 'idle', statusMessage = '',
         previewPath = '', statusPath = '', logPath = '', cancelPath = '', lastPollAt = 0,
@@ -565,7 +568,7 @@ local function startCatalogCreationPreview(state, context)
     local creation = state.catalogCreation
     if creation.status == 'running' then return false, 'catalog_generation_running' end
     if creation.status == 'canceling' then return false, 'catalog_generation_canceling' end
-    if creation.modeIndex == 1 then
+    if creation.modeIndex == CATALOG_INPUT_MODE_PACKAGE then
         if creation.packageRoot == '' then return false, 'catalog_package_root_missing' end
     else
         if creation.sourceRoot == '' then return false, 'catalog_source_root_missing' end
@@ -592,7 +595,7 @@ local function startCatalogCreationPreview(state, context)
         cancelPath = creation.cancelPath,
         verifySha256 = creation.verifySha256,
     }
-    if creation.modeIndex == 1 then
+    if creation.modeIndex == CATALOG_INPUT_MODE_PACKAGE then
         config.packageRoot = creation.packageRoot
     else
         config.sourceRoot = creation.sourceRoot
@@ -704,7 +707,8 @@ local function writeCatalogPreview(state, context)
         end
         data = serialized
     end
-    local baseRoot = creation.modeIndex == 1 and creation.packageRoot or creation.sourceRoot
+    local baseRoot = creation.modeIndex == CATALOG_INPUT_MODE_PACKAGE and
+        creation.packageRoot or creation.sourceRoot
     local destination = context.saveFile(joinPath(baseRoot, 'catalog.lua'), 'lua')
     if not destination or destination == '' then return false, 'catalog_save_canceled' end
     local written, writeError = writeCatalogFileAtomic(destination, data)
@@ -1416,7 +1420,7 @@ local function drawSelected(state, context)
     end
     im.PushItemWidth(CATALOG_FIELD_WIDTH)
     local nameChanged, name = im.InputText(lang.L('swl_catalog_apply_clip_name'),
-        state.selectedName, 256)
+        state.selectedName)
     im.PopItemWidth()
     if nameChanged then state.selectedName = name end
 
@@ -1539,7 +1543,7 @@ local function drawCategoryRulesModal(state, context)
             im.TableNextColumn()
             im.PushItemWidth(-1)
             local matchChanged, match = im.InputText('##swlCatalogCategoryMatch' .. index,
-                rule.match or '', 128)
+                rule.match or '')
             im.PopItemWidth()
             if matchChanged then
                 rule.match = match
@@ -1548,7 +1552,7 @@ local function drawCategoryRulesModal(state, context)
             im.TableNextColumn()
             im.PushItemWidth(-1)
             local categoryChanged, category = im.InputText('##swlCatalogCategoryName' .. index,
-                rule.category or '', 128)
+                rule.category or '')
             im.PopItemWidth()
             if categoryChanged then
                 rule.category = category
@@ -1594,8 +1598,8 @@ local function drawCatalogCreation(state, context)
         creation.open = false
     end
     im.PushItemWidth(360)
-    local modes = {lang.L('swl_catalog_create_mode_package'),
-        lang.L('swl_catalog_create_mode_custom')}
+    local modes = {lang.L('swl_catalog_create_mode_custom'),
+        lang.L('swl_catalog_create_mode_package')}
     local modeChanged, modeIndex = im.Combo(lang.L('swl_catalog_create_mode'),
         creation.modeIndex, modes, -1)
     im.PopItemWidth()
@@ -1604,7 +1608,7 @@ local function drawCatalogCreation(state, context)
         creation.modeIndex = modeIndex
     end
 
-    if creation.modeIndex == 1 then
+    if creation.modeIndex == CATALOG_INPUT_MODE_PACKAGE then
         if im.Button(lang.L('swl_catalog_create_choose_package') .. '##swlCatalogCreatePackage') then
             chooseCatalogCreationFolder(creation, context, 'packageRoot',
                 'swl_catalog_create_choose_package_prompt')
@@ -1688,8 +1692,8 @@ local function drawCatalogCreation(state, context)
     im.EndDisabled()
 
     local canBuild = not creationRunning and
-        ((creation.modeIndex == 1 and creation.packageRoot ~= '') or
-        (creation.modeIndex == 2 and creation.sourceRoot ~= '' and
+        ((creation.modeIndex == CATALOG_INPUT_MODE_PACKAGE and creation.packageRoot ~= '') or
+        (creation.modeIndex == CATALOG_INPUT_MODE_CUSTOM and creation.sourceRoot ~= '' and
             (creation.fileModeIndex ~= 2 or #creation.fbxFiles > 0)))
     im.BeginDisabled(not canBuild)
     local buildLabel = creation.status == 'ready' and
@@ -1928,7 +1932,7 @@ function M.draw(state, context)
     if categoryChanged then updateCategory(state, categoryIndex) end
     im.PushItemWidth(CATALOG_FIELD_WIDTH)
     local queryChanged, query = im.InputText(lang.L('swl_catalog_apply_search'),
-        state.query, 256)
+        state.query)
     im.PopItemWidth()
     if queryChanged then
         state.query = query
