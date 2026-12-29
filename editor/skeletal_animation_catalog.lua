@@ -124,13 +124,6 @@ local function validate(data)
             end
             parameterNames[parameter.name]=true
         end
-        local options=entry.mixamoOptions
-        if type(options)~='table' or not integer(options.modelId,0) or
-                type(options.mirror)~='boolean' or type(options.inplace)~='boolean' or
-                not finite(options.armSpace) or arrayCount(options.trim,2)~=2 or
-                not finite(options.trim[1]) or not finite(options.trim[2]) then
-            return false,'invalid_catalog_options'
-        end
         if entry.kind=='static_pose' then
             local static=entry.staticInfo
             if type(static)~='table' or not integer(static.frames,1) or

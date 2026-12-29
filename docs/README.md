@@ -65,7 +65,6 @@ coverage but no dedicated guide in this repository.
 - [Future features](future-features.md)
 - [Future investigation](future_investigation.md)
 - [Realtime skeletal animation future work](realtime-skeletal-animation-future-work-plan.md)
-- [Plano: extração de animações FBX para Lua e aplicação no editor](mixamo-offline-editor-plan.md)
 
 These documents describe plans, investigations, or known limitations. They are not API
 contracts unless they explicitly link to an implementation reference.

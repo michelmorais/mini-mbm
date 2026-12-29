@@ -17,7 +17,7 @@
 | OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
 |------------------------------------------------------------------------------------------------------------------------|
 
-   Global offline approximations for Mixamo controls and skeletal joint corrections.
+   Global offline adjustments for catalog animation tracks and skeletal joints.
 ]]--
 
 local M = {}
@@ -27,8 +27,8 @@ M.CONTROL_SCALE = 100
 M.ARM_SPACE_NEUTRAL = 100
 M.JOINT_NEUTRAL = 250
 
--- Full-range local deltas averaged from the controlled Agony and 2hand Idle exports.
--- The UI neutral is 100; forearm deltas are excluded because they varied by pose.
+-- Full-range local offsets for shoulder and upper-arm tracks. Forearms are excluded from this
+-- control because their offsets vary across poses.
 local ARM_SPACE_DELTAS = {
     leftshoulder = {x = -0.10018, y = -0.01965, z = 0.00718, w = 0.99475},
     rightshoulder = {x = -0.09463, y = 0.02607, z = -0.01610, w = 0.99478},
@@ -36,8 +36,7 @@ local ARM_SPACE_DELTAS = {
     rightarm = {x = -0.45714, y = 0.08691, z = 0.00226, w = 0.88513},
 }
 
--- Local joint deltas sampled from the 2hand Idle Grip and Stance variants.
--- Grip contributes forearm rotations; Stance contributes upper-leg and lower-leg rotations.
+-- Local offsets for forearm, upper-leg, and lower-leg track groups.
 local JOINT_DELTAS = {
     elbow = {
         leftforearm = {x = -0.061133, y = -0.246939, z = 0.146874, w = 0.955883},

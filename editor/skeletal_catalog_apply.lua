@@ -433,7 +433,7 @@ local function catalogGeneratorScriptPath()
     if source:sub(1, 1) == '@' then source = source:sub(2) end
     source = source:gsub('\\', '/')
     local directory = source:match('^(.*)/[^/]+$') or '.'
-    return directory .. '/mixamo_catalog_generator.py'
+    return directory .. '/skeletal_catalog_generator.py'
 end
 
 local function cleanupCatalogCreationFiles(creation)

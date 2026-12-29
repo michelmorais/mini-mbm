@@ -18,7 +18,7 @@
 # │ DEALINGS IN THE SOFTWARE.                                                                                       │
 # └───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
-"""Build a small Lua catalog from a local Mixamo package without embedding FBX data."""
+"""Build a Lua catalog from local FBX sources without embedding animation curves."""
 
 from __future__ import annotations
 
@@ -42,6 +42,7 @@ PARAMETER_FIELDS = (
     "supports_inplace", "loopable", "default_frame_length", "duration",
     "parameter_count", "parameter_defaults", "gms_hash_json", "product_category",
 )
+PARAMETER_CSV_NAMES = ("parameters.csv", "mixamo_api_parameters.csv")
 
 
 def read_csv(path: Path) -> list[dict[str, str]]:
@@ -99,19 +100,28 @@ def parse_json(value: str, field_name: str) -> Any:
 
 
 def source_file_index(root: Path) -> dict[str, list[Path]]:
-    parts = sorted(root.glob("mixamo_pacote_completo_editor_parte_*_de_4"))
-    if (root / "animation").is_dir():
-        parts.insert(0, root)
     result: dict[str, list[Path]] = {}
-    for part in parts:
-        animation_dir = part / "animation"
-        if not animation_dir.is_dir():
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.suffix.lower() != ".fbx":
             continue
-        for path in animation_dir.iterdir():
-            if path.is_file() and path.suffix.lower() == ".fbx":
-                key = f"animation/{path.name}"
-                result.setdefault(key, []).append(path)
+        relative_parts = path.relative_to(root).parts
+        animation_index = next((index for index, part in enumerate(relative_parts[:-1])
+                                if part.casefold() == "animation"), None)
+        if animation_index is None:
+            continue
+        key = PurePosixPath(*relative_parts[animation_index:]).as_posix()
+        result.setdefault(key, []).append(path)
     return result
+
+
+def find_parameter_index(root: Path) -> Path:
+    matches = [path for name in PARAMETER_CSV_NAMES
+               for path in root.rglob(name) if path.is_file()]
+    unique_matches = sorted(set(matches))
+    if len(unique_matches) != 1:
+        names = ", ".join(PARAMETER_CSV_NAMES)
+        raise RuntimeError(f"Expected one parameter CSV ({names}) under {root}; found {len(unique_matches)}.")
+    return unique_matches[0]
 
 
 def sha256_file(path: Path) -> str:
@@ -186,7 +196,7 @@ def index_source_clip_names(entries: list[dict[str, Any]], source_root: Path,
 def build_catalog(package_root: Path, verify_sha256: bool,
                   cancel_file: str = "", status_file: str = "") -> dict[str, Any]:
     root = package_root.resolve()
-    parameter_path = find_index(root, "mixamo_api_parameters.csv")
+    parameter_path = find_parameter_index(root)
     metadata_path = find_index(root, "metadata.csv")
     hashes_path = find_index(root, "SHA256SUMS_animation.csv")
     static_path = find_index(root, "static_clips.csv")
@@ -248,9 +258,6 @@ def build_catalog(package_root: Path, verify_sha256: bool,
             raise RuntimeError(f"Duplicate or empty static-clip filename: {name!r}")
         static_by_file[name] = row
 
-    if len(static_by_file) != 129:
-        raise RuntimeError(f"Expected 129 static-pose rows; found {len(static_by_file)}.")
-
     entries: list[dict[str, Any]] = []
     used_source_paths: set[str] = set()
     category_count = 0
@@ -305,24 +312,10 @@ def build_catalog(package_root: Path, verify_sha256: bool,
             raise RuntimeError(f"Malformed gms_hash_json for {motion_id}.")
         if gms_data.get("params") != parameter_defaults:
             raise RuntimeError(f"Parameter defaults disagree with gms_hash_json for {motion_id}.")
-        trim = gms_data.get("trim")
-        if not isinstance(trim, list) or len(trim) != 2 or any(
-                not isinstance(value, (int, float)) or not math.isfinite(float(value)) for value in trim):
-            raise RuntimeError(f"Malformed trim defaults for {motion_id}.")
-        model_id = gms_data.get("model-id")
-        mirror = gms_data.get("mirror")
-        in_place = gms_data.get("inplace")
-        arm_space = gms_data.get("arm-space")
-        if isinstance(model_id, bool) or not isinstance(model_id, int) or model_id<0 or \
-                not isinstance(mirror, bool) or not isinstance(in_place, bool) or \
-                isinstance(arm_space, bool) or not isinstance(arm_space, (int, float)) or \
-                not math.isfinite(float(arm_space)):
-            raise RuntimeError(f"Malformed Mixamo options for {motion_id}.")
-
         name = (parameter_row.get("name") or metadata_row.get("prompt") or "").strip()
         description = (parameter_row.get("english_description") or
                        metadata_row.get("description") or name).strip()
-        category = (parameter_row.get("category") or "").strip()
+        category = (parameter_row.get("category") or metadata_row.get("category") or "").strip()
         if not name or not description:
             raise RuntimeError(f"Missing name/description for {motion_id}.")
         if category:
@@ -357,13 +350,6 @@ def build_catalog(package_root: Path, verify_sha256: bool,
                                                   f"default_frame_length for {motion_id}"),
             "parameterCount": len(normalized_parameters),
             "parameterDefaults": normalized_parameters,
-            "mixamoOptions": {
-                "modelId": model_id,
-                "mirror": mirror,
-                "trim": [float(trim[0]), float(trim[1])],
-                "inplace": in_place,
-                "armSpace": float(arm_space),
-            },
             "productCategory": (parameter_row.get("product_category") or "").strip(),
         }
         if static_row:
@@ -435,7 +421,11 @@ def build_custom_catalog(source_root: Path, metadata_root: Path | None,
 
     csv_root = (metadata_root or root).expanduser().resolve()
     metadata_path = csv_root / "metadata.csv"
-    parameter_path = csv_root / "mixamo_api_parameters.csv"
+    parameter_candidates = [csv_root / name for name in PARAMETER_CSV_NAMES
+                            if (csv_root / name).is_file()]
+    if len(parameter_candidates) > 1:
+        raise RuntimeError("Choose one parameter CSV file.")
+    parameter_path = parameter_candidates[0] if parameter_candidates else csv_root / "parameters.csv"
     checksum_path = csv_root / "SHA256SUMS_animation.csv"
     static_path = csv_root / "static_clips.csv"
     metadata = read_csv(metadata_path) if metadata_path.is_file() else []
@@ -443,7 +433,7 @@ def build_custom_catalog(source_root: Path, metadata_root: Path | None,
     checksums = read_csv(checksum_path) if checksum_path.is_file() else []
     static_rows = read_csv(static_path) if static_path.is_file() else []
     if not metadata and parameters:
-        raise RuntimeError("metadata.csv is required to match Mixamo parameter rows to FBX files.")
+        raise RuntimeError("metadata.csv is required to match parameter rows to FBX files.")
 
     parameters_by_id: dict[str, dict[str, str]] = {}
     for row in parameters:
@@ -560,8 +550,6 @@ def build_custom_catalog(source_root: Path, metadata_root: Path | None,
             source_sha = sha256_file(source_path)
 
         parameter_defaults: list[dict[str, Any]] = []
-        mixamo_options = {"modelId": 0, "mirror": False, "trim": [0.0, 1.0],
-                          "inplace": False, "armSpace": 0.0}
         supports_inplace = False
         loopable = False
         duration = 0.0
@@ -570,7 +558,7 @@ def build_custom_catalog(source_root: Path, metadata_root: Path | None,
         product_category = ""
         name = source_path.stem
         description = name
-        category = ""
+        category = (metadata_row.get("category") or "").strip() if metadata_row else ""
         if metadata_row:
             metadata_matched += 1
             name = (metadata_row.get("prompt") or metadata_row.get("name") or name).strip()
@@ -582,7 +570,7 @@ def build_custom_catalog(source_root: Path, metadata_root: Path | None,
         if parameter_row:
             name = (parameter_row.get("name") or name).strip()
             description = (parameter_row.get("english_description") or description).strip()
-            category = (parameter_row.get("category") or "").strip()
+            category = (parameter_row.get("category") or category).strip()
             api_status = (parameter_row.get("api_status") or "local").strip() or "local"
             supports_inplace = parse_bool(parameter_row.get("supports_inplace", "false"),
                                           f"supports_inplace for {motion_id}")
@@ -607,28 +595,6 @@ def build_custom_catalog(source_root: Path, metadata_root: Path | None,
                         not math.isfinite(float(pair[1])):
                     raise RuntimeError(f"Malformed parameter default for {motion_id}.")
                 parameter_defaults.append({"name": parameter_name, "default": float(pair[1])})
-            gms_text = parameter_row.get("gms_hash_json", "") or "{}"
-            gms_data = parse_json(gms_text, f"gms_hash_json for {motion_id}")
-            if isinstance(gms_data, dict):
-                trim = gms_data.get("trim", [0.0, 1.0])
-                model_id = gms_data.get("model-id", 0)
-                arm_space = gms_data.get("arm-space", 0)
-                if isinstance(model_id, bool) or not isinstance(model_id, int) or model_id < 0 or \
-                        not isinstance(gms_data.get("mirror", False), bool) or \
-                        not isinstance(gms_data.get("inplace", False), bool) or \
-                        isinstance(arm_space, bool) or not isinstance(arm_space, (int, float)) or \
-                        not math.isfinite(float(arm_space)) or not isinstance(trim, list) or \
-                        len(trim) != 2 or any(isinstance(value, bool) or \
-                        not isinstance(value, (int, float)) or \
-                        not math.isfinite(float(value)) for value in trim):
-                    raise RuntimeError(f"Malformed Mixamo options for {motion_id}.")
-                mixamo_options = {
-                    "modelId": model_id,
-                    "mirror": gms_data.get("mirror", False),
-                    "trim": [float(trim[0]), float(trim[1])],
-                    "inplace": gms_data.get("inplace", False),
-                    "armSpace": float(arm_space),
-                }
         static_matches = [
             (key, row) for key, row in static_rows_by_path.items()
             if relative_path == key or relative_path.endswith("/" + key)
@@ -658,7 +624,6 @@ def build_custom_catalog(source_root: Path, metadata_root: Path | None,
             "defaultFrameLength": default_frame_length,
             "parameterCount": len(parameter_defaults),
             "parameterDefaults": parameter_defaults,
-            "mixamoOptions": mixamo_options,
             "productCategory": product_category,
         }
         if static_row:
