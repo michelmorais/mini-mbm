@@ -1382,6 +1382,13 @@ local function drawEntryList(state, context)
         state.page = math.min(pageCount, state.page + 1)
     end
     im.EndDisabled()
+    im.SameLine()
+    im.BeginDisabled(state.extraction.status == 'running')
+    if im.Button(lang.L('swl_catalog_apply_extract_clear_selection') ..
+            '##swlCatalogExtractClear') then
+        M.clearExtractionSelection(state)
+    end
+    im.EndDisabled()
 end
 
 local function drawSelected(state, context)
@@ -1769,15 +1776,9 @@ local function drawExtractionControls(state, context)
             '##swlCatalogExtractSelectPage') then
         M.selectMissingOnPage(state)
     end
-    im.SameLine()
     if im.Button(lang.L('swl_catalog_apply_extract_select_filtered') ..
             '##swlCatalogExtractSelectFiltered') then
         M.selectMissingFiltered(state)
-    end
-    im.SameLine()
-    if im.Button(lang.L('swl_catalog_apply_extract_clear_selection') ..
-            '##swlCatalogExtractClear') then
-        M.clearExtractionSelection(state)
     end
     im.EndDisabled()
 
