@@ -239,7 +239,8 @@ end
 local function updateCandidateParameters(state, candidate)
     local payload, duration, parameterInfo, parameterError = CatalogParameters.apply(
         candidate.basePayload, candidate.analysis, candidate.baseClip.duration,
-        state.overdriveValue, state.armSpaceValue)
+        state.overdriveValue, state.armSpaceValue, state.elbowValue,
+        state.hipValue, state.kneeValue)
     if not payload then return false, parameterError or 'parameter_apply_failed' end
     local clip = {}
     for key, value in pairs(candidate.baseClip) do clip[key] = value end
@@ -333,6 +334,9 @@ function M.newState()
         selectedName = '',
         overdriveValue = 50,
         armSpaceValue = CatalogParameters.ARM_SPACE_NEUTRAL,
+        elbowValue = CatalogParameters.JOINT_NEUTRAL,
+        hipValue = CatalogParameters.JOINT_NEUTRAL,
+        kneeValue = CatalogParameters.JOINT_NEUTRAL,
         mappingMode = 'suggest_by_name',
         mappingIndex = 2,
         mappingPath = '',
@@ -1014,6 +1018,9 @@ function M.selectEntry(state, entry, context, sourceClipIndex, sourceClipName)
         (entry.name .. ' / ' .. sourceClipName) or entry.name
     state.overdriveValue = 50
     state.armSpaceValue = CatalogParameters.ARM_SPACE_NEUTRAL
+    state.elbowValue = CatalogParameters.JOINT_NEUTRAL
+    state.hipValue = CatalogParameters.JOINT_NEUTRAL
+    state.kneeValue = CatalogParameters.JOINT_NEUTRAL
     state.previewError = nil
     if entry.payloadAvailable ~= true then
         state.previewError = 'payload_missing'
@@ -1056,16 +1063,31 @@ function M.refreshSelected(state, context)
     return previewed
 end
 
-function M.setMotionControls(state, context, overdriveValue, armSpaceValue)
+function M.setMotionControls(state, context, overdriveValue, armSpaceValue,
+        elbowValue, hipValue, kneeValue)
     local candidate = state.candidate
     if not candidate then return false end
     local nextOverdrive = math.max(0, math.min(100, math.floor(tonumber(overdriveValue) or 50)))
-    local nextArmSpace = math.max(CatalogParameters.ARM_SPACE_MIN,
-        math.min(CatalogParameters.ARM_SPACE_MAX,
+    local nextArmSpace = math.max(CatalogParameters.CONTROL_MIN,
+        math.min(CatalogParameters.CONTROL_MAX,
             math.floor(tonumber(armSpaceValue) or CatalogParameters.ARM_SPACE_NEUTRAL)))
-    if nextOverdrive == state.overdriveValue and nextArmSpace == state.armSpaceValue then return false end
+    local nextElbow = math.max(CatalogParameters.CONTROL_MIN,
+        math.min(CatalogParameters.CONTROL_MAX,
+            math.floor(tonumber(elbowValue) or CatalogParameters.JOINT_NEUTRAL)))
+    local nextHip = math.max(CatalogParameters.CONTROL_MIN,
+        math.min(CatalogParameters.CONTROL_MAX,
+            math.floor(tonumber(hipValue) or CatalogParameters.JOINT_NEUTRAL)))
+    local nextKnee = math.max(CatalogParameters.CONTROL_MIN,
+        math.min(CatalogParameters.CONTROL_MAX,
+            math.floor(tonumber(kneeValue) or CatalogParameters.JOINT_NEUTRAL)))
+    if nextOverdrive == state.overdriveValue and nextArmSpace == state.armSpaceValue and
+            nextElbow == state.elbowValue and nextHip == state.hipValue and
+            nextKnee == state.kneeValue then return false end
     state.overdriveValue = nextOverdrive
     state.armSpaceValue = nextArmSpace
+    state.elbowValue = nextElbow
+    state.hipValue = nextHip
+    state.kneeValue = nextKnee
     local updated, parameterError = updateCandidateParameters(state, candidate)
     if not updated then
         state.previewError = parameterError or 'parameter_apply_failed'
@@ -1090,6 +1112,9 @@ function M.cancelPreview(state, context)
     state.selectedName = ''
     state.overdriveValue = 50
     state.armSpaceValue = CatalogParameters.ARM_SPACE_NEUTRAL
+    state.elbowValue = CatalogParameters.JOINT_NEUTRAL
+    state.hipValue = CatalogParameters.JOINT_NEUTRAL
+    state.kneeValue = CatalogParameters.JOINT_NEUTRAL
 end
 
 function M.leave(state, context)
@@ -1483,20 +1508,50 @@ local function drawSelected(state, context)
             lang.L('swl_catalog_apply_overdrive'), state.overdriveValue, 0, 100)
         local armSpaceChanged, armSpaceValue = im.SliderInt(
             lang.L('swl_catalog_apply_arm_space'), state.armSpaceValue,
-            CatalogParameters.ARM_SPACE_MIN, CatalogParameters.ARM_SPACE_MAX)
+            CatalogParameters.CONTROL_MIN, CatalogParameters.CONTROL_MAX)
+        local elbowChanged, elbowValue = im.SliderInt(
+            lang.L('swl_catalog_apply_elbows'), state.elbowValue,
+            CatalogParameters.CONTROL_MIN, CatalogParameters.CONTROL_MAX)
+        local hipChanged, hipValue = im.SliderInt(
+            lang.L('swl_catalog_apply_hips'), state.hipValue,
+            CatalogParameters.CONTROL_MIN, CatalogParameters.CONTROL_MAX)
+        local kneeChanged, kneeValue = im.SliderInt(
+            lang.L('swl_catalog_apply_knees'), state.kneeValue,
+            CatalogParameters.CONTROL_MIN, CatalogParameters.CONTROL_MAX)
         im.PopItemWidth()
         im.TextDisabled(lang.L('swl_catalog_apply_controls_note'))
-        if (overdriveChanged or armSpaceChanged) and
-                (overdriveValue ~= state.overdriveValue or armSpaceValue ~= state.armSpaceValue) then
+        if (overdriveChanged or armSpaceChanged or elbowChanged or hipChanged or kneeChanged) and
+                (overdriveValue ~= state.overdriveValue or armSpaceValue ~= state.armSpaceValue or
+                elbowValue ~= state.elbowValue or hipValue ~= state.hipValue or
+                kneeValue ~= state.kneeValue) then
             M.setMotionControls(state, context,
                 overdriveChanged and overdriveValue or state.overdriveValue,
-                armSpaceChanged and armSpaceValue or state.armSpaceValue)
+                armSpaceChanged and armSpaceValue or state.armSpaceValue,
+                elbowChanged and elbowValue or state.elbowValue,
+                hipChanged and hipValue or state.hipValue,
+                kneeChanged and kneeValue or state.kneeValue)
         end
         if state.armSpaceValue ~= CatalogParameters.ARM_SPACE_NEUTRAL and
                 state.candidate.parameterInfo and
                 state.candidate.parameterInfo.armSpaceAppliedBoneCount == 0 then
             im.TextColored({r = 1, g = 0.55, b = 0.2, a = 1},
                 lang.L('swl_catalog_apply_arm_space_unmapped'))
+        end
+        local parameterInfo = state.candidate.parameterInfo or {}
+        if state.elbowValue ~= CatalogParameters.JOINT_NEUTRAL and
+                parameterInfo.elbowAppliedBoneCount == 0 then
+            im.TextColored({r = 1, g = 0.55, b = 0.2, a = 1},
+                lang.L('swl_catalog_apply_elbows_unmapped'))
+        end
+        if state.hipValue ~= CatalogParameters.JOINT_NEUTRAL and
+                parameterInfo.hipAppliedBoneCount == 0 then
+            im.TextColored({r = 1, g = 0.55, b = 0.2, a = 1},
+                lang.L('swl_catalog_apply_hips_unmapped'))
+        end
+        if state.kneeValue ~= CatalogParameters.JOINT_NEUTRAL and
+                parameterInfo.kneeAppliedBoneCount == 0 then
+            im.TextColored({r = 1, g = 0.55, b = 0.2, a = 1},
+                lang.L('swl_catalog_apply_knees_unmapped'))
         end
     end
     local sourceFileName = tostring(entry.sourceRelativePath or entry.name or ''):gsub('\\', '/')

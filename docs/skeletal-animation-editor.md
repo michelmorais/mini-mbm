@@ -884,15 +884,20 @@ write temporary MSH or LUA files. Idle frames do not rescan the catalog or rebui
 
 **Confirm and edit** appends the retargeted clip and keys as one Undoable operation, then opens
 **Create / Edit Animations** with that clip selected. Static poses are stored as non-looping clips.
-Motion entries show two global offline controls. **Overdrive** uses 50 as neutral and retimes key
-times and clip duration with a speed multiplier of `2^((value-50)/50)`. This control only retimes
+Motion entries show global offline controls. **Overdrive** uses 50 as neutral and retimes key times
+and clip duration with a speed multiplier of `2^((value-50)/50)`. This control only retimes
 the clip; some Mixamo exports also change pose curves when Overdrive changes, so those pose changes
 are not reproduced. **Arm-Space** uses 100 as neutral and applies an approximate quaternion offset to
 mapped shoulder and upper-arm tracks over a range of 0 to 500. Its offset exponent is
 `(value-100)/100`, so 200 applies one full calibrated delta and 500 applies four. It does not apply
-forearm or finger IK, so pose cleanup may still be needed in **Create / Edit Animations**.
-Per-animation Mixamo defaults, including named
-parameters such as Agony Level, remain catalog metadata and do not create per-entry controls. The
+forearm or finger offsets. **Elbows** apply local offsets to mapped forearm tracks, **Hips / thighs**
+to `UpLeg`, and **Knees** to `Leg`; these three controls use 250 as neutral and 0 to 500 as their
+range. Their offset exponent is `(value-250)/100`, giving equal negative and positive ranges. Their
+offsets were sampled from the 2hand Idle `Grip` and `Stance` exports, then limited
+to each named bone group. Those Mixamo parameters also changed other tracks and clip duration, so
+these are local corrections rather than complete reproductions of `Grip` or `Stance`. They do not
+use IK, and pose cleanup may still be needed in **Create / Edit Animations**. Per-animation Mixamo
+defaults, including named parameters such as Agony Level, remain catalog metadata and do not create per-entry controls. The
 preview rebuilds from the cached base payload only when a control changes; it does not rebuild on
 idle frames.
 

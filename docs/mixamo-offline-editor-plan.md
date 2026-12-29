@@ -255,6 +255,9 @@ origem fica sem malha.
 | In-place | Oferecer uma transformação explícita de deslocamento raiz, com a raiz escolhida. | Definir e testar eixo horizontal, rotação, orientação e acumulação do movimento. |
 | Mirror | Espelhar pose e trocar pares de ossos esquerdo/direito quando existirem. | Definir plano de reflexão e comportamento para ossos sem par ou hierarquias assimétricas. |
 | Arm-Space global | Slider de 0 a 500, neutro em 100, com ajuste aproximado nos ombros e braços superiores mapeados. A cada 100 unidades acima ou abaixo do neutro, aplica mais um offset calibrado. | Comparar mais rigs e movimentos; o ajuste atual não resolve antebraços ou dedos por IK e não promete equivalência exata. |
+| Cotovelos | Slider de 0 a 500, neutro em 250; ajuste global nos antebraços mapeados, calibrado a partir das curvas `Grip` do 2hand Idle. | A referência também move outros ossos; validar o ajuste isolado em mais animações. |
+| Quadril / coxas | Slider de 0 a 500, neutro em 250; ajuste global nas coxas (`UpLeg`) mapeadas, calibrado a partir das curvas `Stance`. | Não altera o osso central `Hips`; validar em rigs com nomes e eixos diferentes. |
+| Joelhos | Slider de 0 a 500, neutro em 250; ajuste global nas pernas inferiores (`Leg`) mapeadas, calibrado a partir das curvas `Stance`. | Validar flexão e direção em mais animações e rigs. |
 | Overdrive global | Slider de 0 a 100, neutro em 50, com velocidade `2^((valor-50)/50)` e retiming das chaves. | Medir interações de pose em outros movimentos; alguns exports de Agony mudam braços além do retiming. |
 | Parâmetros nomeados por animação, como `Agony Level` | Permanecem metadados; não criar controles específicos por entrada. | Só reabrir se surgir uma regra global aplicável a outras animações sem exportar variantes para cada registro. |
 | Poses estáticas | Avaliar importação como pose nomeada ou clipe de uma chave. | Confirmar suporte de duração zero, avaliação e persistência antes de definir a interface. |
@@ -567,10 +570,11 @@ com vários FBX e CSVs em pasta separada, e gerar um catálogo básico sem CSV. 
 destino salvo, a carga automática, os nomes dos clipes na busca, as regras de categoria e o
 comportamento quando faltar Blender ou um CSV obrigatório.
 
-### Fase H - ajustes globais Overdrive e Arm-Space - protótipo implementado
+### Fase H - ajustes globais Overdrive, Arm-Space e articulações - protótipo implementado
 
 O WorkTree de aplicação oferece um slider de Overdrive de 0 a 100, neutro em 50, e um slider de
-Arm-Space de 0 a 500, neutro em 100.
+Arm-Space de 0 a 500, neutro em 100. Há também sliders de 0 a 500, neutros em 250, para Cotovelos,
+Quadril / coxas e Joelhos.
 Overdrive aplica um multiplicador de velocidade `2^((valor-50)/50)` e escala os tempos das chaves e
 a duração do clip. Alguns exports de Mixamo também alteram curvas de pose com Overdrive; por isso,
 a retimação não reproduz essas mudanças de pose. Arm-Space interpola offsets de quaternion
@@ -580,14 +584,19 @@ estende o delta até quatro vezes esse valor. O payload-base permanece em memór
 reconstruir a prévia apenas quando um slider muda; a confirmação recebe o mesmo payload ajustado.
 Poses estáticas não mostram esses controles.
 
-Arm-Space é uma aproximação por osso. O estudo mostrou que os antebraços respondem de forma
-dependente da pose, então o protótipo não aplica offsets a antebraços ou dedos e não implementa IK.
-As variações e os defaults específicos de cada animação permanecem no catálogo como metadados; não
-há sliders de `Agony Level`, `Breathing`, `Stance` ou `Grip` por registro.
+Cotovelos aplicam offsets locais somente aos antebraços (`ForeArm`); Quadril / coxas aplica somente
+às coxas (`UpLeg`); Joelhos aplica somente às pernas inferiores (`Leg`). Os offsets foram amostrados
+das variações controladas de `Grip` e `Stance` do 2hand Idle, isolando os ossos de cada grupo. Os
+três controles usam expoente `(valor-250)/100`, permitindo offsets negativos e positivos simétricos.
+Como essas opções também mudam outros tracks e durações, os sliders são correções locais aproximadas e
+não reproduzem os controles completos do Mixamo. Não há offsets de dedos nem IK. Os defaults
+específicos de cada animação permanecem no catálogo como metadados; não há sliders de `Agony Level`,
+`Breathing`, `Stance` ou `Grip` por registro.
 
 **Pendente de validação interativa:** conferir Overdrive em 0, 50 e 100, Arm-Space em 0, 100, 200 e
-500, visualizar a troca fluida na mesh, confirmar um clip ajustado, salvá-lo e reabri-lo em **Criar e
-Editar Animações**. Repetir a inspeção em mais de um movimento e uma mesh além da usada na calibração.
+500 e os três novos ajustes em 0, 250, 350 e 500. Visualizar a troca fluida na mesh, confirmar um
+clip ajustado, salvá-lo e reabri-lo em **Criar e Editar Animações**. Repetir a inspeção em mais de um
+movimento e uma mesh além da usada na calibração.
 
 ## 8. Critérios para prosseguir
 
