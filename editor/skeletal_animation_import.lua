@@ -210,6 +210,14 @@ local function retargetKey(key,item,subtractBindPoseRotationOffset)
     local rotation
     if subtractBindPoseRotationOffset then
         rotation=sourceKeyRotation
+    elseif (item.source.parentIndex or 0)==0 then
+        -- Root rotation is a character-space delta. Engine skeleton matrices compose local
+        -- transforms with row-vector order, so transfer the source delta onto the target bind
+        -- on the opposite side from a parent-relative child-bone delta.
+        local delta=normalizedQuaternion(multiplyQuaternion(sourceKeyRotation,
+            {x=-sourceBindRotation.x,y=-sourceBindRotation.y,z=-sourceBindRotation.z,
+                w=sourceBindRotation.w}))
+        rotation=delta and normalizedQuaternion(multiplyQuaternion(delta,targetBindRotation)) or nil
     else
         local delta=normalizedQuaternion(multiplyQuaternion(
             {x=-sourceBindRotation.x,y=-sourceBindRotation.y,z=-sourceBindRotation.z,
