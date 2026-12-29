@@ -1425,6 +1425,14 @@ local function drawSelected(state, context)
             analysis.unmappedTargetBoneCount or 0,
             #state.candidate.payload))
     end
+    local sourceFileName = tostring(entry.sourceRelativePath or entry.name or ''):gsub('\\', '/')
+    sourceFileName = sourceFileName:match('([^/]+)$') or tostring(entry.name or '')
+    sourceFileName = sourceFileName:gsub('%.[Ff][Bb][Xx]$', '')
+    if im.Button(lang.L('swl_catalog_apply_use_source_filename') ..
+            '##swlCatalogApplyUseSourceFilename') then
+        state.selectedName = sourceFileName
+    end
+    im.SameLine()
     im.PushItemWidth(CATALOG_FIELD_WIDTH)
     local nameChanged, name = im.InputText(lang.L('swl_catalog_apply_clip_name'),
         state.selectedName)
