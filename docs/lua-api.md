@@ -2675,6 +2675,33 @@ and frame-animation payloads are intentionally omitted; the original MeshDebug
 asset remains authoritative for those data. The function returns `false` when the
 source or indices are invalid. Passing only one index is a Lua argument error.
 
+Catalog animation previews can use the current runtime mesh without
+serializing an intermediate MSH:
+
+```lua
+meshDebug:loadSkeletalAnimationPreview(mesh, name, duration, loop, payload)
+meshDebug:clearSkeletalAnimationPreview(mesh)
+meshDebug:commitSkeletalAnimationPreview(mesh)
+```
+
+`payload` uses the same detached key rows as `meshDebug:pasteSkeletalKeys`:
+`{hexBoneId, channelMask, time, tx, ty, tz, qx, qy, qz, qw, sx, sy, sz, easing,
+bezierX1, bezierY1, bezierX2, bezierY2}`. Loading a preview adds the clip to the
+currently loaded runtime mesh; a later load replaces the prior preview clip. The
+editor bridge first tries to detach a private uncached copy from the mesh's source
+path. It also supports previews whose source was an already removed temporary
+snapshot by updating that in-memory runtime asset. It returns `false` for an
+unloaded mesh or an invalid clip. Clearing stops playback and restores the
+animation collection that the runtime asset had when the preview began.
+Committing keeps the current preview clip in that runtime asset until it is
+reloaded. None of these operations writes an MSH file or changes the MeshDebug
+authoring object.
+
+`meshDebug:new()` instances expose `destroy()`. It immediately releases the
+authoring object, is safe to call more than once, and makes later method calls
+raise a Lua error. Garbage collection remains a fallback when an instance is
+left alive.
+
 
 The editor-only `meshDebug` object exposes Mesh V11 authoring operations. Unbound collider authoring
 uses `meshDebug:setPhysicsColliders(shapeTable)`, which writes `SECTION_PHYSICS_COLLIDERS` (51).

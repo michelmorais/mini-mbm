@@ -969,6 +969,13 @@ namespace mbm
       private:
         friend class MESH_EDITOR_ACCESS;
         MESH_MBM();
+        bool setEditorSkeletalAnimationPreview(const char *name, float duration, bool loop,
+                                               const uint64_t *boneIds,
+                                               const uint8_t *channelMasks,
+                                               const SKELETAL_KEY_INFO *keys,
+                                               uint32_t keyCount);
+        void clearEditorSkeletalAnimationPreview() noexcept;
+        bool commitEditorSkeletalAnimationPreview() noexcept;
         bool buildArticulatedTransformMatrix(const ARTICULATED_ANIMATION_PLAYER &player,
                                              const uint32_t frameIndex, const uint32_t subsetIndex,
                                              MATRIX *out) const noexcept;

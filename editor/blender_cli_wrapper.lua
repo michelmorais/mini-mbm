@@ -264,6 +264,10 @@ function M.buildBakeCmd(sourcePath, outputLuaPath, exporterScriptPath, options)
         table.insert(args, '--direct-msh-output')
     end
 
+    if options.skeletalLuaOutput then
+        table.insert(args, '--skeletal-lua-output')
+    end
+
     if options.includeMorph then
         table.insert(args, '--include-morph')
     end
@@ -486,6 +490,47 @@ function M.buildScanCmd(sourcePath, outputLuaPath, exporterScriptPath, options)
 
     local cmd = table.concat(args, ' ')
     debugPrint('build scan cmd: %s', cmd)
+    return cmd
+end
+
+function M.buildCatalogGeneratorCmd(config)
+    assert(type(config) == 'table', 'Catalog generator requires a configuration table')
+    local b = M.blender or M.detectBlender()
+    if not b or not b.found then return nil end
+    local args = {
+        shellQuote(b.path),
+        '-b',
+        '--factory-startup',
+        '--python',
+        shellQuote(assert(config.scriptPath, 'Catalog generator requires scriptPath')),
+        '--',
+    }
+    if config.packageRoot and config.packageRoot ~= '' then
+        table.insert(args, '--package-root')
+        table.insert(args, shellQuote(config.packageRoot))
+    else
+        table.insert(args, '--source-root')
+        table.insert(args, shellQuote(assert(config.sourceRoot, 'Catalog generator requires sourceRoot')))
+        if config.metadataRoot and config.metadataRoot ~= '' then
+            table.insert(args, '--metadata-root')
+            table.insert(args, shellQuote(config.metadataRoot))
+        end
+        for _, path in ipairs(config.fbxFiles or {}) do
+            table.insert(args, '--fbx-file')
+            table.insert(args, shellQuote(path))
+        end
+    end
+    table.insert(args, '--output')
+    table.insert(args, shellQuote(assert(config.outputPath, 'Catalog generator requires outputPath')))
+    table.insert(args, '--status-file')
+    table.insert(args, shellQuote(assert(config.statusPath, 'Catalog generator requires statusPath')))
+    if config.cancelPath and config.cancelPath ~= '' then
+        table.insert(args, '--cancel-file')
+        table.insert(args, shellQuote(config.cancelPath))
+    end
+    if config.verifySha256 then table.insert(args, '--verify-sha256') end
+    local cmd = table.concat(args, ' ')
+    debugPrint('build catalog generator command: %s', cmd)
     return cmd
 end
 

@@ -12265,6 +12265,8 @@ namespace mbm
         impl->canonicalWeights = {};
         impl->skeletalWeightProfiles.clear();
         impl->canonicalAnimations = {};
+        impl->editorPreviewOriginalAnimations = {};
+        impl->editorPreviewAnimationsActive = false;
         impl->morphAsset = {};
 #if defined(USE_MESH_MORPH_TRANSITION)
         impl->morphTransitionInfo = {};
@@ -12375,6 +12377,138 @@ namespace mbm
         if (!duration || index >= impl->canonicalAnimations.clips.size())
             return false;
         *duration = impl->canonicalAnimations.clips[index].duration;
+        return true;
+    }
+
+    bool MESH_MBM::setEditorSkeletalAnimationPreview(const char *name, const float duration,
+                                                       const bool loop, const uint64_t *boneIds,
+                                                       const uint8_t *channelMasks,
+                                                       const SKELETAL_KEY_INFO *keys,
+                                                       const uint32_t keyCount)
+    {
+        if (!name || !name[0] || !std::isfinite(duration) || duration < 0.0f ||
+            !boneIds || !channelMasks || !keys || keyCount == 0 ||
+            impl->canonicalSkeleton.skeletonId == 0)
+            return false;
+
+        const skeletal::CANONICAL_ANIMATIONS &base = impl->editorPreviewAnimationsActive
+            ? impl->editorPreviewOriginalAnimations : impl->canonicalAnimations;
+        skeletal::CANONICAL_ANIMATIONS candidate = base;
+        if (candidate.skeletonId == 0)
+            candidate.skeletonId = impl->canonicalSkeleton.skeletonId;
+        if (std::any_of(candidate.clips.begin(), candidate.clips.end(),
+                [name](const skeletal::SKELETAL_CLIP &clip) { return clip.name == name; }))
+            return false;
+
+        uint64_t clipId = 1;
+        while (std::any_of(candidate.clips.begin(), candidate.clips.end(),
+                [clipId](const skeletal::SKELETAL_CLIP &clip) { return clip.clipId == clipId; }))
+        {
+            if (clipId == std::numeric_limits<uint64_t>::max())
+                return false;
+            ++clipId;
+        }
+
+        skeletal::SKELETAL_CLIP previewClip;
+        previewClip.clipId = clipId;
+        previewClip.name = name;
+        previewClip.duration = duration;
+        previewClip.loop = loop;
+        std::unordered_map<uint64_t, size_t> trackIndexByBoneId;
+        const size_t trackCapacity = std::min(static_cast<size_t>(keyCount),
+            impl->canonicalSkeleton.compiled.bones.size());
+        trackIndexByBoneId.reserve(trackCapacity);
+        previewClip.tracks.reserve(trackCapacity);
+        for (uint32_t index = 0; index < keyCount; ++index)
+        {
+            const uint64_t boneId = boneIds[index];
+            const uint8_t channelMask = channelMasks[index];
+            const SKELETAL_KEY_INFO &source = keys[index];
+            if (impl->canonicalSkeleton.compiled.indexById.find(boneId) ==
+                    impl->canonicalSkeleton.compiled.indexById.end() ||
+                channelMask == 0 || (channelMask & ~7u) != 0 ||
+                !std::isfinite(source.time) || source.time < 0.0f || source.time > duration ||
+                !std::isfinite(source.localTranslation.x) ||
+                !std::isfinite(source.localTranslation.y) ||
+                !std::isfinite(source.localTranslation.z) ||
+                !std::isfinite(source.localRotationX) || !std::isfinite(source.localRotationY) ||
+                !std::isfinite(source.localRotationZ) || !std::isfinite(source.localRotationW) ||
+                !std::isfinite(source.localScale.x) || !std::isfinite(source.localScale.y) ||
+                !std::isfinite(source.localScale.z) || !std::isfinite(source.bezierX1) ||
+                !std::isfinite(source.bezierY1) || !std::isfinite(source.bezierX2) ||
+                !std::isfinite(source.bezierY2))
+                return false;
+
+            const float quaternionNorm = std::sqrt(source.localRotationX * source.localRotationX +
+                source.localRotationY * source.localRotationY +
+                source.localRotationZ * source.localRotationZ +
+                source.localRotationW * source.localRotationW);
+            if (!std::isfinite(quaternionNorm) ||
+                quaternionNorm <= skeletal::QUATERNION_ZERO_EPSILON)
+                return false;
+
+            auto trackPosition = trackIndexByBoneId.find(boneId);
+            if (trackPosition == trackIndexByBoneId.end())
+            {
+                const size_t trackIndex = previewClip.tracks.size();
+                skeletal::SKELETAL_TRACK track;
+                track.boneId = boneId;
+                track.channelMask = channelMask;
+                previewClip.tracks.push_back(std::move(track));
+                trackPosition = trackIndexByBoneId.emplace(boneId, trackIndex).first;
+            }
+            else if (previewClip.tracks[trackPosition->second].channelMask != channelMask)
+                return false;
+
+            skeletal::SKELETAL_KEY key;
+            key.time = source.time;
+            key.local.translation = source.localTranslation;
+            key.local.rotation = {source.localRotationX / quaternionNorm,
+                source.localRotationY / quaternionNorm, source.localRotationZ / quaternionNorm,
+                source.localRotationW / quaternionNorm};
+            key.local.scale = source.localScale;
+            key.easing = static_cast<skeletal::SKELETAL_EASING>(source.easing);
+            key.bezierX1 = source.bezierX1;
+            key.bezierY1 = source.bezierY1;
+            key.bezierX2 = source.bezierX2;
+            key.bezierY2 = source.bezierY2;
+            previewClip.tracks[trackPosition->second].keys.push_back(std::move(key));
+        }
+
+        for (skeletal::SKELETAL_TRACK &track : previewClip.tracks)
+        {
+            std::stable_sort(track.keys.begin(), track.keys.end(),
+                [](const skeletal::SKELETAL_KEY &left, const skeletal::SKELETAL_KEY &right)
+                { return left.time < right.time; });
+        }
+        candidate.clips.push_back(std::move(previewClip));
+        if (!skeletal::validateCanonicalAnimations(impl->canonicalSkeleton, candidate))
+            return false;
+
+        if (!impl->editorPreviewAnimationsActive)
+        {
+            impl->editorPreviewOriginalAnimations = impl->canonicalAnimations;
+            impl->editorPreviewAnimationsActive = true;
+        }
+        impl->canonicalAnimations = std::move(candidate);
+        return true;
+    }
+
+    void MESH_MBM::clearEditorSkeletalAnimationPreview() noexcept
+    {
+        if (!impl->editorPreviewAnimationsActive)
+            return;
+        impl->canonicalAnimations = std::move(impl->editorPreviewOriginalAnimations);
+        impl->editorPreviewOriginalAnimations = skeletal::CANONICAL_ANIMATIONS();
+        impl->editorPreviewAnimationsActive = false;
+    }
+
+    bool MESH_MBM::commitEditorSkeletalAnimationPreview() noexcept
+    {
+        if (!impl->editorPreviewAnimationsActive)
+            return false;
+        impl->editorPreviewOriginalAnimations = skeletal::CANONICAL_ANIMATIONS();
+        impl->editorPreviewAnimationsActive = false;
         return true;
     }
 

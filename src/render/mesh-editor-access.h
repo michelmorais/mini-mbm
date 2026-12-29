@@ -26,6 +26,7 @@
 namespace mbm
 {
 class MESH;
+struct SKELETAL_KEY_INFO;
 
 // Internal editor bridge. Not part of the public render API.
 class MESH_EDITOR_ACCESS
@@ -37,6 +38,16 @@ class MESH_EDITOR_ACCESS
     // authoritative and retains its animation payload outside this renderable.
     API_IMPL static bool loadPreview(MESH &mesh, const char *fileName,
                                      uint32_t frameIndex, uint32_t subsetIndex);
+    // Temporarily adds one skeletal clip to the current runtime preview asset. A later call
+    // replaces that clip; clear restores the animation collection that was present on load.
+    API_IMPL static bool setSkeletalAnimationPreview(MESH &mesh, const char *name, float duration,
+                                                     bool loop, const uint64_t *boneIds,
+                                                     const uint8_t *channelMasks,
+                                                     const SKELETAL_KEY_INFO *keys,
+                                                     uint32_t keyCount);
+    API_IMPL static bool clearSkeletalAnimationPreview(MESH &mesh);
+    // Keeps the current preview clip as part of this runtime preview asset until it is reloaded.
+    API_IMPL static bool commitSkeletalAnimationPreview(MESH &mesh);
 };
 }
 

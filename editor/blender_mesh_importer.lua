@@ -17,7 +17,7 @@
 | OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.       |
 |------------------------------------------------------------------------------------------------------------------------|
 
-    Shared asynchronous Blender GLB/FBX to mini-mbm MSH importer.
+    Shared asynchronous Blender asset import and skeletal source extraction job.
 
     The caller owns UI and persistence. This module owns one Blender process job and
     advances it only when update() is called from the current engine's frame loop.
@@ -69,7 +69,10 @@ local function progressFromLog(content)
         if exported then progress.framesExported = tonumber(exported) end
         if line:find('[blender_export] decimate:', 1, true) then progress.decimating = true end
         if line:find('[blender_export] applying uniform scale:', 1, true) then progress.scaling = true end
-        if line:find('[blender_export] writing output', 1, true) then progress.writing = true end
+        if line:find('[blender_export] writing output', 1, true) or
+                line:find('[blender_export] writing skeletal Lua source', 1, true) then
+            progress.writing = true
+        end
         if line:find('[blender_export] done', 1, true) then progress.done = true end
     end
     return progress
@@ -126,7 +129,7 @@ function Job:update()
     elseif progress.writing then
         self.progress = 0.9
         self.phase = 'writing'
-        self.detail = 'Writing MSH'
+        self.detail = self.outputKind == 'skeletal_source' and 'Writing skeletal Lua source' or 'Writing MSH'
     elseif progress.scaling then
         self.progress = math.max(self.progress or 0, 0.6)
         self.phase = 'scaling'
@@ -141,9 +144,9 @@ function Job:update()
         self.phase = 'decimating'
         self.detail = 'Reducing polygons'
     end
-    -- Direct MSH export atomically renames its fully flushed temporary file to
-    -- self.output. Seeing the final path is therefore a safe completion signal,
-    -- even if Blender never flushes the optional trailing "done" log line.
+    -- Both direct MSH and skeletal source export atomically rename the fully flushed temporary
+    -- file to self.output. Seeing the final path is a safe completion signal even if Blender
+    -- never flushes the optional trailing "done" log line.
     if fileSize(self.output) > 0 then
         self.progress = 1
         self.phase = 'completed'
@@ -168,7 +171,7 @@ function Job:cancel()
     return true
 end
 
-function M.start(config)
+local function start(config, skeletalSource)
     assert(type(config) == 'table', 'blender_mesh_importer.start expects a configuration table')
     local wrapper = assert(config.wrapper, 'blender_mesh_importer requires wrapper')
     local source = normalizePath(assert(config.input, 'blender_mesh_importer requires input'))
@@ -176,17 +179,26 @@ function M.start(config)
     local options = config.options or {}
     local detected = wrapper.detectBlender()
     if not detected or not detected.found then return nil, 'Blender was not found.' end
-    if fileSize(source) <= 0 then return nil, 'Input GLB/FBX was not found or is empty.' end
-    if fileSize(output) > 0 then return nil, 'Output MSH already exists.' end
+    if fileSize(source) <= 0 then return nil, 'Input FBX/GLB/BLEND was not found or is empty.' end
+    if fileSize(output) > 0 then
+        return nil, skeletalSource and 'Output Lua source already exists.' or 'Output MSH already exists.'
+    end
 
-    local stem = output:gsub('%.msh$', '')
+    local stem = output:gsub('%.[^/%.]+$', '')
     local log = normalizePath(config.log or (stem .. '_blender.log'))
     local cancelFile = normalizePath(config.cancelFile or (stem .. '_cancel'))
     os.remove(log)
     os.remove(cancelFile)
     local exporter = moduleDirectory() .. '/blender_mesh_export.py'
+    local importPostProcess = options.importPostProcess == true
+    local importAngleX = options.importAngleX or 0
+    if skeletalSource then
+        if options.importPostProcess == nil then importPostProcess = true end
+        if options.importAngleX == nil then importAngleX = -90 end
+    end
     local importOptions = {
-        directMshOutput = true,
+        directMshOutput = not skeletalSource,
+        skeletalLuaOutput = skeletalSource == true,
         includeBones = options.includeBones ~= false,
         includeMorph = options.includeMorph == true,
         morphConvention = options.morphConvention,
@@ -204,10 +216,10 @@ function M.start(config)
         decimateRatio = options.decimateRatio,
         debugSteps = options.debugSteps == true,
         cancelFile = cancelFile,
-        importPostProcess = options.importPostProcess == true,
+        importPostProcess = importPostProcess,
         importInvertU = options.importInvertU == true,
         importInvertV = options.importInvertV == true,
-        importAngleX = options.importAngleX or 0,
+        importAngleX = importAngleX,
         importAngleY = options.importAngleY or 0,
         importAngleZ = options.importAngleZ or 0,
         bakeAnimation = options.bakeAnimation == true,
@@ -231,9 +243,18 @@ function M.start(config)
         expectedFrames = math.max(1, tonumber(config.expectedFrames) or 1),
         timeout = math.max(5, tonumber(config.timeout) or 120),
         lastActivity = os.time(), lastLog = '',
+        outputKind = skeletalSource and 'skeletal_source' or 'msh',
         onComplete = config.onComplete, onError = config.onError,
     }, Job)
     return job
+end
+
+function M.start(config)
+    return start(config, false)
+end
+
+function M.startSkeletalSource(config)
+    return start(config, true)
 end
 
 return M

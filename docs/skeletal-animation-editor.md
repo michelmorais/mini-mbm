@@ -1,28 +1,23 @@
 # Skeletal Animation Editor
 
-Status: **Armature Templates, Bind, Bone Editor, canonical weight repair, sockets, OpenGL ES/DirectX 9/Metal GPU runtime preview, explicit CPU LBS/DQS preview, local animation and offline mapped clip import, Map Bones, articulated-to-skeletal conversion, Paint Weights, transient composition, per-bone layer masks, and multiple wearable follower previews implemented**
-Last updated: **2026-12-22**
-
 ## 1. Purpose
 
 The Skeletal Animation Editor is the standalone Mini MBM tool for inspecting and editing skeletal
 mesh data. Its implemented worktrees cover reusable armature application, bind diagnostics, direct
 bone editing, canonical type-42 weight repair, runtime LBS/DQS preview, visual source-to-target bone
-mapping, and local clip/track/key/timeline authoring with offline animation import without expanding
-Mesh Debug into a general animation editor.
+mapping, and local clip/track/key/timeline authoring with offline animation import.
 
 For canonical skeletal meshes within the active backend's measured palette limit, the preview can
 play the same per-instance GPU LBS or rigid-DQS deformation path used by the runtime. It can also
 select the explicit CPU execution path for resolved LBS or rigid DQS. OpenGL ES, DirectX 9, and
-Metal are delivered. Their palette contracts, recorded validation evidence, and current capability
-boundaries are documented in
+Metal are supported. Their palette contracts and current capability boundaries are documented in
 [Real-Time Skeletal Animation and Editor](realtime-skeletal-animation.md).
 Paint Weights uses backend-native heatmap and brush shaders on all three delivered backends;
 Metal keeps generated skeletal deformation active when a fragment-only editor shader is applied.
 
-The editor is organized into eight mutually exclusive worktrees: **Armature Template**, **Bone Editor**, **Bind Pose Contract**,
-**Runtime Skeletal Preview**, **Map Bones**, **Create / Edit Animations**, **Articulated to Skeletal**, and **Paint Weights**. Map Bones,
-Create / Edit Animations, and direct brush-based weight authoring are active.
+The editor is organized into nine mutually exclusive worktrees: **Armature Template**, **Bone Editor**, **Bind Pose Contract**,
+**Runtime Skeletal Preview**, **Map Bones**, **Apply Catalog Animation**, **Create / Edit Animations**, **Articulated to Skeletal**, and **Paint Weights**. Map Bones,
+Apply Catalog Animation, Create / Edit Animations, and direct brush-based weight authoring are active.
 No worktree is selected initially. Loading or replacing an asset returns to this neutral state,
 enables the ordinary textured mesh, and keeps skeletons, heatmaps, cursors, capture volumes, and
 diagnostic overlays hidden until the user explicitly opens a worktree.
@@ -64,9 +59,8 @@ the same red/green/blue ring behavior as **Create / Edit Animations**. The marke
 colored local axes, making the socket orientation visible even when its center is spherical.
 
 Socket records are saved with the `.msh`. Mesh Debug's FBX bridge serializes them as bone-parented
-Blender Empty objects and reconstructs them on import. The validated workflow is Mesh Debug export
-to FBX, Mixamo animation, FBX download, Mesh Debug import, and reopening this editor; socket names
-and transforms remain available after the round-trip. To use one in an attachment, select
+Blender Empty objects and reconstructs them on import. Socket names and transforms remain available
+through that FBX round-trip. To use one in an attachment, select
 **Socket transform** in the Attachment Editor and choose the socket from the source mesh catalog.
 
 ### Armature Template worktree
@@ -94,15 +88,11 @@ confirmation, Undo, and rollback transaction. Lua files execute with an empty en
 loading. Invalid, non-finite, duplicate-name, non-parent-first, or singular-scale data is rejected
 before mutation.
 
-The built-in **No Fingers (23)** entry now comes from the canonical Lorekeeper MSH supplied for
-this correction. Unlike its legacy Euler/length-only predecessor, it retains the imported local
-bind quaternion and explicit `tailOffset` for every bone. For example, `upperarm.l` now owns the
-endpoint that coincides with `lowerarm.l` instead of reconstructing a misleading local-`+Y`
-segment.
-The four remaining legacy presets were removed because their global Euler/length-only records do
-not preserve canonical explicit tails. Additional presets should be created with **Extract
-Armature...** and consumed with **Import Armature...**, so the ComboBox never offers data known to
-be structurally incomplete.
+The built-in **No Fingers (23)** template retains the imported local bind quaternion and explicit
+`tailOffset` for each bone. For example, `upperarm.l` stores the endpoint that coincides with
+`lowerarm.l` instead of reconstructing a local-`+Y` segment.
+Additional armature presets can be authored with **Extract Armature...** and loaded with **Import
+Armature...**.
 
 Leaving **Runtime Skeletal Preview** automatically stops its base/layer playback and restores the
 shared preview to bind pose. Consequently, entering Armature Template can show the useful static
@@ -111,15 +101,9 @@ The runtime and Runtime Skeletal Preview expose transient two-clip Absolute and 
 Its product boundaries and relationship to the canonical runtime are defined in
 [Real-Time Skeletal Animation and Editor](realtime-skeletal-animation.md).
 
-Paint Weights is the primary day-to-day weight-authoring surface. The former Skin Weight Lab
-worktree was retired after its useful nonredundant operations migrated under **Weight Tools** and
-**Repair / Diagnostics** and passed brush, pose-safety, Undo, runtime-preview, and persistence
-acceptance.
-Canonical type-42 validation already guarantees normalized one-to-four-influence coverage, so a
-Paint Weights normalize/limit/invalid-coverage panel would report no actionable state. Regional
-AABB, subset, and topology-ring masks, complete-mask smoothing and Rigid Bind, connected-surface
-painting, and direct rigid brush binding now provide the visual regional workflow without a separate
-laboratory.
+Paint Weights provides regional AABB, subset, and topology-ring masks, connected-surface painting,
+rigid binding, smoothing, and weight repair. Canonical type-42 validation enforces normalized
+one-to-four-influence coverage.
 
 **Influence Distribution** is now available as an optional Repair / Diagnostics view. It maps a
 normalized concentration score derived from each vertex's largest weight (`0.25 -> 0`, `1 -> 1`)
@@ -350,7 +334,7 @@ frustum loss but deliberately does not use `alwaysOnTop`, preserving front/behin
 against the textured mesh. Painting and bone picking are blocked. No vertex query runs per frame
 or per control edit.
 **AABB sensitivity** controls every numeric drag step, defaults from the full mesh extent, and has
-the same automatic-reset behavior as the retired Weight Lab. Hover feedback is prebuilt with the box rather
+the same automatic-reset behavior as the rest of the editor. Hover feedback is prebuilt with the box rather
 than allocated in the loop: X uses magenta, Y cyan, and Z lime; Min/Max highlights the corresponding
 single face plus parallel axis edges, while Size highlights both opposing faces and those edges.
 These transient feedback overlays use always-on-top only for legibility; the orange capture box
@@ -369,8 +353,8 @@ to the session mask without touching weights or Undo history.
 Implementation trap: Lua's `condition and value_if_true or value_if_false` idiom cannot represent
 `nil` as `value_if_true`. An expression such as `mode == "remove" and nil or true` always evaluates
 to `true`, so a nominal removal silently adds the vertex back to the mask. Mask membership removal
-must use an explicit branch that assigns `nil`; this rule applies to AABB, subset, brush, and future
-mask generators.
+must use an explicit branch that assigns `nil`; this rule applies to AABB, subset, brush, and mask
+generators.
 
 **Show Brush Influence** displays a translucent brush-like disk oriented by the hit face. Its radial
 alpha previews `strength * falloff` independently of the mesh triangulation: green represents
@@ -438,10 +422,9 @@ alignment is reported by the metric but is not attributed to the stroke.
 diagnostic only: it never rejects, scales, or rewrites the committed stroke. If no usable clip is
 selected, painting remains available and no stale diagnostic is retained.
 
-The shared atomic type-42 batch boundary used by every Paint/Add, Erase/Subtract, Smooth, Clean,
-and repair commit has executable save/reload acceptance. A deterministic fixture edits separate
-four-influence and two-influence vertices, writes the mesh, reloads it, and verifies every occupied
-and empty slot's bone name, order, and weight within the canonical tolerance.
+Every Paint/Add, Erase/Subtract, Smooth, Clean, and repair operation uses the shared atomic type-42
+batch boundary. The canonical MSH save path preserves occupied and empty influence slots, bone
+names, ordering, and weights.
 Left-drag retains the editor-wide camera-orbit behavior; clicking a visible skeleton joint or
 segment with the left button still selects its bone before an orbit begins.
 
@@ -518,8 +501,8 @@ status feedback, and on the following frame scrolls to the declared section. Col
 sections open automatically.
 Steps that require an asset disable navigation until a mesh is loaded. File-only steps remain
 instructions rather than opening native dialogs implicitly. The module exposes `register()` so
-future tutorials reuse the same menu, window, navigation, Previous/Next controls, and lifecycle
-without adding tutorial-specific rendering branches to the main editor. A step may also declare an
+tutorials can use the same menu, window, navigation, Previous/Next controls, and lifecycle without
+adding tutorial-specific rendering branches to the main editor. A step may also declare an
 optional `checkKey`; the window renders this after Previous/Next as a distinct expected-result and
 diagnostic checklist rather than repeating the primary instruction.
 The tutorial window initially opens at the top-right edge of the screen, independently from the
@@ -743,10 +726,8 @@ times, plus clip boundaries. Global poses are preserved at those samples; the ed
 continuous interpolation between samples can differ. A composition requiring shear rejects the
 whole operation.
 
-The panel and bind-pose gizmo read the detached canonical-first bind report. The editor accepts its
-bone snapshot only when `canonical == true`; it does not fall back to the removed legacy
-bone API or manufacture a legacy skeleton. Assets containing only exploratory skeletal sections
-must be re-imported from FBX.
+The panel and bind-pose gizmo read the canonical bind report. Assets without a canonical frame-1
+skeleton must be imported or authored before using bone-dependent worktrees.
 
 Open **Runtime Skeletal Preview** to select a canonical clip, play or restart it, pause/resume,
 seek by time, change the shared `0.05x..4x` playback speed, or explicitly return the mesh to bind
@@ -778,8 +759,7 @@ Lua example code for that entry's layer or base cross-fade settings. The code as
 variable named `character`; call its generated update function from the game's existing `onLoop()`.
 Selecting an entry also restores its base, target, layer mode, weight, fade, and timing settings in
 the editor controls without starting playback.
-The slider is a lightweight playback scrubber, not the future Animation-node
-timeline: it does not expose tracks or edit keys. The mesh deformation uses the runtime player and
+The slider is a lightweight playback scrubber: it does not expose tracks or edit keys. The mesh deformation uses the runtime player and
 matching active-backend LBS or DQS palette. When a clip layer is active, the optional mask skeleton
 follows the primary preview's final evaluated global transforms while retaining per-bone mask colors.
 In LBS/DQS and GPU/CPU comparison it intentionally does not duplicate the secondary instance.
@@ -818,6 +798,69 @@ source bone and then one target bone creates a one-to-one pair; the source table
 stay synchronized with View selection. The selected bone is yellow and its mapped counterpart is
 green. Unmapped bones remain available for inspection. The editor can suggest pairs by normalized
 bone names, and mapping files save source and target hierarchy paths so stale maps are rejected.
+
+### Apply Catalog Animation worktree
+
+**Apply Catalog Animation** browses a Lua index of local FBX sources. Payload paths are relative to
+the catalog directory by default; choose an alternate payload folder when the catalog and payloads
+are stored separately. The catalog stays in memory while the user filters by motion or static pose,
+category, and text. Results are paged in groups of 24. Entries without payloads remain visible and
+cannot be previewed or applied.
+
+**Create catalog...** accepts an indexed FBX package folder or custom FBX sources. Custom sources can be
+a folder scan or individually selected files, with an optional separate CSV folder. The index can
+use `metadata.csv` to associate files with IDs and provide names, descriptions, categories, and
+frame counts. `parameters.csv` is supported; `mixamo_api_parameters.csv` is also recognized as an
+external reference format. `SHA256SUMS_animation.csv` provides size and SHA-256 values, and
+`static_clips.csv` provides static-pose details. Metadata files are optional in the custom source
+mode. FBX files without a matching metadata row receive basic records from their filenames.
+
+**Edit categories...** opens an ordered rule table before saving. Each rule assigns one category per
+FBX by case-insensitive substring matching against the FBX filename or its catalog and internal
+animation names. The last matching rule assigns the category. A category supplied by CSV stays in
+place when no rule matches. The table reports the number of FBX records assigned by each rule.
+
+Catalog creation scans FBX files with Blender's Python to find their skeletal clip names, so Search
+can match internal clip names before payload extraction. It reports progress and can be canceled.
+**Save catalog...** writes the Lua index and loads it into the worktree. Animation curves remain in
+separate payload files rather than the index.
+
+Missing payloads can be selected on the current page or across the filtered results and extracted
+in a queue. Blender processes one FBX at a time and writes the Lua payload under the catalog's
+`payload/` folder. The catalog records the source folder; choose an alternate FBX source folder when
+that path is unavailable. Each output is checked against the source hash when one is available and
+must include Blender post-process metadata with X=-90 degrees. The queue can be canceled and failed
+entries remain selected for retry. Extraction creates payloads without applying all selected clips
+to the open mesh.
+
+Selecting an available entry reads and validates only its payload. The worktree supports automatic
+same-topology mapping, a name-suggested partial map, or a saved bone map. If names do not match,
+source-to-target bone pairs can be edited directly from the payload skeleton. The editor reports
+mapped and unmatched bone counts and requires at least one valid mapped key. Saved maps are checked
+against the source and target skeleton identities. When an FBX contains multiple source clips, each
+clip appears as a separate selectable result. A single-clip FBX stays as one result.
+
+The selected animation previews on a private runtime mesh. The mesh authoring state remains unchanged
+until **Confirm and edit**. `meshDebug:loadSkeletalAnimationPreview` adds the retargeted clip directly
+to the private runtime asset in memory; selecting another entry replaces it. Canceling or leaving
+the worktree removes the temporary clip and restores the runtime mesh's original animation
+collection. Catalog preview and name-suggested mapping do not write temporary MSH or LUA files. Idle
+frames do not rescan the catalog or rebuild the preview.
+
+**Confirm and edit** appends the retargeted clip and keys as one Undoable operation, then opens
+**Create / Edit Animations** with that clip selected. Static poses become non-looping clips. Motion
+entries have shared adjustment controls:
+
+- **Overdrive** uses 50 as neutral and retimes key times and clip duration with the speed multiplier
+  `2^((value-50)/50)`.
+- **Arm-Space** uses 100 as neutral, ranges from 0 to 500, and applies an approximate quaternion
+  offset to mapped shoulder and upper-arm tracks. It does not adjust forearm or finger tracks.
+- **Elbows**, **Hips / thighs**, and **Knees** use 250 as neutral and range from 0 to 500. They apply
+  local offsets to mapped forearm, `UpLeg`, and `Leg` tracks respectively.
+
+These controls adjust mapped tracks and do not use IK. CSV parameter defaults remain catalog
+metadata and do not create per-animation controls. Pose cleanup can continue in **Create / Edit
+Animations**. The preview rebuilds from the cached base payload only when a control changes.
 
 **Import Animation from MSH...**, located before the clip selector, opens a separate adjustment
 window. It loads one animated source MSH and pre-fills the destination name from the selected source
@@ -1157,7 +1200,7 @@ candidates are rejected atomically.
 **Insert empty time at playhead** creates a gap of the requested duration without copying or creating
 keys. Every key at or after the playhead moves by the same amount across all tracks, and the clip
 duration grows equally. The operation produces one rollback entry.
-The timeline can also preview a future **time removal** interval beginning at the playhead. A shaded
+The timeline can also preview a **time removal** interval beginning at the playhead. A shaded
 range and impact summary report its effective bounds, keys that would be deleted, and tracks that
 would become empty. This stage is deliberately non-mutating; canonical tracks with no surviving key
 are identified as blockers before transactional removal is enabled. After explicit confirmation,
@@ -1250,307 +1293,59 @@ highlights only that endpoint; selecting the segment highlights the segment and 
 Clicking empty viewport space clears the selection and remains available for camera orbit. This
 selection feeds the delivered move/rotate, snapping, connection, radius, and structural operations.
 
-## Retired Skin Weight Lab reference
-
-The following sections preserve the behavior of the retired laboratory for historical comparison
-and maintenance of shared algorithms. They do not describe an accessible worktree. Paint Weights
-owns the supported authoring, mask, diagnostic, repair, Undo, and persistence workflow.
-
-The retired GUI, mouse paths, and exclusive Lua helpers have been physically removed. The active
-Paint Weights workflow performs mutations with the atomic batch setter; the scalar setter is
-deprecated and retained only for compatibility and its existing tests.
-Canonical weight reads, initialization/removal, palette inspection, and batch mutation still have
-active Paint Weights, Bone Editor, or Mesh Debug consumers and are not removal candidates.
-
-### 3.1 Visualization
-
-- **Show Mesh** controls the mesh preview.
-- **Show Skeleton** displays the stored bind skeleton inside Skin Weight Lab.
-- **Skeleton Always on Top** keeps the skeleton visible through the mesh.
-- **Analyzed Markers Always on Top** controls depth behavior for analyzed markers and diagnostic
-  lines.
-- **Heatmap for Analyzed Bone Weight** colors analyzed vertices by the selected bone's stored
-  influence. Disabling it returns markers to the operation/diagnostic colors; red in that mode is
-  not a weight value.
-- **Highlight** places an always-on-top sphere on the selected analysis, proximity, or rigid-target
-  bone where that control is available. Each role uses a distinct color.
-
-The heatmap follows the conventional cold-to-hot scale:
-
-```text
-blue (0) -> cyan -> green -> yellow -> red (1)
-```
-
-Only positive stored weights contribute to the heatmap. Bone joint position alone does not imply
-that the bone influences the analyzed vertices.
-
-### 3.2 Selection and analysis
-
-Choose one selection method, configure it, then press **Analyze Selection**. The resulting vertex
-set is cached until selection geometry or another relevant analysis input changes.
-
-#### AABB volume
-
-The box selects vertices geometrically. It does not cut the mesh, create subsets, or duplicate
-vertices.
-
-- Drag the box directly in the 3D view or edit its minimum and maximum coordinates.
-- **Size X/Y/Z** expands or contracts both opposing faces around the current center.
-- **Drag sensitivity** controls numeric-edit speed; **Auto** restores a bounds-derived value.
-- Each of the six faces has an independent transition enable and width.
-- A disabled face is a hard selection boundary. Transition corners respect every crossed face, so
-  a disabled crossed face blocks that corner's falloff.
-
-The red inner box is the rigid core. The orange outer region is the transition shell used by Rigid
-Bind with transition. A nonzero enabled face width means that face has a transition.
-
-#### Material subset
-
-Selects all vertices belonging to one stored material subset. Subset indices and vertex counts come
-from frame 1.
-
-#### Bone proximity
-
-Selects vertices near one bone segment using an independent, scale-aware radius. The orange capsule
-shows the active segment and radius. The optional nearest-segment filter excludes vertices for which
-another bone segment is closer.
-
-The **Proximity Bone** defines geometry selection. It is independent from the **Analyzed Bone** used
-by the heatmap.
-
-#### Analysis report
-
-The report includes selected vertices, rigid-core/transition counts, non-normalized sums, unknown
-bone references, and references excluded by the current allowed-bone filter. A heatmap warning about
-zero selected influence does not invalidate geometric analysis or full-vector transition diagnosis.
-The selection, shell, heatmap-bucket, abrupt-vertex, and seam visuals are per-vertex cross markers.
-Their shared helper batches at most 500 sampled vertices as independent, double-sided orthogonal
-bars in one shape, remaining legible from different camera angles without line-strip connectors.
-Actual abrupt-edge and selection-boundary edge lines remain separate intentional topology visuals.
-
-## 4. Operations
-
-Choose the intended operation after analyzing the selection. Operation-specific controls appear
-only in their relevant context.
-
-### 4.1 Inspect transitions
-
-**Diagnose Abrupt Transitions** compares complete normalized weight vectors across triangle-adjacent
-vertices. The threshold is the minimum vector difference considered abrupt.
-
-- Magenta lines are abrupt edges whose endpoints are both inside the selection.
-- Orange lines cross from the selection to an external neighbor.
-- Internal and boundary edge/vertex counts are reported separately.
-- Maximum difference is a property of the diagnosed data; changing only the threshold need not
-  change it.
-
-Adjacency follows stored triangle indices inside each subset. It does not currently weld duplicate
-positions across UV seams or material-subset boundaries. This diagnoses stored-weight discontinuity,
-not deformation in an animated pose.
-
-### 4.2 Rigid Bind
-
-Choose one **Target Bone** and press **Apply Rigid Bind**. Every analyzed core vertex receives weight
-`1.0` for that bone.
-
-With an enabled AABB transition shell, core vertices remain rigid while shell vertices blend the
-target influence into their existing weights. Linear and Smooth falloff are available. Vertices
-outside the outer shell are not written.
-
-Use this for geometry that must behave as one rigid part, such as a mechanical component or the
-hollow abdominal cavity in the alien-rat test mesh. A transition is usually required where rigid
-and deformable surfaces share topology.
-
-### 4.3 Normalize and Limit
-
-For every analyzed vertex, this operation:
-
-1. removes invalid, non-positive, or unusable entries;
-2. merges duplicate bone references;
-3. retains the four strongest effective influences;
-4. normalizes their sum to `1.0`.
-
-Vertices with no effective influence are intentionally skipped. The editor never invents a bone
-assignment for them. The persistent report separates analyzed, corrected, already-valid, skipped,
-and failed vertices. Running the operation again on cleaned data should report zero corrections.
-
-### 4.4 Smooth selection
-
-This operation performs triangle-adjacency smoothing over the complete analyzed selection.
-
-- **Strength** controls how far each pass moves weights toward neighboring values.
-- **Iterations** controls how many passes are applied.
-- **Restrict Allowed Bones** filters which influences may survive smoothing.
-- **Allow All**, **Clear All**, persistent highlighting, and hover highlighting help configure a
-  large skeleton without invalidating the cached geometric analysis.
-
-For joint work, inspect relevant bones individually with the heatmap. Permit every bone showing a
-meaningful influence in the selected region; do not include progressively more distant limb bones
-merely to hide a local tear, because that can stretch the limbs.
-
-### 4.5 Smooth detected transitions
-
-After diagnosing transitions, this operation smooths only the internal magenta vertex set. Orange
-external endpoints remain read-only.
-
-Before the write, the editor captures all four raw name/weight slots for every unique external
-neighbor. The report then shows:
-
-- external boundary neighbors verified;
-- external boundary neighbors modified;
-- external audit failures.
-
-Any external modification or audit read failure is an operation error. A successful operation
-automatically refreshes both internal and boundary diagnostics. Revert restores the pre-operation
-snapshot.
-
-## 5. Camera and 3D interaction
-
-The camera frames itself from the loaded mesh bounds. Use WASD movement and orbit controls in the
-camera panel; position and focus are editable. Camera movement and AABB numeric sensitivity scale
-with the mesh, while the exposed AABB drag-sensitivity control can override an inconvenient default.
-
-The engine manages renderable `z` values as part of render ordering. Diagnostic objects use explicit
-always-on-top/depth behavior instead of treating a renderable's changing `z` as mesh-space geometry.
-Weight calculations use stored vertex and skeleton coordinates, not the diagnostic marker render
-order.
-
-## 6. Recommended workflows
-
-### Rigid cavity or mechanical region
-
-1. Select the rigid interior with an AABB.
-2. Keep unrelated geometry, such as the chin, outside the box.
-3. Enable transition only on faces that meet deformable body geometry.
-4. Analyze the selection.
-5. Choose Rigid Bind and its owning torso bone.
-6. Apply, save under a new name, export to FBX, and test a torso-turning animation.
-7. Narrow or widen individual transition faces based on the observed boundary, not the rigid core.
-
-### Neck or joint smoothing
-
-1. Select the joint and a small amount of geometry on both sides.
-2. Inspect the spine, neck, head, shoulders, and only the arms that visibly influence the region.
-3. Enable allowed-bone restriction and select those locally relevant bones.
-4. Diagnose abrupt transitions.
-5. Start with low strength and one iteration.
-6. Prefer Smooth Detected Transitions when the magenta set isolates the defect.
-7. Compare diagnostic counts, revert if necessary, then validate the exported pose externally.
-
-Diagnostics are guidance, not an automatic quality score. Fewer abrupt edges can still produce a
-worse animation if inappropriate bones are introduced.
-
-## 7. Persistence and FBX validation
+## 4. Persistence and editor history
 
 Weight changes are stored in the mesh-v11 vertex skin-weight section. Saving the `.msh` preserves
-the skeleton and edited weights. See [Mesh v11 Format](mesh-v11-format.md) for the binary contract
-and [Bones, Armatures, Skin Weights, and FBX](bones-armatures-and-fbx.md) for import/export behavior.
-
-The editor does not upload to or invoke Mixamo. Export through the existing FBX workflow, animate
-the result in Mixamo or Blender, and compare the same animation and timestamps before and after an
-edit. Preserve the source mesh and save experiments under new names.
-
-## 8. Validation fixtures
-
-### ImGui text compatibility
-
-The current ImGui font atlas supports the Portuguese letters and accents used by the editor, but
-does not guarantee typographic punctuation or symbol glyphs. Every runtime-visible label, tooltip,
-status message, formatted range, and dynamically truncated name must therefore use ASCII-safe
-symbols: `-` instead of typographic dashes, `...` instead of the ellipsis glyph, `deg` instead of
-the degree glyph, `x` instead of the multiplication glyph, and `->` instead of a Unicode arrow.
-Unsupported symbols commonly render as `?`. This restriction does not apply to comments or
-documentation that ImGui never renders.
-
-The initial workflow was validated with the following assets. Availability is stated explicitly so
-a historical validation artifact is not mistaken for a currently versioned fixture:
-
-| Fixture | Availability | Purpose |
-|---|---|---|
-| 41-bone alien-rat mesh | Historical validation artifact; not currently versioned | Main fixture used for AABB, proximity, heatmap, smoothing, rigid cavity, persistence, and FBX tests. Recreate it before using it as an automated acceptance fixture. |
-| `T-BONE-rato-scale-100-one-unweighted-vertex.msh` | Historical validation artifact; not currently versioned | Normalize exceptional case: one vertex must be skipped without receiving an invented influence. Recreate it deterministically before using it as an automated acceptance fixture. |
-| `Crate.msh` | Versioned under `src/test-lib/` | Mesh without skeleton/weights and two-subset isolation (`192 + 24 = 216` vertices). |
-
-Accepted normalization results for the one-unweighted-vertex fixture were `179` corrected,
-`35,969` already valid, `1` skipped, and `0` failures. Boundary-safe targeted smoothing verified
-five external neighbors with zero modifications and zero audit failures.
-
-## 9. Current limitations and future work
-
-The following are current editor limitations rather than regressions caused by retiring Skin Weight Lab:
-
-- runtime preview uses the engine's compiled OpenGL ES, DirectX 9, or Metal backend; there is no runtime
-  backend selector;
-- Runtime Skeletal Preview's evaluated mask gizmo follows the primary instance only; pose-stress
-  comparison does not duplicate it for the secondary LBS/DQS instance;
-- Runtime Skeletal Preview supports multiple transient compatible wearable/followers sharing the
-  primary evaluated pose. Persistence and shared-player authoring/resource management remain future
-  work;
-- no protected/exclusion volumes;
-- abrupt-transition classification still follows stored triangle indices rather than adding welded
-  diagnostic edges; its repair separately synchronizes compatible connected coincident copies;
-- no automatic heavy whole-mesh weight generation;
-- no custom-tail animation generation;
-- multi-clip playback is intentionally limited to one transient per-instance layer over a
-  base clip. Lua and Runtime Skeletal Preview expose layer clip, independent time/seek, and weight
-  before one final LBS/DQS palette. A linear timed fade can target base or layer; reaching zero
-  removes the layer. Global pause freezes everything, while Pause Layer independently freezes the
-  layer time and fade. The layer is not serialized. Runtime Skeletal Preview can queue test
-  combinations and play them sequentially, but still runs only one layer over the base at a time.
-  Its base cross-fade option uses the existing single-target cross-fade and promotes that target to
-  the base clip. Transition curves and priority remain pending. Absolute and bind-relative Additive modes are explicit in Lua
-  and Runtime Skeletal Preview; both share time, weight, speed, and fade controls;
-- per-bone animation-layer masks multiply layer weight per stable bone identity and default to all
-  ones when absent. Runtime Skeletal Preview exposes the canonical hierarchy, selected-bone weight,
-  descendant propagation, All 0, All 1, Invert, and selected-subtree controls. Multi-bone actions
-  commit transactionally through one pose evaluation. An optional evaluated-pose skeleton follows
-  the active player's final transforms each frame, including base-only playback. It maps low-to-high
-  mask weights from blue through green to red, defaults to all-high without a mask, and highlights
-  the selected bone in cyan. The mask
-  remains transient per-instance state and is distinct from skin weights and Paint Weights vertex masks;
-- history entries carry operation-specific translation keys rather than frozen display strings, so
-  menus and Undo/Redo feedback use the editor's current language even when it changed after the edit.
-
-Richer pose-stress overlays and antipodality tooling are outside the current editor capability.
-Backend validation coverage and its boundaries are recorded in
-[Real-Time Skeletal Animation and Editor](realtime-skeletal-animation.md). Mesh Debug's legacy Bone
-node/window, ghost preview, bone mouse handlers, and legacy bone helpers have been removed;
-canonical bind inspection and weight repair belong to this editor. Mesh Debug retains canonical
-FBX export and uniform whole-asset scaling; whole-mesh rotation, translation, and centralization
-are blocked for skeletal assets until complete bind/clip transforms are supported.
+the skeleton, weights, and edited clips. See [Mesh v11 Format](mesh-v11-format.md) for the binary
+contract and [Bones, Armatures, Skin Weights, and FBX](bones-armatures-and-fbx.md) for import and
+export behavior.
 
 The editor maintains bounded 50-entry Undo and Redo stacks backed by complete temporary MSH
-snapshots. Every existing atomic commit boundary creates one Undo entry and clears Redo; Undo/Redo
-restores canonical mesh data, modified state, workspace, selected bone, selected clip, and playhead,
-then rebuilds reports, visuals, analysis state, and a memory-backed runtime preview. `Ctrl+Z` undoes,
-while `Ctrl+Y` or `Ctrl+Shift+Z` redoes. Loading another mesh and normal editor quit paths remove all
-owned history snapshots. Completed mouse drags remain one entry rather than one entry per move event.
-Successful Undo/Redo also starts the editor's global timed overlay for four seconds, so its operation
-description stays visible independent of left-panel scroll, active worktree, detached timeline, or
-viewport focus. Every operation resets the interval, including repeated descriptions and operations
-performed after changing the editor language. The ordinary persistent status remains available at the
-top of the panel as well.
-
-History descriptions distinguish skeleton initialization and structure edits, bind changes, bone
-editor operations, weight initialization/normalization/smoothing/application, clip/track/key edits,
-timeline movement/duplication/ripple/time insertion/removal, and viewport-authored TRS keys.
+snapshots. Each atomic commit creates one Undo entry and clears Redo. Undo and Redo restore mesh
+data, modified state, worktree, selected bone and clip, and playhead, then refresh reports and the
+runtime preview. `Ctrl+Z` undoes; `Ctrl+Y` or `Ctrl+Shift+Z` redoes. Loading another mesh and normal
+quit paths remove owned history snapshots. A completed mouse drag creates one entry. Undo and Redo
+descriptions remain visible in the global status overlay and use the current editor language.
 
 Runtime Skeletal Preview identifies whether its player was built from the saved asset or an
-in-memory canonical snapshot. **Refresh runtime preview from memory** serializes current unsaved
-skeleton, weights, and clips to a temporary MSH, constructs the real immutable-method runtime mesh
-and player from it, then removes the temporary file. Later editor mutations mark that snapshot stale
-until refreshed again. Method and comparison changes preserve an in-memory source by rebuilding a
-fresh snapshot instead of silently returning to the saved file.
+in-memory canonical snapshot. **Refresh runtime preview from memory** builds a player from the
+current unsaved skeleton, weights, and clips. Later editor mutations mark that preview stale until
+it is refreshed. Method and comparison changes rebuild from the current in-memory asset.
 
-Tutorial 2's runtime-preview step explicitly performs this refresh before selecting and playing
-`worm_sway`, because a newly authored unsaved clip is not available in the previously constructed
-runtime player. Its check asks the user to confirm the current-memory source line as well as clip
-availability and playback.
+Tutorial 2 refreshes the runtime preview before selecting and playing `worm_sway`. The **Apply clip
+properties** tooltip describes the effect on clip name, duration, loop flag, ID, tracks, and keys.
+**Resize clip duration** changes the time scale of the authored animation, including endpoint keys,
+and creates one Undo entry.
 
-The **Apply clip properties** tooltip identifies the exact transaction boundary: it applies the
-edited name, duration, and loop flag while preserving the clip ID, tracks, and keys. It also warns
-that names must be non-empty and unique and that duration cannot end before an existing key.
-The separate **Resize clip duration** control changes the time scale of the authored animation,
-including its endpoint keys, and records one Undo entry. The target duration is independent from the
-ordinary property-edit field so a user can choose between changing only metadata (when valid) and
-retiming all keys together.
+## 5. Interface text compatibility
+
+The current ImGui font atlas supports Portuguese letters and accents, but does not guarantee
+all typographic punctuation or symbol glyphs. Runtime-visible labels, tooltips, status messages,
+formatted ranges, and dynamically truncated names use ASCII-safe symbols: `-` instead of typographic
+dashes, `...` instead of the ellipsis glyph, `deg` instead of the degree glyph, `x` instead of the
+multiplication glyph, and `->` instead of a Unicode arrow. Unsupported symbols can render as `?`.
+This restriction does not apply to comments or documentation that ImGui does not render.
+
+## 6. Current capability boundaries
+
+- Runtime preview uses the engine's compiled OpenGL ES, DirectX 9, or Metal backend. It has no
+  runtime backend selector.
+- The evaluated mask gizmo follows the primary instance. It is not duplicated for the secondary
+  instance in LBS/DQS comparison.
+- Compatible wearable/follower meshes can share the primary evaluated pose in the preview. This
+  sharing is transient and is not serialized as a persistent player relationship.
+- The editor has no protected or exclusion volumes for weight painting.
+- Abrupt-transition classification follows stored triangle indices. Repair also synchronizes
+  compatible connected coincident copies.
+- Runtime animation composition supports one transient layer over a base clip. A timed fade can
+  target the base or layer; a base cross-fade promotes its target to the base clip. Absolute and
+  bind-relative Additive modes are available. Transition curves and priority controls are not
+  available.
+- Per-bone layer masks multiply layer weight by stable bone identity and default to all ones when
+  absent. The worktree exposes selected-bone weight, descendant propagation, All 0, All 1, Invert,
+  and selected-subtree controls. The mask is transient and separate from skin weights and Paint
+  Weights vertex masks.
+- The editor does not provide richer pose-stress overlays or antipodality tooling.
+- Canonical bind inspection and weight repair are available in this editor. Mesh Debug supports
+  canonical FBX export and uniform whole-asset scaling. Whole-mesh rotation, translation, and
+  centralization are unavailable for skeletal assets.

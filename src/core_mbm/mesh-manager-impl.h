@@ -150,6 +150,8 @@ namespace mbm
         skeletal::CANONICAL_WEIGHTS canonicalWeights;
         std::vector<skeletal::CANONICAL_WEIGHT_PROFILE> skeletalWeightProfiles;
         skeletal::CANONICAL_ANIMATIONS canonicalAnimations;
+        skeletal::CANONICAL_ANIMATIONS editorPreviewOriginalAnimations;
+        bool editorPreviewAnimationsActive = false;
         skeletal::CANONICAL_SOCKETS canonicalSockets;
         morph::ASSET morphAsset;
 #if defined(USE_MESH_MORPH_TRANSITION)

@@ -36,6 +36,7 @@ tSkeletalVisual = require "skeletal_animation_visual"
 tWeightProfiles = require "skeletal_weight_profiles"
 tSocketAuthoring = require "skeletal_socket_authoring"
 tArticulatedConversion = require "skeletal_articulated_conversion"
+tCatalogApply = require "skeletal_catalog_apply"
 tRigPhysics = require "rig_physics_model"
 tRigPhysicsEditor = require "skeletal_rig_physics_editor"
 tRigPhysicsTargets = require "rig_physics_targets"
@@ -136,6 +137,7 @@ local state = {
             scanStarted=0,scanData=nil,sources={},sourceSelected=1,job=nil,outputPath='',
             blenderPath='',postProcess=true,angleX=-90,angleY=0,angleZ=0,
             uniformScaleIfSmall=true,uniformScale=25,sampleStep=1,timeout=600}},
+    catalogApply = tCatalogApply.newState(),
     mapBones = tBoneMapper.newState(),
     runtimePreviewFromMemory = false,
     runtimePreviewMemoryDirty = false,
@@ -1590,7 +1592,18 @@ local function setWorkspace(workspace)
         state.animationPlayback.playing=false
         state.animationPlayback.paused=false
     end
+    if state.workspace=='catalog_apply' and workspace~='catalog_apply' and
+            state.catalogApplyContext then
+        tCatalogApply.leave(state.catalogApply,state.catalogApplyContext)
+    end
     state.workspace=workspace
+    if workspace=='catalog_apply' and state.meshD then
+        local okWeights,hasWeights=safeCall(function()
+            return state.meshD:hasSkeletalVertexWeights()
+        end)
+        state.catalogApply.targetReady=state.bindReport and state.bindReport.valid==true and
+            okWeights and hasWeights==true and #getBones()>0 or false
+    end
     if workspace=='map_bones' then
         tBoneMapper.attachTarget(state.mapBones,state.fileName,state.bindReport,state.meshBounds)
     end
@@ -13415,6 +13428,76 @@ swlShowSubsetBoneAssignment=function()
     showRollbackControls('swlSubsetBoneRevert')
 end
 
+function swlApplyCatalogAnimation(name,payload,clip,entry)
+    if not state.meshD or type(name)~='string' or name:match('%S')==nil or
+            type(payload)~='table' or type(clip)~='table' or type(entry)~='table' then
+        setStatus(tLang.L('swl_catalog_apply_invalid_candidate'),true)
+        return false
+    end
+    for _,targetClip in ipairs(state.animationReport or {}) do
+        if targetClip.name==name then
+            setStatus(tLang.L('swl_catalog_apply_duplicate_name'),true)
+            return false
+        end
+    end
+    local snapshot=stageRollbackSnapshot('swl_catalog_apply_history')
+    if not snapshot then
+        setStatus(tLang.L('swl_snapshot_failed'),true)
+        return false
+    end
+    local statusBeforeApply=state.status
+    local applied,newIndex=safeCall(function()
+        local index=state.meshD:addSkeletalClip(name,clip.duration,
+            entry.kind=='motion' and entry.loopable==true)
+        if type(index)~='number' or index<1 then error('catalog_clip_create_failed') end
+        if not state.meshD:pasteSkeletalKeys(index,payload,0,0) then
+            error('catalog_clip_keys_write_failed')
+        end
+        return index
+    end)
+    if not applied or type(newIndex)~='number' then
+        local failureMessage=state.status~=statusBeforeApply and tostring(state.status) or
+            'unknown error'
+        local restored=restoreHistoryEntry(snapshot)
+        discardRollbackSnapshot(snapshot)
+        if restored then
+            setStatus(string.format(tLang.L('swl_catalog_apply_failed_fmt'),failureMessage),true)
+            if state.catalogApplyContext then
+                tCatalogApply.refreshSelected(state.catalogApply,state.catalogApplyContext)
+            end
+        end
+        return false
+    end
+    local catalogContext=state.catalogApplyContext
+    if not catalogContext or not tCatalogApply.adoptAppliedAnimation(state.catalogApply,
+            catalogContext,name,clip.duration,
+            entry.kind=='motion' and entry.loopable==true,payload) then
+        local restored=restoreHistoryEntry(snapshot)
+        discardRollbackSnapshot(snapshot)
+        if restored then
+            setStatus(tLang.L('swl_catalog_apply_preview_failed'),true)
+            if catalogContext then
+                tCatalogApply.refreshSelected(state.catalogApply,catalogContext)
+            end
+        end
+        return false
+    end
+    snapshot.workspace='animation'
+    commitRollbackSnapshot(snapshot,'swl_catalog_apply_history')
+    state.modified=true
+    refreshBindReport()
+    state.animationClipSelected=newIndex
+    state.animationEditClipId=nil
+    state.animationTimelineClip=nil
+    state.authoringTime=0
+    clearAuthoringOverride()
+    setWorkspace('animation')
+    local previewReady=state.preview~=nil
+    setStatus(string.format(tLang.L(previewReady and 'swl_catalog_apply_done_fmt' or
+        'swl_catalog_apply_done_preview_failed_fmt'),name),not previewReady)
+    return true
+end
+
 local function showPanel()
     local _, screenH = mbm.getRealSizeScreen()
     tImGui.SetNextWindowPos({x=0,y=22}, tImGui.Flags('ImGuiCond_Once'))
@@ -13507,6 +13590,11 @@ local function showPanel()
             if openWorkspaceNode('map_bones',tLang.L('swl_bone_map_workspace'),
                     '##swlBoneMapWorkspace') then
                 swlShowBoneMapWorkspace()
+                tImGui.TreePop()
+            end
+            if openWorkspaceNode('catalog_apply',tLang.L('swl_catalog_apply_workspace'),
+                    '##swlCatalogApplyWorkspace') then
+                tCatalogApply.draw(state.catalogApply,state.catalogApplyContext)
                 tImGui.TreePop()
             end
             if openWorkspaceNode('animation',tLang.L('swl_animation_workspace'),
@@ -13674,6 +13762,26 @@ function onInitScene()
         end
     end
     state.mapBones.context=mapContext
+    state.catalogApplyContext={
+        editor=state,
+        imGui=tImGui,
+        lang=tLang,
+        tUtil=tUtil,
+        blenderCli=tBlenderCli,
+        blenderMeshImporter=tBlenderMeshImporter,
+        meshDebug=meshDebug,
+        safeCall=safeCall,
+        openFile=function(path,extension) return mbm.openFile(path,extension) end,
+        saveFile=function(path,extension) return mbm.saveFile(path,extension) end,
+        openFolder=function(path,title)
+            return mbm.openFolder(title or tLang.L('swl_catalog_apply_choose_payload_folder'),path)
+        end,
+        getTemporaryFilePath=function(suffix) return tUtil.getTemporaryFilePath(suffix) end,
+        apply=swlApplyCatalogAnimation,
+        refreshPreview=function()
+            applyWorkspaceVisibility()
+        end,
+    }
     local conversion=state.articulatedConversion
     conversion.refresh=function()
         if not state.meshD then
@@ -13832,6 +13940,9 @@ function onEndScene()
         state.rigPhysicsOffsetDrag=nil
     end
     unloadAllRuntimeWearables()
+    if state.catalogApplyContext then
+        tCatalogApply.shutdown(state.catalogApply,state.catalogApplyContext)
+    end
     destroyObject(state.preview)
     destroyObject(state.comparisonPreview)
     destroyObject(state.animationImport.sourceMesh)

@@ -40,6 +40,12 @@ local function commonPrefix(names)
     return prefix:sub(1,boundary)
 end
 
+local function normalizedBoneName(name,prefix)
+    local normalized=name:sub(#prefix+1)
+    normalized=normalized:gsub('^.*:', ''):gsub('^.*|', ''):gsub('^.*[/\\]', '')
+    return normalized:match('^%s*(.-)%s*$'):lower()
+end
+
 local function analyze(targetReport,sourceReport)
     if not targetReport or not sourceReport or targetReport.valid~=true or sourceReport.valid~=true or
             type(targetReport.bones)~='table' or type(sourceReport.bones)~='table' then
@@ -51,13 +57,13 @@ local function analyze(targetReport,sourceReport)
     local targetPrefix,sourcePrefix=commonPrefix(targetNames),commonPrefix(sourceNames)
     local targetByNormalized={}
     for index,bone in ipairs(targetReport.bones) do
-        local normalized=bone.name:sub(#targetPrefix+1):lower()
+        local normalized=normalizedBoneName(bone.name,targetPrefix)
         if normalized=='' or targetByNormalized[normalized] then return nil,'ambiguous_target_names' end
         targetByNormalized[normalized]={index=index,bone=bone,normalized=normalized}
     end
     local mapping={}
     for sourceIndex,sourceBone in ipairs(sourceReport.bones) do
-        local normalized=sourceBone.name:sub(#sourcePrefix+1):lower()
+        local normalized=normalizedBoneName(sourceBone.name,sourcePrefix)
         local target=targetByNormalized[normalized]
         if not target then return nil,'missing_bone',sourceBone.name end
         mapping[sourceIndex]={sourceIndex=sourceIndex,targetIndex=target.index,
@@ -204,6 +210,14 @@ local function retargetKey(key,item,subtractBindPoseRotationOffset)
     local rotation
     if subtractBindPoseRotationOffset then
         rotation=sourceKeyRotation
+    elseif (item.source.parentIndex or 0)==0 then
+        -- Root rotation is a character-space delta. Engine skeleton matrices compose local
+        -- transforms with row-vector order, so transfer the source delta onto the target bind
+        -- on the opposite side from a parent-relative child-bone delta.
+        local delta=normalizedQuaternion(multiplyQuaternion(sourceKeyRotation,
+            {x=-sourceBindRotation.x,y=-sourceBindRotation.y,z=-sourceBindRotation.z,
+                w=sourceBindRotation.w}))
+        rotation=delta and normalizedQuaternion(multiplyQuaternion(delta,targetBindRotation)) or nil
     else
         local delta=normalizedQuaternion(multiplyQuaternion(
             {x=-sourceBindRotation.x,y=-sourceBindRotation.y,z=-sourceBindRotation.z,
@@ -306,7 +320,6 @@ local function buildBulkPlan(analysis,clips,targetClips,subtractBindPoseRotation
 end
 
 local function suggestMapByName(targetReport,sourceReport,targetPath,sourcePath,tempPath)
-    if not tempPath or tempPath=='' then return nil,0,'temporary_path_missing' end
     local mapper=require 'skeletal_bone_mapper'
     local map=mapper.newState()
     map.targetPath=targetPath or ''
@@ -317,6 +330,7 @@ local function suggestMapByName(targetReport,sourceReport,targetPath,sourcePath,
     if count==0 then return nil,0,'no_pairs' end
     local definition,definitionError=mapper.makeDefinition(map)
     if not definition then return nil,0,definitionError or 'invalid_map' end
+    if not tempPath or tempPath=='' then return definition,count,nil end
     local saved,saveError=mapper.saveDefinition(tempPath,definition)
     if not saved then
         pcall(os.remove,tempPath)
