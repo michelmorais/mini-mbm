@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -129,8 +130,61 @@ def check_cancel_requested(cancel_file: str) -> None:
         raise RuntimeError("Catalog generation canceled by user.")
 
 
+def index_source_clip_names(entries: list[dict[str, Any]], source_root: Path,
+                            status_file: str, cancel_file: str) -> None:
+    try:
+        import bpy  # type: ignore
+    except Exception as exc:
+        raise RuntimeError("Clip-name indexing requires Blender's Python.") from exc
+
+    exporter_path = Path(__file__).with_name("blender_mesh_export.py")
+    spec = importlib.util.spec_from_file_location("mini_mbm_blender_mesh_export", exporter_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Could not load Blender animation scanner: {exporter_path}")
+    exporter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(exporter)
+    exporter.bpy = bpy
+
+    total = len(entries)
+    root = source_root.resolve()
+    for index, entry in enumerate(entries, start=1):
+        check_cancel_requested(cancel_file)
+        source_path = root / entry["sourceRelativePath"]
+        if index == 1 or index == total or index % 10 == 0:
+            write_status(status_file,
+                         f"progress\t{index}\t{total}\t{source_path.name}")
+        try:
+            exporter.import_source(str(source_path))
+            armature = exporter.get_canonical_armature_object(bpy.context.scene)
+            if armature is None:
+                clip_names = []
+            else:
+                clip_names = [clip["name"] for clip in
+                              exporter.discover_skeletal_source_clips(armature)]
+            entry["sourceClipNames"] = clip_names
+        except Exception as exc:
+            raise RuntimeError(
+                f"Could not inspect skeletal clip names in {entry['sourceRelativePath']}: {exc}") from exc
+        finally:
+            try:
+                exporter.clear_scene()
+            except Exception:
+                pass
+            for action in list(bpy.data.actions):
+                try:
+                    bpy.data.actions.remove(action)
+                except Exception:
+                    pass
+            purge_orphans = getattr(bpy.data, "orphans_purge", None)
+            if callable(purge_orphans):
+                try:
+                    purge_orphans(do_local_ids=True, do_linked_ids=True, do_recursive=True)
+                except (RuntimeError, TypeError):
+                    pass
+
+
 def build_catalog(package_root: Path, verify_sha256: bool,
-                  cancel_file: str = "") -> dict[str, Any]:
+                  cancel_file: str = "", status_file: str = "") -> dict[str, Any]:
     root = package_root.resolve()
     parameter_path = find_index(root, "mixamo_api_parameters.csv")
     metadata_path = find_index(root, "metadata.csv")
@@ -334,6 +388,7 @@ def build_catalog(package_root: Path, verify_sha256: bool,
         entry["kind"], entry["category"].casefold(), entry["name"].casefold(),
         entry["description"].casefold(), entry["id"],
     ))
+    index_source_clip_names(entries, root, status_file, cancel_file)
     motion_count = sum(1 for entry in entries if entry["kind"] == "motion")
     static_count = len(entries) - motion_count
     return {
@@ -354,7 +409,7 @@ def build_catalog(package_root: Path, verify_sha256: bool,
 
 def build_custom_catalog(source_root: Path, metadata_root: Path | None,
                          selected_files: list[Path], verify_sha256: bool,
-                         cancel_file: str = "") -> tuple[dict[str, Any], dict[str, Any]]:
+                         cancel_file: str = "", status_file: str = "") -> tuple[dict[str, Any], dict[str, Any]]:
     root = source_root.resolve()
     if not root.is_dir():
         raise RuntimeError(f"FBX source folder does not exist: {root}")
@@ -631,6 +686,7 @@ def build_custom_catalog(source_root: Path, metadata_root: Path | None,
         entry["kind"], entry["category"].casefold(), entry["name"].casefold(),
         entry["description"].casefold(), entry["id"],
     ))
+    index_source_clip_names(entries, root, status_file, cancel_file)
     motion_count = sum(1 for entry in entries if entry["kind"] == "motion")
     static_count = len(entries) - motion_count
     data = {
@@ -753,7 +809,8 @@ def main(argv: list[str] | None = None) -> int:
             package_root = Path(args.package_root)
             if not package_root.is_dir():
                 raise RuntimeError(f"Package root does not exist: {package_root}")
-            data = build_catalog(package_root, args.verify_sha256, args.cancel_file)
+            data = build_catalog(package_root, args.verify_sha256,
+                                 args.cancel_file, args.status_file)
             build_info = {
                 "metadataMatched": data["totals"]["entryCount"],
                 "metadataCsv": True,
@@ -768,6 +825,7 @@ def main(argv: list[str] | None = None) -> int:
                 [Path(path) for path in args.fbx_file],
                 args.verify_sha256,
                 args.cancel_file,
+                args.status_file,
             )
         check_cancel_requested(args.cancel_file)
         write_lua_atomic(output_path, data)

@@ -27,8 +27,7 @@ local BoneMapper = require 'skeletal_bone_mapper'
 
 local M = {}
 local PAGE_SIZE = 24
-local SEARCH_FIELD_WIDTH = 360
-local CLIP_NAME_FIELD_WIDTH = 360
+local CATALOG_FIELD_WIDTH = 300
 local ENTRY_LIST_WIDTH = 680
 local EXTRACTION_POLL_INTERVAL = 0.15
 local CATALOG_BUILD_POLL_INTERVAL = 0.2
@@ -154,9 +153,11 @@ local function catalogCreationState()
         metadataRoot = '', fbxFiles = {}, verifySha256 = false,
         status = 'idle', statusMessage = '',
         previewPath = '', statusPath = '', logPath = '', cancelPath = '', lastPollAt = 0,
+        progressCurrent = 0, progressTotal = 0, progressName = '',
         entryCount = 0, motionCount = 0, staticPoseCount = 0, categorizedCount = 0,
         metadataMatched = 0, hasMetadataCsv = false, hasParametersCsv = false,
-        hasChecksumCsv = false, hasStaticCsv = false}
+        hasChecksumCsv = false, hasStaticCsv = false, categoryRules = {},
+        categoryMatchCounts = {}, previewCatalog = nil, baseCategories = {}}
 end
 
 local function scanAvailability(state)
@@ -199,6 +200,13 @@ local function loadSourceData(state, entry, context)
     if not data then return nil, errorCode or 'payload_invalid' end
     state.sourceData = data
     state.sourceDataId = entry.id
+    if type(entry.sourceClipNames) ~= 'table' or #entry.sourceClipNames == 0 then
+        entry.sourceClipNames = {}
+        for _, clip in ipairs(data.clips) do
+            entry.sourceClipNames[#entry.sourceClipNames + 1] = clip.name
+        end
+        rebuildFilter(state)
+    end
     return data
 end
 
@@ -423,6 +431,12 @@ local function resetCatalogCreationPreview(state)
     creation.staticPoseCount = 0
     creation.categorizedCount = 0
     creation.metadataMatched = 0
+    creation.progressCurrent = 0
+    creation.progressTotal = 0
+    creation.progressName = ''
+    creation.previewCatalog = nil
+    creation.categoryMatchCounts = {}
+    creation.baseCategories = {}
     creation.hasMetadataCsv = false
     creation.hasParametersCsv = false
     creation.hasChecksumCsv = false
@@ -440,6 +454,53 @@ local function readCatalogBuildStatus(path)
     return fields
 end
 
+local function lowercaseTrim(value)
+    return tostring(value or ''):match('^%s*(.-)%s*$'):lower()
+end
+
+local function categoryRuleMatches(entry, rule, needle)
+    if rule.scopeIndex == 1 then
+        local sourcePath = tostring(entry.sourceRelativePath or ''):gsub('\\', '/')
+        local fileName = sourcePath:match('([^/]+)$') or ''
+        return fileName:lower():find(needle, 1, true) ~= nil
+    end
+    if tostring(entry.name or ''):lower():find(needle, 1, true) then return true end
+    for _, clipName in ipairs(entry.sourceClipNames or {}) do
+        if tostring(clipName):lower():find(needle, 1, true) then return true end
+    end
+    return false
+end
+
+local function applyCategoryRules(creation)
+    local catalog = creation.previewCatalog
+    if not catalog then return end
+    local matchCounts = {}
+    for ruleIndex in ipairs(creation.categoryRules) do matchCounts[ruleIndex] = 0 end
+    local categorizedCount = 0
+    for _, entry in ipairs(catalog.entries) do
+        local category = creation.baseCategories[entry.id] or ''
+        local matchedRuleIndex = nil
+        for ruleIndex, rule in ipairs(creation.categoryRules) do
+            local needle = lowercaseTrim(rule.match)
+            local assignedCategory = tostring(rule.category or ''):match('^%s*(.-)%s*$')
+            if needle ~= '' and assignedCategory ~= '' and
+                    categoryRuleMatches(entry, rule, needle) then
+                category = assignedCategory
+                matchedRuleIndex = ruleIndex
+            end
+        end
+        if matchedRuleIndex then
+            matchCounts[matchedRuleIndex] = matchCounts[matchedRuleIndex] + 1
+        end
+        entry.category = category
+        if category ~= '' then categorizedCount = categorizedCount + 1 end
+    end
+    catalog.totals.categorizedCount = categorizedCount
+    catalog.totals.uncategorizedCount = #catalog.entries - categorizedCount
+    creation.categoryMatchCounts = matchCounts
+    creation.categorizedCount = categorizedCount
+end
+
 local function updateCatalogCreation(state, context)
     local creation = state.catalogCreation
     if creation.status ~= 'running' and creation.status ~= 'canceling' then return end
@@ -448,6 +509,12 @@ local function updateCatalogCreation(state, context)
     creation.lastPollAt = now
     local fields = readCatalogBuildStatus(creation.statusPath)
     if not fields then return end
+    if fields[1] == 'progress' then
+        creation.progressCurrent = tonumber(fields[2]) or 0
+        creation.progressTotal = tonumber(fields[3]) or 0
+        creation.progressName = fields[4] or ''
+        return
+    end
     if fields[1] == 'canceled' then
         creation.status = 'canceled'
         creation.statusMessage = fields[2] or 'catalog_generation_canceled'
@@ -484,6 +551,12 @@ local function updateCatalogCreation(state, context)
     creation.hasParametersCsv = fields[8] == '1'
     creation.hasChecksumCsv = fields[9] == '1'
     creation.hasStaticCsv = fields[10] == '1'
+    creation.previewCatalog = catalog
+    creation.baseCategories = {}
+    for _, entry in ipairs(catalog.entries) do
+        creation.baseCategories[entry.id] = entry.category
+    end
+    applyCategoryRules(creation)
     creation.status = 'ready'
     creation.statusMessage = ''
 end
@@ -509,6 +582,9 @@ local function startCatalogCreationPreview(state, context)
     creation.statusPath = context.getTemporaryFilePath('_skeletal_catalog_preview.status')
     creation.logPath = context.getTemporaryFilePath('_skeletal_catalog_preview.log')
     creation.cancelPath = context.getTemporaryFilePath('_skeletal_catalog_preview.cancel')
+    creation.progressCurrent = 0
+    creation.progressTotal = 0
+    creation.progressName = ''
     local config = {
         scriptPath = catalogGeneratorScriptPath(),
         outputPath = creation.previewPath,
@@ -600,6 +676,34 @@ local function writeCatalogPreview(state, context)
     local data = source:read('*a') or ''
     source:close()
     if data == '' then return false, 'catalog_preview_empty' end
+    if #creation.categoryRules > 0 and creation.previewCatalog then
+        applyCategoryRules(creation)
+        local catalog = creation.previewCatalog
+        local catalogData = {
+            schema = catalog.schema,
+            sourcePackage = catalog.sourcePackage,
+            sourceRoot = catalog.sourceRoot,
+            sourceFileCount = #catalog.entries,
+            totals = {
+                entryCount = catalog.totals.entryCount,
+                motionCount = catalog.totals.motionCount,
+                staticPoseCount = catalog.totals.staticPoseCount,
+                categorizedCount = catalog.totals.categorizedCount,
+                uncategorizedCount = catalog.totals.uncategorizedCount,
+            },
+            entries = catalog.entries,
+        }
+        local serializedOk, serialized = context.safeCall(function()
+            local lines = {}
+            context.tUtil.save('catalogData', catalogData, lines)
+            lines[#lines + 1] = 'return catalogData'
+            return table.concat(lines, '\n') .. '\n'
+        end)
+        if not serializedOk or type(serialized) ~= 'string' or serialized == '' then
+            return false, tostring(serialized or 'catalog_serialization_failed')
+        end
+        data = serialized
+    end
     local baseRoot = creation.modeIndex == 1 and creation.packageRoot or creation.sourceRoot
     local destination = context.saveFile(joinPath(baseRoot, 'catalog.lua'), 'lua')
     if not destination or destination == '' then return false, 'catalog_save_canceled' end
@@ -875,14 +979,15 @@ function M.update(state, context)
     updateCatalogCreation(state, context)
 end
 
-function M.selectEntry(state, entry, context)
+function M.selectEntry(state, entry, context, sourceClipIndex, sourceClipName)
     if not entry then return false end
     releaseActivePreview(state, context)
     clearCandidateData(state)
     resetManualMap(state)
     state.selectedEntryId = entry.id
-    state.selectedName = entry.name
-    state.clipIndex = 1
+    state.clipIndex = sourceClipIndex or 1
+    state.selectedName = sourceClipName and
+        (entry.name .. ' / ' .. sourceClipName) or entry.name
     state.previewError = nil
     if entry.payloadAvailable ~= true then
         state.previewError = 'payload_missing'
@@ -1199,7 +1304,21 @@ local function drawEntryList(state, context)
         for index = first, last do
             local entry = state.filtered[index]
             local selected = entry.id == state.selectedEntryId
-            local label = entry.name .. (entry.payloadAvailable and '' or
+            local sourceClipNames = entry.sourceClipNames
+            if (type(sourceClipNames) ~= 'table' or #sourceClipNames == 0) and
+                    entry.id == state.sourceDataId and state.sourceData then
+                sourceClipNames = state.sourceData.clips
+            end
+            local query = tostring(state.query or ''):lower()
+            local baseQueryMatch = Catalog.matchesQuery(entry, query, false)
+            local displayName = entry.name
+            if query ~= '' and not baseQueryMatch and type(sourceClipNames) == 'table' and
+                    #sourceClipNames == 1 then
+                local onlyClip = sourceClipNames[1]
+                local onlyClipName = type(onlyClip) == 'string' and onlyClip or onlyClip.name or ''
+                displayName = entry.name .. ' / ' .. onlyClipName
+            end
+            local label = displayName .. (entry.payloadAvailable and '' or
                 ' [' .. lang.L('swl_catalog_apply_missing_short') .. ']') .. '##' .. entry.id
             local extraction = state.extraction
             local markedForExtraction = extraction.selected[entry.id] == true
@@ -1226,6 +1345,23 @@ local function drawEntryList(state, context)
             im.SameLine()
             im.TextDisabled(Catalog.displayCategory(entry,
                 lang.L('swl_catalog_apply_uncategorized')))
+            if type(sourceClipNames) == 'table' and #sourceClipNames > 1 then
+                for clipIndex, clip in ipairs(sourceClipNames) do
+                    local clipName = type(clip) == 'string' and clip or
+                        clip.name or ('Clip ' .. tostring(clipIndex))
+                    local matchesClipName = query == '' or
+                        clipName:lower():find(query, 1, true) ~= nil
+                    if query == '' or baseQueryMatch or matchesClipName then
+                        local clipSelected = entry.id == state.selectedEntryId and
+                            state.clipIndex == clipIndex
+                        local clipLabel = '  - ' .. clipName .. '##' .. entry.id ..
+                            '_source_clip_' .. tostring(clipIndex)
+                        if im.Selectable(clipLabel, clipSelected) and not clipSelected then
+                            M.selectEntry(state, entry, context, clipIndex, clipName)
+                        end
+                    end
+                end
+            end
         end
         im.EndChild()
     else
@@ -1277,22 +1413,8 @@ local function drawSelected(state, context)
             analysis.unmappedSourceBoneCount or 0,
             analysis.unmappedTargetBoneCount or 0,
             #state.candidate.payload))
-        if #state.sourceData.clips > 1 then
-            local names = {}
-            for index, clip in ipairs(state.sourceData.clips) do
-                names[index] = clip.name or ('Clip ' .. tostring(index))
-            end
-            local changed, index = im.Combo(lang.L('swl_catalog_apply_source_clip'),
-                state.clipIndex, names, -1)
-            if changed then
-                state.clipIndex = index
-                state.selectedName = entry.name .. ' / ' ..
-                    (state.sourceData.clips[index].name or tostring(index))
-                M.refreshSelected(state, context)
-            end
-        end
     end
-    im.PushItemWidth(CLIP_NAME_FIELD_WIDTH)
+    im.PushItemWidth(CATALOG_FIELD_WIDTH)
     local nameChanged, name = im.InputText(lang.L('swl_catalog_apply_clip_name'),
         state.selectedName, 256)
     im.PopItemWidth()
@@ -1380,6 +1502,83 @@ local function catalogCreationErrorText(creation, lang)
     }
     return errorKeys[creation.statusMessage] and lang.L(errorKeys[creation.statusMessage]) or
         tostring(creation.statusMessage)
+end
+
+local function drawCategoryRulesModal(state, context)
+    local im, lang = context.imGui, context.lang
+    local creation = state.catalogCreation
+    im.SetNextWindowSize({x = 920, y = 430}, im.Flags('ImGuiCond_Appearing'))
+    local opened = im.BeginPopupModal(
+        lang.L('swl_catalog_create_categories_title') .. '###swlCatalogCategoryRules', false, 0)
+    if not opened then return end
+    im.TextWrapped(lang.L('swl_catalog_create_categories_help'))
+    local scopes = {lang.L('swl_catalog_create_category_file'),
+        lang.L('swl_catalog_create_category_animation')}
+    local flags = im.Flags('ImGuiTableFlags_Borders', 'ImGuiTableFlags_RowBg',
+        'ImGuiTableFlags_Resizable', 'ImGuiTableFlags_ScrollY')
+    local changed = false
+    local removeIndex = nil
+    if im.BeginTable('##swlCatalogCategoryRulesTable', 5, flags, {x = 760, y = 260}) then
+        im.TableSetupColumn(lang.L('swl_catalog_create_category_field'))
+        im.TableSetupColumn(lang.L('swl_catalog_create_category_contains'))
+        im.TableSetupColumn(lang.L('swl_catalog_create_category_name'))
+        im.TableSetupColumn(lang.L('swl_catalog_create_category_matches'))
+        im.TableSetupColumn(lang.L('swl_catalog_create_remove'))
+        im.TableHeadersRow()
+        for index, rule in ipairs(creation.categoryRules) do
+            im.TableNextRow()
+            im.TableNextColumn()
+            im.PushItemWidth(-1)
+            local scopeChanged, scopeIndex = im.Combo('##swlCatalogCategoryScope' .. index,
+                rule.scopeIndex or 1, scopes, -1)
+            im.PopItemWidth()
+            if scopeChanged then
+                rule.scopeIndex = scopeIndex
+                changed = true
+            end
+            im.TableNextColumn()
+            im.PushItemWidth(-1)
+            local matchChanged, match = im.InputText('##swlCatalogCategoryMatch' .. index,
+                rule.match or '', 128)
+            im.PopItemWidth()
+            if matchChanged then
+                rule.match = match
+                changed = true
+            end
+            im.TableNextColumn()
+            im.PushItemWidth(-1)
+            local categoryChanged, category = im.InputText('##swlCatalogCategoryName' .. index,
+                rule.category or '', 128)
+            im.PopItemWidth()
+            if categoryChanged then
+                rule.category = category
+                changed = true
+            end
+            im.TableNextColumn()
+            im.Text(tostring(creation.categoryMatchCounts[index] or 0))
+            im.TableNextColumn()
+            if im.Button(lang.L('swl_catalog_create_remove') .. '##swlCatalogCategoryRemove' .. index) then
+                removeIndex = index
+            end
+        end
+        im.EndTable()
+    end
+    if removeIndex then
+        table.remove(creation.categoryRules, removeIndex)
+        changed = true
+    end
+    if im.Button(lang.L('swl_catalog_create_category_add') .. '##swlCatalogCategoryAdd') then
+        creation.categoryRules[#creation.categoryRules + 1] = {
+            scopeIndex = 1, match = '', category = '',
+        }
+        changed = true
+    end
+    if changed then applyCategoryRules(creation) end
+    im.SameLine()
+    if im.Button(lang.L('swl_catalog_create_category_close') .. '##swlCatalogCategoryClose') then
+        im.CloseCurrentPopup()
+    end
+    im.EndPopup()
 end
 
 local function drawCatalogCreation(state, context)
@@ -1504,7 +1703,12 @@ local function drawCatalogCreation(state, context)
     end
     im.EndDisabled()
     if creation.status == 'running' then
-        im.Text(lang.L('swl_catalog_create_generating'))
+        if creation.progressTotal > 0 then
+            im.TextWrapped(string.format(lang.L('swl_catalog_create_progress_fmt'),
+                creation.progressCurrent, creation.progressTotal, creation.progressName))
+        else
+            im.Text(lang.L('swl_catalog_create_generating'))
+        end
         im.SameLine()
         if im.Button(lang.L('swl_catalog_create_cancel') .. '##swlCatalogCreateCancel') then
             cancelCatalogCreation(state)
@@ -1531,6 +1735,11 @@ local function drawCatalogCreation(state, context)
             creation.hasParametersCsv and found or missing,
             creation.hasChecksumCsv and found or missing,
             creation.hasStaticCsv and found or missing))
+        if im.Button(lang.L('swl_catalog_create_categories_button') ..
+                '##swlCatalogCreateCategories') then
+            im.OpenPopup('swlCatalogCategoryRules')
+        end
+        im.SameLine()
         if im.Button(lang.L('swl_catalog_create_save') .. '##swlCatalogCreateSave') then
             local saved, saveError = writeCatalogPreview(state, context)
             if not saved and saveError ~= 'catalog_save_canceled' then
@@ -1542,6 +1751,7 @@ local function drawCatalogCreation(state, context)
         im.TextColored({r = 1, g = 0.45, b = 0.25, a = 1},
             catalogCreationErrorText(creation, lang))
     end
+    drawCategoryRulesModal(state, context)
 end
 
 local function drawExtractionControls(state, context)
@@ -1711,12 +1921,12 @@ function M.draw(state, context)
         state.kindIndex, kinds, -1)
     im.PopItemWidth()
     if typeChanged then updateKind(state, kindIndex, context) end
-    im.PushItemWidth(300)
+    im.PushItemWidth(CATALOG_FIELD_WIDTH)
     local categoryChanged, categoryIndex = im.Combo(lang.L('swl_catalog_apply_category'),
         state.categoryIndex, state.categoryItems, -1)
     im.PopItemWidth()
     if categoryChanged then updateCategory(state, categoryIndex) end
-    im.PushItemWidth(SEARCH_FIELD_WIDTH)
+    im.PushItemWidth(CATALOG_FIELD_WIDTH)
     local queryChanged, query = im.InputText(lang.L('swl_catalog_apply_search'),
         state.query, 256)
     im.PopItemWidth()

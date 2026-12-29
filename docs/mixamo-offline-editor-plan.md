@@ -419,20 +419,24 @@ payload continuam fora desta fase.
 
 ### Fase C - catálogo de payloads extraídos
 
-**Concluída no primeiro escopo.** `mixamo_catalog_generator.py` gera um catálogo Lua somente com
-metadados. `skeletal_animation_catalog.lua` valida o schema, consulta por tipo/categoria/texto e
-verifica a presença dos FBX e payloads sem carregar curvas. A geração pela GUI foi acrescentada na
-Fase G: ela aceita o pacote completo ou fontes FBX personalizadas e grava o catálogo no caminho
-escolhido pelo usuário. O repositório contém o gerador e o leitor, não o catálogo privado nem os
-ativos.
+**Concluída no primeiro escopo.** `mixamo_catalog_generator.py` gera um catálogo Lua com metadados
+e nomes internos de clipes, sem armazenar as curvas dos FBX. `skeletal_animation_catalog.lua`
+valida o schema, consulta por tipo/categoria/texto e verifica a presença dos FBX e payloads sem
+carregar curvas. A geração pela GUI foi acrescentada na Fase G: ela aceita o pacote completo ou
+fontes FBX personalizadas e grava o catálogo no caminho escolhido pelo usuário. O repositório
+contém o gerador e o leitor, não o catálogo privado nem os ativos.
 
 Exemplo de geração local:
 
 ```sh
-python3 editor/mixamo_catalog_generator.py \
+blender -b --factory-startup --python editor/mixamo_catalog_generator.py -- \
   --package-root /home/michel/mixamo_pacote_completo_editor \
-  --output /path/to/editor-mixamo/catalog.lua --verify-sha256
+  --output /path/to/editor-mixamo/catalog.lua \
+  --status-file /tmp/mixamo-catalog.status --verify-sha256
 ```
+
+O gerador importa cada FBX com o Blender para registrar os nomes internos das Actions que animam
+ossos. Essa etapa pode levar algum tempo; a GUI mostra o progresso e permite cancelar entre FBX.
 
 O índice tem 2.446 registros: 2.317 movimentos e 129 poses estáticas. Cada registro preserva o ID,
 nome, descrição, categoria, caminho relativo do FBX, tamanho, SHA-256, campos de loop/in-place,
@@ -442,12 +446,13 @@ Catálogos novos também registram `sourceRoot`, o caminho-base original dos FBX
 seletiva encontre o pacote sem pedir outra pasta quando ele ainda estiver no mesmo computador. Esse
 caminho é uma conveniência local; a UI permite escolher outra pasta quando o pacote for movido.
 
-Com `--verify-sha256`, o gerador releu os hashes dos 2.446 FBX e confirmou os valores do índice; os
-tamanhos também coincidiram. O catálogo de teste ficou com 2.621.709 bytes. No Lua 5.4.1, a leitura
-levou 0,119 s e a verificação de disponibilidade de 2.446 origens e payloads levou 0,032 s nesta
-rodada. Com dois payloads reais no diretório, o leitor marcou 2 disponíveis e 2.444 ainda não
-extraídos, e confirmou que cada payload correspondia ao hash e caminho do FBX da entrada. Os tempos
-são uma medição local, não um benchmark.
+Na geração anterior, sem o índice de nomes internos, `--verify-sha256` releu os hashes dos 2.446
+FBX e confirmou os valores do índice; os tamanhos também coincidiram. Aquela versão do catálogo de
+teste ficou com 2.621.709 bytes. No Lua 5.4.1, a leitura levou 0,119 s e a verificação de
+disponibilidade de 2.446 origens e payloads levou 0,032 s naquela rodada. Com dois payloads reais no
+diretório, o leitor marcou 2 disponíveis e 2.444 ainda não extraídos, e confirmou que cada payload
+correspondia ao hash e caminho do FBX da entrada. Os tempos e o tamanho são medições locais da
+versão anterior, não um benchmark nem uma estimativa para catálogos novos.
 
 Os tamanhos dos payloads de movimento e pose variam bastante. Estes dados não justificam pré-gerar
 os 2.446 arquivos Lua. A política inicial permanece extração seletiva, sob demanda, mantendo o
@@ -544,13 +549,19 @@ arquivo, ID estável e metadados básicos.
 
 O gerador roda em segundo plano com o Python do Blender. A GUI mostra um resumo de registros,
 movimentos, poses, categorias e associações com metadados antes de abrir o diálogo de destino.
-Depois de salvar, o novo catálogo é carregado automaticamente. A verificação de SHA-256 contra o
-CSV é uma opção que pode aumentar o tempo de criação; quando não há CSV de hashes, a origem é
-calculada para cada FBX incluído.
+Durante a geração, o Blender importa cada FBX para indexar os nomes internos dos clipes; a GUI mostra
+o progresso e permite cancelar. O Search consulta esses nomes antes mesmo de os payloads serem
+extraídos. Antes de salvar, **Editar categorias...** permite criar regras por trecho, sem diferenciar
+maiúsculas, sobre nome de arquivo ou nomes de animação. A última regra correspondente atribui uma
+categoria ao FBX inteiro, e a tabela mostra quantos FBX cada regra classificará. Depois de salvar, o
+novo catálogo é carregado automaticamente. A verificação de SHA-256 contra o CSV é uma opção que
+pode aumentar o tempo de criação; quando não há CSV de hashes, a origem é calculada para cada FBX
+incluído.
 
 **Pendente de validação interativa:** gerar um catálogo completo, gerar um catálogo personalizado
 com vários FBX e CSVs em pasta separada, e gerar um catálogo básico sem CSV. Confirmar a prévia, o
-destino salvo, a carga automática e o comportamento quando faltar Blender ou um CSV obrigatório.
+destino salvo, a carga automática, os nomes dos clipes na busca, as regras de categoria e o
+comportamento quando faltar Blender ou um CSV obrigatório.
 
 ## 8. Critérios para prosseguir
 

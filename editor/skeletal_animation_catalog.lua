@@ -23,6 +23,7 @@
 local M={}
 local MAX_CATALOG_BYTES=33554432
 local MAX_ENTRIES=10000
+local MAX_SOURCE_CLIP_NAMES=4096
 
 local function finite(value)
     return type(value)=='number' and value==value and value~=math.huge and value~=-math.huge
@@ -104,6 +105,13 @@ local function validate(data)
         if sourcePaths[entry.sourceRelativePath] or payloadFiles[entry.payloadFile] then
             return false,'duplicate_catalog_path'
         end
+        if entry.sourceClipNames~=nil then
+            local sourceClipCount=arrayCount(entry.sourceClipNames,MAX_SOURCE_CLIP_NAMES)
+            if sourceClipCount==nil then return false,'invalid_catalog_clip_names' end
+            for _,clipName in ipairs(entry.sourceClipNames) do
+                if not nonEmptyString(clipName,1024) then return false,'invalid_catalog_clip_names' end
+            end
+        end
         local parameterCount=arrayCount(entry.parameterDefaults,entry.parameterCount)
         if parameterCount==nil or parameterCount~=entry.parameterCount then
             return false,'invalid_catalog_parameters'
@@ -167,6 +175,19 @@ end
 
 local function lowercase(value)
     return type(value)=='string' and value:lower() or ''
+end
+
+function M.matchesQuery(entry,query,includeSourceClipNames)
+    query=lowercase(query)
+    if query=='' then return true end
+    local searchable=lowercase(entry.name)..' '..lowercase(entry.description)..' '..
+        lowercase(entry.category)..' '..lowercase(entry.sourceRelativePath)
+    if includeSourceClipNames~=false then
+        for _,clipName in ipairs(entry.sourceClipNames or {}) do
+            searchable=searchable..' '..lowercase(clipName)
+        end
+    end
+    return searchable:find(query,1,true)~=nil
 end
 
 local function pathFromRoot(root,relativePath)
@@ -256,9 +277,7 @@ function M.filter(catalog,filter)
     for _,entry in ipairs((catalog and catalog.entries) or {}) do
         local matchesKind=not filter.kind or filter.kind=='' or entry.kind==filter.kind
         local matchesCategory=filter.category==nil or entry.category==filter.category
-        local searchable=lowercase(entry.name)..' '..lowercase(entry.description)..' '..
-            lowercase(entry.category)..' '..lowercase(entry.sourceRelativePath)
-        local matchesQuery=query=='' or searchable:find(query,1,true)~=nil
+        local matchesQuery=M.matchesQuery(entry,query,true)
         if matchesKind and matchesCategory and matchesQuery then
             result[#result+1]=entry
         end

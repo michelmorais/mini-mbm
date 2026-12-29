@@ -840,7 +840,15 @@ IDs and therefore requires `metadata.csv`, while the checksum and static-pose CS
 filename or relative path. If no checksum CSV is available, hashes are computed from the selected
 FBX files. Hash verification against the CSV can be enabled before building the preview. The preview
 reports record and metadata counts; **Save catalog...** writes the Lua index and loads it into the
-worktree. Catalog creation runs through Blender's Python interpreter.
+worktree. Catalog creation runs through Blender's Python interpreter and scans each FBX for its
+skeletal clip names, so the Search field can find internal clip names before payload extraction.
+The scan reports progress and can be canceled. Catalogs created before clip-name indexing need to
+be recreated before Search can find internal clip names across the catalog.
+
+**Edit categories...** opens an ordered rule table before saving. Each rule matches a case-insensitive
+substring in either the FBX filename or the catalog and internal animation names. The last matching
+rule assigns one category to the whole FBX; the table reports how many FBX records each rule assigns.
+Entries with an existing CSV category keep it when no rule matches.
 
 The worktree also extracts missing payloads selectively. Choose the missing entries on the current
 page or in the current filtered results, then start the queue. Blender processes one FBX at a time
@@ -858,7 +866,9 @@ same-topology mapping, a name-suggested partial map, or a previously saved bone 
 match, the worktree can edit source-to-target bone pairs directly from the payload skeleton and save
 the map for reuse. It reports mapped and unmatched bone counts and refuses to confirm if retargeting
 produced no valid keys. A saved map must match the target and source skeleton identities in the
-payload.
+payload. When one FBX payload contains multiple source clips, selecting the FBX expands those clip
+names as clickable items in the results list; selecting a clip updates the preview. A single-clip
+payload stays as one list item.
 
 Catalog payloads must be extracted with Blender post-process enabled at X=-90. This converts the
 whole source skeleton and its curves into the engine axis before retargeting. The worktree rejects
