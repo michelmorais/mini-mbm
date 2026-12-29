@@ -358,6 +358,34 @@ local function appendDefinition(output, definition)
     output[#output + 1] = '}'
 end
 
+local function appendRequirements(output, definition)
+    local meshes = {}
+    local seen = {}
+    local function includeMesh(kind, path)
+        if kind ~= 'mesh' or type(path) ~= 'string' or path == '' then return end
+        local baseName = path:match('[^/\\]+$') or path
+        if baseName == '' or seen[baseName] then return end
+        seen[baseName] = true
+        meshes[#meshes + 1] = baseName
+    end
+
+    local editor = type(definition.editor) == 'table' and definition.editor or {}
+    includeMesh(editor.sourceKind, editor.sourceMesh)
+    for _, target in ipairs(definition.targets) do
+        local targetEditor = type(target.editor) == 'table' and target.editor or {}
+        includeMesh(targetEditor.targetKind, targetEditor.targetMesh)
+    end
+
+    output[#output + 1] = '-- Informational mesh names from the editor; the attachments plugin ignores this table.'
+    output[#output + 1] = 'local requirements = {'
+    output[#output + 1] = '    meshes = {'
+    for _, baseName in ipairs(meshes) do
+        output[#output + 1] = '        ' .. quote(baseName) .. ','
+    end
+    output[#output + 1] = '    },'
+    output[#output + 1] = '}'
+end
+
 function M.build(definition)
     local valid, errorMessage = M.validate(definition)
     if not valid then return nil, errorMessage end
@@ -367,6 +395,7 @@ function M.build(definition)
         '',
     }
     appendDefinition(output, definition)
+    appendRequirements(output, definition)
     output[#output + 1] = ''
     output[#output + 1] = 'local function attach(bindings)'
     output[#output + 1] = '    if type(bindings) ~= "table" then'
@@ -412,7 +441,7 @@ function M.build(definition)
     output[#output + 1] = '    return relations'
     output[#output + 1] = 'end'
     output[#output + 1] = ''
-    output[#output + 1] = 'return {definition = definition, attach = attach}'
+    output[#output + 1] = 'return {definition = definition, requirements = requirements, attach = attach}'
     return table.concat(output, '\n') .. '\n'
 end
 

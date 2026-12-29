@@ -182,12 +182,19 @@ local relations, errorMessage = runtime.attach {
 assert(relations, errorMessage)
 ```
 
-The exported module contains only runtime data and an `attach(bindings)`
-function. The binding keys must match the source and target names authored in
-the editor. It returns one attachment object per target, or `nil, errorMessage`
-if a binding or runtime relation is invalid. If creation of a later relation
-fails, relations already created by that call are detached before the error is
-returned.
+The exported module contains the runtime `definition`, an `attach(bindings)`
+function, and a `requirements` table with informational asset names. The
+`requirements.meshes` array lists the basenames of the source and target meshes
+loaded in the editor, in editor order, with duplicate basenames removed. It is
+empty when the project uses only placeholders. The attachments plugin ignores
+this metadata; a game can inspect it to see which mesh filenames the editor
+used. Full paths are not included.
+
+The binding keys must match the source and target names authored in the editor.
+The `attach` function returns one attachment object per target, or
+`nil, errorMessage` if a binding or runtime relation is invalid. If creation of
+a later relation fails, relations already created by that call are detached
+before the error is returned.
 
 The generated module requires the plugin itself:
 
