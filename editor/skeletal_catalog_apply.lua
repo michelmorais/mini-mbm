@@ -1432,7 +1432,6 @@ local function drawSelected(state, context)
             '##swlCatalogApplyUseSourceFilename') then
         state.selectedName = sourceFileName
     end
-    im.SameLine()
     im.PushItemWidth(CATALOG_FIELD_WIDTH)
     local nameChanged, name = im.InputText(lang.L('swl_catalog_apply_clip_name'),
         state.selectedName)
