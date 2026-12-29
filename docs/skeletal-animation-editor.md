@@ -884,8 +884,17 @@ write temporary MSH or LUA files. Idle frames do not rescan the catalog or rebui
 
 **Confirm and edit** appends the retargeted clip and keys as one Undoable operation, then opens
 **Create / Edit Animations** with that clip selected. Static poses are stored as non-looping clips.
-The Mixamo parameter defaults are metadata only; this worktree previews the extracted curves and
-does not generate new parameter variations or rig meshes without existing canonical weights.
+Motion entries show two global offline controls. **Overdrive** uses 50 as neutral and retimes key
+times and clip duration with a speed multiplier of `2^((value-50)/50)`. This control only retimes
+the clip; some Mixamo exports also change pose curves when Overdrive changes, so those pose changes
+are not reproduced. **Arm-Space** uses 100 as neutral and applies an approximate quaternion offset to
+mapped shoulder and upper-arm tracks over a range of 0 to 500. Its offset exponent is
+`(value-100)/100`, so 200 applies one full calibrated delta and 500 applies four. It does not apply
+forearm or finger IK, so pose cleanup may still be needed in **Create / Edit Animations**.
+Per-animation Mixamo defaults, including named
+parameters such as Agony Level, remain catalog metadata and do not create per-entry controls. The
+preview rebuilds from the cached base payload only when a control changes; it does not rebuild on
+idle frames.
 
 **Import Animation from MSH...**, located before the clip selector, opens a separate adjustment
 window. It loads one animated source MSH and pre-fills the destination name from the selected source

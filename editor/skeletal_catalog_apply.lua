@@ -24,6 +24,7 @@ local Catalog = require 'skeletal_animation_catalog'
 local Source = require 'skeletal_animation_source'
 local AnimationImport = require 'skeletal_animation_import'
 local BoneMapper = require 'skeletal_bone_mapper'
+local CatalogParameters = require 'skeletal_catalog_parameters'
 
 local M = {}
 local PAGE_SIZE = 24
@@ -235,6 +236,20 @@ local function buildMapping(state, entry, sourceData, context)
     return AnimationImport.analyzeMapped(editor.bindReport, sourceData.sourceReport, definition)
 end
 
+local function updateCandidateParameters(state, candidate)
+    local payload, duration, parameterInfo, parameterError = CatalogParameters.apply(
+        candidate.basePayload, candidate.analysis, candidate.baseClip.duration,
+        state.overdriveValue, state.armSpaceValue)
+    if not payload then return false, parameterError or 'parameter_apply_failed' end
+    local clip = {}
+    for key, value in pairs(candidate.baseClip) do clip[key] = value end
+    clip.duration = duration
+    candidate.payload = payload
+    candidate.clip = clip
+    candidate.parameterInfo = parameterInfo
+    return true
+end
+
 local function candidateFor(state, entry, context)
     local sourceData, sourceError = loadSourceData(state, entry, context)
     if not sourceData then return nil, sourceError end
@@ -257,14 +272,17 @@ local function candidateFor(state, entry, context)
     -- into the engine axis convention. Do not rotate only the retargeted root.
     local payload, payloadError = AnimationImport.buildPayload(analysis, clip, false)
     if not payload then return nil, payloadError or 'retarget_failed' end
-    return {
+    local candidate = {
         entry = entry,
-        clip = clip,
-        payload = payload,
+        baseClip = clip,
+        basePayload = payload,
         analysis = analysis,
         previewClipName = '__catalog_preview_' .. entry.id:sub(1, 8) .. '_' ..
             tostring(state.clipIndex),
     }
+    local adjusted, parameterError = updateCandidateParameters(state, candidate)
+    if not adjusted then return nil, parameterError end
+    return candidate
 end
 
 local function previewCandidate(state, context, candidate)
@@ -313,6 +331,8 @@ function M.newState()
         pageSize = PAGE_SIZE,
         selectedEntryId = nil,
         selectedName = '',
+        overdriveValue = 50,
+        armSpaceValue = CatalogParameters.ARM_SPACE_NEUTRAL,
         mappingMode = 'suggest_by_name',
         mappingIndex = 2,
         mappingPath = '',
@@ -992,6 +1012,8 @@ function M.selectEntry(state, entry, context, sourceClipIndex, sourceClipName)
     state.clipIndex = sourceClipIndex or 1
     state.selectedName = sourceClipName and
         (entry.name .. ' / ' .. sourceClipName) or entry.name
+    state.overdriveValue = 50
+    state.armSpaceValue = CatalogParameters.ARM_SPACE_NEUTRAL
     state.previewError = nil
     if entry.payloadAvailable ~= true then
         state.previewError = 'payload_missing'
@@ -1034,12 +1056,40 @@ function M.refreshSelected(state, context)
     return previewed
 end
 
+function M.setMotionControls(state, context, overdriveValue, armSpaceValue)
+    local candidate = state.candidate
+    if not candidate then return false end
+    local nextOverdrive = math.max(0, math.min(100, math.floor(tonumber(overdriveValue) or 50)))
+    local nextArmSpace = math.max(CatalogParameters.ARM_SPACE_MIN,
+        math.min(CatalogParameters.ARM_SPACE_MAX,
+            math.floor(tonumber(armSpaceValue) or CatalogParameters.ARM_SPACE_NEUTRAL)))
+    if nextOverdrive == state.overdriveValue and nextArmSpace == state.armSpaceValue then return false end
+    state.overdriveValue = nextOverdrive
+    state.armSpaceValue = nextArmSpace
+    local updated, parameterError = updateCandidateParameters(state, candidate)
+    if not updated then
+        state.previewError = parameterError or 'parameter_apply_failed'
+        state.previewReady = false
+        return false
+    end
+    local previewed, previewError = previewCandidate(state, context, candidate)
+    state.previewReady = previewed
+    if previewed then
+        state.previewError = nil
+    else
+        state.previewError = previewError
+    end
+    return previewed
+end
+
 function M.cancelPreview(state, context)
     releaseActivePreview(state, context)
     clearCandidateData(state)
     resetManualMap(state)
     state.selectedEntryId = nil
     state.selectedName = ''
+    state.overdriveValue = 50
+    state.armSpaceValue = CatalogParameters.ARM_SPACE_NEUTRAL
 end
 
 function M.leave(state, context)
@@ -1424,6 +1474,30 @@ local function drawSelected(state, context)
             analysis.unmappedSourceBoneCount or 0,
             analysis.unmappedTargetBoneCount or 0,
             #state.candidate.payload))
+    end
+    if entry.kind == 'motion' and state.candidate then
+        im.Separator()
+        im.Text(lang.L('swl_catalog_apply_controls'))
+        im.PushItemWidth(CATALOG_FIELD_WIDTH)
+        local overdriveChanged, overdriveValue = im.SliderInt(
+            lang.L('swl_catalog_apply_overdrive'), state.overdriveValue, 0, 100)
+        local armSpaceChanged, armSpaceValue = im.SliderInt(
+            lang.L('swl_catalog_apply_arm_space'), state.armSpaceValue,
+            CatalogParameters.ARM_SPACE_MIN, CatalogParameters.ARM_SPACE_MAX)
+        im.PopItemWidth()
+        im.TextDisabled(lang.L('swl_catalog_apply_controls_note'))
+        if (overdriveChanged or armSpaceChanged) and
+                (overdriveValue ~= state.overdriveValue or armSpaceValue ~= state.armSpaceValue) then
+            M.setMotionControls(state, context,
+                overdriveChanged and overdriveValue or state.overdriveValue,
+                armSpaceChanged and armSpaceValue or state.armSpaceValue)
+        end
+        if state.armSpaceValue ~= CatalogParameters.ARM_SPACE_NEUTRAL and
+                state.candidate.parameterInfo and
+                state.candidate.parameterInfo.armSpaceAppliedBoneCount == 0 then
+            im.TextColored({r = 1, g = 0.55, b = 0.2, a = 1},
+                lang.L('swl_catalog_apply_arm_space_unmapped'))
+        end
     end
     local sourceFileName = tostring(entry.sourceRelativePath or entry.name or ''):gsub('\\', '/')
     sourceFileName = sourceFileName:match('([^/]+)$') or tostring(entry.name or '')

@@ -254,13 +254,15 @@ origem fica sem malha.
 | Trim | Cortar as curvas no intervalo e rebasear o tempo do clipe. | Preservar interpolação, limites do intervalo e duração final. |
 | In-place | Oferecer uma transformação explícita de deslocamento raiz, com a raiz escolhida. | Definir e testar eixo horizontal, rotação, orientação e acumulação do movimento. |
 | Mirror | Espelhar pose e trocar pares de ossos esquerdo/direito quando existirem. | Definir plano de reflexão e comportamento para ossos sem par ou hierarquias assimétricas. |
-| Arm-space | Manter como metadado na primeira versão. | A semântica exata da opção não está especificada pelo pacote; não prometer equivalência. |
-| Parâmetros como `Overdrive` | Mostrar os valores padrão como informação do clipe. | Edição só entra no escopo se houver uma regra reproduzível que gere curvas novas sem serviço remoto. |
+| Arm-Space global | Slider de 0 a 500, neutro em 100, com ajuste aproximado nos ombros e braços superiores mapeados. A cada 100 unidades acima ou abaixo do neutro, aplica mais um offset calibrado. | Comparar mais rigs e movimentos; o ajuste atual não resolve antebraços ou dedos por IK e não promete equivalência exata. |
+| Overdrive global | Slider de 0 a 100, neutro em 50, com velocidade `2^((valor-50)/50)` e retiming das chaves. | Medir interações de pose em outros movimentos; alguns exports de Agony mudam braços além do retiming. |
+| Parâmetros nomeados por animação, como `Agony Level` | Permanecem metadados; não criar controles específicos por entrada. | Só reabrir se surgir uma regra global aplicável a outras animações sem exportar variantes para cada registro. |
 | Poses estáticas | Avaliar importação como pose nomeada ou clipe de uma chave. | Confirmar suporte de duração zero, avaliação e persistência antes de definir a interface. |
 
-Os valores fornecidos para `mirror`, `trim`, `inplace`, `arm-space` e os parâmetros podem servir
-para mostrar como o FBX foi catalogado. Não se deve inferir que alterar esses valores transforma as
-curvas já gravadas no FBX.
+Os valores de API registrados para `mirror`, `trim`, `inplace`, `arm-space` e parâmetros nomeados
+servem para mostrar como o FBX foi catalogado. Eles não são necessariamente os valores percentuais
+vistos nos sliders do site e não carregam a regra de geração das curvas. Os dois sliders globais do
+WorkTree são ajustes da engine sobre o payload retargetado; não modificam os metadados do catálogo.
 
 ## 7. Fases do estudo e entrega
 
@@ -490,18 +492,20 @@ rejeita payloads com `postProcess=false` ou ângulos diferentes, em vez de girar
 
 **Confirmar e editar** adiciona o clipe e suas chaves à mesh atual numa transação de Undo e abre
 **Criar e Editar Animações** com o novo clipe selecionado. Poses estáticas são gravadas como clips
-sem loop. Parâmetros do Mixamo continuam sendo metadados; mirror, trim, in-place, arm-space e geração
-de variações ficam fora desta fase. Quando os nomes não geram pares, o WorkTree permite associar
-manualmente cada osso do payload a um osso da mesh e salvar o mapa para reutilização.
+sem loop. Para movimentos, a primeira implementação dos ajustes globais **Overdrive** e **Arm-Space**
+opera no payload retargetado antes da prévia e da confirmação. Os parâmetros nomeados por animação
+continuam como metadados, sem controles próprios por registro. Mirror, trim e in-place permanecem
+fora desta fase. Quando os nomes não geram pares, o WorkTree permite associar manualmente cada osso
+do payload a um osso da mesh e salvar o mapa para reutilização.
 
 ### Incrementos posteriores - transformações e aplicação em lote
 
-Trim, mirror, in-place, arm-space e ajustes de parâmetros ficam fora da extração inicial e do
-primeiro worktree de aplicação. A Fase F abaixo extrai payloads selecionados em lote, mas não aplica
-vários clipes à mesh. Uma eventual aplicação em lote deve reportar falhas e nomes duplicados, permitir
-cancelamento e gravar uma única transação de Undo. Não carregar todas as curvas do pacote na memória.
-O arquivo Lua de origem pode ser mantido como exportação reutilizável sem substituir a persistência
-final do `.msh`.
+Trim, mirror, in-place e variações de parâmetros nomeados por animação continuam fora do WorkTree de
+aplicação. Overdrive e Arm-Space têm agora aproximações globais descritas na Fase H. A Fase F abaixo
+extrai payloads selecionados em lote, mas não aplica vários clipes à mesh. Uma eventual aplicação em
+lote deve reportar falhas e nomes duplicados, permitir cancelamento e gravar uma única transação de
+Undo. Não carregar todas as curvas do pacote na memória. O arquivo Lua de origem pode ser mantido
+como exportação reutilizável sem substituir a persistência final do `.msh`.
 
 ### Fase E - validação da experiência e documentação - concluída
 
@@ -563,9 +567,32 @@ com vários FBX e CSVs em pasta separada, e gerar um catálogo básico sem CSV. 
 destino salvo, a carga automática, os nomes dos clipes na busca, as regras de categoria e o
 comportamento quando faltar Blender ou um CSV obrigatório.
 
+### Fase H - ajustes globais Overdrive e Arm-Space - protótipo implementado
+
+O WorkTree de aplicação oferece um slider de Overdrive de 0 a 100, neutro em 50, e um slider de
+Arm-Space de 0 a 500, neutro em 100.
+Overdrive aplica um multiplicador de velocidade `2^((valor-50)/50)` e escala os tempos das chaves e
+a duração do clip. Alguns exports de Mixamo também alteram curvas de pose com Overdrive; por isso,
+a retimação não reproduz essas mudanças de pose. Arm-Space interpola offsets de quaternion
+calibrados com os exports de Agony e 2hand Idle e os aplica aos ombros e braços superiores que foram
+mapeados. O expoente do offset é `(valor-100)/100`: 200 aplica um delta calibrado completo e 500
+estende o delta até quatro vezes esse valor. O payload-base permanece em memória e é usado para
+reconstruir a prévia apenas quando um slider muda; a confirmação recebe o mesmo payload ajustado.
+Poses estáticas não mostram esses controles.
+
+Arm-Space é uma aproximação por osso. O estudo mostrou que os antebraços respondem de forma
+dependente da pose, então o protótipo não aplica offsets a antebraços ou dedos e não implementa IK.
+As variações e os defaults específicos de cada animação permanecem no catálogo como metadados; não
+há sliders de `Agony Level`, `Breathing`, `Stance` ou `Grip` por registro.
+
+**Pendente de validação interativa:** conferir Overdrive em 0, 50 e 100, Arm-Space em 0, 100, 200 e
+500, visualizar a troca fluida na mesh, confirmar um clip ajustado, salvá-lo e reabri-lo em **Criar e
+Editar Animações**. Repetir a inspeção em mais de um movimento e uma mesh além da usada na calibração.
+
 ## 8. Critérios para prosseguir
 
-As Fases A-E foram concluídas; as Fases F-G aguardam validação interativa. Os FBX de amostra fornecem bind pose e tracks sem geometria; o Lua
+As Fases A-E foram concluídas; as Fases F-H aguardam validação interativa. Os FBX de amostra fornecem
+bind pose e tracks sem geometria; o Lua
 passou pela validação e adaptação; o helper de retarget produziu chaves; e o índice completo dos
 2.446 itens ficou ligado aos arquivos e hashes do pacote. O usuário confirmou a aplicação das duas
 animações de amostra em `player.msh` e `carpenter.msh`, além de save/reload coerente nas duas meshes.
