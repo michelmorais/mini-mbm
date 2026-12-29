@@ -24,7 +24,7 @@ local M = {}
 M.CONTROL_MIN = 0
 M.CONTROL_MAX = 500
 M.CONTROL_SCALE = 100
-M.ARM_SPACE_NEUTRAL = 100
+M.ARM_SPACE_NEUTRAL = 200
 M.JOINT_NEUTRAL = 250
 
 -- Full-range local offsets for shoulder and upper-arm tracks. Forearms are excluded from this

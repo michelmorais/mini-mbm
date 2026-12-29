@@ -112,6 +112,14 @@ local function resetManualMap(state)
     state.manualMapOpen = false
 end
 
+local function resetGlobalControls(state)
+    state.overdriveValue = 50
+    state.armSpaceValue = CatalogParameters.ARM_SPACE_NEUTRAL
+    state.elbowValue = CatalogParameters.JOINT_NEUTRAL
+    state.hipValue = CatalogParameters.JOINT_NEUTRAL
+    state.kneeValue = CatalogParameters.JOINT_NEUTRAL
+end
+
 local function rebuildCategories(state, lang)
     state.categories = state.catalog and Catalog.getCategories(state.catalog,
         state.kindFilter ~= 'all' and state.kindFilter or nil) or {}
@@ -337,6 +345,7 @@ function M.newState()
         elbowValue = CatalogParameters.JOINT_NEUTRAL,
         hipValue = CatalogParameters.JOINT_NEUTRAL,
         kneeValue = CatalogParameters.JOINT_NEUTRAL,
+        keepGlobalControls = false,
         mappingMode = 'suggest_by_name',
         mappingIndex = 2,
         mappingPath = '',
@@ -1016,11 +1025,7 @@ function M.selectEntry(state, entry, context, sourceClipIndex, sourceClipName)
     state.clipIndex = sourceClipIndex or 1
     state.selectedName = sourceClipName and
         (entry.name .. ' / ' .. sourceClipName) or entry.name
-    state.overdriveValue = 50
-    state.armSpaceValue = CatalogParameters.ARM_SPACE_NEUTRAL
-    state.elbowValue = CatalogParameters.JOINT_NEUTRAL
-    state.hipValue = CatalogParameters.JOINT_NEUTRAL
-    state.kneeValue = CatalogParameters.JOINT_NEUTRAL
+    if not state.keepGlobalControls then resetGlobalControls(state) end
     state.previewError = nil
     if entry.payloadAvailable ~= true then
         state.previewError = 'payload_missing'
@@ -1110,11 +1115,7 @@ function M.cancelPreview(state, context)
     resetManualMap(state)
     state.selectedEntryId = nil
     state.selectedName = ''
-    state.overdriveValue = 50
-    state.armSpaceValue = CatalogParameters.ARM_SPACE_NEUTRAL
-    state.elbowValue = CatalogParameters.JOINT_NEUTRAL
-    state.hipValue = CatalogParameters.JOINT_NEUTRAL
-    state.kneeValue = CatalogParameters.JOINT_NEUTRAL
+    if not state.keepGlobalControls then resetGlobalControls(state) end
 end
 
 function M.leave(state, context)
@@ -1553,6 +1554,12 @@ local function drawSelected(state, context)
             im.TextColored({r = 1, g = 0.55, b = 0.2, a = 1},
                 lang.L('swl_catalog_apply_knees_unmapped'))
         end
+    end
+    if state.candidate then
+        local keepGlobalControls = im.Checkbox(
+            lang.L('swl_catalog_apply_keep_global_adjustments') ..
+                '##swlCatalogKeepGlobalAdjustments', state.keepGlobalControls == true)
+        state.keepGlobalControls = keepGlobalControls == true
     end
     local sourceFileName = tostring(entry.sourceRelativePath or entry.name or ''):gsub('\\', '/')
     sourceFileName = sourceFileName:match('([^/]+)$') or tostring(entry.name or '')

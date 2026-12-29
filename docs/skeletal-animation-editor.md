@@ -853,14 +853,17 @@ entries have shared adjustment controls:
 
 - **Overdrive** uses 50 as neutral and retimes key times and clip duration with the speed multiplier
   `2^((value-50)/50)`.
-- **Arm-Space** uses 100 as neutral, ranges from 0 to 500, and applies an approximate quaternion
+- **Arm-Space** uses 200 as neutral, ranges from 0 to 500, and applies an approximate quaternion
   offset to mapped shoulder and upper-arm tracks. It does not adjust forearm or finger tracks.
 - **Elbows**, **Hips / thighs**, and **Knees** use 250 as neutral and range from 0 to 500. They apply
   local offsets to mapped forearm, `UpLeg`, and `Leg` tracks respectively.
 
 These controls adjust mapped tracks and do not use IK. CSV parameter defaults remain catalog
-metadata and do not create per-animation controls. Pose cleanup can continue in **Create / Edit
-Animations**. The preview rebuilds from the cached base payload only when a control changes.
+metadata and do not create per-animation controls. **Keep global adjustments when changing
+animation** starts unchecked. When enabled, it retains the five control values between catalog
+entries, including static poses. When disabled, selecting an entry resets them to their neutral
+values. Pose cleanup can continue in **Create / Edit Animations**.
+The preview rebuilds from the cached base payload only when a control changes.
 
 **Import Animation from MSH...**, located before the clip selector, opens a separate adjustment
 window. It loads one animated source MSH and pre-fills the destination name from the selected source
