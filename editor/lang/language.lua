@@ -5944,7 +5944,7 @@ M.en = {
     letter_space = "space",
     -- Text / RadioButton labels (tImGui.Text, tImGui.RadioButton)
     primitive_type = "Primitive type",
-    physics_worktree_physics_edit = "Physics Edit",
+    physics_worktree_physics_edit = "Physics Edit (colliders)",
     physics_worktree_render_bounds = "Render Bounds",
     physics_worktree_box2d_simulation = "Box2D Simulation",
     physics_worktree_rig_physics_skeletal_mesh = "Skeletal Mesh Rig Physics",
@@ -12278,7 +12278,7 @@ M.pt_br = {
     letter_space = "espaço",
     -- Text / RadioButton labels (tImGui.Text, tImGui.RadioButton)
     primitive_type = "Tipo de primitiva",
-    physics_worktree_physics_edit = "Edição de Física",
+    physics_worktree_physics_edit = "Edição de Física (colliders)",
     physics_worktree_render_bounds = "Limites de Renderização",
     physics_worktree_box2d_simulation = "Simulação Box2D",
     physics_worktree_rig_physics_skeletal_mesh = "Física de Rig - Mesh Esquelética",
