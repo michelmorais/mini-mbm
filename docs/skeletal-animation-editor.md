@@ -805,7 +805,9 @@ bone names, and mapping files save source and target hierarchy paths so stale ma
 the catalog directory by default; choose an alternate payload folder when the catalog and payloads
 are stored separately. The catalog stays in memory while the user filters by motion or static pose,
 category, and text. Results are paged in groups of 24. Entries without payloads remain visible and
-cannot be previewed or applied.
+cannot be previewed or applied until extracted. Selecting an entry with a missing payload requests
+automatic extraction of that entry and previews it when extraction succeeds. Missing entries can
+also be selected for batch extraction with the explicit queue controls.
 
 **Create catalog...** accepts an indexed FBX package folder or custom FBX sources. Custom sources can be
 a folder scan or individually selected files, with an optional separate CSV folder. The index can

@@ -835,6 +835,9 @@ local function extractionFailure(state, entry, message)
     extraction.failed = extraction.failed + 1
     extraction.lastErrorName = entry and entry.name or ''
     extraction.lastError = tostring(message or 'extraction_failed')
+    if entry and state.selectedEntryId == entry.id then
+        state.previewError = 'payload_missing'
+    end
     extraction.currentEntry = nil
     extraction.nextIndex = extraction.nextIndex + 1
 end
@@ -857,12 +860,18 @@ local function extractionSuccess(state, entry, outputPath, context)
     if state.selectedEntryId == entry.id then M.refreshSelected(state, context) end
 end
 
-function M.startExtraction(state, context)
+function M.startExtraction(state, context, onlyEntry)
     if not state.catalog then return false, 'catalog_missing' end
     local extraction = state.extraction
     if extraction.status == 'running' then return false, 'extraction_running' end
     if (state.sourceCounts.available or 0) == 0 then return false, 'source_root_missing' end
-    local queue = extractionQueue(state)
+    local queue
+    if onlyEntry then
+        queue = {}
+        if not onlyEntry.payloadAvailable then queue[1] = onlyEntry end
+    else
+        queue = extractionQueue(state)
+    end
     if #queue == 0 then return false, 'no_selected_payloads' end
     if not context.blenderMeshImporter or not context.blenderCli then
         return false, 'blender_importer_unavailable'
@@ -880,9 +889,36 @@ function M.startExtraction(state, context)
     return true
 end
 
+local function requestEntryExtraction(state, entry, context)
+    local extraction = state.extraction
+    if not extraction.selected[entry.id] then
+        extraction.selected[entry.id] = true
+        extraction.selectedCount = extraction.selectedCount + 1
+    end
+    if extraction.status == 'running' then
+        for index = extraction.nextIndex, extraction.total do
+            local queuedEntry = extraction.queue[index]
+            if queuedEntry and queuedEntry.id == entry.id then return true end
+        end
+        extraction.queue[#extraction.queue + 1] = entry
+        extraction.total = extraction.total + 1
+        return true
+    end
+    local started, startError = M.startExtraction(state, context, entry)
+    if not started then
+        extraction.lastErrorName = entry.name
+        extraction.lastError = tostring(startError or 'extraction_start_failed')
+    end
+    return started
+end
+
 function M.cancelExtraction(state)
     local extraction = state.extraction
     if extraction.status ~= 'running' then return false end
+    local selectedEntry = state.catalog and state.catalog.byId[state.selectedEntryId] or nil
+    if selectedEntry and not selectedEntry.payloadAvailable then
+        state.previewError = 'payload_missing'
+    end
     if extraction.job and extraction.job.status == 'running' then
         pcall(function() extraction.job:cancel() end)
         clearExtractionJobFiles(extraction.job, true)
@@ -996,6 +1032,9 @@ local function updateExtraction(state, context)
         elseif jobStatus == 'failed' then
             extractionFailure(state, entry, job.message or 'blender_extraction_failed')
         elseif jobStatus == 'canceled' then
+            if entry and state.selectedEntryId == entry.id then
+                state.previewError = 'payload_missing'
+            end
             clearExtractionJobFiles(job, true)
             extraction.job = nil
             extraction.currentEntry = nil
@@ -1028,7 +1067,8 @@ function M.selectEntry(state, entry, context, sourceClipIndex, sourceClipName)
     if not state.keepGlobalControls then resetGlobalControls(state) end
     state.previewError = nil
     if entry.payloadAvailable ~= true then
-        state.previewError = 'payload_missing'
+        state.previewError = requestEntryExtraction(state, entry, context) and
+            'payload_extracting' or 'payload_missing'
         return false
     end
     if not state.targetReady then
@@ -1483,15 +1523,18 @@ local function drawSelected(state, context)
         im.TextDisabled(lang.L('swl_catalog_apply_parameters_note'))
     end
     if state.previewError then
-        local errorKey = state.previewError == 'no_pairs' and
-            'swl_catalog_apply_no_pairs' or state.previewError == 'saved_map_missing' and
-            'swl_catalog_apply_saved_map_missing' or
-            state.previewError == 'source_axis_not_processed' and
-            'swl_catalog_apply_source_axis_not_processed' or nil
-        local errorText = errorKey and lang.L(errorKey) or
-            lang.L('swl_catalog_apply_error') .. ': ' .. tostring(state.previewError)
-        im.TextColored({r = 1, g = 0.45, b = 0.25, a = 1},
-            errorText)
+        if state.previewError == 'payload_extracting' then
+            im.TextDisabled(lang.L('swl_catalog_apply_payload_extracting'))
+        else
+            local errorKey = state.previewError == 'no_pairs' and
+                'swl_catalog_apply_no_pairs' or state.previewError == 'saved_map_missing' and
+                'swl_catalog_apply_saved_map_missing' or
+                state.previewError == 'source_axis_not_processed' and
+                'swl_catalog_apply_source_axis_not_processed' or nil
+            local errorText = errorKey and lang.L(errorKey) or
+                lang.L('swl_catalog_apply_error') .. ': ' .. tostring(state.previewError)
+            im.TextColored({r = 1, g = 0.45, b = 0.25, a = 1}, errorText)
+        end
     end
     if state.candidate then
         local analysis = state.candidate.analysis or {}
