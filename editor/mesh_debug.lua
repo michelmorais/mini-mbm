@@ -3440,6 +3440,7 @@ function addMeshToTable(fileName,imageMeshProjectOwner,imageMeshRegion)
         imageMeshRegionName = imageMeshRegion and imageMeshRegion.name or nil,
         meshDebug = meshD,
         info = info,
+        tMeshBoundsCache = nil,
         loaded = true,
         modified = false,
         tFrameSelection  = tFrameSel,
@@ -4747,6 +4748,45 @@ function showMeshInfoTable(tEntry, index)
         end
     end
 
+    local boundsCache = tEntry.tMeshBoundsCache
+    if not boundsCache or boundsCache.mesh ~= meshD then
+        local bounds = computeMeshVertexBoundsFrame1(meshD)
+        boundsCache = {
+            mesh = meshD,
+            bounds = bounds,
+            widthText = bounds and string.format('%.3f', bounds.width) or nil,
+            heightText = bounds and string.format('%.3f', bounds.height) or nil,
+            depthText = bounds and string.format('%.3f', bounds.depth) or nil,
+        }
+        tEntry.tMeshBoundsCache = boundsCache
+    end
+    local bounds = boundsCache.bounds
+    if bounds then
+        tImGui.Spacing()
+        local tblFlags = tImGui.Flags('ImGuiTableFlags_Borders', 'ImGuiTableFlags_RowBg')
+        if tImGui.BeginTable('meshDimensions-' .. index, 2, tblFlags) then
+            tImGui.TableSetupColumn(tLang.L('size_label'))
+            tImGui.TableSetupColumn(tLang.L('value'))
+            tImGui.TableHeadersRow()
+            tImGui.TableNextRow()
+            tImGui.TableNextColumn()
+            tImGui.Text(tLang.L('width'))
+            tImGui.TableNextColumn()
+            tImGui.Text(boundsCache.widthText)
+            tImGui.TableNextRow()
+            tImGui.TableNextColumn()
+            tImGui.Text(tLang.L('height'))
+            tImGui.TableNextColumn()
+            tImGui.Text(boundsCache.heightText)
+            tImGui.TableNextRow()
+            tImGui.TableNextColumn()
+            tImGui.Text(tLang.L('depth'))
+            tImGui.TableNextColumn()
+            tImGui.Text(boundsCache.depthText)
+            tImGui.EndTable()
+        end
+    end
+
     -- Editable: Remap texture paths
     if #texList > 0 then
         tImGui.Spacing()
@@ -5083,6 +5123,7 @@ function executeFrameOps(tEntry, meshD, index)
         if ok3 and newInfo2 then tEntry.info = newInfo2 end
     end
     tEntry.modified = true
+    tEntry.tMeshBoundsCache = nil
     return true
 end
 
@@ -6559,6 +6600,7 @@ function simplifyApplyCoroutine(tEntry, meshD, index)
     simplifyState.lastError = nil
     tEntry.meshDebug = workingMesh
     tEntry.modified = true
+    tEntry.tMeshBoundsCache = nil
     tEntry.bPhysicsVizDirty = true
     destroyPhysicsVisualization(tEntry)
     if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
@@ -7247,6 +7289,7 @@ function splitCaptureCommitAnalysis(tEntry, meshD, index, sp, resolved)
     tEntry.info = workingEntry.info
     tEntry.tSplitCapturedSignatures = workingEntry.tSplitCapturedSignatures
     tEntry.modified = true
+    tEntry.tMeshBoundsCache = nil
     tEntry.bPhysicsVizDirty = true
     iLastPreviewedIndex = 0
     sp.lastFaces, sp.lastFrames = faces, framesOrError
@@ -8201,6 +8244,7 @@ function showFrameNode(tEntry, meshD, index)
                 end
             end
             tEntry.modified = true
+            tEntry.tMeshBoundsCache = nil
             tEntry.bFrameSelectionDirty = true
             if index == iSelectedMeshIndex then iLastPreviewedIndex = 0 end
         end
@@ -8332,6 +8376,7 @@ function showFrameNode(tEntry, meshD, index)
         end
         if mergedFrames > 0 then
             tEntry.modified = true
+            tEntry.tMeshBoundsCache = nil
             tEntry.tCheckedRemove = {}
             tEntry.tFrameSelection = {}
             tEntry.bFrameSelectionDirty = true
@@ -10189,6 +10234,7 @@ local function applyAllCentralize(sType)
         local ok, err = applyMeshTransform(meshD, 'centralize', xf)
         if not ok then return 'failed', tLang.L(tostring(err)) end
         tEntry.modified = true
+        tEntry.tMeshBoundsCache = nil
         tEntry.bPhysicsVizDirty = true
         return 'success'
     end)
@@ -10200,6 +10246,7 @@ local function applyAllCentralizeItself(sType)
         local ok, err = applyMeshTransform(tEntry.meshDebug, 'centralizeItself', xf)
         if not ok then return 'failed', tLang.L(tostring(err)) end
         tEntry.modified = true
+        tEntry.tMeshBoundsCache = nil
         tEntry.bPhysicsVizDirty = true
         return 'success'
     end)
@@ -10224,6 +10271,7 @@ local function applyAllTransform(sType, sMode)
             -- One skeleton describes the whole mesh, so partial frame/subset edits deliberately
             -- leave it unchanged instead of corrupting every other geometry occurrence.
             tEntry.modified = true
+            tEntry.tMeshBoundsCache = nil
             tEntry.bPhysicsVizDirty = true
             if sMode == 'invert' then
             end
@@ -10255,6 +10303,7 @@ function applyAllScaleToExactSize(sType, axis)
         local ok = scaleGeometryOrSkeletalAsset(meshD, xf.frame, xf.subset, sx, sy, sz)
         if not ok then return 'failed', tLang.L('an_error_occurred') end
         tEntry.modified = true
+        tEntry.tMeshBoundsCache = nil
         tEntry.bPhysicsVizDirty = true
         return 'success'
     end)
@@ -10712,6 +10761,7 @@ local function applyAllShaderFromFile(sType)
         local ok = tEntry.meshDebug:copyAnimationsFromMesh(refMesh)
         if ok then
             tEntry.modified = true
+            tEntry.tMeshBoundsCache = nil
             return 'success'
         end
         return 'skipped', tLang.L('copy_failed_no_shader')
