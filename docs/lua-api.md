@@ -2602,6 +2602,15 @@ local relation, err = attachments.attach {
     targetPivot = {x = 0, y = -2, z = 0},
 }
 assert(relation, err)
+```
+
+A successful `attachments.attach(spec)` returns one runtime relation handle;
+`spec` is input data and is not the handle. Retain the returned value for calls
+such as `relation:captureOffset()` and `relation:detach()`. On failure, the
+function returns `nil, errorMessage`. A module exported by the Attachments
+Editor wraps this API and returns an array of relation handles, one per target.
+
+```lua
 relation:captureOffset()
 local offset = relation:getOffset()
 local effectivePose = relation:getEffectivePose()

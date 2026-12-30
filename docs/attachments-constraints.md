@@ -81,6 +81,19 @@ The editor provides:
 The editor uses runtime labels for source and target names. These names are not
 mesh filenames and are resolved by the game binding table.
 
+### Runtime export and relation handles
+
+`File -> Export require` writes a Lua module with the editor definition, asset
+requirements, and an `attach(bindings)` function. The editor project and its
+serialized relation specifications are authoring data; the function creates
+runtime relations through the `attachments` plugin.
+
+On success, `attach(bindings)` returns a dense array containing one plugin
+relation handle per target. Keep those handles while the attachment is active
+and call `handle:detach()` before destroying either bound object. The editor
+preview uses the same handle lifecycle: clearing a preview detaches its runtime
+relations before destroying its preview objects.
+
 ### Multiple targets and chains
 
 One project has one root source and one or more targets. Every target stores its

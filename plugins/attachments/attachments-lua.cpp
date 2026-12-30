@@ -1526,9 +1526,28 @@ bool getRenderizableField(lua_State *lua, const int spec, const char *field,
 
 ATTACHMENT *getAttachment(lua_State *lua, const int index)
 {
-    auto *holder = static_cast<std::shared_ptr<ATTACHMENT> *>(
-        mbm::plugin_check_userdata(lua, 1, index, PLUGIN_IDENTIFIER, "attachment"));
-    return holder && *holder ? holder->get() : nullptr;
+    const int objectIndex = lua_absindex(lua, index);
+    if (!lua_istable(lua, objectIndex)) return nullptr;
+
+    const auto getFromHandleTable = [lua](const int tableIndex) -> ATTACHMENT * {
+        const int absoluteTableIndex = lua_absindex(lua, tableIndex);
+        if (!lua_istable(lua, absoluteTableIndex)) return nullptr;
+        lua_rawgeti(lua, absoluteTableIndex, 1);
+        const bool containsUserdata = lua_type(lua, -1) == LUA_TUSERDATA;
+        lua_pop(lua, 1);
+        if (!containsUserdata) return nullptr;
+        auto *holder = static_cast<std::shared_ptr<ATTACHMENT> *>(
+            mbm::plugin_check_userdata(lua, 1, absoluteTableIndex,
+                                       PLUGIN_IDENTIFIER, "attachment"));
+        return holder && *holder ? holder->get() : nullptr;
+    };
+
+    if (ATTACHMENT *attachment = getFromHandleTable(objectIndex)) return attachment;
+    if (!lua_getmetatable(lua, objectIndex)) return nullptr;
+    const int metatableIndex = lua_absindex(lua, -1);
+    ATTACHMENT *attachment = getFromHandleTable(metatableIndex);
+    lua_pop(lua, 1);
+    return attachment;
 }
 
 int onAttachmentGc(lua_State *lua)
@@ -2223,6 +2242,10 @@ int onAttach(lua_State *lua)
     lua_pushcfunction(lua, onAttachmentCaptureOffset); lua_setfield(lua, -2, "captureOffset");
     lua_pushcfunction(lua, onAttachmentGetEffectivePose); lua_setfield(lua, -2, "getEffectivePose");
     lua_pushcfunction(lua, onAttachmentGetState); lua_setfield(lua, -2, "getState");
+    // Also allow a relation proxy to use this handle as its metatable.
+    // In that shape, field lookup on the proxy must resolve through the handle.
+    lua_pushvalue(lua, -1);
+    lua_setfield(lua, -2, "__index");
     lua_newuserdata(lua, sizeof(std::shared_ptr<ATTACHMENT>));
     auto *holder = static_cast<std::shared_ptr<ATTACHMENT> *>(lua_touserdata(lua, -1));
     new (holder) std::shared_ptr<ATTACHMENT>(attachment);
