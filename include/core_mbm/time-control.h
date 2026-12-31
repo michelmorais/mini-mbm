@@ -75,7 +75,7 @@ namespace mbm
         API_IMPL const char *getTimeHourMinSecond(float second);
         API_IMPL float getTotalRunTimer() const;
         API_IMPL void clearAdditionalTimers();
-        API_IMPL void setFakeFps(uint32_t numCicles,uint32_t fps);
+        API_IMPL void setFakeFps(uint32_t numCycles,uint32_t fps);
 
       protected:
         void updateFps();
@@ -86,9 +86,9 @@ namespace mbm
         uint32_t       currentRate;
         uint32_t       countFps;
         uint32_t       fakeFps;
-        uint32_t       fakeFpsCicle;
+        uint32_t       fakeFpsCycle;
         sys_time_t     realLastTime;
-        std::vector<float> aditionalTimes;
+        std::vector<float> additionalTimes;
         float getTimeTick();
         void milliSleep(const uint32_t ms);
     };

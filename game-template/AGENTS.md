@@ -210,7 +210,9 @@ mbm.loadScene("other.lua")          -- load a different scene file
 mbm.getSceneName()                  -- → string: current scene filename
 mbm.getFps(real?)                   -- → number: current FPS
 mbm.getTimeRun()                    -- → number: seconds since engine start
-mbm.setFakeFps(cycles, fps)         -- force fixed FPS (testing)
+mbm.setFakeFps(cycles, fps)         -- force explicit fake FPS
+mbm.setFakeFps("super slow motion") -- named presets: normal, slow motion, super slow motion, high speed, super high speed
+mbm.setFakeFps(0.25)                -- numeric form accepts any finite positive multiplier for one simulated hour
 mbm.onErrorStop(bool)               -- halt on first Lua error if true
 mbm.pauseAudioOnPauseGame(bool)     -- whether pause() also pauses audio
 mbm.doCommands(cmd, param)          -- send native platform command

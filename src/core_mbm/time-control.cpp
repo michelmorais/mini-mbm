@@ -30,7 +30,7 @@ namespace mbm
         fps               = 0;
         delta             = 0;
         fakeFps           = 0;
-        fakeFpsCicle      = 0;
+        fakeFpsCycle      = 0;
         totalRunTimer     = 0.0f;
         initialTime       = 0.0f;
         real_fps          = 120;
@@ -42,22 +42,22 @@ namespace mbm
 
     uint32_t TIME_CONTROL::addTimer(const float value) // time in seconds
     {
-        aditionalTimes.push_back(value);
-        return static_cast<uint32_t>(aditionalTimes.size() - 1);
+        additionalTimes.push_back(value);
+        return static_cast<uint32_t>(additionalTimes.size() - 1);
     }
     
     float TIME_CONTROL::getTimer(const uint32_t index) const // time inseconds
     {
-        if (index >= static_cast<uint32_t>(aditionalTimes.size()))
+        if (index >= static_cast<uint32_t>(additionalTimes.size()))
             return 0.0f;
-        return aditionalTimes[index];
+        return additionalTimes[index];
     }
     
     bool TIME_CONTROL::setTimer(const uint32_t index, const float newTime) // time in seconds
     {
-        if (index >= aditionalTimes.size())
+        if (index >= additionalTimes.size())
             return false;
-        aditionalTimes[index] = newTime;
+        additionalTimes[index] = newTime;
         return true;
     }
     
@@ -134,25 +134,25 @@ namespace mbm
     
     void TIME_CONTROL::clearAdditionalTimers()
     {
-        this->aditionalTimes.clear();
+        this->additionalTimes.clear();
     }
 
-    void TIME_CONTROL::setFakeFps(uint32_t numCicles,uint32_t _fps)
+    void TIME_CONTROL::setFakeFps(uint32_t numCycles,uint32_t _fps)
     {
         if(_fps < 1)
         {
+            WARN_AT(__LINE__,__FILE__,"unable to set FPS [%d] less then 1", _fps);
 			_fps = 1;
-            ERROR_AT(__LINE__,__FILE__,"unable to set FPS less then 1");
         }
-        if(_fps > 300)
+        if(_fps > 1200)
         {
-			_fps = 300;
-            ERROR_AT(__LINE__,__FILE__,"unable to set FPS less greater then  300");
+            WARN_AT(__LINE__,__FILE__,"unable to set FPS [%d] greater then  1200 (super slow)", _fps);
+			_fps = 1200;
         }
         this->fakeFps         = _fps;
-        if(numCicles < _fps)
-            numCicles = _fps;
-        this->fakeFpsCicle    = numCicles;
+        if(numCycles < _fps)
+            numCycles = _fps;
+        this->fakeFpsCycle    = numCycles;
     }
     
     void TIME_CONTROL::updateFps()
@@ -163,9 +163,9 @@ namespace mbm
         const bool  hasInterval = interval < 1.0f;
         if (hasInterval)
         {
-            for (float & aditionalTime : aditionalTimes)
+            for (float & additionalTime : additionalTimes)
             {
-                aditionalTime += intSpeed;
+                additionalTime += intSpeed;
             }
         }
         else // quando travamos a thread (as vezes antes de inicializar cenas, prompt caixa de texto mensagens etc)
@@ -192,9 +192,9 @@ namespace mbm
             delta = 1.0f / fps;
         else
             delta = 0.0f;
-        if(fakeFpsCicle > 0)
+        if(fakeFpsCycle > 0)
         {
-            fakeFpsCicle--;
+            fakeFpsCycle--;
             fps =  static_cast<float>(fakeFps);
             delta = 1.0f / fakeFps;
         }

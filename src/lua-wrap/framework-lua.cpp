@@ -66,7 +66,9 @@
 #include <lua-wrap/render-table/mesh-debug-lua.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
+#include <cmath>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -3175,10 +3177,72 @@ namespace mbm
 
     int setFakeFps(lua_State * lua)
     {
-        unsigned int cicles = luaL_checkinteger(lua,1);
-        unsigned int fps    = luaL_checkinteger(lua,2);
-        DEVICE *device      = DEVICE::getInstance();
-        device->setFakeFps(cicles,fps);
+        const int top = lua_gettop(lua);
+        if (top == 1)
+        {
+            double simulationSpeed = 1.0;
+            const char *errorMessage = nullptr;
+            const int argumentType = lua_type(lua, 1);
+            if (argumentType == LUA_TNUMBER)
+            {
+                const double requestedSpeed = static_cast<double>(lua_tonumber(lua, 1));
+                if (!std::isfinite(requestedSpeed) || requestedSpeed <= 0.0)
+                    errorMessage = "speed multiplier must be finite and greater than zero";
+                else
+                    simulationSpeed = requestedSpeed;
+            }
+            else if (argumentType == LUA_TSTRING)
+            {
+                const char *modeText = lua_tostring(lua, 1);
+                {
+                    std::string mode(modeText);
+                    std::transform(mode.begin(), mode.end(), mode.begin(), [](const unsigned char character)
+                    {
+                        return static_cast<char>(std::tolower(character));
+                    });
+                    const auto first = mode.find_first_not_of(" \t\r\n");
+                    const auto last = mode.find_last_not_of(" \t\r\n");
+                    if (first == std::string::npos)
+                        mode.clear();
+                    else
+                        mode = mode.substr(first, last - first + 1);
+
+                    if (mode == "slow motion")
+                        simulationSpeed = 0.5;
+                    else if (mode == "super slow motion")
+                        simulationSpeed = 0.25;
+                    else if (mode == "high speed")
+                        simulationSpeed = 2.0;
+                    else if (mode == "super high speed")
+                        simulationSpeed = 4.0;
+                    else if (mode != "normal")
+                        errorMessage = "invalid fake FPS mode. Expected 'normal', 'slow motion', 'super slow motion', 'high speed', or 'super high speed'";
+                }
+            }
+            else
+            {
+                errorMessage = "expected a mode string or positive numeric speed multiplier";
+            }
+
+            if (errorMessage)
+                return lua_error_debug(lua, "%s", errorMessage);
+
+            DEVICE *device = DEVICE::getInstance();
+            const double realFps = std::max(1.0, static_cast<double>(device->real_fps));
+            const double desiredFakeFps = std::round(realFps / simulationSpeed);
+            const uint32_t fakeFps = static_cast<uint32_t>(std::clamp(desiredFakeFps, 1.0, 1200.0));
+            constexpr uint32_t simulationDurationSeconds = 60U * 60U;
+            device->setFakeFps(fakeFps * simulationDurationSeconds, fakeFps);
+            return 0;
+        }
+
+        if (top != 2)
+            return lua_error_debug(lua, "expected: mbm.setFakeFps(cycles, fps) or mbm.setFakeFps(modeOrSpeed)");
+
+        const unsigned int cycles = luaL_checkinteger(lua, 1);
+        const unsigned int fps = luaL_checkinteger(lua, 2);
+        DEVICE *device = DEVICE::getInstance();
+        device->setFakeFps(cycles, fps);
         return 0;
     }
 

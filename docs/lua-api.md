@@ -176,7 +176,7 @@ clamp or saturate rather than raising an error.
 | `mbm.getSceneName` | `()` | string | Name of the current scene file |
 | `mbm.getFps` | `(real?: bool)` | number | Current FPS. `real=true` returns unsmoothed value. |
 | `mbm.getTimeRun` | `()` | number | Seconds elapsed since engine started |
-| `mbm.setFakeFps` | `(cycles: int, fps: int)` | — | Force a fixed FPS for deterministic testing |
+| `mbm.setFakeFps` | `(cycles: int, fps: int)`, `(mode: string)`, or `(speedMultiplier: number)` | — | The two-argument form forces an explicit fake FPS for a period of cycles. A mode or numeric multiplier derives fake FPS from current real FPS for one hour of simulated time. String modes are `"normal"` (1x), `"slow motion"` (0.5x), `"super slow motion"` (0.25x), `"high speed"` (2x), and `"super high speed"` (4x), case-insensitively. A numeric multiplier may be any finite value greater than zero, such as `0.25`, `0.5`, `2`, or `4`. Derived fake FPS is clamped to the engine-supported range of 1-1200, so extreme requested speeds may be limited. |
 | `mbm.onErrorStop` | `(stop: bool)` | — | If `true`, halt script on first Lua error |
 | `mbm.pauseAudioOnPauseGame` | `(pause: bool)` | — | Whether to pause audio when `mbm.pause()` is called |
 | `mbm.doCommands` | `(cmd: string, param: string)` | — | Send a native command to the platform layer |
