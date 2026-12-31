@@ -4682,8 +4682,16 @@ S.addInitialDistanceCondition = function()
     end
     local boundaryDistance = projectedRadius(first) + projectedRadius(second)
     local minimumDistance = math.max(0, initialDistance - boundaryDistance)
+    local eventId = 'initial_distance_event'
+    if eventIdExists(eventId) then
+        local suffix = 2
+        repeat
+            eventId = 'initial_distance_event_' .. suffix
+            suffix = suffix + 1
+        until not eventIdExists(eventId)
+    end
     local event = {
-        id = nextEventId(),
+        id = eventId,
         timeline = 'main',
         time = 0,
         action = 'initial_distance',
