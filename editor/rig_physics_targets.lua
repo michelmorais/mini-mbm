@@ -132,33 +132,53 @@ local function partTarget(meshD, index)
         rotation={x=qx or 0,y=qy or 0,z=qz or 0,w=qw or 1},bounds=bounds}
 end
 
-local function socketTarget(socket, bonesByName)
-    if type(socket) ~= 'table' or socket.socketId == nil then return nil end
-    local matrix=socket.localBindMatrix or {}
-    local bone=bonesByName[socket.boneName or '']
+local function socketPose(matrix, bone)
     local fallback=bone and boneEndpoints(bone) or nil
     local localHead=matrixPoint(matrix,{x=0,y=0,z=0})
     local localTail=matrixPoint(matrix,{x=0,y=1,z=0})
     local head=bone and matrixPoint(bone.globalMatrix or {},localHead) or localHead
-    local tail=bone and matrixPoint(bone.globalMatrix or {},localTail) or localTail
+    local rawTail=bone and matrixPoint(bone.globalMatrix or {},localTail) or localTail
     if not matrix[13] and fallback then
         head=fallback[1]
-        tail=fallback[2]
+        rawTail=fallback[2]
     end
+    local dx,dy,dz=rawTail.x-head.x,rawTail.y-head.y,rawTail.z-head.z
+    local axisScale=math.sqrt(dx*dx+dy*dy+dz*dz)
+    local axis=axisScale>0.000001 and
+        {x=dx/axisScale,y=dy/axisScale,z=dz/axisScale} or {x=0,y=1,z=0}
+    if axisScale<=0.000001 then axisScale=1 end
+    return head,axis,axisScale
+end
+
+local function updateSocketTargetPose(target, head, axis, axisScale)
+    local targetLength=target.length or 0.05
+    local tail=add(head,{x=axis.x*targetLength,y=axis.y*targetLength,
+        z=axis.z*targetLength})
+    local previousHead=target.head or {}
+    local previousAxis=target.axis or {}
+    local changed=math.abs((previousHead.x or 0)-head.x)>0.000001 or
+        math.abs((previousHead.y or 0)-head.y)>0.000001 or
+        math.abs((previousHead.z or 0)-head.z)>0.000001 or
+        math.abs((target.axisScale or 0)-axisScale)>0.000001 or
+        math.abs((previousAxis.x or 0)-axis.x)>0.000001 or
+        math.abs((previousAxis.y or 0)-axis.y)>0.000001 or
+        math.abs((previousAxis.z or 0)-axis.z)>0.000001
+    target.head,target.tail,target.axis,target.axisScale=head,tail,axis,axisScale
+    return changed
+end
+
+local function socketTarget(socket, bonesByName)
+    if type(socket) ~= 'table' or socket.socketId == nil then return nil end
+    local matrix=socket.localBindMatrix or {}
+    local bone=bonesByName[socket.boneName or '']
+    local head,axis,axisScale=socketPose(matrix,bone)
     local radius=math.max((bone and tonumber(bone.radius) or 0)*0.75,0.02)
     local length=math.max(radius*2,0.05)
-    local tailVector={x=tail.x-head.x,y=tail.y-head.y,z=tail.z-head.z}
-    local tailLength=math.sqrt(tailVector.x*tailVector.x+tailVector.y*tailVector.y+
-        tailVector.z*tailVector.z)
-    if tailLength <= 0.000001 then
-        tail=add(head,{x=0,y=length,z=0})
-    else
-        local factor=length/tailLength
-        tail=add(head,{x=tailVector.x*factor,y=tailVector.y*factor,z=tailVector.z*factor})
-    end
+    local tail=add(head,{x=axis.x*length,y=axis.y*length,z=axis.z*length})
     return {kind='socket',id=socket.socketId,label=(socket.name and socket.name~='' and socket.name or
         'socket_'..tostring(socket.socketId)),name=socket.name,boneName=socket.boneName,
         boneId=socket.boneId,head=head,tail=tail,radius=radius,length=length,
+        localMatrix=matrix,axis=axis,axisScale=axisScale,
         rotation={x=socket.rotationX or 0,y=socket.rotationY or 0,z=socket.rotationZ or 0,
             w=socket.rotationW or 1},scale={x=socket.scaleX or 1,y=socket.scaleY or 1,z=socket.scaleZ or 1}}
 end
@@ -308,9 +328,59 @@ function M.collect(meshD, bones)
     return catalog
 end
 
-function M.updateBones(catalog, bones)
-    if catalog then catalog.bones=bones or {} end
-    return catalog
+function M.updateBones(catalog, bones, poseKey)
+    if not catalog then return false end
+    catalog.bones=bones or {}
+    if type(catalog.sockets) ~= 'table' then return false end
+    if catalog.socketPoseInitialized and catalog.socketPoseKey==poseKey then return false end
+    catalog.socketPoseInitialized=true
+    catalog.socketPoseKey=poseKey
+    local bonesByName={}
+    for _,bone in ipairs(catalog.bones) do
+        if bone.name then bonesByName[bone.name]=bone end
+    end
+    local changed=false
+    for _,target in ipairs(catalog.sockets) do
+        local bone=bonesByName[target.boneName or '']
+        if bone and type(target.localMatrix)=='table' then
+            local head,axis,axisScale=socketPose(target.localMatrix,bone)
+            if updateSocketTargetPose(target,head,axis,axisScale) then changed=true end
+        end
+    end
+    return changed
+end
+
+function M.updateSocketTransforms(catalog, source)
+    if not catalog or type(catalog.sockets) ~= 'table' or not source or
+        type(source.getSkeletalSocketTransform) ~= 'function' then
+        return false
+    end
+    local changed=false
+    for _,target in ipairs(catalog.sockets) do
+        if type(target.name)=='string' and target.name~='' then
+            local ok,pose=safeCall(function()
+                return source:getSkeletalSocketTransform(target.name,'model')
+            end)
+            if ok and type(pose)=='table' and type(pose.position)=='table' and
+                type(pose.matrix)=='table' then
+                local direction=matrixVector(pose.matrix,{x=0,y=1,z=0})
+                local axisScale=math.sqrt(direction.x*direction.x+direction.y*direction.y+
+                    direction.z*direction.z)
+                local axis=axisScale>0.000001 and
+                    {x=direction.x/axisScale,y=direction.y/axisScale,z=direction.z/axisScale} or
+                    {x=0,y=1,z=0}
+                if axisScale<=0.000001 then axisScale=1 end
+                if updateSocketTargetPose(target,vector(pose.position.x,pose.position.y,
+                        pose.position.z),axis,axisScale) then
+                    changed=true
+                end
+                target.matrix=pose.matrix
+                target.rotation=pose.rotation or target.rotation
+                target.scale=pose.scale or target.scale
+            end
+        end
+    end
+    return changed
 end
 
 function M.updatePartTransforms(catalog, source)

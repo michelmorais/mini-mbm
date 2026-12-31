@@ -83,7 +83,13 @@ selected, both editors show a translation gizmo at the shape center; dragging it
 collider offset. The gizmo shows XYZ axes for 3D objects and XY for 2D sprites. The shared authoring
 controls also expose a planar `Rotation Z (deg)` field. Editing it stores a Z-only quaternion;
 other quaternion components on an existing collider remain intact until the planar field is edited.
-The authoring outline and 2D viewport handles reflect the projected Z rotation.
+The authoring outline and 2D viewport handles reflect the projected Z rotation. A single-target
+socket collider uses the socket origin and transformed local +Y axis, extended by the collider's
+configured length, when positioning its preview centerline to match Box2D's endpoint calculation.
+The Skeletal Animation Editor refreshes the socket from the selected authoring pose, and the Physics
+Editor refreshes it while a skeletal Rig Simulation animation is playing.
+In the Bone Editor's socket viewport mode, a yellow arrow from the selected socket shows its
+transformed local +Y direction.
 
 ## Box2D rig runtime
 

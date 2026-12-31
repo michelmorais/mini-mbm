@@ -154,7 +154,8 @@ local state = {
     boneEditorSnapAxes = {x=false,y=false,z=false},
     boneEditorSnapStep = 0,
     boneEditorAxisGizmo = {axes={},origin=nil,length=nil},
-    socketGizmo = {axes={},origin=nil,length=nil,selectedIndex=nil,positions={},records={},drag=nil},
+    socketGizmo = {axes={},origin=nil,length=nil,selectedIndex=nil,positions={},records={},drag=nil,
+        positiveYLine=nil,positiveYPoints=nil},
     socketEditMode = false,
     boneEditorSegmentTool = 1,
     boneEditorSelectedIndex = nil,
@@ -423,7 +424,12 @@ function swlGetRigPhysicsTargets()
         catalog=tRigPhysicsTargets.collect(state.meshD,bones)
         state.rigPhysics.targetCatalog=catalog
     else
-        tRigPhysicsTargets.updateBones(catalog,bones)
+        local poseKey=state.rigPhysics.useAuthoringPose and
+            (state.authoringPoseKey or '<pose>') or '<bind>'
+        local socketsChanged=tRigPhysicsTargets.updateBones(catalog,bones,poseKey)
+        if socketsChanged and state.workspace=='rig_physics' then
+            state.rigPhysics.visualsDirty=true
+        end
     end
     return catalog
 end
@@ -905,7 +911,9 @@ local function destroySkeletonVisuals(preserveTranslationGizmo)
     state.skeletonGizmo={spheres={},bones={},referenceTails={},referenceSegments={},
         sockets={},socketAxes={}}
     for _,object in pairs(state.socketGizmo.axes) do destroyObject(object) end
-    state.socketGizmo={axes={},origin=nil,length=nil,selectedIndex=nil,positions={},records={},drag=nil}
+    destroyObject(state.socketGizmo.positiveYLine)
+    state.socketGizmo={axes={},origin=nil,length=nil,selectedIndex=nil,positions={},records={},drag=nil,
+        positiveYLine=nil,positiveYPoints=nil}
     if not preserveTranslationGizmo then
         for _,object in pairs(state.translationGizmo.axes) do destroyObject(object) end
         state.translationGizmo={axes={},boneIndex=nil,poseKey=nil,drag=nil}
@@ -1019,6 +1027,7 @@ state.rebuildSocketGizmo=function()
     local gizmo=state.socketGizmo
     if state.workspace~='bone_editor' or not state.socketEditMode then
         for _,object in pairs(gizmo.axes) do object.visible=false end
+        if gizmo.positiveYLine then gizmo.positiveYLine.visible=false end
         gizmo.origin=nil
         gizmo.length=nil
         return
@@ -1028,6 +1037,7 @@ state.rebuildSocketGizmo=function()
     local position=selectedIndex and gizmo.positions[selectedIndex] or nil
     if not position then
         for _,object in pairs(gizmo.axes) do object.visible=false end
+        if gizmo.positiveYLine then gizmo.positiveYLine.visible=false end
         gizmo.origin=nil
         gizmo.length=nil
         return
@@ -1052,6 +1062,102 @@ state.rebuildSocketGizmo=function()
         object:setColor(definition[4],definition[5],definition[6],1)
         object.visible=shouldShowSkeleton()
     end
+    local record=gizmo.records[selectedIndex]
+    local bone
+    if record then
+        for _,candidate in ipairs(getBones()) do
+            if candidate.name==record.boneName then bone=candidate break end
+        end
+    end
+    if not record or not bone then
+        if gizmo.positiveYLine then gizmo.positiveYLine.visible=false end
+        gizmo.origin={x=position.x,y=position.y,z=position.z}
+        gizmo.length=length
+        return
+    end
+    local qx,qy,qz,qw=record.rotationX or 0,record.rotationY or 0,
+        record.rotationZ or 0,record.rotationW or 1
+    local qLength=math.sqrt(qx*qx+qy*qy+qz*qz+qw*qw)
+    if qLength>1e-8 then
+        qx,qy,qz,qw=qx/qLength,qy/qLength,qz/qLength,qw/qLength
+    else
+        qx,qy,qz,qw=0,0,0,1
+    end
+    local xx,yy,zz=qx*qx,qy*qy,qz*qz
+    local xy,yz,zw=qx*qy,qy*qz,qz*qw
+    local xw=qx*qw
+    local localY={x=2*(xy-zw),y=1-2*(xx+zz),z=2*(yz+xw)}
+    local boneMatrix=bone.globalMatrix or {}
+    local scaleY=tonumber(record.scaleY) or 1
+    local axisX=((boneMatrix[1] or 1)*localY.x+(boneMatrix[5] or 0)*localY.y+
+        (boneMatrix[9] or 0)*localY.z)*scaleY
+    local axisY=((boneMatrix[2] or 0)*localY.x+(boneMatrix[6] or 1)*localY.y+
+        (boneMatrix[10] or 0)*localY.z)*scaleY
+    local axisZ=((boneMatrix[3] or 0)*localY.x+(boneMatrix[7] or 0)*localY.y+
+        (boneMatrix[11] or 1)*localY.z)*scaleY
+    local axisLength=math.sqrt(axisX*axisX+axisY*axisY+axisZ*axisZ)
+    if axisLength<=1e-8 then
+        if gizmo.positiveYLine then gizmo.positiveYLine.visible=false end
+        gizmo.origin={x=position.x,y=position.y,z=position.z}
+        gizmo.length=length
+        return
+    end
+    local positiveY={x=axisX/axisLength,y=axisY/axisLength,z=axisZ/axisLength}
+    local arrowLength=math.max(extent*0.14,0.06)
+    local reference=math.abs(positiveY.y)<0.9 and {x=0,y=1,z=0} or {x=1,y=0,z=0}
+    local perpendicularX=positiveY.y*reference.z-positiveY.z*reference.y
+    local perpendicularY=positiveY.z*reference.x-positiveY.x*reference.z
+    local perpendicularZ=positiveY.x*reference.y-positiveY.y*reference.x
+    local perpendicularLength=math.sqrt(perpendicularX*perpendicularX+
+        perpendicularY*perpendicularY+perpendicularZ*perpendicularZ)
+    if perpendicularLength<=1e-8 then
+        if gizmo.positiveYLine then gizmo.positiveYLine.visible=false end
+        gizmo.origin={x=position.x,y=position.y,z=position.z}
+        gizmo.length=length
+        return
+    end
+    local perpendicular={x=perpendicularX/perpendicularLength,y=perpendicularY/perpendicularLength,
+        z=perpendicularZ/perpendicularLength}
+    local arrowBack,arrowWidth=arrowLength*0.24,arrowLength*0.1
+    local base={x=positiveY.x*(arrowLength-arrowBack),
+        y=positiveY.y*(arrowLength-arrowBack),z=positiveY.z*(arrowLength-arrowBack)}
+    local tip={x=positiveY.x*arrowLength,y=positiveY.y*arrowLength,
+        z=positiveY.z*arrowLength}
+    local points={0,0,0,tip.x,tip.y,tip.z,
+        tip.x,tip.y,tip.z,
+        base.x+perpendicular.x*arrowWidth,base.y+perpendicular.y*arrowWidth,
+        base.z+perpendicular.z*arrowWidth,
+        tip.x,tip.y,tip.z,
+        base.x-perpendicular.x*arrowWidth,base.y-perpendicular.y*arrowWidth,
+        base.z-perpendicular.z*arrowWidth}
+    local positiveYLine=gizmo.positiveYLine
+    if not positiveYLine then
+        positiveYLine=line:new('3d',0,0,0)
+        positiveYLine:add(points)
+        positiveYLine:setColor(1,0.85,0.05,1)
+        positiveYLine.alwaysRender=true
+        positiveYLine.alwaysOnTop=true
+        positiveYLine.alwaysOnTopPriority=5
+        gizmo.positiveYLine=positiveYLine
+        gizmo.positiveYPoints=points
+    else
+        local previous=gizmo.positiveYPoints
+        local pointsChanged=not previous or #previous~=#points
+        if not pointsChanged then
+            for index=1,#points do
+                if math.abs(previous[index]-points[index])>0.000001 then
+                    pointsChanged=true
+                    break
+                end
+            end
+        end
+        if pointsChanged then
+            positiveYLine:set(points,1)
+            gizmo.positiveYPoints=points
+        end
+    end
+    positiveYLine:setPos(position.x,position.y,position.z)
+    positiveYLine.visible=shouldShowSkeleton()
     gizmo.origin={x=position.x,y=position.y,z=position.z}
     gizmo.length=length
 end
@@ -14450,6 +14556,7 @@ function onTouchMove(key, x, y)
                             state.socketAuthoring.draft.rz=q.z
                             state.socketAuthoring.draft.rw=q.w
                         end
+                        state.rebuildSocketGizmo()
                     end
                 end
             end

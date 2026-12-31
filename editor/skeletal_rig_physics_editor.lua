@@ -808,6 +808,29 @@ local function colliderAxis(collider, targets, resolvedStartTarget, resolvedEndT
                 z=start.z + (matrix[7] or 0) * axisLength,
             }
         end
+    elseif startTarget.kind == 'socket' and type(startTarget.axis) == 'table' then
+        -- Box2D resolves a single socket target from the socket origin along
+        -- the socket's local +Y axis by the collider's configured length. The
+        -- target's short head/tail segment is only a selection hint, so do not
+        -- use its midpoint as the capsule center.
+        local dimensions = collider.dimensions or {}
+        local axisLength
+        if collider.shape == 'cube' or collider.shape == 'triangle' then
+            axisLength = tonumber(dimensions.y)
+        elseif collider.shape == 'capsule' or collider.shape == 'cylinder' then
+            axisLength = tonumber(dimensions.length)
+        end
+        if axisLength and axisLength > 0 then
+            local targetAxis = startTarget.axis
+            local distance = axisLength * (tonumber(startTarget.axisScale) or 1)
+            finish = {
+                x=start.x + (targetAxis.x or 0) * distance,
+                y=start.y + (targetAxis.y or 1) * distance,
+                z=start.z + (targetAxis.z or 0) * distance,
+            }
+        else
+            finish = {x=start.x,y=start.y,z=start.z}
+        end
     end
     local dx, dy, dz = finish.x - start.x, finish.y - start.y, finish.z - start.z
     local axis = normalize(dx, dy, dz) or {x=0, y=1, z=0}

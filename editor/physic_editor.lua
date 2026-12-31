@@ -5244,6 +5244,11 @@ function showSkeletalRigPhysicsWorktree()
     syncRigPhysicsSkeletonVisualTransform()
     setRigPhysicsSkeletonVisualVisibility(true)
     local targetKinds = physicsEditorSkeletalRigTargetKinds(targets)
+    if tRigSimulation and tRigSimulation.animationKind=='skeletal' and
+        not tRigSimulation.animationPaused and
+        tRigPhysicsTargets.updateSocketTransforms(targets,tMesh) then
+        tRigPhysicsAuthoring.visualsDirty=true
+    end
     if tRigPhysicsAuthoring.visualsDirty then
         tRigPhysicsTargets.updatePartTransforms(targets,tMesh)
         tRigPhysicsEditor.rebuildVisuals(tRigPhysicsAuthoring,targets,
