@@ -104,6 +104,7 @@ local S = {
     cameraActorChoices = {ids = nil, names = nil, language = nil, dirty = true},
     cameraSnapshotChoices = {values = nil, labels = nil, language = nil, dirty = true},
     cameraOrbit = {azimuth = 0.3, elevation = 0.3, distance = 800, fx = 80, fy = 50, fz = 0},
+    cameraOrbitAroundFocus = true,
     selectedActor = nil,
     selectedCamera = false,
     baseReference = nil,
@@ -1750,7 +1751,11 @@ local function beginViewportInteraction(key, x, y)
         S.selectedCamera = false
         S.bezierOverlay.selectedPoint = -1
         hideGizmo()
-        S.cameraDrag = {kind = 'look', startX = x, startY = y}
+        S.cameraDrag = {
+            kind = S.cameraOrbitAroundFocus and 'orbit' or 'look',
+            startX = x,
+            startY = y,
+        }
     elseif key == 1 then
         S.cameraDrag = {kind = 'pan', startX = x, startY = y}
     end
@@ -1933,6 +1938,10 @@ local function updateViewportInteraction(x, y)
             S.cameraPerspectiveDirty = true
         end
         applyCameraRigPose(pose)
+    elseif cameraDrag.kind == 'orbit' then
+        local orbit = S.cameraOrbit
+        orbit.azimuth = orbit.azimuth + dx * 0.008
+        orbit.elevation = clamp(orbit.elevation + dy * 0.008, -1.45, 1.45)
     elseif cameraDrag.kind == 'look' then
         local cameraX, cameraY, cameraZ = cameraPosition()
         local orbit = S.cameraOrbit
@@ -5421,6 +5430,18 @@ local function showCameraPanel()
             tImGui.TextWrapped(L('camera_keyboard_controls'))
             if tImGui.Button(L('reset_camera')) then resetCamera() end
             local c = S.cameraOrbit
+            local orbitAroundFocus = tImGui.Checkbox(
+                L('camera_orbit_around_focus'), S.cameraOrbitAroundFocus)
+            if orbitAroundFocus ~= S.cameraOrbitAroundFocus then
+                S.cameraOrbitAroundFocus = orbitAroundFocus
+            end
+            if tImGui.IsItemHovered(0) then
+                tImGui.BeginTooltip()
+                tImGui.PushTextWrapPos(360)
+                tImGui.Text(L('camera_orbit_around_focus_help'))
+                tImGui.PopTextWrapPos()
+                tImGui.EndTooltip()
+            end
             local changed, value = tImGui.InputFloat(L('camera_distance'), c.distance)
             if changed then c.distance = math.max(80, value); applyCamera() end
             changed, value = tImGui.InputFloat('Focus X', c.fx)
