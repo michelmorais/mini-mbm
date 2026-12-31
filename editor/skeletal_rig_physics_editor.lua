@@ -31,6 +31,18 @@ local model = require 'rig_physics_model'
 local MOTION_MODES = {'follow_pose', 'kinematic', 'dynamic'}
 local DEFAULT_TARGET_KINDS = {'bone', 'socket'}
 
+local function quaternionAngleZDegrees(rotation)
+    rotation = rotation or {}
+    local x, y = rotation.x or 0, rotation.y or 0
+    local z, w = rotation.z or 0, rotation.w or 1
+    return math.deg(math.atan(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))
+end
+
+local function zRotationQuaternion(degrees)
+    local halfAngle = math.rad(degrees) * 0.5
+    return {x=0, y=0, z=math.sin(halfAngle), w=math.cos(halfAngle)}
+end
+
 local function targetList(targets, kind)
     if targets and targets.bones then
         local key=kind=='bone' and 'bones' or kind=='part' and 'parts' or
@@ -71,7 +83,7 @@ local function defaultDraft(targetKind)
     return {targetKind=targetKind or 'bone', targetIndex=1, targetEndIndex=0, useEnd=false, shape='capsule',
         dimensions={radius=0.1, length=1, x=1, y=1, z=1},
         motion='follow_pose', authority='pose', bodyType='kinematic', sensor=false, autoSize=true, suggestedRadius=0.1,
-        suggestedLength=1, offset={x=0,y=0,z=0}, base=nil, id=nil}
+        suggestedLength=1, offset={x=0,y=0,z=0}, rotationZ=0, rotationEdited=false, base=nil, id=nil}
 end
 
 local function selectedIndex(authoring)
@@ -103,6 +115,8 @@ local function draftFromCollider(collider, targets)
     draft.sensor = collider.sensor ~= false
     draft.autoSize = false
     draft.offset = model.copy(collider.offset or {x=0,y=0,z=0})
+    draft.rotationZ = quaternionAngleZDegrees(collider.rotation)
+    draft.rotationEdited = false
     return draft
 end
 
@@ -208,7 +222,11 @@ local function makeDefinition(draft, targets)
     definition.sensor = draft.sensor
     definition.offset = model.copy(draft.offset or {x=0,y=0,z=0})
     definition.enabled = definition.enabled ~= false
-    definition.rotation = definition.rotation or {x=0, y=0, z=0, w=1}
+    if draft.rotationEdited then
+        definition.rotation = zRotationQuaternion(draft.rotationZ or 0)
+    else
+        definition.rotation = definition.rotation or {x=0, y=0, z=0, w=1}
+    end
     definition.scale = definition.scale or {x=1, y=1, z=1}
     return definition
 end
@@ -614,6 +632,19 @@ function M.draw(authoring, targets, imgui, lang, callbacks)
     if dimensionsChanged then applyLiveDefinition(authoring,targets,callbacks) end
     if dimensionsFinished then finishLiveEdit(authoring,callbacks) end
 
+    imgui.PushItemWidth(120)
+    local rotationChanged, rotationZ = imgui.DragFloat(
+        lang.L('swl_rig_physics_rotation_z') .. '##rigPhysicsRotationZ',
+        draft.rotationZ or 0, 1, -180, 180, '%.1f')
+    local rotationFinished = imgui.IsItemDeactivatedAfterEdit()
+    imgui.PopItemWidth()
+    if rotationChanged then
+        draft.rotationZ = rotationZ
+        draft.rotationEdited = true
+        applyLiveDefinition(authoring,targets,callbacks)
+    end
+    if rotationFinished then finishLiveEdit(authoring,callbacks) end
+
     imgui.Text(lang.L('swl_rig_physics_offset'))
     imgui.PushItemWidth(120)
     local offsetChanged=false
@@ -809,6 +840,31 @@ local function offsetPoint(center, right, axis, forward, x, y, z)
         z=center.z + right.z * x + axis.z * y + forward.z * z}
 end
 
+local function rotatePointZ(point, center, cosine, sine)
+    local x, y = point.x - center.x, point.y - center.y
+    return {x=center.x + x * cosine - y * sine,
+        y=center.y + x * sine + y * cosine,
+        z=point.z}
+end
+
+local function rotateFlatPointsZ(points, center, angle)
+    if math.abs(angle) <= 1e-8 then return end
+    local cosine, sine = math.cos(angle), math.sin(angle)
+    for index = 1, #points, 3 do
+        local x, y = points[index] - center.x, points[index + 1] - center.y
+        points[index] = center.x + x * cosine - y * sine
+        points[index + 1] = center.y + x * sine + y * cosine
+    end
+end
+
+local function rotateVectorPointsZ(points, center, angle)
+    if math.abs(angle) <= 1e-8 then return end
+    local cosine, sine = math.cos(angle), math.sin(angle)
+    for index, point in ipairs(points) do
+        points[index] = rotatePointZ(point, center, cosine, sine)
+    end
+end
+
 local function addCircle(points, center, right, axis, forward, radius, segments)
     for index=0,segments-1 do
         local angle1=index / segments * math.pi * 2
@@ -965,11 +1021,11 @@ local function visualPoints(collider,targets)
     local dimensions=collider.dimensions or {}
     local scale=collider.scale or {x=1,y=1,z=1}
     local radius=math.max((dimensions.radius or 0.1)*math.abs(scale.x or 1),0.001)
+    local center=collider.shape=='sphere' and not collider.targetEnd and startPoint or
+        {x=(startPoint.x+finishPoint.x)*0.5,y=(startPoint.y+finishPoint.y)*0.5,
+            z=(startPoint.z+finishPoint.z)*0.5}
     local points={}
     if collider.shape=='sphere' then
-        local center=collider.targetEnd and
-            {x=(startPoint.x+finishPoint.x)*0.5,y=(startPoint.y+finishPoint.y)*0.5,
-                z=(startPoint.z+finishPoint.z)*0.5} or startPoint
         addSphereFaces(points,center,radius)
     elseif collider.shape=='cube' then
         local lengthValue=math.max((dimensions.y or 1)*math.abs(scale.y or 1),0.001)
@@ -1012,6 +1068,7 @@ local function visualPoints(collider,targets)
             addSphereFaces(points,b,radius)
         end
     end
+    rotateFlatPointsZ(points,center,math.rad(quaternionAngleZDegrees(collider.rotation)))
     return points
 end
 
@@ -1075,6 +1132,12 @@ function M.getViewportGeometry(authoring, targets)
             offsetPoint(center,right,axis,forward,halfWidth,halfHeight,0),
             offsetPoint(center,right,axis,forward,-halfWidth,halfHeight,0),
         }
+    end
+    local rotationZ=math.rad(quaternionAngleZDegrees(collider.rotation))
+    rotateVectorPointsZ(geometry.points,center,rotationZ)
+    if geometry.radiusPoint then
+        local cosine,sine=math.cos(rotationZ),math.sin(rotationZ)
+        geometry.radiusPoint=rotatePointZ(geometry.radiusPoint,center,cosine,sine)
     end
     return geometry
 end

@@ -80,7 +80,10 @@ backend-neutral. The Skeletal Animation Editor and Physics Editor share the auth
 and sockets. The Physics Editor also supports authoring articulated mesh parts and articulated
 sprite parts. Definitions are saved to the asset's `PHYSICS_RIG` section. When a collider is
 selected, both editors show a translation gizmo at the shape center; dragging it updates the
-collider offset. The gizmo shows XYZ axes for 3D objects and XY for 2D sprites.
+collider offset. The gizmo shows XYZ axes for 3D objects and XY for 2D sprites. The shared authoring
+controls also expose a planar `Rotation Z (deg)` field. Editing it stores a Z-only quaternion;
+other quaternion components on an existing collider remain intact until the planar field is edited.
+The authoring outline and 2D viewport handles reflect the projected Z rotation.
 
 ## Box2D rig runtime
 
