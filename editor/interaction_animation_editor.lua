@@ -3425,6 +3425,31 @@ local function diagnoseEventFlows()
     S.eventDiagnosticPending = false
     S.eventDiagnosticWarning = false
     S.eventDiagnosticRepair = nil
+    local function findMissingAnimationAliasEvent()
+        local hasAnyAlias = false
+        local firstMissingEvent, firstMissingIndex, firstMissingClip
+        for index, event in ipairs(S.events) do
+            if event.action == 'play' or event.action == 'stop' then
+                local entry = actor(event.target)
+                if entry and entry.bundle then
+                    local clip = findClip(entry, event.clipKey)
+                    if clip.kind ~= 'none' then
+                        local alias = entry.animationAliases and entry.animationAliases[clip.key]
+                        if type(alias) == 'string' and alias:match('%S') then
+                            hasAnyAlias = true
+                        elseif not firstMissingEvent then
+                            firstMissingEvent = event
+                            firstMissingIndex = index
+                            firstMissingClip = clip
+                        end
+                    end
+                end
+            end
+        end
+        if hasAnyAlias then return firstMissingEvent, firstMissingIndex, firstMissingClip end
+        return nil
+    end
+
     local detail = Branches.diagnose(S.events, projectDuration())
     if not detail then
         local conflict = findCameraOverlapConflict()
@@ -3453,6 +3478,24 @@ local function diagnoseEventFlows()
             seekAll(eventTime, false)
             showEventHighlight(event)
             return conflict
+        end
+
+        local event, eventIndex, clip = findMissingAnimationAliasEvent()
+        if event then
+            local eventName = event.id and event.id ~= '' and event.id or
+                string.format('event_%d', eventIndex)
+            S.eventDiagnostic = string.format(L('diagnose_alias_event'), eventName,
+                clip.label)
+            S.eventDiagnosticWarning = true
+            S.selectedEvent = eventIndex
+            selectEventContext(event)
+            S.selectedEventTimeline = event.timeline or 'main'
+            S.playing = false
+            S.bezierOverlay.selectedPoint = -1
+            S.bezierOverlay.signature = nil
+            seekAll(tonumber(event.time) or 0, false)
+            showEventHighlight(event)
+            return nil
         end
         S.eventDiagnostic = L('diagnose_no_issues')
         return nil
@@ -3545,9 +3588,10 @@ S.repairEventFlowTimes = function()
     if remaining then
         S.eventDiagnostic = message .. '\n' .. S.eventDiagnostic
         S.eventDiagnosticWarning = true
+    elseif S.eventDiagnosticWarning then
+        S.eventDiagnostic = message .. '\n' .. S.eventDiagnostic
     else
         S.eventDiagnostic = message
-        S.eventDiagnosticWarning = false
     end
     setStatus(message)
 end
