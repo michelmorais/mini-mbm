@@ -528,6 +528,7 @@ class INTERACTION_INSTANCE
     void stop();
     bool isFinished() const noexcept { return finished; }
     bool initialDistanceSatisfied(double *actualDistance = nullptr) const;
+    void reportInitialDistance(bool conditionMet, double actualDistance);
 
     lua_State *lua = nullptr;
     int weakInstanceReference = LUA_NOREF;
@@ -1401,6 +1402,22 @@ bool INTERACTION_INSTANCE::initialDistanceSatisfied(double *actualDistance) cons
     return true;
 }
 
+void INTERACTION_INSTANCE::reportInitialDistance(const bool conditionMet,
+                                                 const double actualDistance)
+{
+    for (std::size_t index = 0; index < definition.events.size(); ++index)
+    {
+        const EVENT &condition = definition.events[index];
+        if (condition.action != ACTION::INITIAL_DISTANCE) continue;
+        EVENT report = condition;
+        report.conditionMet = conditionMet;
+        report.hasActualDistance = std::isfinite(actualDistance);
+        report.actualDistance = actualDistance;
+        callCallback(onEventReference, &report, index);
+        return;
+    }
+}
+
 void INTERACTION_INSTANCE::finishInitialDistanceFailure(const double actualDistance)
 {
     time = 0.0;
@@ -1408,17 +1425,7 @@ void INTERACTION_INSTANCE::finishInitialDistanceFailure(const double actualDista
     running = false;
     activeTimelinePath.assign(1, "main");
     releaseCameraOwnership();
-    for (std::size_t index = 0; index < definition.events.size(); ++index)
-    {
-        const EVENT &condition = definition.events[index];
-        if (condition.action != ACTION::INITIAL_DISTANCE) continue;
-        EVENT report = condition;
-        report.conditionMet = false;
-        report.hasActualDistance = std::isfinite(actualDistance);
-        report.actualDistance = actualDistance;
-        callCallback(onEventReference, &report, index);
-        break;
-    }
+    reportInitialDistance(false, actualDistance);
     callCallback(onFinishReference, nullptr, 0);
 }
 
@@ -1640,6 +1647,7 @@ bool INTERACTION_INSTANCE::restart()
         finishInitialDistanceFailure(actualDistance);
         return true;
     }
+    reportInitialDistance(true, actualDistance);
     if (definition.hasCameraRig && !cameraOwnershipActive)
     {
         if (!runtime || !runtime->acquireCamera(this)) return false;
@@ -2694,6 +2702,7 @@ int onStartInteractionLua(lua_State *lua)
         instance->finishInitialDistanceFailure(initialDistanceValue);
         return 1;
     }
+    instance->reportInitialDistance(true, initialDistanceValue);
     instance->resetInstance();
     instance->callCallback(instance->onStartReference, nullptr, 0);
     instance->processEvents(-0.0001, 0.0, true);

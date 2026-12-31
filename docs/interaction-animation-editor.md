@@ -724,14 +724,14 @@ axis. Each distance has T-shaped endpoint marks that can be dragged to edit its
 value. The Events panel button toggles between adding and removing the
 condition. The runtime checks
 their current 3D positions before starting clips, applying interaction
-transforms, or acquiring the interaction camera. If the distance is outside the
-range, it marks the instance finished and calls `onFinish` immediately without
-changing actor transforms or starting/stopping/seeking animations. Before
-`onFinish`, it calls `onEvent` with `action = "initial_distance"`,
-`conditionMet = false`, actor IDs, the configured range, and `actualDistance`
-when measured. `onStart` is not called in this case. If the distance is inside
-the range, the interaction starts normally without emitting an `onEvent` for
-this internal check.
+transforms, or acquiring the interaction camera. Whenever an instance with
+this requirement starts or restarts, the runtime calls `onEvent` once with
+`action = "initial_distance"`, actor IDs, the configured range,
+`conditionMet = true` for a passing check or `false` for a failed check, and
+`actualDistance` when measured. A passing result is reported immediately before
+base clips and time-zero events start. If the distance is outside the range,
+the runtime marks the instance finished and calls `onFinish` without starting
+clips or processing time-zero events. `onStart` is not called in this case.
 
 ### `visibility`
 
@@ -894,13 +894,14 @@ without `base` fields should be exported again for faithful rebasing.
 
 At startup, the runtime:
 
-1. validates callbacks;
-2. requires a binding for each mesh actor and creates virtual placeholder state;
-3. captures mesh position, rotation, scale and visibility, using `base` for
-   placeholders;
-4. starts each actor's selected base clip independently, if one is set;
-5. applies time-zero events;
-6. calls `onStart`.
+1. requires a binding for each mesh actor and creates virtual placeholder state;
+2. captures mesh position, rotation, scale and visibility, using `base` for
+   placeholders, then checks `initial_distance`;
+3. validates and retains callbacks, then registers the instance;
+4. calls `onEvent` with the distance result when `initial_distance` is present;
+5. if the check fails, calls `onFinish` and returns the instance finished;
+6. if the check passes, starts each actor's selected base clip independently,
+   applies time-zero events, then calls `onStart`.
 
 After `runtime.start(config)`, the instance is registered in the engine plugin
 cycle. Each frame, the runtime advances the timeline, fires events, applies
@@ -919,16 +920,18 @@ appropriate.
 
 `instance:isFinished()` reports whether a `finish` event ran, the global
 timeline ended, or `stop()` was called. `instance:restart()` restores captured poses, rearms events, restarts
-clips and calls `onStart` again. `instance:stop()` stops active clips, restores
-captured poses and calls `onFinish`.
+clips and calls `onStart` again. When an `initial_distance` requirement exists,
+restart calls `onEvent` with its result before restarting clips. A failed check
+calls `onFinish` without calling `onStart`. `instance:stop()` stops active
+clips, restores captured poses and calls `onFinish`.
 
 Callbacks are not serialized in `.iae.lua`; they belong to game code.
 `onEvent` receives the instance, event table and event index. For a smooth or
 Bezier transform, the callback occurs at the start of the transition.
-When an initial distance condition fails, the callback event contains
-`conditionMet = false`, `actorA`, `actorB`, `minDistance`, `maxDistance`, and
-`actualDistance` when the runtime can measure it. This notification runs before
-`onFinish`; a passing check does not emit an event.
+For an initial distance condition, the callback event contains `conditionMet`,
+`actorA`, `actorB`, `minDistance`, `maxDistance`, and `actualDistance` when the
+runtime can measure it. The callback runs once for either result, before clip
+startup on a pass and before `onFinish` on a failure.
 `onFinish` is called once per execution, including when a `finish` event runs,
 when the global timeline reaches its duration, or when `stop()` explicitly ends
 the interaction. During `onFinish`, `instance:getFlow()` returns the selected
