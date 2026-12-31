@@ -22,15 +22,15 @@ definitions remain valid and still finish at their global duration.
 
 An `initial_distance` event is unique, belongs to `main`, and runs at time 0.
 It measures the straight 3D distance between `actorA` and `actorB` before the
-interaction starts or restarts. If the distance is outside its inclusive
-`minDistance` / `maxDistance` range, the instance is marked finished and
-`onFinish` runs immediately; the plugin does not change actor transforms or
-start, stop, or seek their animations, and `onStart` is not called. Before
-`onFinish`, `onEvent` receives the condition with `action = "initial_distance"`,
-`conditionMet = false`, `actorA`, `actorB`, `minDistance`, and `maxDistance`.
-When the runtime could measure the actor positions, the event also includes
-`actualDistance` in world units. A passing condition is evaluated internally
-and does not emit an `onEvent` callback.
+interaction starts or restarts. For each check, `onEvent` receives one event
+with `action = "initial_distance"`, `conditionMet`, `actorA`, `actorB`,
+`minDistance`, and `maxDistance`. A passing check reports
+`conditionMet = true` before base clips and time-zero events start. A failed
+check reports `conditionMet = false`, marks the instance finished and calls
+`onFinish` immediately; the plugin does not change actor transforms or start,
+stop, or seek their animations, and `onStart` is not called. When the runtime
+can measure the actor positions, the event also includes `actualDistance` in
+world units.
 
 Editor-only fields such as `previewAttachments` and `lastExportPath` are not
 part of this runtime definition. Equipped props remain separate attachments:
@@ -226,7 +226,9 @@ one-based event index. Every event table includes `timeline` and `branchPath`.
 `branchPath` is an array beginning with `"main"` and containing the selected
 nested branch timelines. A `conditional` event additionally includes
 `condition`, `conditionValue` and `selectedTimeline`. Events are dispatched at
-lifecycle or event boundaries, not once per interpolation step.
+lifecycle or event boundaries, not once per interpolation step. An
+`initial_distance` event is dispatched once for each start or restart check,
+before clips and time-zero events on a pass, or before `onFinish` on a failure.
 
 A `finish` event has `action = "finish"` and runs only when its timeline is on
 the selected branch. The plugin invokes `onEvent` for that event, then invokes
