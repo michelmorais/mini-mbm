@@ -268,3 +268,8 @@ the Interaction Animation plugin section of `lua-api.md`.
 This feature is independent of Box2D and Bullet. It changes the transforms and
 animation state of bound meshes; collision and gameplay rules remain the
 responsibility of the game.
+
+An ownership design study for coordinating interaction animation with gameplay,
+mesh animation and Box2D is available in
+[`interaction-animation-control-design.md`](interaction-animation-control-design.md).
+That document is a proposal and does not change the runtime contract described here.
