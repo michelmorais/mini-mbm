@@ -22,7 +22,7 @@ The existing renderizable clone helper reloads the asset and copies transform an
 
 ## Chosen interaction flow
 
-`instance:useClones()` is called from `onStart`. In the current runtime, `resetInstance()` runs before `onStart`: it applies the initial interaction pose, starts base clips and processes time-zero events. `useClones()` should copy that interaction state, rather than the gameplay animation that existed before `runtime.start`.
+`instance:useClones()` is called from `onStart`. In the current runtime, `resetInstance()` runs before `onStart`: it applies initial transforms, starts base clips and processes time-zero events. `useClones()` should copy that interaction state, rather than the gameplay animation that existed before `runtime.start`.
 
 When enabled, every bound mesh actor in the interaction uses a clone. Placeholder actors are virtual and do not need a clone. The plugin keeps the originals for visibility and handoff, creates clones, hides the originals, and redirects its internal actor references to the clones before the next rendered frame.
 
@@ -55,17 +55,23 @@ These method names are illustrative until the API is implemented.
 
 The Engine copy operation must produce an independent animation player on the clone. Changing or advancing the clone must not advance or mutate the original player.
 
-The snapshot needs to cover the runtime state used by the interaction:
+Proposed v1 snapshot boundary:
 
-- Legacy/frame animation: selected animation, current frame, direction, frame interval and elapsed time within the interval, ended/paused state and any visual animation effect state that must remain visible.
-- Skeletal animation: active base clip and time, playback speed, pause state, selected weight profile, and active layers with their clip times, weights and masks.
-- Articulated animation: all active clips and their current times, priorities, blend settings, weights and pause state.
-- Morph animation: active clip and time, playback speed, weight and pause state when present.
-- Animation-end callbacks: copied callbacks run with the clone as the `RENDERIZABLE` argument. The original mesh does not receive interaction animation callbacks while the clone is in use.
+- Frame/static playback: selected animation, current frame, elapsed time within the frame interval, and loop/pause/end state.
+- Skeletal playback: one base clip with current time, playback speed, pause state and selected weight profile. Skeletal absolute/additive layers are not supported in v1.
+- Articulated playback: active clips with current time, priority, blend settings, weight and pause state.
+- Animation callbacks: copy the `onEndAnim` registration and invoke it with the clone as the `RENDERIZABLE` argument.
+- Render transform and visibility.
+
+Morph playback and skeletal absolute/additive layer playback are outside the v1 snapshot. `useClones()` should fail with an explanatory error if the initial state or interaction definition requires either mode, instead of creating clones that silently diverge. This is an animation/render snapshot, not a copy of all per-object engine state.
+
+Physics bodies, scene/game state, arbitrary Lua fields, and unrelated plugin relationships are not part of the snapshot. Attachments are handled separately below. Shader effects, `onEndFx`, and runtime material overrides such as `setTexture` are outside this first snapshot; games that rely on these overrides need to account for that limitation.
+
+Interaction-triggered `onEndAnim` callbacks therefore belong to the clone. The hidden original still runs its own gameplay animation unless the game pauses it, so an already-active gameplay animation on the original can still finish and invoke its own callback.
 
 `ANIMATION_BACKUP` already captures legacy animation state, but its `backup()` releases animations from the source manager. It cannot be used as-is for a non-destructive clone. `MESH::enableSkeletalPoseSharing()` is also not a complete substitute: it follows a live source pose rather than giving an independent player snapshot.
 
-The state-copy implementation should keep player storage private and follow the existing PIMPL direction. The supported snapshot scope must be decided before the API is documented as complete.
+The state-copy implementation should keep player storage private and follow the existing PIMPL direction. The API should state this snapshot boundary and report failure if it cannot create all requested actor clones.
 
 ## Transform handoff and lifecycle
 
@@ -75,9 +81,9 @@ Clones remain alive during the `onFinish` callback so the game can read or commi
 
 Calling `instance:stop()` discards the clones and restores original visibility without committing the partial clone pose. The original meshes remain in whatever state the scene or physics gave them while they were hidden.
 
-`stop()` currently invokes `onFinish` as well. The clone API needs a way for the callback to distinguish natural completion from an explicit stop, so it can avoid transferring a partial pose on cancellation. A completion reason passed to `onFinish` or an instance getter are possible forms.
+`stop()` currently invokes `onFinish` as well. The recommended API is `onFinish(instance, reason)`, with a second string argument such as `"completed"`, `"stopped"`, `"clone_failed"`, or `"initial_distance_failed"`. Existing callbacks that accept only `instance` remain valid in Lua. A reason argument lets game code commit the clone pose only after natural completion and makes clone creation failure visible through the same callback.
 
-If creation of one clone fails after others were created, the plugin must destroy every partial clone and restore visibility. It must not leave one actor original and another cloned. The fallback remains to be decided: continue the interaction with all originals and report that clones were not enabled, or abort the interaction after cleanup. Continuing with originals is the recommended default only if that fallback is acceptable for the game.
+If creation of any clone fails, abort clone mode and the interaction. Destroy every partial clone and restore all original visibility. Do not continue against the originals. `useClones()` should return failure and an error string; after `onStart` returns, the runtime invokes `onFinish(instance, "clone_failed")` once in the same start path and skips the post-`onStart` time-zero processing pass. Time-zero events already processed by `resetInstance()` have already happened. Deferring the callback until `onStart` has returned avoids calling `onFinish` reentrantly from inside `useClones()`.
 
 Clones must also be cleaned up when the actor is invalidated or the scene ends. If an initial-distance check fails, `onStart` is not called and no clones are created.
 
@@ -87,31 +93,33 @@ Clone meshes have no Box2D bodies in this design. Physics remains attached to th
 
 If the game wants to pause an original body in `onStart`, use the current `world:setActive(body, false)` behavior. It queues the body state change until the end of the physics update, so the body can still complete the current step. This latency is accepted for the first clone mode. `world:setEnable(body, false)` only changes the fixture collision mask; it does not pause body simulation or gravity. Repeating `setEnable` in `onUpdate` is not a substitute for pausing a body.
 
-If the game chooses to commit the final clone pose in `onFinish`, the order is:
+Today, the Box2D wrapper's `setTransform` calls `b2Body::SetTransform`, which changes position/rotation without changing linear or angular velocity. `setActive(false)` is queued and later calls `b2Body::SetEnabled(false)`; Box2D leaves the body's stored velocities intact. Re-enabling it resumes those stored values unless the game explicitly sets new ones. This is existing Box2D behavior and is independent of the interaction-animation plugin.
+
+For a natural handoff, the recommended policy is for the game to choose and set the body's new linear and angular velocities explicitly. If the game commits the final clone pose in `onFinish`, the order is:
 
 1. Call the interaction instance's clone-transform transfer method.
 2. Call `world:setTransform(body)` for each original body. This Lua binding uses the renderizable's transform and calls the Box2D `PHYSICS_BOX2D::interference` path.
-3. Call `world:setActive(body, true)` if the body was paused.
+3. Call `world:setLinearVelocity(body, x, y)` and `world:setAngularVelocity(body, radiansPerSecond)` with the velocity selected by the game.
+4. Call `world:setActive(body, true)` if the body was paused.
 
-The game decides whether to preserve or clear the body's velocity when it resumes. If the body remains active throughout the interaction, it continues simulating the hidden original; the clone remains visually separate, and the optional final transfer overwrites the original transform at handoff. A frame-by-frame physics follow mode is outside this first clone design.
+If the body remains active throughout the interaction, it continues simulating the hidden original; the clone remains visually separate, and the optional final transfer overwrites the original transform at handoff. A frame-by-frame physics follow mode is outside this first clone design.
 
 ## Attachments
 
 The `attachments` plugin stores relations from a source mesh to a target renderizable. For an existing prop attached to an interaction actor, the first design should keep the prop target and retarget the relation's source to the corresponding actor clone. Before destroying clones, the relation source must be restored to the original mesh.
 
-The attachment API currently has no method to replace the source of an active relation. The clone feature therefore needs one of these capabilities:
+The attachment API currently has no method to replace the source of an active relation. The recommended first-version API is a per-relation operation such as `relation:setSource(mesh)`. It should replace only the source reference while preserving the target, offset, blend, spring state, and source component settings (bone, socket, articulated part, or frame). It should validate that the new source can provide the configured component and that the relation remains valid.
 
-- expose an operation such as `relation:setSource(mesh)` so the game can retarget and restore each relation; or
-- provide a batch operation that accepts the original-to-clone mapping from `useClones()` and restores the sources automatically.
+The game can retarget each existing relation to the matching clone in `onStart`, then restore it to the original in `onFinish` before the clone is destroyed. Retargeting the existing relation preserves its attachment behavior; detaching and recreating it can reset spring/blend state or recalculate offsets and cause a visible jump.
 
 `useClones()` should give the game a way to retrieve the clone for each interaction actor. Cloning attachment targets is not required when an existing prop only needs to follow the clone. It can remain outside the first scope unless a prop needs independent animation or visual state.
 
 ## Implementation plan
 
-1. Add a non-destructive runtime animation-state copy path for frame, skeletal, articulated and morph animation, including the callback behavior above.
+1. Add a non-destructive runtime animation-state copy path for frame/static, skeletal base and articulated playback, including the callback behavior above. Reject morph and skeletal-layer playback in v1.
 2. Add `instance:useClones()` in `onStart`. Clone all bound mesh actors, copy their current interaction state, hide originals and redirect all plugin actor operations to clones.
 3. Add the explicit clone-transform-to-original method. Define clone cleanup for natural finish, stop, failed startup, invalid actors and scene teardown.
-4. Define how `onFinish` distinguishes natural completion from `stop()` before a pose transfer can occur.
+4. Pass a finish reason to `onFinish` so callers can distinguish natural completion, explicit stop and clone setup failure before transferring a pose.
 5. Add attachment source retargeting and restoration for relations attached to cloned actors.
 6. Document the Box2D callback sequence and the velocity policy. The existing `setActive()` latency is accepted for this design.
 
@@ -124,13 +132,13 @@ The attachment API currently has no method to replace the source of an active re
 - The game can explicitly copy clone position, rotation and scale to originals during `onFinish`; no automatic pose commit occurs.
 - Clones are destroyed after `onFinish`, on `stop()`, after failed creation and on scene teardown; original visibility is restored.
 - Existing attachment props can follow clones and return to their original source before clones are destroyed.
-- Optional Box2D suspension and resumption use the documented `setActive` and `setTransform` sequence.
+- Optional Box2D suspension and resumption use the documented `setActive`, `setTransform` and explicit velocity sequence.
 
-## Decisions still open
+## Decisions and recommendations
 
-1. On clone creation failure, should the interaction continue with all originals or abort after cleaning up every partial clone?
-2. What reason or getter distinguishes natural completion from `instance:stop()` inside `onFinish`?
-3. On Box2D resume, should the game preserve the old velocity, clear it or set a new value?
-4. Should attachment retargeting be a per-relation `setSource()` operation or a batch operation over an original-to-clone map?
-5. Does the first snapshot cover every current player feature, including morph clips, all layers and animation callbacks, or define a narrower supported state?
-6. Do any attachment targets need their own clones for independent animation or visual state?
+1. **Clone creation failure - decided:** abort the interaction, clean up all partial clones, restore originals, and invoke `onFinish` with `"clone_failed"` after `onStart` returns.
+2. **Finish reason - recommended:** pass a reason string as the second argument to `onFinish`, so natural completion and `instance:stop()` are distinguishable.
+3. **Box2D velocity - recommended:** set an explicit game-chosen linear and angular velocity during handoff. The current API sequence otherwise preserves the old velocities.
+4. **Attachments - recommended:** use `relation:setSource(mesh)` on existing relations and restore their original sources before clone cleanup.
+5. **Snapshot - recommended:** copy frame/static playback, one skeletal base clip, articulated playback, `onEndAnim`, transform and visibility. Reject morph and skeletal-layer playback; exclude physics, arbitrary Lua object state, unrelated plugin relationships, shader effects and runtime material overrides from v1.
+6. **Attachment targets:** whether any prop needs its own clone for independent animation or visual state remains open.
