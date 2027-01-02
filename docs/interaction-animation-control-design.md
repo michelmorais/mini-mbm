@@ -70,20 +70,181 @@ guardadas por ownership. Referências mutáveis e chamadas diretas existentes di
 garantia. Por isso, “lease exclusivo” deve significar enforcement nos subsistemas participantes e
 um contrato explícito para o gameplay, não uma pausa automática de todo código da cena.
 
-## Fases de frame necessárias
+## Alternativas discutidas
 
-O `onLoop()` existente é um callback pós-simulação. Seu contrato não deve mudar implicitamente
-para acomodar só este plugin. A proposta é adicionar uma fase explícita de atualização pré-física,
-ou uma API equivalente de sincronização de pose com a física:
+### Máscara de ownership no `RENDERIZABLE`
+
+A ideia de manter o estado perto do objeto é atraente: `RENDERIZABLE` já é a referência comum para
+mesh, sprite e outros objetos, e `MESH` herda dele. O estado, porém, deveria ficar na implementação
+privada de `RENDERIZABLE`, acessível por métodos controlados. Um campo público `int` adicionaria
+armazenamento mutável ao header público, contrariando a direção PIMPL da Engine.
+
+Uma máscara única mistura recursos diferentes. A física pode dirigir posição e rotação enquanto o
+gameplay escolhe animações; durante a interação, outro sistema precisa assumir os dois. Isso pede
+ownership por canal, por exemplo transformação e animação. Além disso, uma máscara de bits responde
+“quais classes podem escrever?”, mas não resolve sozinha conflito, prioridade ou transferência
+exclusiva entre dois escritores.
+
+No exemplo proposto, se Box2D acrescenta seu bit e mantém o bit da Engine, depois a interação
+remove somente o bit da Engine, Box2D continua autorizado a escrever posição/rotação. O sistema
+precisaria transferir ou suspender especificamente esse canal de física; somar/remover bits sem
+uma regra de autoridade não garante a posse exclusiva pretendida.
+
+Os identificadores atuais de `plugin_stamp_userdata()` não devem ser usados como bits de owner:
+eles identificam uma categoria/metatable de userdata para validação Lua, e vários plugins começam
+com o mesmo valor local. Um owner de execução precisaria ser um token/handle próprio, ou uma
+enumeração fixa de participantes internos com limites documentados.
+
+Também é preciso distinguir o autor da chamada. `mesh:playSkeletalAnimation()` e
+`ANIMATION_MANAGER::setAnimation()` são APIs da Engine chamadas pelo gameplay e pelo plugin; o
+método não sabe quem iniciou a chamada. O plugin de interação teria de apresentar um token de
+ownership, e o gameplay teria de passar por uma consulta ou API que respeite esse token. Para
+transformação, só proteger `setPosition()` também não basta: Box2D escreve atualmente através das
+referências mutáveis de `getPosition()` e `getAngle()`.
+
+Isso torna “Engine” um owner ambíguo: o core executa o método, mas a intenção de escolher o clip
+pode vir do gameplay. Se toda chamada via binding Lua for classificada como Engine, retirar o owner
+Engine bloqueia tanto o jogo quanto a interação; mantê-lo permite que ambos disputem a animação.
+
+**Avaliação:** `RENDERIZABLE` parece um lugar razoável para guardar estado privado por objeto, mas
+um único `int ownership` público não representa a política necessária. Se esse caminho for
+escolhido, a unidade mais clara é um lease por canal com owner opaco, mantendo animação e
+transformação separadas.
+
+### Listas de atualização/renderização no `CORE_MANAGER`
+
+`CORE_MANAGER::render()` controla quais objetos preparados são desenhados. `setEnableRender(false)`
+remove um renderizável do caminho de desenho, mas não suspende `scene:onLoop()`, o body registrado
+no Box2D nem chamadas diretas do jogo. A física percorre seus próprios registros em
+`updatePhysis()`; a lógica da cena é uma chamada à cena, sem associação genérica entre personagens
+e objetos renderizáveis.
+
+Uma lista ou registro central pode ajudar a Engine a omitir sua própria atualização de animação ou
+a ordenar fases de sistema. Por si só, não suspende os controles de gameplay nem transfere a
+autoridade de um body. Portanto, isso pode apoiar a solução, mas não substitui ownership por ator.
+
+### Clones temporários dos meshes
+
+Um clone visual separaria a pose da interação do renderizável que o gameplay usa. Isso pode servir
+para uma cena puramente visual, desde que o jogo também decida o que acontece com os atores reais
+durante a cena e como reconciliar o estado ao terminar.
+
+O clone atual recarrega o asset, copia posição, escala, ângulo e o índice de animação legado. Ele
+não duplica automaticamente os bodies de física, referências de plugins/attachments ou o estado
+completo do player de animação esquelética. Esconder o original também não interrompe Box2D nem o
+código do jogo que continua escrevendo nele.
+
+Isso não elimina uma versão melhor do caminho de clones. Um modo opt-in do plugin poderia guardar
+as referências originais, criar renderizáveis temporários com uma cópia do estado de animação,
+ocultar os originais e dirigir os clones durante a interação. Nesse modelo, o jogo continua
+responsável por suspender seu controlador e a física que atua nos originais, e por reconciliar o
+estado ao final.
+
+### Modo opt-in com clones
+
+O fluxo conceitual seria:
+
+1. Capturar a pose e o estado de animação que a interação acabou de aplicar aos atores originais.
+2. Criar clones temporários e aplicar a eles essa pose/estado; ocultar os originais.
+3. Direcionar a timeline, os clips e as poses de interação aos clones.
+4. O jogo decidir se suspende os bodies dos originais; o loop da cena pode continuar, pois os
+   controladores do jogo continuam endereçando os originais e a interação passa a endereçar os
+   clones.
+5. No término, transferir a pose final dos clones aos originais, sincronizar seus bodies e deixar o
+   jogo selecionar o estado de animação seguinte; destruir os clones e restaurar visibilidade.
+
+O método `instance:useClones()` chamado em `onStart` é um ponto coerente para esse fluxo. O
+`resetInstance()` roda antes de `onStart`, prepara a pose inicial da interação, inicia os clips
+base e processa os eventos de tempo zero. Portanto, `useClones()` deve copiar o estado da
+interação já em andamento, não a animação de gameplay que existia antes de `runtime.start`.
+Depois da cópia, o plugin troca os meshes internos dos atores para os clones e mantém referências
+separadas aos originais para visibilidade, handoff e destruição. Essa troca precisa acontecer
+antes de a interação avançar para o primeiro frame visível.
+
+O snapshot precisa cobrir mais que o índice de animação legado. Para o legado, há estado de frame
+e tempo entre frames. Para esquelética, há clip base, tempo, velocidade, perfil e possíveis layers.
+Para articulada, pode haver vários clips ativos com prioridades, pesos e tempos. O runtime atual
+expõe partes desses dados por APIs públicas, mas não um snapshot completo e uniforme desses
+players. `ANIMATION_BACKUP` já copia estado de animações de frame, porém seu `backup()` libera as
+animações do manager de origem; não é diretamente uma operação de clone não destrutiva. A
+implementação precisaria de uma operação interna de cópia de runtime state, ou teria de limitar
+claramente quais tipos e configurações são suportados. A mesma análise vale para clips morph, que
+o plugin de interação também pode executar.
+
+`MESH::enableSkeletalPoseSharing()` é um recurso existente que pode servir de referência para
+compatibilidade e avaliação de pose entre meshes. Ele mantém um seguidor ligado à pose da origem;
+isso não é, por si só, um snapshot independente que o clone possa continuar animando depois que o
+plugin começa a controlar seus próprios clips.
+
+#### Física manual dos originais
+
+Se o jogo decidir desativar Box2D no `onStart`, precisa distinguir as duas APIs disponíveis:
+
+- `world:setActive(body, false)` solicita a desativação do body; a implementação atual enfileira
+  essa alteração para o final da atualização de física.
+- `world:setEnable(body, false)` altera a máscara de colisão dos fixtures para zero. Não pausa a
+  gravidade, a simulação nem a sincronização de posição do body com o mesh.
+
+Assim, para suspender a simulação de um body, `setActive` é o controle relevante; repetir `setEnable`
+em `onUpdate` não é necessário e não substitui a desativação. Ao devolver o controle, o jogo pode
+copiar a pose final do clone para o original, chamar `world:setTransform(body)` — a binding para
+`PHYSICS_BOX2D::interference` — e solicitar `setActive(body, true)`. Como `setActive` é enfileirado,
+uma chamada no `onStart` ainda permite que o body execute o passo físico atual antes de ser
+desativado; uma chamada no handoff também é aplicada no ciclo de física seguinte. Se essa latência
+for inadequada, pode-se ajustar a API para aplicar a ativação imediatamente quando o mundo não
+estiver no meio de um passo e continuar enfileirando chamadas feitas durante o solver.
+
+Se o body continuar ativo durante a interação, a sincronização precisa ocorrer antes do passo do
+solver para que a física siga o clone; o `onUpdate` atual da interação roda no ciclo pós-física e
+não é por si só um callback pré-solver. Para um modo simples, desligar o body original uma vez e
+reativá-lo no handoff tende a ser mais direto.
+
+Mesmo com clones, esconder o original só o retira do desenho. O loop do jogo pode continuar
+alterando os originais, e isso não modifica os clones que o plugin está dirigindo. Essa separação
+é suficiente quando a interação é visual e o estado de gameplay pode continuar ou ser reconciliado
+no `onFinish`. Se regras de combate, colisão ou AI precisarem congelar junto da pose, o jogo pode
+usar seu próprio estado de interação para suspendê-las; não é necessário pausar `scene:onLoop()`
+inteiro.
+
+**Avaliação:** a alternativa é promissora como modo explícito e pouco invasivo para o loop central
+da Engine. O custo passa a ser duplicar corretamente o estado de animação, gerenciar a vida dos
+clones e definir o handoff de pose/física. O loop de gameplay pode continuar nos originais; o jogo
+decide separadamente se precisa suspender corpos de física ou regras de combate/AI.
+
+### Direção de trabalho provisória
+
+As direções continuam abertas. O lease por canal segue adequado quando a Engine precisa coordenar
+transformação, animação e física de forma integrada. O modo de clones pode reduzir a mudança no
+loop central: a interação controla cópias visuais, enquanto o gameplay continua com referências
+dos originais. O jogo desativa os bodies originais apenas se quiser congelar sua simulação; não
+precisa parar `scene:onLoop()` para isolar a pose visível.
+
+Para o modo de clones, a primeira pergunta técnica é se a Engine consegue capturar e restaurar de
+forma não destrutiva o estado da interação já iniciado. A primeira pergunta de integração é qual
+política usar para pausar e reativar os bodies originais, sincronizar a pose final e tratar a
+velocidade na saída.
+
+## Fase pré-física para ownership integrado
+
+Esta fase só é necessária se a interação dirigir bodies ativos como parte da coreografia. Para o
+modo de clones, se os clones não tiverem bodies e os bodies originais forem desativados, o plugin
+pode continuar usando seu callback `onLoop()` pós-física. A timeline move os clones para a
+renderização; `onFinish` sincroniza os originais e seus bodies.
+
+Se a física precisar seguir os clones durante a sequência, o `onUpdate()` atual não basta: ele
+roda após o passo de física. Nesse caso, seria necessário sincronizar antes do solver usando uma
+fase pré-física opt-in ou outro caminho de transformação voltado à física. O `onLoop()` existente
+não deve mudar implicitamente, pois seu contrato é compartilhado por todos os plugins.
 
 ```text
-eventos de entrada -> lógica da cena -> atualização da interação -> Box2D -> plugin pós-física -> renderização
-```
+Modo de clones:
+eventos -> lógica da cena -> Box2D dos originais (opcionalmente inativo)
+        -> interação atualiza clones -> renderização
 
-O lease é adquirido na chamada a `runtime.start`, de modo que as decisões subsequentes do
-controlador já encontrem o ator reservado. A timeline aplica a pose antes do passo do Box2D. O
-adaptador de física sincroniza os bodies reservados com essa pose e evita que a etapa de leitura do
-body sobrescreva o mesh com dados antigos.
+Modo de ownership integrado:
+eventos -> lógica da cena -> interação atualiza pose -> Box2D sincroniza/soluciona
+        -> handoff pós-física -> renderização
+```
 
 `PLUGIN` é uma interface virtual usada por plugins da Engine. Adicionar um novo método virtual
 diretamente à interface pode afetar a compatibilidade binária dos plugins. A implementação precisa
@@ -94,11 +255,12 @@ Se um evento de término ocorrer na fase pré-física, o lease precisa continuar
 concluir o frame. A liberação e o callback `onFinish` devem acontecer no ponto de handoff definido
 para a fase pós-física. Isso evita que o body volte ao modo de gameplay no meio da mesma atualização.
 
-## Política de Box2D
+## Política de Box2D para ownership integrado
 
-Para um body simples, uma opção é mudar temporariamente o body dirigido pela física para um modo
-externamente dirigido/kinematic e enviar-lhe a pose da timeline antes do solver. Na saída, o sistema
-restaura a configuração anterior e sincroniza o body com a pose escolhida para a saída.
+Esta política trata o caminho em que Box2D participa da interação frame a frame. Para um body
+simples, uma opção é mudar temporariamente o body dirigido pela física para um modo externamente
+dirigido/kinematic e enviar-lhe a pose da timeline antes do solver. Na saída, o sistema restaura a
+configuração anterior e sincroniza o body com a pose escolhida para a saída.
 
 Essa política requer decisões explícitas sobre:
 
@@ -114,7 +276,7 @@ Essa política requer decisões explícitas sobre:
 autoridade de simulação. O lease não deve alterar silenciosamente uma configuração que o rig
 considera solver-owned.
 
-## Aquisição e liberação
+## Aquisição e liberação no modo de ownership
 
 O caminho proposto é:
 
@@ -134,7 +296,7 @@ transformações capturadas. Com Box2D, a posição restaurada também precisa s
 antes da devolução ao solver. Já o término natural normalmente deixa a pose final para o jogo
 continuar a partir dela.
 
-## Superfície de API conceitual
+## Superfície de API conceitual para ownership
 
 Uma forma de expressar a intenção seria uma opção no início da interação:
 
@@ -166,17 +328,26 @@ para o ator ou uma notificação de mudança de owner.
 
 ## Viabilidade e escopo
 
-Uma implementação é tecnicamente viável, mas não é uma alteração isolada no plugin. Ela atravessa
-o loop central, a integração de física, a propriedade das animações e os controladores de jogo.
-Um caminho incremental seria:
+O modo de clones evita alterar o loop central e não precisa de um novo callback de fase quando os
+originais são separados da renderização da interação. Ele ainda requer uma alteração na Engine
+para copiar estado de animação sem reiniciar nem interromper a origem, além de gerenciamento e
+destruição dos clones pelo plugin.
 
-1. **Contrato e ownership cooperativo:** definir lease por ator, conflito, ciclo de vida e consulta
-   para controladores. O jogo deixa de aplicar controles aos atores reservados.
-2. **Fase pré-física:** adicionar callback opt-in sem alterar o `onLoop()` existente; mover a
-   avaliação de pose da interação para essa fase.
-3. **Adapter Box2D:** implementar sincronização e política de handoff para bodies simples.
-4. **Rigs e outros backends:** expandir só depois de decidir como ownership interage com `PHYSICS_RIG`
-   e com os backends suportados.
+Um caminho inicial para clones seria:
+
+1. Implementar cópia não destrutiva do runtime state para animação de frames, esquelética,
+   articulada e morph, com testes de pose inicial e continuidade.
+2. Implementar `instance:useClones()` em `onStart`: criar clones da pose atual da interação,
+   ocultar originais, redirecionar o plugin, preservar os originais para handoff e destruir clones
+   em todos os caminhos de saída.
+3. Definir a sequência Box2D para body disable/enable, `world:setTransform` e política de
+   velocidade, inclusive a latência atual do `setActive()`.
+4. Adicionar suporte a attachments/rigs se os jogos precisarem que esses recursos apareçam ou
+   participem das interações.
+
+O lease por canal continua disponível como uma direção separada para quando for necessário que a
+Engine imponha ownership a sistemas de gameplay/physics, em vez de isolar visualmente a interação
+com clones.
 
 O primeiro marco não deve prometer interromper qualquer código de jogo. Ele deve garantir que os
 controladores que consultam o lease, a animação autorizada e a integração física suportada cedam o
